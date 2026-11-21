@@ -1,4 +1,4 @@
-# Last updated: 2026-11-22 UTC · Claude (Sonnet 5.5) · free-trial policy/state (sessions on our key), billed_to + kind on each row. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · records the Claude identity, session, question and answer per billed call; last login/use in the snapshot. Prior: NEW — per-user usage log behind the profile pop-out (flag `user_accounts`)
+# Last updated: 2026-11-22 UTC · Claude (Fable 5.2) · TRIAL_UNLIMITED: linked people stay on our key with no limit (closed testing only). Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free-trial policy/state (sessions on our key), billed_to + kind on each row. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · records the Claude identity, session, question and answer per billed call; last login/use in the snapshot. Prior: NEW — per-user usage log behind the profile pop-out (flag `user_accounts`)
 """What a signed-in individual has used, from requests billed to their own Claude organization.
 
 Metadata only (route, model, token counts, status) — never a question, an answer or source text.
@@ -25,12 +25,21 @@ def trial_policy(env) -> dict:
             return max(lo, min(hi, int(env.get(key, default))))
         except (TypeError, ValueError):
             return default
-    return {"sessions": num("TRIAL_SESSIONS", 2, 0, 20), "idle_minutes": num("TRIAL_IDLE_MINUTES", 30, 1, 1440),
-            "answers": num("TRIAL_ANSWERS_PER_SESSION", 10, 1, 200)}
+    policy = {"sessions": num("TRIAL_SESSIONS", 2, 0, 20), "idle_minutes": num("TRIAL_IDLE_MINUTES", 30, 1, 1440),
+              "answers": num("TRIAL_ANSWERS_PER_SESSION", 10, 1, 200)}
+    # TRIAL_UNLIMITED=1: every linked person stays on MeatCODE's own key with no limit and is never billed.
+    # Meant for the closed testing phase, where only the OAuth app's test users can link at all. It spends OUR
+    # credit without bound — switch it off before the app is published.
+    if str(env.get("TRIAL_UNLIMITED", "")).strip().lower() in ("1", "true", "yes", "on"):
+        policy["unlimited"] = True
+    return policy
 
 
 def trial_state(store, user_id, policy, now=None) -> dict:
     """Where this person is in the free trial. Raises if the log can't be read (the caller then does NOT use our key)."""
+    if policy.get("unlimited"):                                # no counting, so no log read that could fail
+        return {"allowed": True, "exhausted": False, "unlimited": True, "sessions_total": 0, "sessions_used": 0,
+                "answers_per_session": policy["answers"], "answers_in_session": 0}
     now = now or datetime.now(timezone.utc)
     idle = policy["idle_minutes"] * 60
     sessions = []                                              # each: [times of trial answers]

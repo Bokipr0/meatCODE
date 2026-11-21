@@ -190,6 +190,18 @@ class TrialStateTests(unittest.TestCase):
             def trial_answer_times(self, uid): return []
         self.assertFalse(usage_log.trial_state(S(), 1, usage_log.trial_policy({"TRIAL_SESSIONS": "0"}))["allowed"])
 
+    def test_unlimited_keeps_everyone_on_our_key_without_reading_the_log(self):
+        class Broken:
+            def trial_answer_times(self, user_id):
+                raise RuntimeError("log unavailable")
+        for value in ("1", "true", "ON"):
+            policy = usage_log.trial_policy({"TRIAL_UNLIMITED": value, "TRIAL_SESSIONS": "0"})
+            state = usage_log.trial_state(Broken(), 1, policy)
+            self.assertEqual((state["allowed"], state["exhausted"], state["unlimited"], state["sessions_total"]),
+                             (True, False, True, 0))                       # sessions_total 0: the pop-out shows no trial counter
+        for value in ("", "0", "no"):
+            self.assertNotIn("unlimited", usage_log.trial_policy({"TRIAL_UNLIMITED": value}))
+
     def test_policy_defaults_and_garbage_values(self):
         self.assertEqual(usage_log.trial_policy({}), {"sessions": 2, "idle_minutes": 30, "answers": 10})
         self.assertEqual(usage_log.trial_policy({"TRIAL_SESSIONS": "lots", "TRIAL_ANSWERS_PER_SESSION": "9999"}),
