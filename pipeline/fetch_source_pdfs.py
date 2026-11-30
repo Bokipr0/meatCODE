@@ -107,11 +107,16 @@ class Response:
 
 
 class Http:
-    def __init__(self, email="", delay=1.5, timeout=60, opener=None, sleep=time.sleep, clock=time.monotonic):
+    def __init__(self, email="", delay=1.5, timeout=20, opener=None, sleep=time.sleep, clock=time.monotonic):
         self.agent = "MeatCODE-source-pdfs/1 (research corpus; %s)" % ("mailto:" + email if email else "no contact given")
         self.delay, self.timeout, self.sleep, self.clock = delay, timeout, sleep, clock
         self.opener = opener or urllib.request.build_opener()
         self.last = {}
+        self.deadline = None             # wall-clock limit for the source being handled (set by process)
+        self.request_seconds = 90        # wall-clock limit for one download, however slowly the site sends it
+
+    def out_of_time(self):
+        return self.deadline is not None and self.clock() > self.deadline
 
     def _wait(self, host):
         gap = self.delay - (self.clock() - self.last.get(host, -1e9))
@@ -123,18 +128,31 @@ class Http:
         """Response for a GET (redirects followed). Network failure -> status 0. Too large -> status 413."""
         host = urllib.parse.urlsplit(url).hostname or ""
         for attempt in range(tries):
+            if self.out_of_time():
+                return Response(0, url, "", b"")
             self._wait(host)
             request = urllib.request.Request(url, headers={"User-Agent": self.agent, "Accept": accept, **(headers or {})})
             try:
                 with self.opener.open(request, timeout=self.timeout) as raw:
-                    body = raw.read(max_bytes + 1)
+                    # Read in pieces against the clock: a site that trickles bytes can otherwise hold one request for ever
+                    # (the socket timeout only limits each single read).
+                    stop, parts, size = self.clock() + self.request_seconds, [], 0
+                    while size <= max_bytes:
+                        if self.clock() > stop or self.out_of_time():
+                            return Response(0, url, "", b"")
+                        piece = getattr(raw, "read1", raw.read)(min(256 * 1024, max_bytes + 1 - size))   # read1: what has arrived, not 'wait until full'
+                        if not piece:
+                            break
+                        parts.append(piece)
+                        size += len(piece)
+                    body = b"".join(parts)
                     if len(body) > max_bytes:
                         return Response(413, raw.geturl(), raw.headers.get("content-type", ""), b"")
                     return Response(raw.status, raw.geturl(), raw.headers.get("content-type", ""), body)
             except urllib.error.HTTPError as err:
                 if err.code in RETRY_STATUSES and attempt < tries - 1:
                     try:
-                        pause = min(120.0, float(err.headers.get("Retry-After", "")))
+                        pause = min(20.0, float(err.headers.get("Retry-After", "")))
                     except (TypeError, ValueError):
                         pause = 5.0 * (attempt + 1)
                     self.sleep(pause)
@@ -310,6 +328,8 @@ def download(http, lookup, max_bytes):
     """(pdf bytes, candidate used, status, detail). status is 'ok' or why nothing usable came back."""
     worst, detail = ("not_open_access" if lookup.is_oa is False else "no_access"), "; ".join(lookup.notes)[:300]
     for cand in lookup.candidates:
+        if getattr(http, "out_of_time", lambda: False)():
+            return None, None, "timed_out", "gave up after the per-source time limit (--source-seconds); the sites were too slow"
         url, response = cand.url, None
         if cand.landing:
             page = http.get(url, accept="text/html,application/pdf;q=0.9,*/*;q=0.5", headers=cand.headers, max_bytes=8 * 1024 * 1024)
@@ -386,10 +406,29 @@ def host_of(url):
 class Branch:
     """One Neon branch (dev or prod). All writes are per source and committed one at a time."""
 
-    def __init__(self, name, conn):
-        self.name, self.conn = name, conn
+    def __init__(self, name, conn, reopen=None):
+        self.name, self.conn, self.reopen, self.used = name, conn, reopen, time.monotonic()
+
+    def fresh(self, idle=45):
+        """Call before writing. A connection left idle while a slow site was being tried is often dead by then
+        (Neon suspends an idle database; a laptop sleeps) — so after `idle` seconds, open a new one instead of trusting it."""
+        if self.reopen and time.monotonic() - self.used > idle:
+            try:
+                self.conn.close()
+            except Exception:
+                pass
+            for attempt in range(4):
+                try:
+                    self.conn = self.reopen()
+                    break
+                except Exception:
+                    if attempt == 3:
+                        raise
+                    time.sleep(5 * (attempt + 1))
+        self.used = time.monotonic()
 
     def run(self, sql, params=(), fetch=None):
+        self.used = time.monotonic()
         with self.conn.cursor() as cur:
             if params:
                 cur.execute(sql, params)
@@ -466,8 +505,10 @@ def connect(names, environ=None, repo=REPO, connector=None):
         raise SystemExit("dev and prod are configured with the SAME database address. Fix .env / .env.dev before running.")
     if connector is None:
         import psycopg2
-        connector = psycopg2.connect
-    return {name: Branch(name, connector(urls[name])) for name in names}
+
+        def connector(url):                                   # keepalives + a bounded connect, so a dead link fails fast
+            return psycopg2.connect(url, connect_timeout=30, keepalives=1, keepalives_idle=20, keepalives_interval=10, keepalives_count=3)
+    return {name: Branch(name, connector(urls[name]), reopen=(lambda u=urls[name]: connector(u))) for name in names}
 
 
 # ─── one run ─────────────────────────────────────────────────────────────────
@@ -478,6 +519,8 @@ def process(source, branches, http, options, env, log=print):
            "origin": "", "bytes": "", "pages": "", "license": "", "written_to": "", "detail": ""}
     data, info = cache_get(options.cache_dir, sid)
     if data is None:
+        if hasattr(http, "deadline"):
+            http.deadline = http.clock() + getattr(options, "source_seconds", 120)
         lookup = find(http, source, env, options.email, options.university)
         row["doi"] = lookup.doi or row["doi"]
         if not lookup.doi and not lookup.candidates:
@@ -491,6 +534,8 @@ def process(source, branches, http, options, env, log=print):
             return row
         else:
             data, cand, status, detail = download(http, lookup, options.max_pdf_mb * 1024 * 1024)
+            if data is None and getattr(http, "out_of_time", lambda: False)():
+                status, detail = "timed_out", "gave up after %d s (--source-seconds); the sites were too slow" % getattr(options, "source_seconds", 120)
             if data is None:
                 row["status"], row["detail"] = status, detail
             else:
@@ -505,6 +550,7 @@ def process(source, branches, http, options, env, log=print):
     if data is None:
         if options.apply:
             for branch in branches.values():                   # remembered WITH the mode, so a later --university run still tries
+                getattr(branch, "fresh", lambda: None)()
                 branch.note_failure(sid, row["status"], (UNIVERSITY_TAG if options.university else "") + (row["detail"] or ""))
         return row
     if info["access_basis"] == "institutional" and not options.university:
@@ -515,6 +561,7 @@ def process(source, branches, http, options, env, log=print):
                pages=info.get("page_count") or "", license=info.get("license") or "", doi=info.get("doi") or row["doi"])
     written = []
     for name, branch in branches.items():
+        getattr(branch, "fresh", lambda: None)()
         if branch.size_mb() + len(data) / (1024 * 1024) > options.max_db_mb:
             raise StorageFull(name, branch.size_mb())
         if branch.save(sid, source_identity(source), data, info):
@@ -545,6 +592,7 @@ def parse_args(argv=None):
     p.add_argument("--retry-failed-after-days", type=int, default=30, help="skip sources that failed more recently than this (default 30; 0 = always retry)")
     p.add_argument("--max-db-mb", type=float, default=950, help="stop before a branch reaches this size (default 950; raise it after upgrading Neon)")
     p.add_argument("--max-pdf-mb", type=int, default=60, help="ignore single PDFs larger than this (default 60)")
+    p.add_argument("--source-seconds", type=int, default=120, help="give up on one source after this many seconds (default 120)")
     p.add_argument("--delay", type=float, default=1.5, help="seconds between requests to the same site (default 1.5)")
     p.add_argument("--no-text", dest="text", action="store_false", help="do not extract the text of each PDF")
     p.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE, help="where PDFs are kept on disk (default data/source_pdfs)")
@@ -578,6 +626,10 @@ def main(argv=None, environ=None, connector=None, http=None, ask=input, log=prin
         "APPLY (download + write)" if options.apply else "REPORT ONLY (nothing downloaded or written)",
         " · university access ON" if options.university else ""))
     rows, done = [], 0
+    have = sum(1 for sid in sources if all(sid in stored[name] for name in names))
+    skip = sum(1 for sid in sources if sid in failed)
+    log("Already stored: %d (skipped) · failed recently: %d · left to try: about %d%s" % (
+        have, skip, max(0, len(sources) - have - skip), (" · this run stops after %d" % options.limit) if options.limit else ""))
     try:
         for sid, source in sources.items():
             if not options.refresh and all(sid in stored[name] for name in names):
@@ -590,6 +642,8 @@ def main(argv=None, environ=None, connector=None, http=None, ask=input, log=prin
             if options.refresh:
                 for stale in (options.cache_dir / ("%d.pdf" % sid), options.cache_dir / ("%d.json" % sid)):
                     stale.unlink(missing_ok=True)
+            if options.apply:
+                print("  [%d] looking… (%d of %s)" % (sid, done + 1, options.limit or "all"), end="\r", flush=True)
             row = process(source, branches, http, options, env, log)
             rows.append(row)
             done += 1

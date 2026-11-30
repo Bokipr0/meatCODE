@@ -23,8 +23,10 @@ class Raw:
         self.headers = email.message.Message()
         self.headers["content-type"] = ctype
 
-    def read(self, n=-1):
-        return self._body[:n] if n and n > 0 else self._body
+    def read(self, n=-1):                                    # a stream: each call hands out the next piece
+        piece = self._body[:n] if n and n > 0 else self._body
+        self._body = self._body[len(piece):]
+        return piece
 
     def geturl(self):
         return self._url
@@ -188,6 +190,52 @@ class DownloadTests(unittest.TestCase):
         response = f.Http(delay=0, opener=Flaky(), sleep=sleeps.append).get("https://x.test/a.pdf")
         self.assertTrue(response.is_pdf)
         self.assertEqual(len(sleeps), 2)
+
+
+class SlowSiteTests(unittest.TestCase):
+    def test_a_site_that_trickles_bytes_is_abandoned_instead_of_hanging(self):
+        now = [0.0]
+
+        class Drip:
+            status, headers = 200, email.message.Message()
+            def read1(self, n):
+                now[0] += 30                                     # every piece takes half a minute
+                return b"%PDF-" + b"x" * 10
+            def geturl(self): return "https://slow.test/a.pdf"
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        class Opener:
+            def open(self, request, timeout=None): return Drip()
+        http = f.Http(delay=0, opener=Opener(), sleep=lambda s: None, clock=lambda: now[0])
+        self.assertEqual(http.get("https://slow.test/a.pdf").status, 0)
+        self.assertLess(now[0], 600)                             # bounded: three tries of about 90 s each
+
+    def test_nothing_more_is_requested_once_the_source_is_out_of_time(self):
+        calls = []
+
+        class Opener:
+            def open(self, request, timeout=None):
+                calls.append(request.full_url)
+                raise OSError("down")
+        now = [0.0]
+        http = f.Http(delay=0, opener=Opener(), sleep=lambda s: None, clock=lambda: now[0])
+        http.deadline = -1.0
+        self.assertEqual(http.get("https://x.test/a.pdf").status, 0)
+        self.assertEqual(calls, [])
+
+    def test_a_connection_left_idle_is_reopened_before_writing(self):
+        class Conn:
+            closed = False
+            def close(self): self.closed = True
+        first, opened = Conn(), []
+        branch = f.Branch("dev", first, reopen=lambda: opened.append(Conn()) or opened[-1])
+        branch.fresh()
+        self.assertIs(branch.conn, first)
+        branch.used -= 100
+        branch.fresh()
+        self.assertTrue(first.closed)
+        self.assertIs(branch.conn, opened[0])
 
 
 class ProcessTests(unittest.TestCase):
