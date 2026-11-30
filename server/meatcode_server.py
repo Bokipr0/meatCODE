@@ -630,6 +630,11 @@ except Exception as _e:
     ecosystem = None
     sys.stderr.write("[ecosystem] module unavailable: %s\n" % str(_e)[:200])
 
+# Stored PDF text of the retrieved papers (optional module; the Oracle works without it).
+try:
+    import source_fulltext
+except Exception:
+    source_fulltext = None
 # Guided Oracle prompt + parsing (flag `oracle_guided`). Retrieval/grounding stay in this file, unchanged.
 try:
     import oracle_guided
@@ -821,11 +826,23 @@ def _retrieve_sources(question, limit=ORACLE_TOP_K):
     a clean empty result."""
     rows = pg_rows(_RETRIEVAL_SQL, (question, ORACLE_MIN_RELEVANCE, limit))
     if rows:
-        return rows, False
+        return _with_full_text(rows, question), False
     or_query = " OR ".join(question.split())
     if not or_query:
         return [], False
-    return pg_rows(_RETRIEVAL_SQL, (or_query, ORACLE_MIN_RELEVANCE, limit)), True
+    return _with_full_text(pg_rows(_RETRIEVAL_SQL, (or_query, ORACLE_MIN_RELEVANCE, limit)), question), True
+
+
+def _with_full_text(rows, question):
+    """Add the relevant passages of each retrieved paper's stored PDF text (server/source_fulltext.py; table
+    source_pdfs, migration 0038). Best effort: without the table, or on any error, the rows come back unchanged."""
+    if not rows or source_fulltext is None:
+        return rows
+    try:
+        return source_fulltext.attach(rows, question, pg_rows, os.environ)
+    except Exception as e:
+        sys.stderr.write("[oracle] full text unavailable: %s\n" % type(e).__name__)
+        return rows
 
 
 def _public_source_fields(rows):
@@ -842,6 +859,8 @@ def _public_source_fields(rows):
         "journal": r.get("journal"),
         "doi": r.get("doi"),
         "url": r.get("url"),
+        # True when passages of the paper's own PDF were given to the model for this answer (not just the abstract).
+        "full_text": bool(r.get("fulltext_passages")),
     } for r in rows]
 
 
@@ -979,11 +998,12 @@ def _format_sources_block(rows):
         snippet = (r.get("abstract") or "").strip()
         if len(snippet) > 500:
             snippet = snippet[:500].rsplit(" ", 1)[0] + "…"
-        parts.append("[%s] %s%s\n%s" % (
+        parts.append("[%s] %s%s\n%s%s" % (
             r["id"],
             r.get("title") or "(untitled)",
             (" (" + meta + ")") if meta else "",
             snippet or "(no abstract on file)",
+            source_fulltext.prompt_lines(r) if source_fulltext else "",
         ))
     return "SOURCES:\n\n" + "\n\n".join(parts)
 
@@ -1029,6 +1049,7 @@ def _grounding_system_prompt(rows, used_fallback=False):
         "not found, or whether something came from the listed sources versus your own "
         "knowledge. Never open with a caveat about coverage, and never say you cannot "
         "answer. Just give the answer." + fallback_note + "\n"
+        + (source_fulltext.PROMPT_RULE if source_fulltext and any(r.get("fulltext_passages") for r in rows) else "")
         + _format_sources_block(rows)
     )
 

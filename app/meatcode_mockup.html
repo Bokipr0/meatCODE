@@ -2384,6 +2384,8 @@ body.ff-backup_center .mc-backup-wrap { display: inline-flex; }
 .oracle-sources-list .oracle-paper { display:flex; flex-wrap:wrap; gap:8px; align-items:center; width:100%; padding:10px 12px; border:1px solid var(--line); border-left:4px solid var(--ink-faint); border-radius:12px; background:var(--surface); }
 .oracle-paper-title { flex:1 1 65%; color:inherit; text-decoration:none; font:inherit; font-size:13px; text-align:left; }
 .oracle-stance { font-size:11px; font-weight:700; }
+/* 2026-11-30 · this source's own PDF text was read for the answer (server/source_fulltext.py) */
+.oracle-fulltext { font-size:10px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; white-space:nowrap; padding:2px 7px; border-radius:999px; border:1px solid var(--wine-tint); background:var(--wine-mist); color:var(--wine-deep); }
 a.oracle-paper,button.oracle-paper { text-decoration:none; color:inherit; cursor:pointer; font:inherit; text-align:left; }
 .oracle-paper [class] { text-decoration:none; }
 .oracle-paper[hidden] { display:none!important; }
@@ -6370,7 +6372,7 @@ function escapeHtml(s) {
 
 function mcCleanOracleSources(rows) {
   return (Array.isArray(rows)?rows:[]).slice(0,20).filter(function(p){return p && Number.isSafeInteger(Number(p.id)) && Number(p.id)>0;}).map(function(p){
-    return {id:Number(p.id),title:String(p.title||p.name||'').slice(0,600),year:p.year,journal:String(p.journal||'').slice(0,200),doi:String(p.doi||'').slice(0,300),url:String(p.url||'').slice(0,2000)};
+    return {id:Number(p.id),title:String(p.title||p.name||'').slice(0,600),year:p.year,journal:String(p.journal||'').slice(0,200),doi:String(p.doi||'').slice(0,300),url:String(p.url||'').slice(0,2000),full_text:p.full_text===true};
   });
 }
 function mcPaintCitations(root, data) {
@@ -6405,6 +6407,7 @@ function mcRenderEvidence(list, summary, sources, data) {
     var attrs=' class="'+classes+'" data-paper-id="'+id+'" data-stance="'+stance+'"'+(index>=2?' hidden':'');
     return (href?'<a'+attrs+' href="'+escapeHtml(href)+'" target="_blank" rel="noopener">':'<button type="button"'+attrs+'>')+
       '<span class="oracle-paper-title">['+id+'] '+escapeHtml(p.title||p.name||'Untitled paper')+'</span>'+
+      (p.full_text?'<span class="oracle-fulltext" title="The Oracle read passages of this paper\'s full text for this answer, not only its abstract">Full text</span>':'')+
       '<span class="oracle-stance">'+MCOracleEvidence.label(stance)+'</span>'+(href?'</a>':'</button>');
   }).join('');
   attachCiteHandlers(list);
