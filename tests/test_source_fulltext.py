@@ -49,24 +49,26 @@ class AttachTests(unittest.TestCase):
     def rows(self):
         return [{"id": 7, "title": "A"}, {"id": 8, "title": "B"}, {"id": 9, "title": "C"}]
 
-    def test_marks_sources_with_text_and_asks_for_open_access_only_by_default(self):
+    def test_marks_sources_with_text_and_asks_for_every_stored_copy_by_default(self):
         seen = []
 
         def fetch(sql, params):
             seen.append((sql, params))
             return [stored(7), stored(9, "no relevant words here at all " * 30)]
         rows = ft.attach(self.rows(), "cysteine ribose", fetch, {})
-        self.assertIn("access_basis = 'open_access'", seen[0][0])
+        self.assertNotIn("access_basis = 'open_access'", seen[0][0])
         self.assertEqual(seen[0][1], ([7, 8, 9],))
         self.assertTrue(rows[0]["has_full_text"] and rows[0]["fulltext_passages"])
         self.assertNotIn("has_full_text", rows[1])                                    # no stored PDF: untouched
         self.assertEqual(rows[2]["fulltext_passages"], [])                            # stored, but nothing relevant to quote
 
-    def test_institutional_text_needs_the_explicit_switch(self):
+    def test_university_copies_are_read_unless_switched_off(self):
         seen = []
-        ft.attach(self.rows(), "cysteine", lambda sql, params: seen.append(sql) or [], {"ORACLE_FULLTEXT_INCLUDE_INSTITUTIONAL": "1"})
-        self.assertNotIn("open_access", seen[0])
-        self.assertFalse(ft.include_institutional({"ORACLE_FULLTEXT_INCLUDE_INSTITUTIONAL": "0"}))
+        ft.attach(self.rows(), "cysteine", lambda sql, params: seen.append(sql) or [], {})
+        self.assertNotIn("open_access", seen[0])                                      # default: every stored copy
+        ft.attach(self.rows(), "cysteine", lambda sql, params: seen.append(sql) or [], {"ORACLE_FULLTEXT_INCLUDE_INSTITUTIONAL": "0"})
+        self.assertIn("access_basis = 'open_access'", seen[1])
+        self.assertTrue(ft.include_institutional({"ORACLE_FULLTEXT_INCLUDE_INSTITUTIONAL": "1"}))
 
     def test_total_budget_is_respected_and_goes_to_the_best_ranked_sources_first(self):
         text = "\n\n".join("Cysteine and ribose paragraph number %d %s" % (i, "x" * 700) for i in range(6))

@@ -7,9 +7,10 @@ and picks the passages most relevant to the question. Those passages are added t
 the answer can draw on the paper itself and cite it with the same [id].
 
 Rules kept here on purpose:
-  * Open-access copies only, unless ORACLE_FULLTEXT_INCLUDE_INSTITUTIONAL=1. Copies obtained through one person's
-    university subscription are licensed to that person; by default their text is not put in front of the model for
-    other people's questions. The PDF file itself is never served by this module either way.
+  * Every stored copy is read: open access AND the ones fetched with --university (Lior's decision, 2026-11-30).
+    Set ORACLE_FULLTEXT_INCLUDE_INSTITUTIONAL=0 to go back to open-access copies only. Subscription copies are licensed
+    to the person who fetched them, so the model only ever gets short passages and is told to paraphrase; the PDF file
+    itself is never served by this module either way.
   * Bounded: a few short passages per source and a total budget per answer, so cost and latency stay predictable.
   * Best effort: no table, no rows, a database error — the Oracle answers exactly as before.
 """
@@ -31,7 +32,8 @@ _SQL_OPEN_ONLY = _SQL + " AND access_basis = 'open_access'"
 
 
 def include_institutional(env) -> bool:
-    return str((env or {}).get("ORACLE_FULLTEXT_INCLUDE_INSTITUTIONAL", "")).strip().lower() in ("1", "true", "yes", "on")
+    """On unless switched off: ORACLE_FULLTEXT_INCLUDE_INSTITUTIONAL=0 (or false/no/off) limits reading to open access."""
+    return str((env or {}).get("ORACLE_FULLTEXT_INCLUDE_INSTITUTIONAL", "")).strip().lower() not in ("0", "false", "no", "off")
 
 
 def total_budget(env) -> int:
