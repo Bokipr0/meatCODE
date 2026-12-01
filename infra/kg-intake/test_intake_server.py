@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 · Claude (Opus 5.5) · + every failed/held paper listed and its PDF/text viewable by signed-in users only · prior: 2026-11-22 04:20 UTC · Claude (Fable 5.2) · intake: username/password sign-in, lockout, optional key, rights gate, PDF check, dedupe, audit, status
+# Last updated: 2026-12-01 · Claude (Opus 5.5) · + live LightRAG indicator read (fake LightRAG) · prior: 2026-12-01 · Claude (Opus 5.5) · + every failed/held paper listed and its PDF/text viewable by signed-in users only · prior: 2026-11-22 04:20 UTC · Claude (Fable 5.2) · intake: username/password sign-in, lockout, optional key, rights gate, PDF check, dedupe, audit, status
 import base64, http.client, json, os, sqlite3, sys, tempfile, threading, unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -120,4 +120,45 @@ class IntakeTests(unittest.TestCase):
                      "/api/papers/../../etc/hosts/pdf", f"/api/papers/{held}/tei"):
             self.assertEqual(self.req("GET", path, Authorization=basic())[0], 404, path)
         self.assertEqual(self.audit()[-1]["action"], "viewed")
+    def test_live_lightrag_indicator(self):
+        from http.server import BaseHTTPRequestHandler
+        seen = []
+        class Fake(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def reply(self, body):
+                data = json.dumps(body).encode(); self.send_response(200); self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+            def do_POST(self):
+                seen.append((self.path, self.headers.get("X-API-Key"), json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                self.reply({"documents": [{"updated_at": "2026-12-01T12:00:00+00:00"}],
+                            "status_counts": {"PROCESSED": 70, "FAILED": 2, "PENDING": 1, "all": 73}})
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("X-API-Key"), None))
+                if self.path.startswith("/graphs"):
+                    return self.reply({"nodes": [{}] * 5, "edges": [{}] * 7, "is_truncated": False})
+                self.reply({"busy": True, "job_start": "2026-12-01T12:05:00"})
+        fake = ThreadingHTTPServer(("127.0.0.1", 0), Fake); threading.Thread(target=fake.serve_forever, daemon=True).start()
+        self.addCleanup(fake.shutdown)
+        old = {k: os.environ.get(k) for k in ("LIGHTRAG_URL", "LIGHTRAG_API_KEY")}
+        def restore():
+            for k, v in old.items():
+                if v is None: os.environ.pop(k, None)
+                else: os.environ[k] = v
+            s.GRAPH_LIVE.clear(); s.GRAPH_LIVE["ok"] = None
+        self.addCleanup(restore)
+        os.environ.update(LIGHTRAG_URL=f"http://127.0.0.1:{fake.server_port}", LIGHTRAG_API_KEY="secret-key-" + "x" * 30)
+        g = s.refresh_graph_live(True)
+        self.assertEqual((g["ok"], g["documents"], g["processed"], g["failed"], g["in_progress"], g["nodes"], g["edges"], g["busy"]),
+                         (True, 73, 70, 2, 1, 5, 7, True))
+        self.assertEqual(g["last_document_update"], "2026-12-01T12:00:00+00:00")
+        self.assertTrue(all(k == os.environ["LIGHTRAG_API_KEY"] for _, k, _ in seen))
+        self.assertEqual(seen[0][2]["sort_field"], "updated_at")
+        _, j, _ = self.req("GET", "/api/status", Authorization=basic())
+        self.assertEqual((j["graph"]["nodes"], j["graph"]["documents"]), (5, 73))
+        n = len(seen); s.refresh_graph_live(False)
+        self.assertFalse(any(p.startswith("/graphs") for p, _, _ in seen[n:]))   # graph not re-read; counts kept
+        self.assertEqual(s.GRAPH_LIVE["nodes"], 5)
+        fake.shutdown(); fake.server_close()
+        g = s.refresh_graph_live(False)
+        self.assertEqual((g["ok"], g["nodes"]), (False, 5)); self.assertNotIn("secret", json.dumps(g))
 if __name__ == "__main__": unittest.main()

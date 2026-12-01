@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Last updated: 2026-12-01 · Claude (Opus 5.5) · one Papers section with two tabs (All | Failed + held for review), file names open the PDF in both tables, Open column removed · prior: 2026-12-01 · Claude (Opus 5.5) · review table: Open links right after file + status, long file names wrap; 'open the knowledge graph' is a highlighted button instead of a sentence · prior: 2026-12-01 · Claude (Opus 5.5) · summary shows how many original PDFs are stored in Neon · prior: 2026-12-01 · Claude (Opus 5.5) · 'Failed and held for review' section lists every such paper with reason, uploader, View PDF and Text links; file names in the progress table open the PDF · prior: 2026-11-30 · Claude (Sonnet 5.5) · name mandatory before upload, Rights section removed, "last activity" in hours · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · times shown in the viewer's timezone, 'last activity' line, Retry failed papers button · 05:05 · licence/permission field removed · 04:15 · sign-in is the browser's username/password prompt (no key field); live table of each paper's progress into the graph -->
+<!-- Last updated: 2026-12-01 · Claude (Opus 5.5) · status sentence replaced by a live LightRAG indicator (documents, nodes, connections, last active, building now); paused / worker-restarting shown only when true · prior: 2026-12-01 · Claude (Opus 5.5) · one Papers section with two tabs (All | Failed + held for review), file names open the PDF in both tables, Open column removed · prior: 2026-12-01 · Claude (Opus 5.5) · review table: Open links right after file + status, long file names wrap; 'open the knowledge graph' is a highlighted button instead of a sentence · prior: 2026-12-01 · Claude (Opus 5.5) · summary shows how many original PDFs are stored in Neon · prior: 2026-12-01 · Claude (Opus 5.5) · 'Failed and held for review' section lists every such paper with reason, uploader, View PDF and Text links; file names in the progress table open the PDF · prior: 2026-11-30 · Claude (Sonnet 5.5) · name mandatory before upload, Rights section removed, "last activity" in hours · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · times shown in the viewer's timezone, 'last activity' line, Retry failed papers button · 05:05 · licence/permission field removed · 04:15 · sign-in is the browser's username/password prompt (no key field); live table of each paper's progress into the graph -->
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MeatCODE · KG intake</title>
 <style>
@@ -11,6 +11,9 @@ button{margin-top:18px;padding:9px 18px;border:0;border-radius:6px;background:#0
 .err{color:#a32d2d}.ok{color:#0f6e56}table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:5px 6px;border-bottom:1px solid #e3e9e8;vertical-align:top}
 .pill{display:inline-block;padding:1px 8px;border-radius:999px;background:#eef2f1}.pill.processed{background:#e1f5ee;color:#085041}.pill.hold{background:#faeeda;color:#633806}.pill.failed{background:#fcebeb;color:#791f1f}
 a{color:#0f5f58}
+.live{display:flex;align-items:center;gap:10px;margin:8px 0;padding:10px 14px;border:1px solid #d7efe8;border-radius:8px;background:#f4fbf8;font-size:14px}
+.live .dot{width:10px;height:10px;border-radius:50%;background:#9aa8a6;flex:none}.live.on .dot{background:#1d9e75;animation:pulse 2s infinite}.live.off{background:#f6f7f7;border-color:#e3e9e8}
+.live b{font-weight:600}@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(29,158,117,.5)}70%{box-shadow:0 0 0 8px rgba(29,158,117,0)}100%{box-shadow:0 0 0 0 rgba(29,158,117,0)}}
 .graphbtn{display:inline-block;margin:6px 0 4px;padding:10px 20px;border-radius:8px;background:#0f5f58;color:#fff;font-weight:600;text-decoration:none;box-shadow:0 0 0 4px #d7efe8}.graphbtn:hover{background:#0b4c46}
 td:first-child{overflow-wrap:anywhere;min-width:140px}
 .tabs button{margin:0 6px 0 0;padding:4px 12px;background:#fff;color:#0f5f58;border:1px solid #c9d3d1}.tabs button.on{background:#0f5f58;color:#fff;border-color:#0f5f58}
@@ -23,7 +26,8 @@ td:first-child{overflow-wrap:anywhere;min-width:140px}
 <button id="go">Upload</button>
 <div id="log"></div>
 <h2>Progress into the graph</h2>
-<p class="note" id="sum">Loading…</p>
+<p class="live" id="live"><span class="dot"></span><span id="livetxt">Connecting to the knowledge graph…</span></p>
+<p class="note err" id="warn" hidden></p>
 <p><a id="graph" class="graphbtn" href="#" target="_blank" rel="noopener" title="Processed papers are in the graph. Press the graph's refresh button to see the newest ones.">Open the knowledge graph ↗</a></p>
 <p><button id="retry" type="button" style="margin-top:0;background:#fff;color:#0f5f58;border:1px solid #0f5f58">Retry failed papers</button> <span class="note" id="retrymsg"></span></p>
 <h2>Papers</h2>
@@ -54,9 +58,18 @@ function drawReview(){const tb=$('review');tb.textContent='';
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
  $('v-all').hidden=b.dataset.v!=='all';$('v-review').hidden=b.dataset.v!=='review'});
 function local(u){if(!u)return'';const d=new Date(u.replace(' ','T')+'Z');return isNaN(d)?u:d.toLocaleString([], {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'})}
+function since(t){const m=Math.round((Date.now()-Date.parse(t))/60000);return isNaN(m)?'':m<1?'just now':m<60?m+' min ago':m<2880?(m/60).toFixed(1)+' hours ago':Math.round(m/1440)+' days ago'}
+function n(v){return Number(v||0).toLocaleString()}
+function drawLive(g){const box=$('live'),t=$('livetxt');t.textContent='';box.className='live '+(g.ok?'on':g.ok===false?'off':'');
+ if(g.ok===false){t.textContent='Knowledge graph not reachable right now'+(g.checked_at?' · checked '+since(g.checked_at):'');return}
+ if(!g.ok){t.textContent='Connecting to the knowledge graph…';return}
+ const parts=[['Live',''],[n(g.documents),' documents'],[g.nodes==null?'…':n(g.nodes)+(g.truncated?'+':''),' nodes'],[g.edges==null?'…':n(g.edges)+(g.truncated?'+':''),' connections']];
+ parts.forEach(([b,rest],i)=>{if(i)t.append(' · ');const e=document.createElement('b');e.textContent=b;t.append(e,rest)});
+ t.append(g.busy?' · building now':g.last_document_update?' · last active '+since(g.last_document_update):'');
+ if(g.in_progress)t.append(' · '+g.in_progress+' in progress')}
 function ago(u){const d=new Date(u.replace(' ','T')+'Z');const m=Math.round((Date.now()-d)/60000);return isNaN(m)?'':m<1?'just now':m<60?m+' min ago':(m/60).toFixed(1)+' hours ago'}
 async function status(){try{const r=await fetch('/api/status');if(!r.ok)return;const j=await r.json();
- const L=j.ledger||{};$('sum').textContent='Received: '+j.inbox_files+' file(s). The first status appears after a few minutes of parsing · '+Object.keys(L).map(k=>(LABEL[k]||k)+' '+L[k]).join(' · ')+(()=>{const t=(j.recent||[]).map(p=>p.updated).filter(Boolean).sort().pop();return t?' · last activity '+ago(t):''})()+(j.pdf_store&&j.pdf_store.configured&&j.pdf_store.stored!=null?' · originals in Neon '+j.pdf_store.stored+' of '+j.received:'')+(j.paused?' · PAUSED':'')+(j.worker&&!j.worker.running?' · worker restarting':'');
+ drawLive(j.graph||{});const w=[j.paused?'Intake is paused':'',j.worker&&!j.worker.running?'Worker restarting':''].filter(Boolean);$('warn').hidden=!w.length;$('warn').textContent=w.join(' · ');
  if(j.graph_url)$('graph').href=j.graph_url;const tb=$('rows');tb.textContent='';
  (j.recent||[]).forEach(p=>{const tr=document.createElement('tr');[p.file,null,(p.doi||'')+(p.note?(p.doi?' — ':'')+p.note:''),local(p.updated)].forEach((v,i)=>{const td=document.createElement('td');
   if(i===1){const s=document.createElement('span');s.className='pill '+cls(p.status);s.textContent=LABEL[p.status]||p.status;td.appendChild(s)}else if(i===0)fileCell(td,p);else td.textContent=v;tr.appendChild(td)});tb.appendChild(tr)});

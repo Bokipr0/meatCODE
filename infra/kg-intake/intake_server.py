@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · every accepted PDF is stored in Neon (kg-lightrag: kg_intake.pdf_source) before it enters the parsing queue; background sync backfills · prior: 2026-12-01 · Claude (Opus 5.5) · every failed / held-for-review paper listed (no cap) with its reason and uploader; signed-in users can open its PDF and extracted text · prior: 2026-11-30 · Claude (Sonnet 5.5) · uploader name mandatory, Rights choice removed (server accepts none) · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
+# Last updated: 2026-12-01 · Claude (Opus 5.5) · live LightRAG indicator: documents, nodes, connections, last active, building-now (read in the background, cached) · prior: 2026-12-01 UTC · Claude (Opus 5.5) · every accepted PDF is stored in Neon (kg-lightrag: kg_intake.pdf_source) before it enters the parsing queue; background sync backfills · prior: 2026-12-01 · Claude (Opus 5.5) · every failed / held-for-review paper listed (no cap) with its reason and uploader; signed-in users can open its PDF and extracted text · prior: 2026-11-30 · Claude (Sonnet 5.5) · uploader name mandatory, Rights choice removed (server accepts none) · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
 """MeatCODE cloud KG intake (Render).
 
 PDF upload (username + password sign-in, uploader name required; rights basis optional) -> Neon copy of the original PDF
@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -197,7 +198,60 @@ def ledger_status() -> dict:
     return {"ledger": counts, "attention": attention, "review": review, "recent": recent, "inbox_files": len(queued),
             "graph_url": os.environ.get("LIGHTRAG_URL", "").rstrip("/") + "/webui/",
             "worker": WORKER_STATE.copy(), "paused": (BATCH / "pause.json").exists(),
-            "pdf_store": pdf_store.status(), "received": len(list(PROV.glob("*.json"))) if PROV.exists() else 0}
+            "pdf_store": pdf_store.status(), "graph": dict(GRAPH_LIVE), "received": len(list(PROV.glob("*.json"))) if PROV.exists() else 0}
+
+
+# Live view of the hosted LightRAG, read in the background so /api/status never waits on it.
+GRAPH_LIVE: dict = {"ok": None}
+DOCS_EVERY, GRAPH_EVERY = 30, 300          # seconds: document counts + pipeline often, the (heavier) graph count less often
+
+
+def lightrag_call(method: str, path: str, body: dict | None = None, query: dict | None = None):
+    base = os.environ.get("LIGHTRAG_URL", "").rstrip("/")
+    if not base:
+        raise ValueError("LIGHTRAG_URL not set")
+    url = base + path + ("?" + urllib.parse.urlencode(query) if query else "")
+    headers = {"Content-Type": "application/json"} if body is not None else {}
+    if os.environ.get("LIGHTRAG_API_KEY"):
+        headers["X-API-Key"] = os.environ["LIGHTRAG_API_KEY"]
+    data = json.dumps(body).encode() if body is not None else None
+    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers, method=method), timeout=60) as r:
+        return json.load(r)
+
+
+def refresh_graph_live(with_graph: bool) -> dict:
+    """One read of LightRAG: document counts, newest document activity, pipeline state and (optionally) graph size.
+    Keeps the previous node/edge counts when the graph is not re-read. Never stores error text (could carry secrets)."""
+    state = dict(GRAPH_LIVE)
+    try:
+        page = lightrag_call("POST", "/documents/paginated",
+                             {"page": 1, "page_size": 10, "sort_field": "updated_at", "sort_direction": "desc"})
+        counts = {str(k).lower(): v for k, v in (page.get("status_counts") or {}).items()}
+        newest = (page.get("documents") or [{}])[0].get("updated_at") if page.get("documents") else None
+        pipe = lightrag_call("GET", "/documents/pipeline_status")
+        state.update(ok=True, error=None, documents=counts.get("all", sum(v for k, v in counts.items() if k != "all")),
+                     processed=counts.get("processed", 0), failed=counts.get("failed", 0),
+                     in_progress=sum(counts.get(k, 0) for k in ("pending", "processing", "preprocessed")),
+                     last_document_update=newest, busy=bool(pipe.get("busy")),
+                     job_start=pipe.get("job_start") if pipe.get("busy") else None)
+        if with_graph:
+            g = lightrag_call("GET", "/graphs", query={"label": "*", "max_depth": 10, "max_nodes": 100000})
+            state.update(nodes=len(g.get("nodes") or []), edges=len(g.get("edges") or []),
+                         truncated=bool(g.get("is_truncated")), graph_checked_at=now())
+    except Exception as error:                 # network, auth, JSON: report the kind only
+        state.update(ok=False, error=type(error).__name__)
+    state["checked_at"] = now()
+    GRAPH_LIVE.update(state)                   # update in place: readers never see a half-empty dict
+    return state
+
+
+def graph_live_loop() -> None:
+    last_graph = 0.0
+    while True:
+        want_graph = time.time() - last_graph >= GRAPH_EVERY or not GRAPH_LIVE.get("nodes")
+        if refresh_graph_live(want_graph).get("ok") and want_graph:
+            last_graph = time.time()
+        time.sleep(DOCS_EVERY)
 
 
 def requeue_failed_parses() -> int:
@@ -361,6 +415,7 @@ def supervise_worker() -> None:
 def main() -> None:
     for p in (INBOX, BATCH, PROV):
         p.mkdir(parents=True, exist_ok=True)
+    threading.Thread(target=graph_live_loop, name="graph-live", daemon=True).start()
     threading.Thread(target=pdf_store.sync_loop, args=(PROV, INBOX), name="pdf-store", daemon=True).start()
     if os.environ.get("INTAKE_WORKER", "1") == "1":
         threading.Thread(target=supervise_worker, name="grobid-worker", daemon=True).start()
