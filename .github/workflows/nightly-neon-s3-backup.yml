@@ -48,7 +48,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 90
     env:
       BACKUP_CODE_DIR: ${{ github.workspace }}
       # Knowledge graph (LightRAG workspace), fetched through the intake service. Skipped while KG_EXPORT_URL is unset.
@@ -59,8 +59,10 @@ jobs:
       NEON_KG_BUCKET: ${{ vars.NEON_KG_BUCKET }}
       NEON_KG_ACCESS_KEY_ID: ${{ secrets.NEON_KG_ACCESS_KEY_ID }}
       NEON_KG_SECRET_ACCESS_KEY: ${{ secrets.NEON_KG_SECRET_ACCESS_KEY }}
-      # Optional: load the graph into the Neon tables (schema lightrag_demo) of the kg-lightrag branch. Direct address of that branch only.
+      # Optional: load the whole graph into the Neon tables (schema knowledge_graph) of the kg-lightrag branch. Direct address of that branch only.
       KG_NEON_DATABASE_URL: ${{ secrets.KG_NEON_DATABASE_URL }}
+      # Normally unset. Set to 1 for one run after a deliberate clean-up that removes over half of the graph.
+      KG_NEON_ALLOW_SHRINK: ${{ vars.KG_NEON_ALLOW_SHRINK }}
       SCIENCE_DATABASE_URL_UNPOOLED: ${{ secrets.SCIENCE_DATABASE_URL_UNPOOLED }}
       RESEARCH_DATABASE_URL_UNPOOLED: ${{ secrets.RESEARCH_DATABASE_URL_UNPOOLED }}
       BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}

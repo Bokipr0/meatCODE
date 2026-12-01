@@ -226,6 +226,21 @@ class NightlyS3BackupTests(unittest.TestCase):
             path.write_bytes(path.read_bytes()[:-20])
         return path
 
+    def test_the_run_page_line_gives_counts_only(self):
+        manifest = {"databases": [{"database": "science", "bytes": 4096000, "sha256": "x"}], "code": {"branches": ["dev", "main"], "bytes": 9},
+                    "knowledge_graph": {"nodes": 9000, "edges": 12000, "documents": 80, "s3_key": "meatcode/nightly/2026-12-02/kg.tar.gz", "neon_copy": None,
+                                        "neon_tables": {"status": "synced", "batch_id": "lightrag-sync-abc", "counts": {"documents": 78, "entities": 8990, "relations": 11950},
+                                                        "documents": {"loaded": 78, "with_doi": 60, "matched_to_a_source": 24},
+                                                        "skipped": {"graph_totals": {"entities": 9000, "relations": 12000}}}}}
+        line = backup.run_summary(manifest)
+        for words in ("science database 4000 KB", "code 2 branches", "knowledge graph 9000 nodes, 12000 edges, 80 documents", "Neon file copy: not set up",
+                      "Neon tables synced: 8990 of 9000 entities, 11950 of 12000 relations, 78 papers (24 matched to a source)"):
+            self.assertIn(words, line)
+        self.assertNotIn("s3_key", line); self.assertNotIn("meatcode/nightly", line); self.assertNotIn("\n", line)
+        self.assertIn("knowledge graph NOT included", backup.run_summary({"databases": [], "knowledge_graph": None}))
+        self.assertIn("knowledge graph FAILED", backup.run_summary({"knowledge_graph": {"error": "x"}}))
+        self.assertIn("Neon tables: failed", backup.run_summary({"knowledge_graph": {"nodes": 1, "edges": 1, "documents": 1, "neon_tables_error": "x"}}))
+
     def test_graph_archive_is_read_back_and_counted(self):
         with tempfile.TemporaryDirectory() as temp:
             self.assertEqual(backup.inspect_graph_archive(self._graph_archive(temp)),
