@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
+# Last updated: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
 """Graph-only Oracle. Feedback augments a provenance-labelled graph overlay.
 
 Two graph sources (read-only):
@@ -347,15 +347,19 @@ def brief_of(decision):
 
 
 GRAPH_ELICIT_RULES = """## Graph evidence (these rules override Step 2 and Step 3 above where they differ)
-Your answer can use ONLY the knowledge-graph records listed under GRAPH RECORDS FOUND. Ask a question only to choose
-between branches that these records actually contain.
-- Ask only when the records split into two or more branches that would change the answer: for example different
+Your answer can use ONLY the knowledge-graph records listed under GRAPH RECORDS FOUND. Two kinds of question are allowed.
+A) action "clarify": when you cannot tell what the user wants (the message is vague, e.g. "give me info" or "tell me
+   about flavour", or two question types are equally likely), ask what they are looking for, like the classic Oracle.
+   The options are 2-4 short type labels, e.g. "Compound lookup", "Formulation help", "Analytical method",
+   "Research landscape", "Research gaps". Greetings and system checks ("hi", "do you work?") are not vague: answer.
+B) action "ask": to choose between branches that these records actually contain.
+- For "ask": ask only when the records split into two or more branches that would change the answer: for example different
   precursor routes, reactions, process conditions, protein bases or target notes, each backed by records below.
-- The options must be 2-4 of those branches, written with the entity names exactly as listed. Nothing else.
+- For "ask", the options must be 2-4 of those branches, written with the entity names exactly as listed. Nothing else.
 - Never ask for a parameter the records cannot tell apart or have no records for. Answer instead; the answer will
   say what the graph lacks.
-- Answer now when the question is LOOKUP, FIND or OUT_OF_SCOPE, when the records show a single branch, when the user
-  skips, or when you have already asked %d questions in this conversation.
+- Answer now when the question is LOOKUP, FIND or OUT_OF_SCOPE, when the records show a single branch and the request is
+  clear, when the user skips, or when you have already asked %d questions in this conversation.
 - The question: one sentence, plus half a sentence on why the choice matters to the chemistry.""" % GRAPH_MAX_QUESTIONS
 
 
@@ -508,8 +512,6 @@ def graph_decision(history, question, skip, prior, call_model):
         sys.stderr.write('[graph-oracle] funnel search skipped: %s\n' % type(exc).__name__)
         return None, None
     reuse = (wanted, selected)
-    if not selected['nodes']:                           # nothing to choose between: answer (build says so)
-        return None, reuse
     try:
         raw = call_model(graph_decision_prompt(history, question, selected))
         decision = oracle_guided.parse_decision(raw, history, False)
@@ -518,10 +520,10 @@ def graph_decision(history, question, skip, prior, call_model):
         return None, reuse
     if spent:
         decision.update(action='answer', question='', options=[])
-    if decision['action'] != 'answer':
+    if decision['action'] == 'ask':                     # a branch choice: only branches the graph has
         decision['options'] = graph_options(decision['options'], selected)
-        if len(decision['options']) < 2:                # not a real branch in the graph: answer instead
-            decision.update(action='answer', question='', options=[])
+    if decision['action'] != 'answer' and len(decision['options']) < 2:
+        decision.update(action='answer', question='', options=[])   # nothing real to choose between: answer
     return decision, reuse
 
 
@@ -594,8 +596,10 @@ def dispatch(action, body, session, call_model):
                     sys.stderr.write('[graph-oracle] guided step skipped: %s\n' % type(exc).__name__)
                     decision = None
             if decision and decision['action'] in ('ask', 'clarify') and decision['question']:
+                asked = oracle_guided.questions_asked(history) + 1
                 return dict(ask=dict(question=decision['question'], options=decision['options'], why=decision['why'],
-                                     intent=decision['intent'], params=decision['params']),
+                                     intent=decision['intent'], params=decision['params'], action=decision['action'],
+                                     asked=asked, max=GRAPH_MAX_QUESTIONS if funnel_on() else oracle_guided.MAX_QUESTIONS),
                             answer=None, map=None, source='knowledge_graph_only')
         result = build(question, owner, call_model, prior, brief=brief_of(decision),
                        retrieval=oracle_guided.retrieval_query(history, question) if history is not None else None,

@@ -1,4 +1,4 @@
-/* Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
+/* Last updated: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -74,15 +74,18 @@
       const box = card(entry.kind === 'user' ? 'You' : 'Graph Oracle');
       if (entry.kind === 'user') box.classList.add('user');
       box.append(text('p', entry.text));
-      if (entry.kind === 'ask') {                      // guided question: tap a typical value, type your own, or skip
-        box.classList.add('ask');
-        if (entry.why) box.append(text('p', entry.why, 'hint'));
+      if (entry.kind === 'ask') {                      // guided question, drawn like the classic Oracle's card
+        box.classList.add('ask'); box.replaceChildren();
+        const meta = document.createElement('div'); meta.className = 'ask-meta';
+        meta.append(text('span', entry.action === 'clarify' ? 'Quick check' : 'A quick question', 'ask-label'));
+        if (entry.asked) meta.append(text('span', 'Question ' + entry.asked + ' of ' + (entry.max || 2) + ' max', 'ask-count'));
+        box.append(meta, text('p', entry.text));
         if (entry === current().messages.at(-1)) {     // only the open question is answerable
           const row = document.createElement('div'); row.className = 'ask-options';
-          (entry.options || []).forEach(option => row.append(button(option, () => ask(option), 'chip')));
-          row.append(button('Not sure', () => ask('Not sure'), 'chip'));
-          row.append(button('Skip questions — answer now', () => ask(entry.question || 'Answer now', true), 'chip skip'));
-          box.append(row);
+          (entry.options || []).forEach(option => row.append(button(option, () => ask(option), 'ask-opt')));
+          row.append(button('Not sure', () => ask('Not sure'), 'ask-opt quiet'));
+          row.append(button('Just answer →', () => ask(entry.question || 'Just answer with what you have.', true), 'ask-skip'));
+          box.append(row, text('p', 'Or type your own answer below.', 'ask-hint'));
         }
         $('messages').append(box); return;
       }
@@ -99,6 +102,13 @@
       if (entry.map) box.append(button('Explore this map', () => { current().messages.push({kind:'diagram',map:entry.map,stage:entry.map.focus}); save(); renderMessages(); }));
       $('messages').append(box);
     });
+    if (busy) {                                        // the graph is being searched / the model is reasoning
+      const wait = card('Graph Oracle'); wait.classList.add('waiting'); wait.setAttribute('aria-busy', 'true');
+      const row = document.createElement('div'); row.className = 'oracle-loading';
+      for (let i = 0; i < 3; i++) row.append(document.createElement('span')); row.querySelectorAll('span').forEach(d => d.className = 'dot');
+      row.append(text('span', loadingLabel(), 'label')); wait.append(row);
+      $('messages').append(wait); wait.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
   }
   function fork(map) { if (busy) return; forkMap = map; $('forkTitle').textContent = map.title; $('forkQuestion').value = ''; $('forkDialog').showModal(); }
   function renderRail() {
@@ -136,8 +146,22 @@
     if (!response.ok) { const e=await response.json().catch(()=>({})); throw Error(e.error || 'Graph request failed ('+response.status+').'); }
     return response.json();
   }
+  // Loading phases: what the server is doing, roughly, by elapsed time (one request covers all of it).
+  const PHASES = [[0, 'Searching the knowledge graph…'], [3, 'Reading the evidence…'], [9, 'Reasoning over the records…'],
+                  [25, 'Still working. A large evidence set can take up to a minute…']];
+  let loadingStart = 0, loadingTimer = null;
+  function loadingLabel() {
+    const s = (Date.now() - loadingStart) / 1000; let label = PHASES[0][1];
+    PHASES.forEach(([t, l]) => { if (s >= t) label = l; }); return label;
+  }
+  function startLoading() {
+    loadingStart = Date.now(); clearInterval(loadingTimer);
+    loadingTimer = setInterval(() => { const el = document.querySelector('.message.waiting .label'); if (el) el.textContent = loadingLabel(); }, 1000);
+  }
+  function stopLoading() { clearInterval(loadingTimer); loadingTimer = null; }
   async function run(action, body, userText) {
     if (busy) return;
+    startLoading();
     busy=true; $('ask').disabled=true; $('revise').disabled=true; $('newChat').disabled=true;
     const chat=current();
     chat.messages.push({kind:'user',text:userText}); if(chat.title==='New exploration')chat.title=userText.slice(0,55);
@@ -145,7 +169,8 @@
     try {
       const result=await request(action,body);
       if(result.ask){
-        chat.messages.push({kind:'ask',text:result.ask.question,options:result.ask.options,why:result.ask.why,question:body.question});
+        chat.messages.push({kind:'ask',text:result.ask.question,options:result.ask.options,why:result.ask.why,question:body.question,
+                            action:result.ask.action,asked:result.ask.asked,max:result.ask.max});
         $('requestStatus').textContent='One short question first, so the graph is searched for the right thing.';
         return;
       }
@@ -154,7 +179,8 @@
       if(action==='feedback'){refreshStatus();feedbackRequest=null;$('feedback').value='';$('feedbackForm').hidden=true;}
       $('requestStatus').textContent=result.map ? 'Answer and process map ready.' : 'Answer ready. No ingredient map was created.';
     } catch(e){ $('requestStatus').textContent=e.message; }
-    finally { busy=false; $('ask').disabled=false;$('revise').disabled=false;$('newChat').disabled=false;save();render(); }
+    finally { stopLoading(); busy=false; $('ask').disabled=false;$('revise').disabled=false;$('newChat').disabled=false;save();render();
+      $('messages').lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }   // show the newest card from its top
   }
   // The conversation so far, in the shape the guided step reads (same contract as the classic Oracle's /api/ask).
   function history() {
@@ -165,7 +191,7 @@
   function ask(q, skip) {
     if (!q || busy) return;
     const map = currentMap(), past = history();          // history BEFORE this turn is added by run()
-    run('ask', {question:q, map_id:map?.id, guided:true, history:past, skip:!!skip}, skip ? 'Skip questions — answer now' : q);
+    run('ask', {question:q, map_id:map?.id, guided:true, history:past, skip:!!skip}, skip ? 'Just answer' : q);
   }
   $('questionForm').addEventListener('submit',e=>{e.preventDefault();const q=$('question').value.trim();if(!q||busy)return;$('question').value='';ask(q);});
   $('newChat').addEventListener('click',()=>newChat());

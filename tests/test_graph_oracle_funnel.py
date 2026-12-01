@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel + short answers in the Graph Oracle
+# Last updated: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · + the classic 'what are you looking for?' check (type options kept, also with no records); ask replies carry action/asked/max. Prior: 2026-12-01 UTC · graph-aware question funnel + short answers in the Graph Oracle
 """The Graph Oracle searches the graph BEFORE deciding whether to ask; it asks at most 2 questions, only about branches
 the retrieved records contain (options named from the graph), and answers in the classic Oracle's short style with the
 supporting detail split off. KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour (test_graph_oracle_guided.py)."""
@@ -31,6 +31,9 @@ FIXTURE = ('<graphml xmlns="http://graphml.graphdrawing.org/xmlns"><key id="d" a
 ASK = {"intent": "FORMULATION", "action": "ask", "question": "Which precursor route do you want: cysteine or thiamine?",
        "options": ["Cysteine", "Thiamine", "Bacon"], "why": "They give different sulfur volatiles.",
        "params": [{"name": "Target note", "value": "meaty", "status": "given"}]}
+CLARIFY = {"intent": "UNCLEAR", "action": "clarify", "question": "What are you looking for?",
+           "options": ["Compound lookup", "Formulation help", "Analytical method", "Research landscape"],
+           "why": "The request is open.", "params": []}
 ANSWER_NOW = {"intent": "FORMULATION", "action": "answer", "question": "", "options": [], "why": "Enough is known.",
               "params": [{"name": "Target note", "value": "meaty", "status": "given"}]}
 SHORT = "Combine [cysteine] with [ribose] under dry heat. Next step: run a small GC-MS check."
@@ -85,9 +88,11 @@ class GraphFunnelTests(unittest.TestCase):
         self.assertIn("- cysteine (precursor)", p)
         self.assertIn("- thiamine (precursor)", p)
         self.assertIn("0 of 2", p)
-        self.assertIn("only to choose", p)
+        self.assertIn("branches that these records actually contain", p)
+        self.assertIn('action "clarify"', p)
         self.assertIsNone(out["answer"])
         self.assertEqual(out["ask"]["question"], ASK["question"])
+        self.assertEqual((out["ask"]["action"], out["ask"]["asked"], out["ask"]["max"]), ("ask", 1, 2))
 
     def test_options_are_only_branches_present_in_the_graph(self):
         out = self.ask({"question": "meaty sulfur notes from cysteine or thiamine", "guided": True, "history": []}, ASK)
@@ -111,10 +116,30 @@ class GraphFunnelTests(unittest.TestCase):
         self.assertIn("ask", out)
         self.assertIn("1 of 2", self.prompts[0])
 
-    def test_no_graph_records_means_no_question(self):
-        out = self.ask({"question": "zzzz qqqq", "guided": True, "history": []})
-        self.assertEqual(self.prompts, [])
+    def test_no_graph_records_still_allows_the_what_are_you_looking_for_check(self):
+        out = self.ask({"question": "zzzz qqqq", "guided": True, "history": []}, CLARIFY)
+        self.assertIn("- (no records found)", self.prompts[0])
+        self.assertEqual(out["ask"]["options"], CLARIFY["options"])
+        self.assertEqual(out["ask"]["action"], "clarify")
+
+    def test_no_graph_records_and_a_branch_question_means_answer(self):
+        out = self.ask({"question": "zzzz qqqq", "guided": True, "history": []}, dict(ASK, params=[]))
+        self.assertNotIn("ask", out)
         self.assertIn("no matching evidence", out["answer"])
+
+    def test_clarify_keeps_its_question_type_options(self):
+        out = self.ask({"question": "tell me about cysteine", "guided": True, "history": []}, CLARIFY)
+        self.assertEqual(out["ask"]["options"], ["Compound lookup", "Formulation help", "Analytical method", "Research landscape"])
+
+    def test_clarify_with_fewer_than_two_options_answers(self):
+        out = self.ask({"question": "cysteine", "guided": True, "history": []}, dict(CLARIFY, options=["Compound lookup"]), MAP)
+        self.assertNotIn("ask", out)
+        self.assertEqual(out["answer"], SHORT)
+
+    def test_off_switch_question_reports_the_classic_budget(self):
+        os.environ["KG_ORACLE_GRAPH_FUNNEL"] = "0"
+        out = self.ask({"question": "cysteine", "guided": True, "history": []}, ASK)
+        self.assertEqual(out["ask"]["max"], 3)
 
     def test_skip_answers_without_the_question_step(self):
         out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, MAP)
