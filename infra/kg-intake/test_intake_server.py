@@ -1,4 +1,4 @@
-# Last updated: 2026-11-22 04:20 UTC · Claude (Fable 5.2) · intake: username/password sign-in, lockout, optional key, rights gate, PDF check, dedupe, audit, status
+# Last updated: 2026-12-01 · Claude (Opus 5.5) · + every failed/held paper listed and its PDF/text viewable by signed-in users only · prior: 2026-11-22 04:20 UTC · Claude (Fable 5.2) · intake: username/password sign-in, lockout, optional key, rights gate, PDF check, dedupe, audit, status
 import base64, http.client, json, os, sqlite3, sys, tempfile, threading, unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -83,4 +83,41 @@ class IntakeTests(unittest.TestCase):
         code, j, _ = self.req("POST", "/api/retry-failed", Authorization=basic()); self.assertEqual((code, j["requeued"]), (200, 1))
         con = sqlite3.connect(s.BATCH / "papers.sqlite"); left = sorted(r[0] for r in con.execute("SELECT pdf_sha256 FROM papers")); con.close()
         self.assertEqual(left, ["b", "c"])
+    def test_every_failed_and_held_paper_is_listed_and_viewable(self):
+        con = sqlite3.connect(s.BATCH / "papers.sqlite")
+        con.execute("CREATE TABLE IF NOT EXISTS papers (pdf_sha256 TEXT, pdf_path TEXT, paper_doi TEXT, status TEXT, reason TEXT, updated_at TEXT)")
+        for col in ("track_id", "body_path"):
+            try: con.execute(f"ALTER TABLE papers ADD COLUMN {col} TEXT")
+            except sqlite3.OperationalError: pass
+        pdf, body = s.INBOX / "held.pdf", s.BATCH / "held.body.txt"
+        pdf.write_bytes(PDF + b"held"); body.write_text("Extracted body text", encoding="utf-8")
+        held = "a" * 64
+        (s.PROV / f"{held}.json").write_text(json.dumps({"uploader": "Dana"}))
+        rows = [(f"{i:064x}", f"/nowhere/f{i}.pdf", "failed", f"GROBID error {i}", f"2026-11-{10 + i % 9:02d}", None) for i in range(60)]
+        rows += [(held, str(pdf), "review_required", "No DOI in the TEI header", "2026-12-01", str(body)),
+                 ("b" * 64, "/etc/hosts", "quarantined", "Overlap", "2026-11-30", "/etc/hosts"),
+                 ("c" * 64, "/d/ok.pdf", "processed", None, "2026-11-30", None)]
+        con.executemany("INSERT INTO papers (pdf_sha256,pdf_path,status,reason,updated_at,body_path) VALUES (?,?,?,?,?,?)", rows); con.commit(); con.close()
+        def cleanup():
+            c = sqlite3.connect(s.BATCH / "papers.sqlite"); c.executemany("DELETE FROM papers WHERE pdf_sha256=?", [(r[0],) for r in rows]); c.commit(); c.close()
+        self.addCleanup(cleanup)
+        _, j, _ = self.req("GET", "/api/status", Authorization=basic())
+        review = {r["id"]: r for r in j["review"]}
+        self.assertEqual(len(review), 62)                                   # all 60 failed + review + quarantine, no cap; processed excluded
+        h = review[held]
+        self.assertEqual((h["group"], h["uploader"], h["has_pdf"], h["has_text"]), ("review", "Dana", True, True))
+        self.assertEqual((review["b" * 64]["group"], review["b" * 64]["has_pdf"]), ("review", False))   # outside the data folder
+        self.assertEqual(review[f"{0:064x}"]["group"], "failed")
+        code, _, r = self.req("GET", f"/api/papers/{held}/pdf"); self.assertEqual(code, 401)
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port); c.request("GET", f"/api/papers/{held}/pdf", headers={"Authorization": basic()})
+        r = c.getresponse(); data = r.read()
+        self.assertEqual((r.status, r.getheader("Content-Type"), data), (200, "application/pdf", PDF + b"held"))
+        self.assertIn("inline", r.getheader("Content-Disposition")); self.assertEqual(r.getheader("X-Content-Type-Options"), "nosniff")
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port); c.request("GET", f"/api/papers/{held}/text", headers={"Authorization": basic()})
+        r = c.getresponse(); self.assertEqual((r.status, r.read()), (200, b"Extracted body text"))
+        self.assertTrue(r.getheader("Content-Type").startswith("text/plain"))
+        for path in (f"/api/papers/{'b' * 64}/pdf", f"/api/papers/{'b' * 64}/text", f"/api/papers/{'d' * 64}/pdf",
+                     "/api/papers/../../etc/hosts/pdf", f"/api/papers/{held}/tei"):
+            self.assertEqual(self.req("GET", path, Authorization=basic())[0], 404, path)
+        self.assertEqual(self.audit()[-1]["action"], "viewed")
 if __name__ == "__main__": unittest.main()
