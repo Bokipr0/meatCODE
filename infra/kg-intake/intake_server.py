@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · every accepted PDF is stored in Neon (kg-lightrag: kg_intake.pdf_source) before it enters the parsing queue; background sync backfills · prior: 2026-11-30 · Claude (Sonnet 5.5) · uploader name mandatory, Rights choice removed (server accepts none) · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
+# Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · every accepted PDF is stored in Neon (kg-lightrag: kg_intake.pdf_source) before it enters the parsing queue; background sync backfills · prior: 2026-12-01 · Claude (Opus 5.5) · every failed / held-for-review paper listed (no cap) with its reason and uploader; signed-in users can open its PDF and extracted text · prior: 2026-11-30 · Claude (Sonnet 5.5) · uploader name mandatory, Rights choice removed (server accepts none) · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
 """MeatCODE cloud KG intake (Render).
 
 PDF upload (username + password sign-in, uploader name required; rights basis optional) -> Neon copy of the original PDF
@@ -114,9 +114,66 @@ def rate_ok() -> bool:
         return True
 
 
+# Papers a person has to look at. "failed" never reached the graph or LightRAG rejected it; "review" was held back.
+FAILED_STATUSES = ("failed", "submission_unknown")
+REVIEW_STATUSES = ("review_required", "quarantined")
+SHA = re.compile(r"[0-9a-f]{64}")
+
+
+def inside_data(value: str | None) -> Path | None:
+    """The file at `value` if it exists and lies inside the intake data folder; never anything else."""
+    if not value:
+        return None
+    try:
+        path = Path(value).resolve()
+        root = DATA.resolve()
+    except OSError:
+        return None
+    return path if path.is_file() and path.is_relative_to(root) else None
+
+
+def uploader_of(sha: str) -> str:
+    try:
+        return json.loads((PROV / f"{sha}.json").read_text()).get("uploader") or ""
+    except (OSError, ValueError):
+        return ""
+
+
+def paper_row(sha: str) -> dict | None:
+    path = BATCH / "papers.sqlite"
+    if not SHA.fullmatch(sha or "") or not path.exists():
+        return None
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        row = con.execute("SELECT * FROM papers WHERE pdf_sha256=?", (sha,)).fetchone()
+        return dict(row) if row else None
+    finally:
+        con.close()
+
+
+def review_list(con: sqlite3.Connection) -> list[dict]:
+    """Every failed or held paper (not just the latest few), newest first, with what a reviewer needs to open it."""
+    con.row_factory = sqlite3.Row
+    marks = ",".join("?" * len(FAILED_STATUSES + REVIEW_STATUSES))
+    rows = con.execute(f"SELECT * FROM papers WHERE status IN ({marks}) ORDER BY updated_at DESC LIMIT 5000",
+                       FAILED_STATUSES + REVIEW_STATUSES).fetchall()
+    con.row_factory = None
+    out = []
+    for r in rows:
+        r = dict(r)
+        sha = r.get("pdf_sha256") or ""
+        out.append({"id": sha if SHA.fullmatch(sha) else None, "file": Path(r.get("pdf_path") or "").name,
+                    "status": r.get("status"), "group": "failed" if r.get("status") in FAILED_STATUSES else "review",
+                    "reason": r.get("reason"), "doi": r.get("paper_doi"), "updated": r.get("updated_at") or "",
+                    "uploader": uploader_of(sha) if SHA.fullmatch(sha) else "",
+                    "has_pdf": bool(inside_data(r.get("pdf_path"))), "has_text": bool(inside_data(r.get("body_path")))})
+    return out
+
+
 def ledger_status() -> dict:
     path = BATCH / "papers.sqlite"
-    counts, attention, recent, ledger_files = {}, [], [], set()
+    counts, attention, recent, ledger_files, review = {}, [], [], set(), []
     if path.exists():
         con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
@@ -125,8 +182,10 @@ def ledger_status() -> dict:
                 "SELECT pdf_path,status,reason FROM papers WHERE status IN "
                 "('review_required','submission_unknown','retry_wait','failed') ORDER BY updated_at DESC LIMIT 50")]
             ledger_files = {Path(r[0]).name for r in con.execute("SELECT pdf_path FROM papers")}
-            recent = [{"file": Path(p).name, "status": st, "doi": d, "note": r, "updated": u} for p, st, d, r, u in con.execute(
-                "SELECT pdf_path,status,paper_doi,reason,updated_at FROM papers ORDER BY updated_at DESC LIMIT 40")]
+            recent = [{"id": h if SHA.fullmatch(h or "") else None, "file": Path(p).name, "status": st, "doi": d, "note": r,
+                       "updated": u, "has_pdf": bool(inside_data(p))} for h, p, st, d, r, u in con.execute(
+                "SELECT pdf_sha256,pdf_path,status,paper_doi,reason,updated_at FROM papers ORDER BY updated_at DESC LIMIT 40")]
+            review = review_list(con)
         finally:
             con.close()
     queued = sorted(p.name for p in INBOX.glob("*.pdf")) if INBOX.exists() else []
@@ -135,7 +194,7 @@ def ledger_status() -> dict:
     waiting = [{"file": n, "status": "waiting", "doi": None, "note": "received; parsing starts in turn", "updated": ""}
                for n in queued if n not in seen and n not in ledger_files]
     recent = waiting[:40] + recent
-    return {"ledger": counts, "attention": attention, "recent": recent, "inbox_files": len(queued),
+    return {"ledger": counts, "attention": attention, "review": review, "recent": recent, "inbox_files": len(queued),
             "graph_url": os.environ.get("LIGHTRAG_URL", "").rstrip("/") + "/webui/",
             "worker": WORKER_STATE.copy(), "paused": (BATCH / "pause.json").exists(),
             "pdf_store": pdf_store.status(), "received": len(list(PROV.glob("*.json"))) if PROV.exists() else 0}
@@ -198,8 +257,32 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(PAGE)
         elif self.path == "/api/status":
             self._json(200, ledger_status())
+        elif re.fullmatch(r"/api/papers/[0-9a-f]{64}/(pdf|text)", self.path):
+            self._paper_file(self.path.split("/")[3], self.path.split("/")[4])
         else:
             self._json(404, {"error": "Not found"})
+
+    def _paper_file(self, sha: str, kind: str) -> None:
+        """A signed-in reviewer opens one paper's PDF or its extracted text (GROBID body), inline in the browser."""
+        row = paper_row(sha)
+        path = inside_data(row.get("pdf_path" if kind == "pdf" else "body_path")) if row else None
+        if not path:
+            return self._json(404, {"error": "This file is no longer on the intake disk." if row else "Not found"})
+        data = path.read_bytes()
+        if kind == "pdf" and not data.startswith(b"%PDF-"):
+            return self._json(404, {"error": "Not a PDF file"})
+        audit(action="viewed", sha256=sha, kind=kind, file=path.name)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/pdf" if kind == "pdf" else "text/plain; charset=utf-8")
+        name = urllib.parse.quote(path.name if kind == "pdf" else Path(row.get("pdf_path") or "paper").stem + ".txt")
+        self.send_header("Content-Disposition", f"inline; filename*=UTF-8''{name}")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "private, no-store")
+        if kind == "text":
+            self.send_header("Content-Security-Policy", "sandbox")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def do_POST(self):
         if self.path != "/api/retry-failed":
