@@ -517,9 +517,9 @@ async function aiRead(text,prev){
    matched at the START of an organisation name or of one of its parts ("Givaudan / MISTA", "Givaudan Sense Colour"),
    never in the middle — so "people working in fermentation" stays a topic request. The list then comes from EVERY
    loaded person (not only those with papers), because most company staff have no papers in the corpus. */
-const foldOrg=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').trim();
+const foldOrg=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').trim().replace(/^the (?=.)/,'');
 const orgNames=e=>[e.org,...(e.orgs||[])].filter(Boolean);
-const orgSplit=o=>String(o).split(/\s*[\/(),;|@]\s*|\s+[-–—]\s+/).flatMap(x=>/[a-z]-[a-z]/i.test(x)?[x,...x.split('-')]:[x]);
+const orgSplit=o=>String(o).split(/\s*[\/(),;|@]\s*|\s+[-–—]\s+|\.\s+/).flatMap(x=>/[a-z]-[a-z]/i.test(x)?[x,...x.split('-')]:[x]);
 function orgParts(o){if(!o)return[];return [...new Set([...orgSplit(o),o].map(foldOrg).filter(Boolean))];}
 /* A "distinctive" name (Givaudan, Nestle, Wageningen) may sit anywhere in an organisation's name ("Société des Produits
    Nestlé SA"); a name made of everyday or topic words (Food Science Institute) must start the name or one of its parts. */
@@ -527,9 +527,19 @@ const ORG_GENERIC=new Set('university universities institute institutes research
 let TAXWORDS=null;
 function orgDistinct(key){if(!TAXWORDS)TAXWORDS=new Set(TAX.flatMap(x=>foldOrg(x.n).split(' ')));
   return key.split(' ').every(w=>w.length>=3&&!ORG_GENERIC.has(w)&&!TAXWORDS.has(w)&&!PLACEWORDS.has(w)&&!STOP.has(w));}
-function orgHit(e,key){if(!e._op)e._op=orgNames(e).map(orgParts);if(!e._of)e._of=orgNames(e).map(o=>' '+foldOrg(o)+' ');
-  const wide=orgDistinct(key);
-  for(let i=0;i<e._op.length;i++)if(e._op[i].some(p=>p===key||p.startsWith(key+' '))||(wide&&e._of[i].includes(' '+key+' ')))return i===0&&e.org?1:2;
+/* Who counts as "at" an organisation, by the kind of name asked for:
+     wide   — a distinctive name (Givaudan): any organisation whose name contains it;
+     exact  — an everyday-word name that IS an organisation in the data (Tianjin University): that organisation, or a
+              unit written with it ("College of …, Jimei University") — not "Tianjin University of Science and Technology";
+     prefix — the start of a name ("Jiangnan" for Jiangnan University). */
+const ORGMODE=new Map();
+function orgMode(key){let m=ORGMODE.get(key);if(m)return m;
+  m=orgDistinct(key)?'wide':EXPERTS.some(e=>{if(!e._op)e._op=orgNames(e).map(orgParts);return e._op.some(ps=>ps.includes(key));})?'exact':'prefix';
+  ORGMODE.set(key,m);return m;}
+function orgNameHit(o,key,mode){const ps=orgParts(o);
+  return ps.includes(key)||(mode!=='exact'&&ps.some(p=>p.startsWith(key+' ')))||(mode==='wide'&&(' '+foldOrg(o)+' ').includes(' '+key+' '));}
+function orgHit(e,key){const mode=orgMode(key),names=orgNames(e);
+  for(let i=0;i<names.length;i++)if(orgNameHit(names[i],key,mode))return i===0&&e.org?1:2;
   return 0;}
 const ORG_LEAD=/^(the|a|an|any|some|called|named|company|firm)$/, ORG_TAIL=/^(the|company|companies|firm|team|group|staff|people|folks|guys|employees|inc|ltd|corp|sa|ag|gmbh|please|now|today|currently)$/;
 const ORG_NEVER=new Set(['industry','academia','academic','europe','israel','asia','america','government','ngo','ngos','research','science','food','meat','flavor','flavour','companies','universities','startups','start ups','the field','this field','this','that','it','them','us','university','institute','company','lab','labs']);
@@ -537,38 +547,48 @@ const ORG_NEVER=new Set(['industry','academia','academic','europe','israel','asi
    ("at Jiangnan" -> Jiangnan University); otherwise they must be a whole organisation name. `strong`: an explicit
    "work for/at X", worth answering "no one is listed there" when X is a proper name nobody belongs to. */
 function orgCandidates(text){
-  const t=' '+String(text||'').replace(/[“”"‘’?!]+/g,' ').replace(/\s+/g,' ').trim()+' ', out=[];
+  const t=' '+String(text||'').replace(/[“”"?!]+/g,' ').replace(/\s+/g,' ').trim()+' ', out=[];
   const w=t.match(/\b(?:work(?:s|ing|ed)?|employed|employees?|staff|contacts?)\s+(?:currently\s+|now\s+)?(for|at|by|of|with|from|in)\s+(.+)$/i);
   if(w){const strong=/^(for|at|by)$/i.test(w[1])&&/\b(?:work(?:s|ing|ed)?|employed)\s/i.test(w[0]);out.push({raw:w[2],strong,prefix:/^(for|at|by|from)$/i.test(w[1])});}
   const l=t.match(/\b(?:people|persons?|researchers?|scientists?|experts?|anyone|someone|somebody|everyone|everybody|who(?:'s| is| are)?|team|folks|flavou?rists?)\s+(?:\w+\s+){0,2}?(at|from|of|in|with|for)\s+(.+)$/i);
   if(l)out.push({raw:l[2],strong:false,prefix:/^(at|from)$/i.test(l[1])});
-  const h=t.match(/^\s*(?:(?:please\s+)?(?:show|list|find|give|get)\s+(?:me\s+)?|who\s+are\s+)?(?:all\s+)?(?:the\s+)?(.+?)(?:'s)?\s+(?:employees|staff|team|people|researchers|scientists|experts|contacts|flavou?rists)\b/i);
-  if(h)out.push({raw:h[1],strong:false,prefix:false});
+  /* "<organisation> employees / staff / people …": every cut is tried, longest first ("FoodTech Experts employees"). */
+  const pre=t.trim().replace(/^(?:please\s+)?(?:(?:show|list|find|give|get)\s+(?:me\s+)?|who\s+are\s+)/i,''), re=/\s+(?:employees|staff|team|people|researchers|scientists|experts|contacts|flavou?rists)\b/gi, cuts=[];
+  for(let m;(m=re.exec(pre));)cuts.push(m.index);
+  cuts.reverse().forEach(i=>{const raw=pre.slice(0,i).trim();if(!raw)return;
+    [raw,raw.replace(/['’]s$/i,''),raw.replace(/^all\s+/i,'')].filter((x,k,a)=>x&&a.indexOf(x)===k).forEach(x=>out.push({raw:x,strong:false,prefix:false}));});
   return out;}
 /* {name, key, n} for the organisation a phrase names, or null. `n` = people listed there (0 only for an explicit
    "work for/at X" whose X nobody in the data belongs to — the page then says so instead of guessing). */
 function findOrg(raw,strong,prefix){
-  const phrase=String(raw||'').split(/\s+(?:who|that|which|working|doing|and\s+(?:work|are|have)|on|about|since|with\s+(?:papers|experience))\s/i)[0].replace(/\s+(?:who|that|which)\s*$/i,'');
-  let words=foldOrg(phrase).split(' ').filter(Boolean);
-  while(words.length>1&&ORG_LEAD.test(words[0]))words.shift();
-  while(words.length>1&&ORG_TAIL.test(words[words.length-1]))words.pop();
-  words=words.slice(0,8);
+  const full=String(raw||'').trim(), cut=full.split(/\s+(?:who|that|which|working|doing|and\s+(?:work|are|have)|on|about|since|with\s+(?:papers|experience))\s/i)[0].replace(/\s+(?:who|that|which)\s*$/i,'');
   const bad=key=>key.length<3||ORG_NEVER.has(key)||PLACEWORDS.has(key)||BYNAME_FOLD.has(key);
   const at=(p,key)=>p===key||(prefix&&p.startsWith(key+' '));
-  for(let n=words.length;n>=1;n--){
-    const key=words.slice(0,n).join(' ');if(bad(key))continue;
-    /* Is it an organisation at all? Strict: a whole name or part (or its start, after at/for/from). */
-    if(!EXPERTS.some(e=>{if(!e._op)e._op=orgNames(e).map(orgParts);return e._op.some(ps=>ps.some(p=>at(p,key)));}))continue;
-    /* Then everyone listed there, and the name to show: the exact name when someone carries it, else the commonest. */
-    const names=new Map();let c=0;
-    for(const e of EXPERTS){if(!orgHit(e,key))continue;c++;
-      orgNames(e).forEach(o=>{const part=orgSplit(o).find(x=>{const f=foldOrg(x);return f===key||f.startsWith(key+' ');});
-        if(part||(' '+foldOrg(o)+' ').includes(' '+key+' '))names.set(part||o,(names.get(part||o)||0)+1);});}
-    const exact=[...names.entries()].filter(([o])=>foldOrg(o)===key).sort((x,y)=>y[1]-x[1])[0];
-    return{name:exact?exact[0]:[...names.entries()].sort((x,y)=>y[1]-x[1]||x[0].length-y[0].length)[0][0],key,n:c};
-  }
-  if(strong&&words.length&&words.length<=5&&/^[A-Z]/.test(phrase.trim().replace(/^(?:the|a|an)\s+/i,''))){const key=words.join(' ');
-    if(!bad(key)&&!/\b(companies|universities|startups|organi[sz]ations|institutes|firms|labs|industry)\b/.test(key))return{name:phrase.trim().replace(/[.,;:]+$/,'').slice(0,80),key,n:0};}
+  /* The words as typed first (an organisation may really be called "A*STAR …" or "… on Russian Food Market"), then
+     without a trailing clause ("… who work on Maillard"), then without filler words at either end. */
+  const tries=[];
+  for(const phrase of new Set([full,cut])){const w=foldOrg(phrase).split(' ').filter(Boolean);if(!w.length)continue;
+    tries.push(w);const t=w.slice();
+    while(t.length>1&&ORG_LEAD.test(t[0]))t.shift();
+    while(t.length>1&&ORG_TAIL.test(t[t.length-1]))t.pop();
+    if(t.length!==w.length)tries.push(t);}
+  for(const all of tries){const words=all.slice(0,24);
+    for(let n=words.length;n>=(prefix?1:words.length);n--){
+      const key=words.slice(0,n).join(' ');if(bad(key))continue;
+      /* Is it an organisation at all? Strict: a whole name or part (or its start, after at/for/from). */
+      if(!EXPERTS.some(e=>{if(!e._op)e._op=orgNames(e).map(orgParts);return e._op.some(ps=>ps.some(p=>at(p,key)));}))continue;
+      /* Then everyone listed there, and the name to show: the exact name when someone carries it, else the commonest. */
+      const mode=orgMode(key),names=new Map();let c=0;
+      for(const e of EXPERTS){if(!orgHit(e,key))continue;c++;
+        orgNames(e).forEach(o=>{if(!orgNameHit(o,key,mode))return;
+          const part=foldOrg(o)===key?o:(orgSplit(o).find(x=>foldOrg(x)===key)||orgSplit(o).find(x=>foldOrg(x).startsWith(key+' '))||o);
+          names.set(part,(names.get(part)||0)+1);});}
+      const exact=[...names.entries()].filter(([o])=>foldOrg(o)===key).sort((x,y)=>y[1]-x[1])[0];
+      return{name:exact?exact[0]:[...names.entries()].sort((x,y)=>y[1]-x[1]||x[0].length-y[0].length)[0][0],key,n:c};
+    }}
+  const words=tries.length?tries[tries.length-1]:[];
+  if(strong&&words.length&&words.length<=5&&/^[A-Z]/.test(cut.trim().replace(/^(?:the|a|an)\s+/i,''))){const key=words.join(' ');
+    if(!bad(key)&&!/\b(companies|universities|startups|organi[sz]ations|institutes|firms|labs|industry)\b/.test(key))return{name:cut.trim().replace(/[.,;:]+$/,'').slice(0,80),key,n:0};}
   return null;}
 let BYNAME_FOLD=new Set();
 function readOrg(text,aiOrg){
@@ -582,8 +602,11 @@ function readOrg(text,aiOrg){
 function applyOrg(r,text,prev){
   const o=readOrg(text,r.org);delete r.org;delete r.orgKey;
   if(o){r.org=o.name;r.orgKey=o.key;r.entity='people';r.organizations=[];
-    /* A sector word that is only part of the organisation's own name ("… University") is not a sector filter. */
-    if(!/industr|compan|commercial|supplier|academ|universit|professor|\blab\b|\bngo|non ?profit|government|\bgov\b|agency|foundation/.test((' '+foldOrg(text)+' ').replace(' '+o.key+' ',' ')))r.sector='all';if(r.intent==='partner'||r.intent==='collaborate'||r.intent==='person')r.intent='explore';r.person=null;return r;}
+    /* Sector, place and year come only from the words AROUND the organisation's name: "University", "Singapore" or
+       "Agency" inside the name itself are not filters, and a new organisation never inherits the last turn's place. */
+    const rest=localRead((' '+foldOrg(text)+' ').replace(' '+o.key+' ',' , '),null);
+    r.sector=rest.sector;r.region=rest.region;r.country=rest.country||null;r.since=rest.since;
+    r.intent=rest.intent==='review'?'review':'explore';if(r.engine!=='ai')r.topics=rest.topics;r.person=null;return r;}
   if(prev&&prev.orgKey&&/^(only|just|active|since|in |from |and |but |more |industry|academ|europe|ngo|gov|senior|those|them)/i.test(String(text).trim())){r.org=prev.org;r.orgKey=prev.orgKey;r.entity='people';}
   return r;}
 
@@ -748,7 +771,7 @@ function wireCross(root){root.querySelectorAll('[data-oracle]').forEach(b=>b.onc
 const ORG_SHOWN=40;
 function orgTotal(key){let n=0;for(const e of EXPERTS)if(orgHit(e,key))n++;return n;}
 /* One person in an organisation list: name, then role and the organisation exactly as their record has it. */
-function orgRow(x,r){const e=x.e,listed=orgNames(e).find(o=>orgHit({org:o,orgs:[]},r.orgKey))||e.org;
+function orgRow(x,r){const e=x.e,listed=orgNames(e).find(o=>orgNameHit(o,r.orgKey,orgMode(r.orgKey)))||e.org;
   const sub=[e.role,x.org===2?listed+' (also '+e.org+')':listed].filter(Boolean).join(' · ');
   return `<div class="row">${av(e)}<div style="min-width:0"><button class="nm" style="font-size:16px" type="button" data-open="${esc(e.id)}">${esc(e.name)}</button><div class="org">${esc(sub)}${e.country?', '+esc(COUNTRIES[e.country]||e.country):''}</div></div><span class="note">${e.papers.length?e.papers.length+(e.papers.length===1?' paper':' papers'):''}</span></div>`;}
 function organizationCard(e){
