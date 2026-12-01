@@ -30,3 +30,12 @@ GRANT USAGE ON SCHEMA kg_intake TO kg_intake_writer;
 GRANT INSERT ON kg_intake.pdf_source TO kg_intake_writer;
 GRANT SELECT (sha256, size_bytes, stored_at) ON kg_intake.pdf_source TO kg_intake_writer;
 ALTER ROLE kg_intake_writer SET search_path = kg_intake;
+
+-- 2026-12-01 (Lior): each row also says where the paper stands, copied from the worker ledger by pdf_store.py.
+ALTER TABLE kg_intake.pdf_source ADD COLUMN IF NOT EXISTS graph_status text NOT NULL DEFAULT 'waiting'
+  CHECK (graph_status IN ('waiting','in_progress','in_graph','duplicate','held_for_review','failed'));
+ALTER TABLE kg_intake.pdf_source ADD COLUMN IF NOT EXISTS status_detail text;       -- reason for a hold or failure
+ALTER TABLE kg_intake.pdf_source ADD COLUMN IF NOT EXISTS doi text;                 -- DOI found by GROBID
+ALTER TABLE kg_intake.pdf_source ADD COLUMN IF NOT EXISTS status_updated_at timestamptz;
+GRANT SELECT (sha256, size_bytes, stored_at, graph_status, status_detail, doi, status_updated_at) ON kg_intake.pdf_source TO kg_intake_writer;
+GRANT UPDATE (graph_status, status_detail, doi, status_updated_at) ON kg_intake.pdf_source TO kg_intake_writer;

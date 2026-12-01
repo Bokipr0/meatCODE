@@ -191,4 +191,10 @@ class IntakeTests(unittest.TestCase):
         fake.shutdown(); fake.server_close()
         g = s.refresh_graph_live(False)
         self.assertEqual((g["ok"], g["nodes"]), (False, 5)); self.assertNotIn("secret", json.dumps(g))
+    def test_ledger_export_is_a_database_copy_for_the_machine_key_only(self):
+        con = sqlite3.connect(s.BATCH / "papers.sqlite"); con.execute("CREATE TABLE IF NOT EXISTS papers (pdf_sha256 TEXT PRIMARY KEY, pdf_path TEXT, status TEXT)"); con.commit(); con.close()
+        self.assertEqual(self.req("GET", "/api/ledger-export", Authorization=basic())[0], 403)
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port); c.request("GET", "/api/ledger-export", headers={"X-Intake-Key": "k" * 40})
+        r = c.getresponse(); raw = r.read()
+        self.assertEqual(r.status, 200); self.assertEqual(raw[:16], b"SQLite format 3\x00"); self.assertEqual(self.audit()[-1]["event"], "ledger_export")
 if __name__ == "__main__": unittest.main()

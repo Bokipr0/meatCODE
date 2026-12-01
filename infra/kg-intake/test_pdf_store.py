@@ -21,7 +21,9 @@ class FakeDB:
     def __enter__(self): return self
     def __exit__(self, *a): return False
     def execute(self, sql, params=None):
-        if sql.startswith("SELECT sha256"): self._result = [(k,) for k in self.rows]
+        if sql.startswith("SELECT sha256, graph_status"): self._result = [(k, v.get("status", "waiting"), v.get("doi"), v.get("detail")) for k, v in self.rows.items()]
+        elif sql.startswith("UPDATE kg_intake.pdf_source SET graph_status"): self.rows[params[3]].update(status=params[0], doi=params[1], detail=params[2])
+        elif sql.startswith("SELECT sha256"): self._result = [(k,) for k in self.rows]
         else:
             sha, name, uploader, rights, size, pdf, received = params
             self.rows.setdefault(sha, {"file": name, "uploader": uploader, "rights": rights, "size": size, "pdf": bytes(getattr(pdf, "adapted", pdf)), "received": received})
@@ -81,6 +83,26 @@ class PdfStoreTests(unittest.TestCase):
         (s.INBOX / f"{sha[:12]}-gone.pdf").write_bytes(b"%PDF-tampered")
         with self.assertRaises(ValueError): pdf_store.sync_once(s.PROV, s.INBOX)
         (s.INBOX / f"{sha[:12]}-gone.pdf").write_bytes(body); pdf_store.sync_once(s.PROV, s.INBOX); self.assertIn(sha, self.db.rows)
+
+    def test_each_row_follows_the_ledger_status_doi_and_reason(self):
+        import sqlite3
+        shas = {}
+        for name in ("done", "held", "bad", "busy", "new"):
+            body = b"%PDF-1.7\n " + name.encode() + b" \n%%EOF"; shas[name] = hashlib.sha256(body).hexdigest(); self.upload(body)
+        ledger = Path(tempfile.mkdtemp()) / "papers.sqlite"; con = sqlite3.connect(ledger)
+        con.execute("CREATE TABLE papers (pdf_sha256 TEXT PRIMARY KEY, pdf_path TEXT, paper_doi TEXT, status TEXT, reason TEXT)")
+        con.executemany("INSERT INTO papers VALUES (?,?,?,?,?)", [
+            (shas["done"], "p", "10.1/done", "processed", None), (shas["held"], "p", "10.1/held", "review_required", "possible duplicate text"),
+            (shas["bad"], "p", None, "failed", "GROBID HTTP 500"), (shas["busy"], "p", "10.1/busy", "submitted", None)]); con.commit(); con.close()
+        pdf_store.sync_once(s.PROV, s.INBOX, ledger)
+        got = {name: (self.db.rows[sha].get("status", "waiting"), self.db.rows[sha].get("doi"), self.db.rows[sha].get("detail")) for name, sha in shas.items()}
+        self.assertEqual(got, {"done": ("in_graph", "10.1/done", None), "held": ("held_for_review", "10.1/held", "possible duplicate text"),
+                               "bad": ("failed", None, "GROBID HTTP 500"), "busy": ("in_progress", "10.1/busy", None), "new": ("waiting", None, None)})
+        self.assertEqual(pdf_store.status()["statuses"]["in_graph"], 1)
+        con = sqlite3.connect(ledger); con.execute("UPDATE papers SET status='processed' WHERE pdf_sha256=?", (shas["busy"],)); con.commit(); con.close()
+        pdf_store.sync_once(s.PROV, s.INBOX, ledger); self.assertEqual(self.db.rows[shas["busy"]]["status"], "in_graph")   # follows later changes
+        pdf_store.sync_once(s.PROV, s.INBOX)                                       # no ledger: PDFs still sync, nothing breaks
+        self.assertIsNone(pdf_store.status()["last_error"])
 
     def test_off_without_url_and_status_reports_it(self):
         os.environ.pop("KG_PDF_DATABASE_URL")

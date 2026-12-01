@@ -19,6 +19,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import urllib.request
 import threading
 import time
@@ -329,10 +330,37 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, ledger_status())
         elif self.path == "/api/kg-export":
             self._kg_export()
+        elif self.path == "/api/ledger-export":
+            self._ledger_export()
         elif re.fullmatch(r"/api/papers/[0-9a-f]{64}/(pdf|text)", self.path):
             self._paper_file(self.path.split("/")[3], self.path.split("/")[4])
         else:
             self._json(404, {"error": "Not found"})
+
+    def _ledger_export(self) -> None:
+        """A consistent copy of the worker ledger (status and DOI per paper; no paper text). Machine key only.
+        Used by the nightly job to map each LightRAG document to its DOI."""
+        if not key_ok(self.headers.get("X-Intake-Key")):
+            return self._json(403, {"error": "The ledger export needs the machine key."})
+        path = BATCH / "papers.sqlite"
+        if not path.exists():
+            return self._json(404, {"error": "No ledger yet."})
+        copy = Path(tempfile.mkstemp(suffix=".sqlite")[1])
+        try:
+            source = sqlite3.connect(f"file:{path}?mode=ro", uri=True); target = sqlite3.connect(copy)
+            try:
+                source.backup(target)
+            finally:
+                source.close(); target.close()
+            body = copy.read_bytes()
+        finally:
+            copy.unlink(missing_ok=True)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/vnd.sqlite3")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        audit(event="ledger_export", bytes=len(body), ip=client_ip(self))
 
     def _kg_export(self) -> None:
         """Whole LightRAG workspace as tar.gz, for the nightly backup. Machine key only: the archive holds
@@ -466,7 +494,7 @@ def main() -> None:
     for p in (INBOX, BATCH, PROV):
         p.mkdir(parents=True, exist_ok=True)
     threading.Thread(target=graph_live_loop, name="graph-live", daemon=True).start()
-    threading.Thread(target=pdf_store.sync_loop, args=(PROV, INBOX), name="pdf-store", daemon=True).start()
+    threading.Thread(target=pdf_store.sync_loop, args=(PROV, INBOX), kwargs={"interval": 120, "ledger": BATCH / "papers.sqlite"}, name="pdf-store", daemon=True).start()   # PDFs + each paper's status to Neon
     if os.environ.get("INTAKE_WORKER", "1") == "1":
         threading.Thread(target=supervise_worker, name="grobid-worker", daemon=True).start()
     port = int(os.environ.get("PORT", "10000"))

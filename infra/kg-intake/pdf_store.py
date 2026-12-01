@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · original intake PDFs stored in Neon (kg-lightrag branch) before parsing
+# Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · each row also carries the paper's pipeline status, DOI and reason, copied from the worker ledger · prev Claude (Opus 5.5) · original intake PDFs stored in Neon (kg-lightrag branch) before parsing
 """Store every PDF the intake accepts in Neon: kg_intake.pdf_source on the kg-lightrag branch.
 
 * store_now(): called by the upload handler BEFORE the file is moved into the inbox, so a PDF is in Neon before
@@ -6,6 +6,9 @@
   background sync stores it later.
 * sync_loop(): on start and every few minutes (or right after a failed store_now) it stores any accepted PDF
   that is not in Neon yet — this also backfills everything received before this feature existed.
+* sync_statuses(): on every sync it copies each paper's state from the worker ledger into its row:
+  graph_status = waiting | in_progress | in_graph | duplicate | held_for_review | failed, plus the DOI GROBID
+  found and the reason for a hold or failure. Rows that existed before are filled the same way.
 * Off when KG_PDF_DATABASE_URL is not set. Never logs the URL or credentials.
 """
 from __future__ import annotations
@@ -13,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -21,7 +25,9 @@ URL_ENV = "KG_PDF_DATABASE_URL"
 INSERT = ("INSERT INTO kg_intake.pdf_source (sha256, file_name, uploader, rights, size_bytes, pdf, received_at) "
           "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (sha256) DO NOTHING")
 _wake = threading.Event()
-_state = {"stored": None, "missing_files": 0, "last_sync": None, "last_error": None}
+_state = {"stored": None, "missing_files": 0, "last_sync": None, "last_error": None, "statuses": None}
+# Worker ledger status -> the word stored in Neon. Anything else the worker is still busy with is "in_progress".
+STATUS_OF = {"processed": "in_graph", "duplicate": "duplicate", "review_required": "held_for_review", "failed": "failed"}
 
 
 def configured() -> bool:
@@ -65,7 +71,43 @@ def store_now(meta: dict, body: bytes) -> bool:
         return False
 
 
-def sync_once(prov: Path, inbox: Path) -> int:
+def ledger_states(ledger: Path | None) -> dict[str, tuple[str, str | None, str | None]]:
+    """sha256 -> (graph_status, doi, reason) from the worker's ledger. Empty when there is no ledger yet."""
+    if not ledger or not Path(ledger).is_file():
+        return {}
+    con = sqlite3.connect(f"file:{ledger}?mode=ro", uri=True)
+    try:
+        rows = con.execute("SELECT pdf_sha256, status, paper_doi, reason FROM papers").fetchall()
+    except sqlite3.Error:
+        return {}
+    finally:
+        con.close()
+    return {sha: (STATUS_OF.get(status, "in_progress"), doi or None, (reason or "")[:300] or None) for sha, status, doi, reason in rows}
+
+
+def sync_statuses(con, ledger: Path | None) -> int:
+    """Bring every Neon row's status, DOI and reason in line with the ledger. Returns how many rows changed."""
+    states = ledger_states(ledger)
+    with con.cursor() as cur:
+        cur.execute("SELECT sha256, graph_status, doi, status_detail FROM kg_intake.pdf_source")
+        current = {row[0]: (row[1], row[2], row[3]) for row in cur}
+    changed, counts = 0, {}
+    for sha, have in current.items():
+        want = states.get(sha, ("waiting", None, None))
+        counts[want[0]] = counts.get(want[0], 0) + 1
+        if want != have:
+            with con.cursor() as cur:
+                cur.execute("UPDATE kg_intake.pdf_source SET graph_status=%s, doi=%s, status_detail=%s, status_updated_at=now() "
+                            "WHERE sha256=%s", (want[0], want[1], want[2], sha))
+            changed += 1
+    con.commit()
+    _state["statuses"] = counts
+    if changed:
+        print(f"pdf-store sync: updated the status of {changed} paper(s) in Neon", flush=True)
+    return changed
+
+
+def sync_once(prov: Path, inbox: Path, ledger: Path | None = None) -> int:
     """Store every accepted PDF (provenance record + file in the inbox) that Neon does not have. Returns how many."""
     con = _connect()
     added = missing = 0
@@ -90,16 +132,24 @@ def sync_once(prov: Path, inbox: Path) -> int:
                       last_error=None)
         if added:
             print(f"pdf-store sync: stored {added} PDF(s) in Neon; {len(have)} in total", flush=True)
+        try:                                   # a status problem must never stop PDFs from being stored
+            sync_statuses(con, ledger)
+        except Exception as error:  # noqa: BLE001
+            try:
+                con.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            _note_error("status", error)
         return added
     finally:
         con.close()
 
 
-def sync_loop(prov: Path, inbox: Path, interval: float = 300) -> None:
+def sync_loop(prov: Path, inbox: Path, interval: float = 300, ledger: Path | None = None) -> None:
     while True:
         if configured():
             try:
-                sync_once(prov, inbox)
+                sync_once(prov, inbox, ledger)
             except Exception as error:  # noqa: BLE001
                 _note_error("sync", error)
         _wake.wait(interval if _state["last_error"] is None else min(interval, 120))
