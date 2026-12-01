@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Last updated: 2026-12-01 · Claude (Opus 5.5) · review table: Open links right after file + status, long file names wrap; 'open the knowledge graph' is a highlighted button instead of a sentence · prior: 2026-12-01 · Claude (Opus 5.5) · summary shows how many original PDFs are stored in Neon · prior: 2026-12-01 · Claude (Opus 5.5) · 'Failed and held for review' section lists every such paper with reason, uploader, View PDF and Text links; file names in the progress table open the PDF · prior: 2026-11-30 · Claude (Sonnet 5.5) · name mandatory before upload, Rights section removed, "last activity" in hours · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · times shown in the viewer's timezone, 'last activity' line, Retry failed papers button · 05:05 · licence/permission field removed · 04:15 · sign-in is the browser's username/password prompt (no key field); live table of each paper's progress into the graph -->
+<!-- Last updated: 2026-12-01 · Claude (Opus 5.5) · one Papers section with two tabs (All | Failed + held for review), file names open the PDF in both tables, Open column removed · prior: 2026-12-01 · Claude (Opus 5.5) · review table: Open links right after file + status, long file names wrap; 'open the knowledge graph' is a highlighted button instead of a sentence · prior: 2026-12-01 · Claude (Opus 5.5) · summary shows how many original PDFs are stored in Neon · prior: 2026-12-01 · Claude (Opus 5.5) · 'Failed and held for review' section lists every such paper with reason, uploader, View PDF and Text links; file names in the progress table open the PDF · prior: 2026-11-30 · Claude (Sonnet 5.5) · name mandatory before upload, Rights section removed, "last activity" in hours · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · times shown in the viewer's timezone, 'last activity' line, Retry failed papers button · 05:05 · licence/permission field removed · 04:15 · sign-in is the browser's username/password prompt (no key field); live table of each paper's progress into the graph -->
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MeatCODE · KG intake</title>
 <style>
@@ -14,7 +14,7 @@ a{color:#0f5f58}
 .graphbtn{display:inline-block;margin:6px 0 4px;padding:10px 20px;border-radius:8px;background:#0f5f58;color:#fff;font-weight:600;text-decoration:none;box-shadow:0 0 0 4px #d7efe8}.graphbtn:hover{background:#0b4c46}
 td:first-child{overflow-wrap:anywhere;min-width:140px}
 .tabs button{margin:0 6px 0 0;padding:4px 12px;background:#fff;color:#0f5f58;border:1px solid #c9d3d1}.tabs button.on{background:#0f5f58;color:#fff;border-color:#0f5f58}
-.open a{margin-right:10px;white-space:nowrap}.wrap{overflow-x:auto}
+.sub{font-size:12px;color:#5b6b69}.wrap{overflow-x:auto}
 </style></head><body>
 <h1>MeatCODE knowledge-graph intake</h1>
 <p class="note">Only open-access or rights-cleared papers. Each PDF is parsed by GROBID, checked for DOI, duplicates and overlap, then added to the knowledge graph one at a time. Papers without a reliable DOI are held for review.</p>
@@ -26,36 +26,40 @@ td:first-child{overflow-wrap:anywhere;min-width:140px}
 <p class="note" id="sum">Loading…</p>
 <p><a id="graph" class="graphbtn" href="#" target="_blank" rel="noopener" title="Processed papers are in the graph. Press the graph's refresh button to see the newest ones.">Open the knowledge graph ↗</a></p>
 <p><button id="retry" type="button" style="margin-top:0;background:#fff;color:#0f5f58;border:1px solid #0f5f58">Retry failed papers</button> <span class="note" id="retrymsg"></span></p>
-<h2 id="revhead">Failed and held for review</h2>
-<p class="note">Every paper that failed or was held back, with the reason. Open the PDF or the text GROBID extracted to decide what to do.</p>
-<p class="tabs"><button type="button" data-f="all" class="on">All</button><button type="button" data-f="failed">Failed</button><button type="button" data-f="review">Held for review</button></p>
-<div class="wrap"><table><thead><tr><th>File</th><th>Status</th><th>Open</th><th>Reason</th><th>Uploaded by</th><th>Updated (your time)</th></tr></thead><tbody id="review"></tbody></table></div>
+<h2>Papers</h2>
+<p class="tabs"><button type="button" data-v="all" class="on">All</button><button type="button" data-v="review" id="revtab">Failed + held for review</button></p>
+<div id="v-all" class="wrap"><table><thead><tr><th>File</th><th>Status</th><th>DOI / note</th><th>Updated (your time)</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div id="v-review" hidden>
+<p class="note">Every paper that failed or was held back, with the reason. Click a file name to open its PDF.</p>
+<div class="wrap"><table><thead><tr><th>File</th><th>Status</th><th>Reason</th><th>Uploaded by</th><th>Updated (your time)</th></tr></thead><tbody id="review"></tbody></table></div>
 <p class="note" id="revnone" hidden>Nothing has failed or is waiting for review.</p>
-<h2>All recent papers</h2>
-<div class="wrap"><table><thead><tr><th>File</th><th>Status</th><th>DOI / note</th><th>Updated (your time)</th></tr></thead><tbody id="rows"></tbody></table></div>
+</div>
 <script>
 const $=id=>document.getElementById(id);
 function line(t,c){const d=document.createElement('div');d.textContent=t;if(c)d.className=c;$('log').prepend(d)}
 const LABEL={quarantined:'quarantined',failed:'failed',waiting:'waiting',extracting_claims:'reading',submitted:'building graph',submission_unknown:'check needed',retry_wait:'waiting to retry',review_required:'held for review'};
 function cls(s){return s==='processed'?'processed':(s==='failed'||s==='submission_unknown')?'failed':(s==='review_required'||s==='quarantined'||s==='duplicate')?'hold':''}
-let REVIEW=[],FILTER='all';
+let REVIEW=[];
 function link(id,kind,text){const a=document.createElement('a');a.href='/api/papers/'+id+'/'+kind;a.target='_blank';a.rel='noopener';a.textContent=text;return a}
-function drawReview(){const tb=$('review');tb.textContent='';const rows=REVIEW.filter(p=>FILTER==='all'||p.group===FILTER);
- const f=REVIEW.filter(p=>p.group==='failed').length,r=REVIEW.length-f;$('revhead').textContent='Failed and held for review ('+f+' failed · '+r+' held)';
- $('revnone').hidden=rows.length>0;
- rows.forEach(p=>{const tr=document.createElement('tr');
-  [p.file,null,null,(p.reason||'')+(p.doi?' (DOI '+p.doi+')':''),p.uploader||'',local(p.updated)].forEach((v,i)=>{const td=document.createElement('td');
-   if(i===1){const s=document.createElement('span');s.className='pill '+cls(p.status);s.textContent=LABEL[p.status]||p.status;td.appendChild(s)}
-   else if(i===2){td.className='open';if(p.id&&p.has_pdf)td.appendChild(link(p.id,'pdf','View PDF'));if(p.id&&p.has_text)td.appendChild(link(p.id,'text','Text'));if(!td.childNodes.length)td.textContent='file not on disk'}
+function fileCell(td,p){if(p.id&&p.has_pdf)td.appendChild(link(p.id,'pdf',p.file));else td.textContent=p.file;
+ if(p.id&&p.has_text){const t=link(p.id,'text','text');t.className='sub';td.append(' ',t)}}
+function drawReview(){const tb=$('review');tb.textContent='';
+ const f=REVIEW.filter(p=>p.group==='failed').length,r=REVIEW.length-f;$('revtab').textContent='Failed + held for review ('+f+' failed · '+r+' held)';
+ $('revnone').hidden=REVIEW.length>0;
+ REVIEW.forEach(p=>{const tr=document.createElement('tr');
+  [null,null,(p.reason||'')+(p.doi?' (DOI '+p.doi+')':''),p.uploader||'',local(p.updated)].forEach((v,i)=>{const td=document.createElement('td');
+   if(i===0)fileCell(td,p);
+   else if(i===1){const s=document.createElement('span');s.className='pill '+cls(p.status);s.textContent=LABEL[p.status]||p.status;td.appendChild(s)}
    else td.textContent=v;tr.appendChild(td)});tb.appendChild(tr)})}
-document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{FILTER=b.dataset.f;document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));drawReview()});
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
+ $('v-all').hidden=b.dataset.v!=='all';$('v-review').hidden=b.dataset.v!=='review'});
 function local(u){if(!u)return'';const d=new Date(u.replace(' ','T')+'Z');return isNaN(d)?u:d.toLocaleString([], {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'})}
 function ago(u){const d=new Date(u.replace(' ','T')+'Z');const m=Math.round((Date.now()-d)/60000);return isNaN(m)?'':m<1?'just now':m<60?m+' min ago':(m/60).toFixed(1)+' hours ago'}
 async function status(){try{const r=await fetch('/api/status');if(!r.ok)return;const j=await r.json();
  const L=j.ledger||{};$('sum').textContent='Received: '+j.inbox_files+' file(s). The first status appears after a few minutes of parsing · '+Object.keys(L).map(k=>(LABEL[k]||k)+' '+L[k]).join(' · ')+(()=>{const t=(j.recent||[]).map(p=>p.updated).filter(Boolean).sort().pop();return t?' · last activity '+ago(t):''})()+(j.pdf_store&&j.pdf_store.configured&&j.pdf_store.stored!=null?' · originals in Neon '+j.pdf_store.stored+' of '+j.received:'')+(j.paused?' · PAUSED':'')+(j.worker&&!j.worker.running?' · worker restarting':'');
  if(j.graph_url)$('graph').href=j.graph_url;const tb=$('rows');tb.textContent='';
  (j.recent||[]).forEach(p=>{const tr=document.createElement('tr');[p.file,null,(p.doi||'')+(p.note?(p.doi?' — ':'')+p.note:''),local(p.updated)].forEach((v,i)=>{const td=document.createElement('td');
-  if(i===1){const s=document.createElement('span');s.className='pill '+cls(p.status);s.textContent=LABEL[p.status]||p.status;td.appendChild(s)}else if(i===0&&p.id&&p.has_pdf)td.appendChild(link(p.id,'pdf',v));else td.textContent=v;tr.appendChild(td)});tb.appendChild(tr)});
+  if(i===1){const s=document.createElement('span');s.className='pill '+cls(p.status);s.textContent=LABEL[p.status]||p.status;td.appendChild(s)}else if(i===0)fileCell(td,p);else td.textContent=v;tr.appendChild(td)});tb.appendChild(tr)});
  REVIEW=j.review||[];drawReview();
  }catch(e){}}
 $('go').onclick=async()=>{const who=$('who').value.trim(),fs=[...$('files').files];
