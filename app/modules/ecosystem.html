@@ -1,5 +1,7 @@
 <!DOCTYPE html>
-<!-- Last updated: 2026-11-24 UTC · Yochai (PM) with Claude · Directory (behind flag ecosystem_directory, from
+<!-- Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · Ask: "people who work for <organisation>" lists everyone
+     the loaded people data has at that organisation (see "People at an organisation" below); nothing else changes.
+     Prev 2026-11-24 UTC · Yochai (PM) with Claude · Directory (behind flag ecosystem_directory, from
      /api/ecosystem/bootstrap `directory`; flag off = the page as before). Daniel's ask (23 Nov): browse, not chat. Everyone in
      ecosystem_module.directory_people (GET /api/ecosystem/directory; falls back to /people). New "Directory" section, the
      landing when on ("People" becomes "Ask"): search as you type over name / institution / role / areas / topics; filters for
@@ -502,12 +504,88 @@ function localRead(text,prev){
    failure returns null and the caller falls back to the local keyword reader above. */
 async function aiRead(text,prev){
   try{const res=await fetch('/api/ecosystem/intent',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({text,prev:prev?{intent:prev.intent,topics:prev.topics,sector:prev.sector,region:prev.region,since:prev.since,entity:prev.entity,limit:prev.limit,query:prev.query,country:prev.country}:null})});
+      body:JSON.stringify({text,prev:prev?{intent:prev.intent,topics:prev.topics,sector:prev.sector,region:prev.region,since:prev.since,entity:prev.entity,limit:prev.limit,query:prev.query,country:prev.country,org:prev.org||''}:null})});
     if(!res.ok)return null;const r=await res.json();if(!r||r.error)return null;
-    const out={intent:(INTENTS[r.intent]||r.intent==='person')?r.intent:'collaborate',topics:(Array.isArray(r.topics)?r.topics:[]).filter(s=>TOPIC[s]).slice(0,6),sector:SECTORS[r.sector]?r.sector:'all',region:REGIONS[r.region]?r.region:'any',since:Number.isInteger(r.since)?r.since:null,person:null,engine:'ai',entity:r.entity||'people',limit:r.limit||5,query:r.query||text,country:r.country||null,organizations:Array.isArray(r.organizations)?r.organizations:[]};
+    const out={intent:(INTENTS[r.intent]||r.intent==='person')?r.intent:'collaborate',topics:(Array.isArray(r.topics)?r.topics:[]).filter(s=>TOPIC[s]).slice(0,6),sector:SECTORS[r.sector]?r.sector:'all',region:REGIONS[r.region]?r.region:'any',since:Number.isInteger(r.since)?r.since:null,person:null,org:typeof r.org==='string'?r.org.slice(0,120):'',engine:'ai',entity:r.entity||'people',limit:r.limit||5,query:r.query||text,country:r.country||null,organizations:Array.isArray(r.organizations)?r.organizations:[]};
     if(out.intent==='person'){const n=String(r.person||'').toLowerCase();const e=LINKED.find(x=>x.name.toLowerCase()===n)||LINKED.find(x=>n&&x.name.toLowerCase().includes(n));if(e)out.person=e.id;else out.intent='collaborate';}
     return out;}catch(_){return null;}
 }
+
+/* ── "People at an organisation" (1 Dec, Lior: "Show me people who work for Givaudan" must return the people the
+   directory lists there). The organisation is read from the words by rule first (no model needed), else from the AI
+   reading's "org"; either way it only counts when it names an organisation that people in the loaded data belong to,
+   matched at the START of an organisation name or of one of its parts ("Givaudan / MISTA", "Givaudan Sense Colour"),
+   never in the middle — so "people working in fermentation" stays a topic request. The list then comes from EVERY
+   loaded person (not only those with papers), because most company staff have no papers in the corpus. */
+const foldOrg=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').trim();
+const orgNames=e=>[e.org,...(e.orgs||[])].filter(Boolean);
+const orgSplit=o=>String(o).split(/\s*[\/(),;|@]\s*|\s+[-–—]\s+/).flatMap(x=>/[a-z]-[a-z]/i.test(x)?[x,...x.split('-')]:[x]);
+function orgParts(o){if(!o)return[];return [...new Set([...orgSplit(o),o].map(foldOrg).filter(Boolean))];}
+/* A "distinctive" name (Givaudan, Nestle, Wageningen) may sit anywhere in an organisation's name ("Société des Produits
+   Nestlé SA"); a name made of everyday or topic words (Food Science Institute) must start the name or one of its parts. */
+const ORG_GENERIC=new Set('university universities institute institutes research science sciences technology laboratory lab labs national center centre department college school academy company group international foods food protein proteins meat plant based flavor flavour flavors flavours innovation innovations nutrition agricultural agriculture state key ministry society association foundation global ingredients and of the for in de la des'.split(' '));
+let TAXWORDS=null;
+function orgDistinct(key){if(!TAXWORDS)TAXWORDS=new Set(TAX.flatMap(x=>foldOrg(x.n).split(' ')));
+  return key.split(' ').every(w=>w.length>=3&&!ORG_GENERIC.has(w)&&!TAXWORDS.has(w)&&!PLACEWORDS.has(w)&&!STOP.has(w));}
+function orgHit(e,key){if(!e._op)e._op=orgNames(e).map(orgParts);if(!e._of)e._of=orgNames(e).map(o=>' '+foldOrg(o)+' ');
+  const wide=orgDistinct(key);
+  for(let i=0;i<e._op.length;i++)if(e._op[i].some(p=>p===key||p.startsWith(key+' '))||(wide&&e._of[i].includes(' '+key+' ')))return i===0&&e.org?1:2;
+  return 0;}
+const ORG_LEAD=/^(the|a|an|any|some|called|named|company|firm)$/, ORG_TAIL=/^(the|company|companies|firm|team|group|staff|people|folks|guys|employees|inc|ltd|corp|sa|ag|gmbh|please|now|today|currently)$/;
+const ORG_NEVER=new Set(['industry','academia','academic','europe','israel','asia','america','government','ngo','ngos','research','science','food','meat','flavor','flavour','companies','universities','startups','start ups','the field','this field','this','that','it','them','us','university','institute','company','lab','labs']);
+/* Phrases that can name an organisation, best first. `prefix`: the words may be the start of a longer organisation name
+   ("at Jiangnan" -> Jiangnan University); otherwise they must be a whole organisation name. `strong`: an explicit
+   "work for/at X", worth answering "no one is listed there" when X is a proper name nobody belongs to. */
+function orgCandidates(text){
+  const t=' '+String(text||'').replace(/[“”"‘’?!]+/g,' ').replace(/\s+/g,' ').trim()+' ', out=[];
+  const w=t.match(/\b(?:work(?:s|ing|ed)?|employed|employees?|staff|contacts?)\s+(?:currently\s+|now\s+)?(for|at|by|of|with|from|in)\s+(.+)$/i);
+  if(w){const strong=/^(for|at|by)$/i.test(w[1])&&/\b(?:work(?:s|ing|ed)?|employed)\s/i.test(w[0]);out.push({raw:w[2],strong,prefix:/^(for|at|by|from)$/i.test(w[1])});}
+  const l=t.match(/\b(?:people|persons?|researchers?|scientists?|experts?|anyone|someone|somebody|everyone|everybody|who(?:'s| is| are)?|team|folks|flavou?rists?)\s+(?:\w+\s+){0,2}?(at|from|of|in|with|for)\s+(.+)$/i);
+  if(l)out.push({raw:l[2],strong:false,prefix:/^(at|from)$/i.test(l[1])});
+  const h=t.match(/^\s*(?:(?:please\s+)?(?:show|list|find|give|get)\s+(?:me\s+)?|who\s+are\s+)?(?:all\s+)?(?:the\s+)?(.+?)(?:'s)?\s+(?:employees|staff|team|people|researchers|scientists|experts|contacts|flavou?rists)\b/i);
+  if(h)out.push({raw:h[1],strong:false,prefix:false});
+  return out;}
+/* {name, key, n} for the organisation a phrase names, or null. `n` = people listed there (0 only for an explicit
+   "work for/at X" whose X nobody in the data belongs to — the page then says so instead of guessing). */
+function findOrg(raw,strong,prefix){
+  const phrase=String(raw||'').split(/\s+(?:who|that|which|working|doing|and\s+(?:work|are|have)|on|about|since|with\s+(?:papers|experience))\s/i)[0].replace(/\s+(?:who|that|which)\s*$/i,'');
+  let words=foldOrg(phrase).split(' ').filter(Boolean);
+  while(words.length>1&&ORG_LEAD.test(words[0]))words.shift();
+  while(words.length>1&&ORG_TAIL.test(words[words.length-1]))words.pop();
+  words=words.slice(0,8);
+  const bad=key=>key.length<3||ORG_NEVER.has(key)||PLACEWORDS.has(key)||BYNAME_FOLD.has(key);
+  const at=(p,key)=>p===key||(prefix&&p.startsWith(key+' '));
+  for(let n=words.length;n>=1;n--){
+    const key=words.slice(0,n).join(' ');if(bad(key))continue;
+    /* Is it an organisation at all? Strict: a whole name or part (or its start, after at/for/from). */
+    if(!EXPERTS.some(e=>{if(!e._op)e._op=orgNames(e).map(orgParts);return e._op.some(ps=>ps.some(p=>at(p,key)));}))continue;
+    /* Then everyone listed there, and the name to show: the exact name when someone carries it, else the commonest. */
+    const names=new Map();let c=0;
+    for(const e of EXPERTS){if(!orgHit(e,key))continue;c++;
+      orgNames(e).forEach(o=>{const part=orgSplit(o).find(x=>{const f=foldOrg(x);return f===key||f.startsWith(key+' ');});
+        if(part||(' '+foldOrg(o)+' ').includes(' '+key+' '))names.set(part||o,(names.get(part||o)||0)+1);});}
+    const exact=[...names.entries()].filter(([o])=>foldOrg(o)===key).sort((x,y)=>y[1]-x[1])[0];
+    return{name:exact?exact[0]:[...names.entries()].sort((x,y)=>y[1]-x[1]||x[0].length-y[0].length)[0][0],key,n:c};
+  }
+  if(strong&&words.length&&words.length<=5&&/^[A-Z]/.test(phrase.trim().replace(/^(?:the|a|an)\s+/i,''))){const key=words.join(' ');
+    if(!bad(key)&&!/\b(companies|universities|startups|organi[sz]ations|institutes|firms|labs|industry)\b/.test(key))return{name:phrase.trim().replace(/[.,;:]+$/,'').slice(0,80),key,n:0};}
+  return null;}
+let BYNAME_FOLD=new Set();
+function readOrg(text,aiOrg){
+  if(!BYNAME_FOLD.size)BYNAME_FOLD=new Set(TAX.map(x=>foldOrg(x.n)));
+  const cands=orgCandidates(text);
+  for(const c of cands){const o=findOrg(c.raw,false,c.prefix);if(o)return o;}
+  if(aiOrg){const o=findOrg(aiOrg,false,true);if(o)return o;}
+  for(const c of cands)if(c.strong){const o=findOrg(c.raw,true,c.prefix);if(o)return o;}
+  return null;}
+/* Sets r.org / r.orgKey on a reading (or keeps the previous organisation when the new request only refines). */
+function applyOrg(r,text,prev){
+  const o=readOrg(text,r.org);delete r.org;delete r.orgKey;
+  if(o){r.org=o.name;r.orgKey=o.key;r.entity='people';r.organizations=[];
+    /* A sector word that is only part of the organisation's own name ("… University") is not a sector filter. */
+    if(!/industr|compan|commercial|supplier|academ|universit|professor|\blab\b|\bngo|non ?profit|government|\bgov\b|agency|foundation/.test((' '+foldOrg(text)+' ').replace(' '+o.key+' ',' ')))r.sector='all';if(r.intent==='partner'||r.intent==='collaborate'||r.intent==='person')r.intent='explore';r.person=null;return r;}
+  if(prev&&prev.orgKey&&/^(only|just|active|since|in |from |and |but |more |industry|academ|europe|ngo|gov|senior|those|them)/i.test(String(text).trim())){r.org=prev.org;r.orgKey=prev.orgKey;r.entity='people';}
+  return r;}
 
 /* ── ranking, deterministic ── */
 function eligible(e,r){return(r.sector==='all'||e.sector===r.sector)&&(r.region==='any'||REGION[e.country]===r.region)&&(!r.country||e.country===r.country)&&(!r.since||e.latest>=r.since);}
@@ -519,7 +597,17 @@ const PLACEWORDS=new Set(Object.values(COUNTRIES).join(' ').toLowerCase().split(
 function qWords(q){return String(q||'').toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>=5&&!STOP.has(w)&&!PLACEWORDS.has(w));}
 function rank(r){
   if(r.entity==='organizations')return (r.organizations||[]).filter(e=>eligible({...e,latest:null},r)).map(e=>({e:{...e,org:'',papers:[],radar:[]},fitPapers:0,score:1,hit:[]}));
-  const w=(INTENTS[r.intent]||INTENTS.collaborate).w, want=new Set(r.topics), words=qWords(r.q);
+  const w=(INTENTS[r.intent]||INTENTS.collaborate).w, want=new Set(r.topics), words=qWords(r.q).filter(x=>!r.orgKey||!(' '+r.orgKey+' ').includes(' '+x+' '));
+  if(r.orgKey){
+    /* Everyone listed at the organisation, whether or not they have papers. Primary organisation first, then people for
+       whom it is a second listed organisation; inside each group by topic fit (when the request names topics), then
+       papers, then name. `since` only narrows people who have dated papers. */
+    const rows=EXPERTS.map(e=>({e,org:orgHit(e,r.orgKey)})).filter(x=>x.org&&eligible(Object.assign({},x.e,{latest:x.e.latest||9999}),r)).map(x=>{const e=x.e;
+      const hit=e.topics.filter(([s])=>want.has(s)).sort((a,b)=>b[1]*idf(b[0])-a[1]*idf(a[0]));
+      const txt=personText(e)+' '+String(e.role||'').toLowerCase(), lex=words.filter(v=>txt.includes(v.slice(0,7))).length;
+      return{e,hit,org:x.org,fitN:hit.reduce((a,[t,n])=>a+n*idf(t),0)+lex*1.5,fitPapers:e.papers.filter(pid=>P[pid].topics.some(t=>want.has(t))).length,lex,score:1};});
+    rows.sort((a,b)=>a.org-b.org||b.fitN-a.fitN||b.e.papers.length-a.e.papers.length||a.e.name.localeCompare(b.e.name));
+    return rows;}
   const rows=LINKED.filter(e=>eligible(e,r)).map(e=>{
     const hit=e.topics.filter(([s])=>want.has(s)).sort((a,b)=>b[1]*idf(b[0])-a[1]*idf(a[0]));
     const fitN=hit.reduce((a,[t,n])=>a+n*idf(t),0);
@@ -586,7 +674,7 @@ function viewStart(){
 function renderTurns(){
   dock.hidden=false;
   const last=turns[turns.length-1];
-  const wide=last&&last.status==='done'&&(last.r.intent==='explore'||last.r.intent==='partner'||last.r.entity==='organizations');
+  const wide=last&&last.status==='done'&&!last.r.orgKey&&(last.r.intent==='explore'||last.r.intent==='partner'||last.r.entity==='organizations');
   let main='';
   turns.forEach((t,i)=>{main+=turnHTML(t,i===turns.length-1);});
   let side='';
@@ -608,15 +696,23 @@ function turnHTML(t,isLast){
     <div class="rline"><span>Looking to</span>
       <label class="sr" for="in${t.k}">Intent</label><select class="rsel" id="in${t.k}" data-ctl="intent" ${isLast?'':'disabled'}>${Object.entries(INTENTS).map(([k,v])=>`<option value="${k}" ${k===r.intent?'selected':''}>${v.label}</option>`).join('')}</select>
       ${(r.topics.length||isLast)?'<span>on</span>':''}${r.topics.map(s=>`<span class="tchip" title="${esc(TOPIC[s].n)}">${esc(shortTopic(s))}${isLast?`<button type="button" aria-label="Remove ${esc(TOPIC[s].n)}" data-rmt="${s}">×</button>`:''}</span>`).join('')}${isLast?`<span class="addt"><label class="sr" for="at${t.k}">Add a topic</label><input id="at${t.k}" list="taxlist" placeholder="+ Add a topic" data-addtopic autocomplete="off"></span>`:''}
+      ${r.org?`<span>at</span><span class="tchip" title="Organisation">${esc(r.org)}${isLast?'<button type="button" aria-label="Remove the organisation" data-rmorg>×</button>':''}</span>`:''}
       <span>in</span><label class="sr" for="rg${t.k}">Region</label><select class="rsel" id="rg${t.k}" data-ctl="region" ${isLast?'':'disabled'}>${r.country?`<option value="cc" selected>${esc(COUNTRIES[r.country])}</option>`:''}${Object.entries(REGIONS).map(([k,v])=>`<option value="${k}" ${!r.country&&k===r.region?'selected':''}>${v}</option>`).join('')}</select>
       ${r.since?`<span class="tchip">Active since ${r.since}${isLast?'<button type="button" aria-label="Remove year limit" data-rmsince>×</button>':''}</span>`:''}</div>
     <div class="rline"><div class="seg" role="group" aria-label="Sector">${Object.entries(SECTORS).map(([k,v])=>`<button type="button" data-sector="${k}" aria-pressed="${k===r.sector}" ${isLast?'':'disabled'}>${v}</button>`).join('')}</div>
-      <span class="how">${r.entity==='organizations'?'Organizations matched to your request using their database profiles.':I.how}${t.engine==='ai'?' Request read by AI.':' Request read by keywords.'}</span></div></div>`;
+      <span class="how">${r.entity==='organizations'?'Organizations matched to your request using their database profiles.':r.org?'Everyone the MeatCODE directory lists at this organisation, by the organisation on their record.':I.how}${t.engine==='ai'?' Request read by AI.':' Request read by keywords.'}</span></div></div>`;
   const radarFirst=r.intent==='learn'||r.intent==='events';
-  if(r.entity!=='organizations'&&!r.topics.length&&r.intent!=='explore'&&!radarFirst)h+=`<p class="note" style="margin-top:14px">I couldn't connect that to a topic in the MeatCODE taxonomy, so this is everyone who fits the other settings. Naming a process, ingredient or method helps.</p>`;
+  if(r.entity!=='organizations'&&!r.org&&!r.topics.length&&r.intent!=='explore'&&!radarFirst)h+=`<p class="note" style="margin-top:14px">I couldn't connect that to a topic in the MeatCODE taxonomy, so this is everyone who fits the other settings. Naming a process, ingredient or method helps.</p>`;
   const rows=t.rows;
-  if(!rows.length&&!radarFirst)h+=`<p class="note" style="margin-top:16px">${r.entity==='organizations'?'No organizations match these requirements.':'Nobody matches all of this.'} Try another sector or region above.</p>`;
-  if(r.entity==='organizations'){
+  if(!rows.length&&!radarFirst)h+=r.org&&r.entity!=='organizations'
+    ?`<p class="note" style="margin-top:16px" data-orgnone>${orgTotal(r.orgKey)?'Nobody at '+esc(r.org)+' matches the other settings. Try another sector or region above.':'No one in MeatCODE is listed at “'+esc(r.org)+'”. Check the spelling'+(XD?', or search the Directory by name.':'.')}</p>`
+    :`<p class="note" style="margin-top:16px">${r.entity==='organizations'?'No organizations match these requirements.':'Nobody matches all of this.'} Try another sector or region above.</p>`;
+  if(r.org&&r.entity!=='organizations'&&!radarFirst){
+    if(rows.length){const n2=rows.filter(x=>x.org===2).length;
+      h+=`<p class="note" style="margin:16px 0 0" data-orgcount><b>${rows.length}</b> ${rows.length===1?'person is':'people are'} listed at ${esc(r.org)}${n2?` (${n2} with it as a second organisation)`:''}.</p>
+        <div class="panel rows" style="margin-top:10px" data-orgrows>${rows.slice(0,ORG_SHOWN).map(x=>orgRow(x,r)).join('')}</div>`;
+      if(rows.length>ORG_SHOWN)h+=`<p class="note">${rows.length-ORG_SHOWN} more.${XD?' <button class="seeall" type="button" data-orgdir="'+esc(r.org)+'">See them all in the Directory</button>':' Narrow by sector or region above.'}</p>`;}
+  } else if(r.entity==='organizations'){
     if(t.orgError)h+=`<p class="note" role="status">Organization search is unavailable. Please retry in a moment.</p>`;
     h+=`<div class="list">${rows.map(x=>organizationCard(x.e)).join('')}</div>`;
   } else if(r.intent==='explore'){
@@ -649,6 +745,12 @@ function crossLinks(t){const sci=scienceTopic(t.r.topics);
   return `<div class="xlinks"><button class="mc-xlink" type="button" data-oracle="${esc(t.q)}">Ask the Oracle about this</button>${sci?`<button class="mc-xlink" type="button" data-science="${sci}">The basics, in Science</button>`:''}</div>`;}
 function wireCross(root){root.querySelectorAll('[data-oracle]').forEach(b=>b.onclick=()=>MC.open('oracle',{ask:b.dataset.oracle,send:true}));
   root.querySelectorAll('[data-science]').forEach(b=>b.onclick=()=>MC.open('science',{topic:b.dataset.science}));}
+const ORG_SHOWN=40;
+function orgTotal(key){let n=0;for(const e of EXPERTS)if(orgHit(e,key))n++;return n;}
+/* One person in an organisation list: name, then role and the organisation exactly as their record has it. */
+function orgRow(x,r){const e=x.e,listed=orgNames(e).find(o=>orgHit({org:o,orgs:[]},r.orgKey))||e.org;
+  const sub=[e.role,x.org===2?listed+' (also '+e.org+')':listed].filter(Boolean).join(' · ');
+  return `<div class="row">${av(e)}<div style="min-width:0"><button class="nm" style="font-size:16px" type="button" data-open="${esc(e.id)}">${esc(e.name)}</button><div class="org">${esc(sub)}${e.country?', '+esc(COUNTRIES[e.country]||e.country):''}</div></div><span class="note">${e.papers.length?e.papers.length+(e.papers.length===1?' paper':' papers'):''}</span></div>`;}
 function organizationCard(e){
   const country=COUNTRIES[e.country]||e.country_name||'Location not listed';
   return `<article class="card">${av(e)}<div style="min-width:0"><h3 class="nm">${esc(e.name)}</h3><div class="org">${esc(country)} · ${esc(e.sector==='industry'?'Company':'NGO / industry association')}</div><p class="why">${esc(e.evidence)}</p>${e.website?`<a class="btn" href="${esc(e.website)}" target="_blank" rel="noopener noreferrer">Visit website ↗</a>`:''}<p class="note">Organization profile from the MeatCODE database</p></div></article>`;
@@ -669,9 +771,11 @@ function wireThread(){
   app.querySelectorAll('[data-refine]').forEach(b=>b.onclick=()=>ask(b.textContent));
   const last=turns[turns.length-1];if(!last||last.status!=='done')return;
   const sec=app.querySelector(`[data-turn="${turns.length-1}"]`);if(!sec)return;
-  sec.querySelectorAll('[data-sector]').forEach(b=>b.onclick=()=>{last.r.sector=b.dataset.sector;last.r.entity=b.dataset.sector==='academic'?'people':['industry','ngo'].includes(b.dataset.sector)?'organizations':last.r.entity;rerank(last,true);});
+  sec.querySelectorAll('[data-sector]').forEach(b=>b.onclick=()=>{last.r.sector=b.dataset.sector;last.r.entity=last.r.orgKey?'people':b.dataset.sector==='academic'?'people':['industry','ngo'].includes(b.dataset.sector)?'organizations':last.r.entity;rerank(last,true);});
   sec.querySelectorAll('[data-rmt]').forEach(b=>b.onclick=()=>{last.r.topics=last.r.topics.filter(s=>s!==b.dataset.rmt);rerank(last,true);});
   const rs=sec.querySelector('[data-rmsince]');if(rs)rs.onclick=()=>{last.r.since=null;rerank(last,true);};
+  const ro=sec.querySelector('[data-rmorg]');if(ro)ro.onclick=()=>{delete last.r.org;delete last.r.orgKey;rerank(last,true);};
+  const od=sec.querySelector('[data-orgdir]');if(od)od.onclick=()=>viewDirectory({q:od.dataset.orgdir});
   sec.querySelector('[data-ctl="intent"]').onchange=e=>{last.r.intent=e.target.value;rerank(last,true);};
   const at=sec.querySelector('[data-addtopic]');if(at)at.onchange=()=>{const sl=BYNAME[at.value];if(sl&&!last.r.topics.includes(sl)){last.r.topics.push(sl);rerank(last,true);}else if(!sl){at.value='';toast('Pick a topic from the list.');}};
   sec.querySelector('[data-ctl="region"]').onchange=e=>{if(e.target.value==='cc')return;last.r.region=e.target.value;last.r.country=null;rerank(last,true);};
@@ -688,7 +792,7 @@ async function rerank(t, refreshOrganizations=false){
       t.r.organizations=Array.isArray(result.organizations)?result.organizations:[];
     }catch(_){if(t.orgRevision!==revision)return;t.r.organizations=[];t.orgError=true;}
   }
-  t.rows=rank(t.r);t.radar=organizationMode?[]:radarFor(t.r,t.q);t.also=organizationMode||t.r.intent==='explore'?[]:alsoTalk(t.r,t.rows.slice(0,5).map(x=>x.e.id));
+  t.rows=rank(t.r);t.radar=organizationMode?[]:radarFor(t.r,t.q);t.also=organizationMode||t.r.orgKey||t.r.intent==='explore'?[]:alsoTalk(t.r,t.rows.slice(0,5).map(x=>x.e.id));
   const y=scrollY;renderTurns();scrollTo(0,y);
 }
 function mailGFI(subject,text){if(!CONTACT){toast('Requests to the GFI team aren\u2019t switched on here yet.');return;}
@@ -704,6 +808,7 @@ async function ask(text,force){
   let r=force?Object.assign(localRead(text),{topics:[]},force):await aiRead(text,prev&&prev.r);
   t.engine=r&&r.engine==='ai'?'ai':'keywords';
   if(!r){r=localRead(text,prev&&prev.r);if(/\b(compan(?:y|ies)|ngos?|organizations?|organisations?|suppliers?)\b/i.test(text)){r.entity='organizations';r.organizations=[];t.orgError=true;}}
+  if(!force)applyOrg(r,text,prev&&prev.r);
   if(r.intent==='person'&&r.person){turns.pop();if(!turns.length)viewStart();else renderTurns();openProfile(r.person);return;}
   if(r.intent==='person')r.intent='collaborate';
   r.q=r.q||text;t.r=r;t.status='done';await rerank(t,force&&r.entity==='organizations');

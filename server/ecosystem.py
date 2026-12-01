@@ -1,4 +1,6 @@
-# Last updated: 2026-11-24 UTC · Yochai (PM) with Claude · directory(): every person in
+# Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · read_intent also returns "org": the organisation a
+#   request names ("people who work for Givaudan"), so the page can list everyone the directory has there.
+# Prev 2026-11-24 UTC · Yochai (PM) with Claude · directory(): every person in
 #   ecosystem_module.directory_people (GET /api/ecosystem/directory, flag ecosystem_directory). Public fields only.
 # Prev 2026-10-25 20:25 UTC · Yochai (PM) with Claude · LIVE people + papers from Neon (live_people):
 #   the 8 Oct snapshot's rule re-run as SELECT-only SQL on every request (10-min cache). Verified against Neon
@@ -95,7 +97,15 @@ def _clean_prev(prev):
         "sector": prev.get("sector") if prev.get("sector") in SECTORS else "all",
         "region": prev.get("region") if prev.get("region") in REGIONS else "any",
         "since": since if isinstance(since, int) and 1990 <= since <= 2100 else None,
+        "org": clean_org_name(prev.get("org")),
     }
+
+
+def clean_org_name(value):
+    """An organisation name as plain text: one line, no markup, at most 120 characters ('' when unusable)."""
+    if not isinstance(value, str):
+        return ""
+    return re.sub(r"\s+", " ", re.sub(r"[<>{}\[\]\\]", " ", value)).strip(" .,;:'\"")[:120]
 
 
 def build_prompt(text, prev):
@@ -114,6 +124,10 @@ def build_prompt(text, prev):
         '- "region": "any" | "europe" | "north_america" | "asia_pacific" | "israel" | "latin_america".\n'
         '- "since": a year if the user limits recency, else null.\n'
         '- "person": the name if intent is "person", else "".\n'
+        '- "org": when the user asks for the people AT or OF one named organisation (a company, university or '
+        'institute: "who works for Givaudan", "people at Jiangnan University", "Nestle researchers"), that '
+        'organisation\'s name as commonly written, and intent "explore". Otherwise "". A topic, sector, country or '
+        'region is never an org.\n'
         'If the request only refines the previous one (e.g. "only industry"), keep the previous topics and intent '
         "unless changed.\n"
         "Previous reading: %s\n"
@@ -144,6 +158,7 @@ def read_intent(body, call_model):
         "region": data.get("region") if data.get("region") in REGIONS else "any",
         "since": since if isinstance(since, int) and 1990 <= since <= 2100 else None,
         "person": str(data.get("person") or "")[:120],
+        "org": clean_org_name(data.get("org")),
     }
 
 
