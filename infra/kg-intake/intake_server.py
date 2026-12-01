@@ -19,10 +19,10 @@ import re
 import sqlite3
 import subprocess
 import sys
+import urllib.request
 import threading
 import time
 import urllib.parse
-import urllib.request
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -311,10 +311,44 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(PAGE)
         elif self.path == "/api/status":
             self._json(200, ledger_status())
+        elif self.path == "/api/kg-export":
+            self._kg_export()
         elif re.fullmatch(r"/api/papers/[0-9a-f]{64}/(pdf|text)", self.path):
             self._paper_file(self.path.split("/")[3], self.path.split("/")[4])
         else:
             self._json(404, {"error": "Not found"})
+
+    def _kg_export(self) -> None:
+        """Whole LightRAG workspace as tar.gz, for the nightly backup. Machine key only: the archive holds
+        the papers' text, so a browser sign-in is not enough. Streamed from LightRAG over the private network."""
+        if not key_ok(self.headers.get("X-Intake-Key")):
+            return self._json(403, {"error": "The knowledge-graph export needs the machine key."})
+        upstream = os.environ.get("KG_EXPORT_UPSTREAM", "").strip()
+        token = os.environ.get("LIGHTRAG_API_KEY", "")
+        if not upstream.startswith("http://") or len(token) < 32:
+            return self._json(503, {"error": "The knowledge-graph export is not configured."})
+        try:
+            source = urllib.request.urlopen(urllib.request.Request(upstream, headers={"X-Export-Token": token}), timeout=120)
+        except (OSError, ValueError) as exc:
+            audit(event="kg_export_failed", reason=type(exc).__name__)
+            return self._json(502, {"error": "LightRAG's export is unreachable (%s)." % type(exc).__name__})
+        sent = 0
+        with source:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/gzip")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            try:
+                while True:
+                    block = source.read(1 << 20)
+                    if not block:
+                        break
+                    self.wfile.write(block)
+                    sent += len(block)
+            except OSError:
+                pass                      # either side went away: the reader sees a cut-off gzip and rejects it
+        self.close_connection = True
+        audit(event="kg_export", bytes=sent, ip=client_ip(self))
 
     def _paper_file(self, sha: str, kind: str) -> None:
         """A signed-in reviewer opens one paper's PDF or its extracted text (GROBID body), inline in the browser."""

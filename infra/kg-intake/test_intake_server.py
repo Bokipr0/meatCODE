@@ -1,5 +1,5 @@
-# Last updated: 2026-12-01 · Claude (Opus 5.5) · + live LightRAG indicator read (fake LightRAG) · prior: 2026-12-01 · Claude (Opus 5.5) · + every failed/held paper listed and its PDF/text viewable by signed-in users only · prior: 2026-11-22 04:20 UTC · Claude (Fable 5.2) · intake: username/password sign-in, lockout, optional key, rights gate, PDF check, dedupe, audit, status
-import base64, http.client, json, os, sqlite3, sys, tempfile, threading, unittest
+# Last updated: 2026-12-01 · Claude (Opus 5.5) · + every failed/held paper listed and its PDF/text viewable by signed-in users only · prior: 2026-11-22 04:20 UTC · Claude (Fable 5.2) · intake: username/password sign-in, lockout, optional key, rights gate, PDF check, dedupe, audit, status
+import base64, http.client, json, os, sqlite3, sys, tempfile, threading, unittest, unittest.mock
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 TMP = tempfile.mkdtemp()
@@ -120,6 +120,35 @@ class IntakeTests(unittest.TestCase):
                      "/api/papers/../../etc/hosts/pdf", f"/api/papers/{held}/tei"):
             self.assertEqual(self.req("GET", path, Authorization=basic())[0], 404, path)
         self.assertEqual(self.audit()[-1]["action"], "viewed")
+    def test_kg_export_streams_the_real_workspace_to_the_machine_key_only(self):
+        import importlib.util, io, tarfile
+        spec = importlib.util.spec_from_file_location("kg_export", Path(__file__).parents[1] / "lightrag-cloud" / "kg_export.py")
+        work = Path(tempfile.mkdtemp()); (work / "sub").mkdir()
+        (work / "graph_chunk_entity_relation.graphml").write_text("<graphml/>"); (work / "sub" / "kv_store_full_docs.json").write_text('{"d": 1}')
+        (work / ".hidden").write_text("x"); (work / "half.tmp").write_text("x")
+        token = "t" * 40
+        with unittest.mock.patch.dict(os.environ, {"WORKING_DIR": str(work), "LIGHTRAG_API_KEY": token}):
+            k = importlib.util.module_from_spec(spec); spec.loader.exec_module(k)
+        upstream = ThreadingHTTPServer(("127.0.0.1", 0), k.Handler); threading.Thread(target=upstream.serve_forever, daemon=True).start()
+        try:
+            url = "http://127.0.0.1:%d/export" % upstream.server_port
+            c = http.client.HTTPConnection("127.0.0.1", upstream.server_port); c.request("GET", "/export", headers={"X-Export-Token": "wrong" * 8})
+            self.assertEqual(c.getresponse().status, 404)                                   # LightRAG side refuses a wrong token
+            with unittest.mock.patch.dict(os.environ, {"KG_EXPORT_UPSTREAM": url, "LIGHTRAG_API_KEY": token}):
+                self.assertEqual(self.req("GET", "/api/kg-export")[0], 401)
+                self.assertEqual(self.req("GET", "/api/kg-export", Authorization=basic())[0], 403)   # a person's sign-in is not enough
+                c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port); c.request("GET", "/api/kg-export", headers={"X-Intake-Key": "k" * 40})
+                r = c.getresponse(); raw = r.read()
+            self.assertEqual(r.status, 200)
+            names = sorted(tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz").getnames())
+            self.assertEqual(names, ["graph_chunk_entity_relation.graphml", "sub/kv_store_full_docs.json"])
+            self.assertEqual(self.audit()[-1]["event"], "kg_export"); self.assertNotIn(token, s.AUDIT.read_text())
+            with unittest.mock.patch.dict(os.environ, {"KG_EXPORT_UPSTREAM": "http://127.0.0.1:9/export", "LIGHTRAG_API_KEY": token}):
+                self.assertEqual(self.req("GET", "/api/kg-export", **{"X-Intake-Key": "k" * 40})[0], 502)
+            with unittest.mock.patch.dict(os.environ, {"KG_EXPORT_UPSTREAM": ""}):
+                self.assertEqual(self.req("GET", "/api/kg-export", **{"X-Intake-Key": "k" * 40})[0], 503)
+        finally:
+            upstream.shutdown()
     def test_live_lightrag_indicator(self):
         from http.server import BaseHTTPRequestHandler
         seen = []

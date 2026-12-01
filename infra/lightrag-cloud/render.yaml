@@ -84,3 +84,4 @@ services:
       - {key: INGEST_CONTINUE_ON_FAILURE, value: "1"}   # a failed/unclear paper is skipped, not a queue stop (2026-11-22)
       - {key: KG_PDF_DATABASE_URL, sync: false}       # kg-lightrag Neon writer (kg_intake.pdf_source); value in infra/lightrag-cloud/.env.pdfstore (2026-12-01)
       - {key: LIGHTRAG_URL, value: "https://meatcode-lightrag.onrender.com"}
+      - {key: KG_EXPORT_UPSTREAM, value: "http://meatcode-lightrag:9700/export"}   # private network: whole-graph export for the nightly backup (GET /api/kg-export, machine key only)

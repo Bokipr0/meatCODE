@@ -30,4 +30,7 @@ if [ -z "$(ls -A "$WORKING_DIR" 2>/dev/null)" ]; then
 else
   echo "Workspace already populated: not seeding (disk is authoritative)."
 fi
+# Private export of the workspace for the nightly backup (port 9700, private network only, API key required).
+# Started in the background; if it stops, LightRAG keeps running.
+python3 /app/kg_export.py &
 exec lightrag-server
