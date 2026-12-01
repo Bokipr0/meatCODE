@@ -1,0 +1,107 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Private, encrypted, versioned S3 storage and a least-privilege GitHub OIDC role for MeatCODE database backups.
+
+Parameters:
+  BucketName:
+    Type: String
+    Description: Globally unique S3 bucket name, for example meatcode-neon-backups-ACCOUNTID.
+  GitHubOidcProviderArn:
+    Type: String
+    Description: ARN of the existing token.actions.githubusercontent.com OIDC provider in this AWS account.
+  GitHubRepository:
+    Type: String
+    Default: Bokipr0/meatCODE
+  GitHubBranch:
+    Type: String
+    Default: main
+
+Resources:
+  BackupBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref BucketName
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireNightlyBackupsAfter31Days
+            Status: Enabled
+            Prefix: meatcode/nightly/
+            ExpirationInDays: 31
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 31
+          - Id: ExpireOldLatestManifestVersions
+            Status: Enabled
+            Prefix: meatcode/latest/
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 31
+
+  DenyInsecureTransport:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BackupBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !Sub "${BackupBucket.Arn}"
+              - !Sub "${BackupBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  GitHubBackupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: meatcode-nightly-neon-backup
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref GitHubOidcProviderArn
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub "repo:${GitHubRepository}:ref:refs/heads/${GitHubBranch}"
+      Policies:
+        - PolicyName: WriteAndVerifyMeatCODEBackups
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetEncryptionConfiguration
+                  - s3:GetBucketPublicAccessBlock
+                  - s3:GetBucketVersioning
+                  - s3:GetBucketLocation
+                Resource: !GetAtt BackupBucket.Arn
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub "${BackupBucket.Arn}/meatcode/*"
+
+Outputs:
+  BackupBucketName:
+    Value: !Ref BackupBucket
+  BackupBucketRegion:
+    Value: !Ref AWS::Region
+  GitHubBackupRoleArn:
+    Value: !GetAtt GitHubBackupRole.Arn
