@@ -59,6 +59,8 @@ jobs:
       NEON_KG_BUCKET: ${{ vars.NEON_KG_BUCKET }}
       NEON_KG_ACCESS_KEY_ID: ${{ secrets.NEON_KG_ACCESS_KEY_ID }}
       NEON_KG_SECRET_ACCESS_KEY: ${{ secrets.NEON_KG_SECRET_ACCESS_KEY }}
+      # Optional: load the graph into the Neon tables (schema lightrag_demo) of the kg-lightrag branch. Direct address of that branch only.
+      KG_NEON_DATABASE_URL: ${{ secrets.KG_NEON_DATABASE_URL }}
       SCIENCE_DATABASE_URL_UNPOOLED: ${{ secrets.SCIENCE_DATABASE_URL_UNPOOLED }}
       RESEARCH_DATABASE_URL_UNPOOLED: ${{ secrets.RESEARCH_DATABASE_URL_UNPOOLED }}
       BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
@@ -82,6 +84,7 @@ jobs:
           pg_dump --version
           pg_restore --version
           aws --version
+          python3 -m pip install --quiet --break-system-packages psycopg2-binary==2.9.12   # only used by the optional Neon table load
 
       - name: Obtain short-lived AWS credentials
         uses: aws-actions/configure-aws-credentials@v6.3.0
