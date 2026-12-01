@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Create verified Neon pg_dump archives and upload them to a versioned S3 bucket.
 
-Last updated: 2026-12-01 14:35 UTC · Claude (Opus 5.5) · one dated folder per night (nightly/YYYY-MM-DD/) · prev: Lior with Claude (Fable 5.2) · also backs up the code: when BACKUP_CODE_DIR
+Last updated: 2026-12-01 17:53 UTC · Lior with Claude (Fable 5.2) · one "Backup result" line of counts on the run page · prev: 2026-12-01 14:35 UTC · Claude (Opus 5.5) · one dated folder per night (nightly/YYYY-MM-DD/) · prev: Lior with Claude (Fable 5.2) · also backs up the code: when BACKUP_CODE_DIR
 names a full git checkout, every branch and tag with its history is packed into one `code.bundle`, verified
 and uploaded beside the database archives. A code failure never stops the database backup. Also backs up the LightRAG knowledge graph
 (KG_EXPORT_URL + KG_EXPORT_KEY: whole workspace as kg.tar.gz, read back before upload; optional copy to Neon
@@ -320,6 +320,34 @@ def copy_graph_to_neon(path: Path, env: Mapping[str, str], sha256: str) -> str |
     return f"{bucket}/{key}"
 
 
+def run_summary(manifest: Mapping[str, object]) -> str:
+    """What this run stored, as one line of counts. No addresses, keys or paper text."""
+    parts = []
+    for entry in manifest.get("databases") or []:
+        parts.append(f"{entry.get('database')} database {int(entry.get('bytes', 0)) // 1024} KB")
+    code = manifest.get("code")
+    if isinstance(code, dict) and code.get("branches"):
+        parts.append(f"code {len(code['branches'])} branches")
+    graph = manifest.get("knowledge_graph")
+    if not isinstance(graph, dict):
+        parts.append("knowledge graph NOT included (KG_EXPORT_URL is not set)")
+    elif graph.get("error"):
+        parts.append("knowledge graph FAILED")
+    else:
+        parts.append(f"knowledge graph {graph.get('nodes')} nodes, {graph.get('edges')} edges, {graph.get('documents')} documents")
+        parts.append("Neon file copy: " + ("stored" if graph.get("neon_copy") else "failed" if graph.get("neon_copy_error") else "not set up"))
+        tables = graph.get("neon_tables")
+        if isinstance(tables, dict):
+            counts, docs = tables.get("counts") or {}, tables.get("documents") or {}
+            totals = (tables.get("skipped") or {}).get("graph_totals") or {}
+            parts.append(f"Neon tables {tables.get('status')}: {counts.get('entities')} of {totals.get('entities')} entities, "
+                         f"{counts.get('relations')} of {totals.get('relations')} relations, {counts.get('documents')} papers "
+                         f"({docs.get('matched_to_a_source')} matched to a source)")
+        else:
+            parts.append("Neon tables: " + ("failed" if graph.get("neon_tables_error") else "not set up"))
+    return "; ".join(parts)[:900]
+
+
 def verify_bucket(bucket: str) -> None:
     aws_env = _aws_process_env()
     versioning = json.loads(_run([
@@ -493,6 +521,9 @@ def main(env: Mapping[str, str] | None = None) -> int:
             sha256=manifest_sha, content_type="application/json",
         )
 
+    if source_env.get("GITHUB_ACTIONS") == "true":
+        # One line on the run page (counts only), so the result can be read without opening the bucket.
+        print("::notice title=Backup result::" + run_summary(manifest))
     problems = [text for text in (code_error and f"code backup failed: {code_error}",
                                   graph_error and f"knowledge-graph backup: {graph_error}") if text]
     if problems:

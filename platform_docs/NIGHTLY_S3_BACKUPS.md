@@ -1,6 +1,6 @@
 # Nightly backups to S3: databases and code
 
-_Last updated: 2026-12-01 14:35 UTC · Claude (Opus 5.5) · one dated folder per night (nightly/YYYY-MM-DD/) · prev: LIVE since run 46644373299; knowledge-graph backup, Neon copy and restore drill built, not yet published._
+_Last updated: 2026-12-01 17:53 UTC · Lior with Claude (Fable 5.2) · Neon tables now hold the whole graph (every finished paper, one snapshot) · prev: 2026-12-01 14:35 UTC · Claude (Opus 5.5) · one dated folder per night (nightly/YYYY-MM-DD/)._
 
 ## What is automated
 
@@ -97,12 +97,28 @@ secrets `NEON_KG_ACCESS_KEY_ID` and `NEON_KG_SECRET_ACCESS_KEY` (a Neon storage 
 branch `kg-lightrag`).
 
 **Tables in Neon.** With secret `KG_NEON_DATABASE_URL` (the direct address of branch `kg-lightrag`; any other
-database is refused), `pipeline/kg_neon_sync.py` loads the same archive into schema `lightrag_demo` of that
-branch each night: batches, documents, chunks, entities, relations, evidence, embeddings. It uses the existing
-loader `pipeline/sync_lightrag_to_neon.py` and its rules: only papers whose DOI matches exactly one row of
-`sources` are loaded, a node or link only when all its evidence comes from such papers, vectors copied as
-stored, no raw chunk text. DOIs come from the intake ledger (`GET /api/ledger-export`, machine key only).
-The manifest records the result and the skipped counts under `knowledge_graph.neon_tables`.
+database is refused), `pipeline/kg_neon_sync.py` loads the same archive into schema `knowledge_graph` of that
+branch each night: batches, documents, chunks, entities, relations, evidence, embeddings. It drives the existing
+loader `pipeline/sync_lightrag_to_neon.py` (whose statements say `lightrag_demo`; the schema name is swapped on
+the way out) with these rules for this branch (changed 2026-12-01):
+
+- every paper LightRAG has finished is loaded, with or without a row in `sources`. `documents.doi` comes from the
+  intake ledger (`GET /api/ledger-export`, machine key only) or, for papers older than the cloud intake, from a
+  short list in `kg_neon_sync.py`; `documents.source_id` is filled when the DOI matches exactly one `sources`
+  row. Both may be empty.
+- a paper still being processed does not stop the load; it is left for the next night, and a node or link is
+  written only when all its evidence chunks belong to finished papers.
+- vectors are copied as stored (BGE-M3, 1024-d); no raw chunk text is uploaded.
+- one snapshot is kept, so the row counts in the Neon console are the graph's own numbers. The tables follow the
+  graph down as well as up (merged entities and removed papers leave the tables). A snapshot with under half of
+  the previous one's entities is refused as a damaged export; after a deliberate large clean-up set the repository
+  variable `KG_NEON_ALLOW_SHRINK` = `1` for one run, then remove it.
+
+The manifest records the result under `knowledge_graph.neon_tables` (counts, papers loaded, papers matched to a
+source, items left out and why). The same counts appear as one "Backup result" line on the run's summary page.
+Verified 2026-12-01 against a local Postgres 16 + pgvector with the 21 Nov graph archive: 7,579 of 7,579
+entities, 10,284 of 10,284 relations, 487 chunks, 23,237 evidence links, 32 papers; a second run reports
+`unchanged`. Not yet verified live against Neon.
 
 To restore: unpack the archive into an empty LightRAG working folder (`/app/data/rag_storage`) and start the service.
 
