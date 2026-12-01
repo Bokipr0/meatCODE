@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Last updated: 2026-12-01 · Claude (Opus 5.5) · summary shows how many original PDFs are stored in Neon · prior: 2026-12-01 · Claude (Opus 5.5) · 'Failed and held for review' section lists every such paper with reason, uploader, View PDF and Text links; file names in the progress table open the PDF · prior: 2026-11-30 · Claude (Sonnet 5.5) · name mandatory before upload, Rights section removed, "last activity" in hours · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · times shown in the viewer's timezone, 'last activity' line, Retry failed papers button · 05:05 · licence/permission field removed · 04:15 · sign-in is the browser's username/password prompt (no key field); live table of each paper's progress into the graph -->
+<!-- Last updated: 2026-12-01 · Claude (Opus 5.5) · review table: Open links right after file + status, long file names wrap; 'open the knowledge graph' is a highlighted button instead of a sentence · prior: 2026-12-01 · Claude (Opus 5.5) · summary shows how many original PDFs are stored in Neon · prior: 2026-12-01 · Claude (Opus 5.5) · 'Failed and held for review' section lists every such paper with reason, uploader, View PDF and Text links; file names in the progress table open the PDF · prior: 2026-11-30 · Claude (Sonnet 5.5) · name mandatory before upload, Rights section removed, "last activity" in hours · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · times shown in the viewer's timezone, 'last activity' line, Retry failed papers button · 05:05 · licence/permission field removed · 04:15 · sign-in is the browser's username/password prompt (no key field); live table of each paper's progress into the graph -->
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MeatCODE · KG intake</title>
 <style>
@@ -11,6 +11,8 @@ button{margin-top:18px;padding:9px 18px;border:0;border-radius:6px;background:#0
 .err{color:#a32d2d}.ok{color:#0f6e56}table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:5px 6px;border-bottom:1px solid #e3e9e8;vertical-align:top}
 .pill{display:inline-block;padding:1px 8px;border-radius:999px;background:#eef2f1}.pill.processed{background:#e1f5ee;color:#085041}.pill.hold{background:#faeeda;color:#633806}.pill.failed{background:#fcebeb;color:#791f1f}
 a{color:#0f5f58}
+.graphbtn{display:inline-block;margin:6px 0 4px;padding:10px 20px;border-radius:8px;background:#0f5f58;color:#fff;font-weight:600;text-decoration:none;box-shadow:0 0 0 4px #d7efe8}.graphbtn:hover{background:#0b4c46}
+td:first-child{overflow-wrap:anywhere;min-width:140px}
 .tabs button{margin:0 6px 0 0;padding:4px 12px;background:#fff;color:#0f5f58;border:1px solid #c9d3d1}.tabs button.on{background:#0f5f58;color:#fff;border-color:#0f5f58}
 .open a{margin-right:10px;white-space:nowrap}.wrap{overflow-x:auto}
 </style></head><body>
@@ -22,12 +24,12 @@ a{color:#0f5f58}
 <div id="log"></div>
 <h2>Progress into the graph</h2>
 <p class="note" id="sum">Loading…</p>
-<p class="note">When a paper shows <span class="pill processed">processed</span>, its entities and connections are in the graph: <a id="graph" href="#" target="_blank" rel="noopener">open the knowledge graph</a> and press its refresh button.</p>
+<p><a id="graph" class="graphbtn" href="#" target="_blank" rel="noopener" title="Processed papers are in the graph. Press the graph's refresh button to see the newest ones.">Open the knowledge graph ↗</a></p>
 <p><button id="retry" type="button" style="margin-top:0;background:#fff;color:#0f5f58;border:1px solid #0f5f58">Retry failed papers</button> <span class="note" id="retrymsg"></span></p>
 <h2 id="revhead">Failed and held for review</h2>
 <p class="note">Every paper that failed or was held back, with the reason. Open the PDF or the text GROBID extracted to decide what to do.</p>
 <p class="tabs"><button type="button" data-f="all" class="on">All</button><button type="button" data-f="failed">Failed</button><button type="button" data-f="review">Held for review</button></p>
-<div class="wrap"><table><thead><tr><th>File</th><th>Status</th><th>Reason</th><th>Uploaded by</th><th>Updated (your time)</th><th>Open</th></tr></thead><tbody id="review"></tbody></table></div>
+<div class="wrap"><table><thead><tr><th>File</th><th>Status</th><th>Open</th><th>Reason</th><th>Uploaded by</th><th>Updated (your time)</th></tr></thead><tbody id="review"></tbody></table></div>
 <p class="note" id="revnone" hidden>Nothing has failed or is waiting for review.</p>
 <h2>All recent papers</h2>
 <div class="wrap"><table><thead><tr><th>File</th><th>Status</th><th>DOI / note</th><th>Updated (your time)</th></tr></thead><tbody id="rows"></tbody></table></div>
@@ -42,9 +44,9 @@ function drawReview(){const tb=$('review');tb.textContent='';const rows=REVIEW.f
  const f=REVIEW.filter(p=>p.group==='failed').length,r=REVIEW.length-f;$('revhead').textContent='Failed and held for review ('+f+' failed · '+r+' held)';
  $('revnone').hidden=rows.length>0;
  rows.forEach(p=>{const tr=document.createElement('tr');
-  [p.file,null,(p.reason||'')+(p.doi?' (DOI '+p.doi+')':''),p.uploader||'',local(p.updated),null].forEach((v,i)=>{const td=document.createElement('td');
+  [p.file,null,null,(p.reason||'')+(p.doi?' (DOI '+p.doi+')':''),p.uploader||'',local(p.updated)].forEach((v,i)=>{const td=document.createElement('td');
    if(i===1){const s=document.createElement('span');s.className='pill '+cls(p.status);s.textContent=LABEL[p.status]||p.status;td.appendChild(s)}
-   else if(i===5){td.className='open';if(p.id&&p.has_pdf)td.appendChild(link(p.id,'pdf','View PDF'));if(p.id&&p.has_text)td.appendChild(link(p.id,'text','Text'));if(!td.childNodes.length)td.textContent='file not on disk'}
+   else if(i===2){td.className='open';if(p.id&&p.has_pdf)td.appendChild(link(p.id,'pdf','View PDF'));if(p.id&&p.has_text)td.appendChild(link(p.id,'text','Text'));if(!td.childNodes.length)td.textContent='file not on disk'}
    else td.textContent=v;tr.appendChild(td)});tb.appendChild(tr)})}
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{FILTER=b.dataset.f;document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));drawReview()});
 function local(u){if(!u)return'';const d=new Date(u.replace(' ','T')+'Z');return isNaN(d)?u:d.toLocaleString([], {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'})}
