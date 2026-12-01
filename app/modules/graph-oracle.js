@@ -1,4 +1,4 @@
-/* Last updated: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
+/* Last updated: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · kitchen-style working animation (spinning glyph + rotating verb: Marinating, Searing, Flipping… + seconds + the real phase); 'Beyond the graph' note when an answer includes knowledge outside the graph. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -95,6 +95,8 @@
         entry.detail.split(/\n\s*\n/).forEach(part => part.trim() && more.append(text('p', part.trim())));
         box.append(more);
       }
+      if (entry.supplemented) box.append(text('p', 'Beyond the graph: statements without a [citation] come from general flavour-chemistry knowledge, not from the graph\'s papers'
+        + (entry.note ? ' (' + entry.note + ').' : '.'), 'beyond-note'));
       if (entry.evidence?.length) {
         const details = document.createElement('details'); details.append(text('summary', 'Graph evidence · ' + entry.evidence.length + ' records'));
         entry.evidence.forEach(n => details.append(sourceDetails(n))); box.append(details);
@@ -104,9 +106,9 @@
     });
     if (busy) {                                        // the graph is being searched / the model is reasoning
       const wait = card('Graph Oracle'); wait.classList.add('waiting'); wait.setAttribute('aria-busy', 'true');
-      const row = document.createElement('div'); row.className = 'oracle-loading';
-      for (let i = 0; i < 3; i++) row.append(document.createElement('span')); row.querySelectorAll('span').forEach(d => d.className = 'dot');
-      row.append(text('span', loadingLabel(), 'label')); wait.append(row);
+      const row = document.createElement('div'); row.className = 'kg-cooking';
+      const glyph = text('span', GLYPHS[0], 'kg-glyph'); glyph.setAttribute('aria-hidden', 'true');
+      row.append(glyph, text('span', cookingVerb() + '…', 'kg-verb'), text('span', loadingMeta(), 'kg-meta')); wait.append(row);
       $('messages').append(wait); wait.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }
@@ -149,14 +151,30 @@
   // Loading phases: what the server is doing, roughly, by elapsed time (one request covers all of it).
   const PHASES = [[0, 'Searching the knowledge graph…'], [3, 'Reading the evidence…'], [9, 'Reasoning over the records…'],
                   [25, 'Still working. A large evidence set can take up to a minute…']];
-  let loadingStart = 0, loadingTimer = null;
+  // Working animation in kitchen terms: a spinning glyph, a verb that changes every few seconds, the seconds so
+  // far and (smaller) what the server is really doing.
+  const GLYPHS = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢'];
+  const VERBS = ['Marinating', 'Searing', 'Flipping', 'Sizzling', 'Basting', 'Simmering', 'Browning', 'Juicing', 'Seasoning',
+                 'Grilling', 'Caramelizing', 'Smoking', 'Roasting', 'Reducing', 'Tenderizing', 'Resting', 'Plating'];
+  const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let loadingStart = 0, loadingTimer = null, verbOrder = [], tick = 0;
   function loadingLabel() {
     const s = (Date.now() - loadingStart) / 1000; let label = PHASES[0][1];
     PHASES.forEach(([t, l]) => { if (s >= t) label = l; }); return label;
   }
+  function cookingVerb() { return verbOrder[Math.floor((Date.now() - loadingStart) / 2600) % verbOrder.length] || VERBS[0]; }
+  function loadingMeta() { return '(' + Math.floor((Date.now() - loadingStart) / 1000) + 's · ' + loadingLabel().replace(/…$/, '').toLowerCase() + ')'; }
   function startLoading() {
-    loadingStart = Date.now(); clearInterval(loadingTimer);
-    loadingTimer = setInterval(() => { const el = document.querySelector('.message.waiting .label'); if (el) el.textContent = loadingLabel(); }, 1000);
+    loadingStart = Date.now(); tick = 0; clearInterval(loadingTimer);
+    verbOrder = VERBS.slice().sort(() => Math.random() - 0.5);
+    loadingTimer = setInterval(() => {
+      const box = document.querySelector('.message.waiting .kg-cooking'); if (!box) return;
+      tick++;
+      if (!calm) box.querySelector('.kg-glyph').textContent = GLYPHS[tick % GLYPHS.length];
+      const verb = cookingVerb() + '…', el = box.querySelector('.kg-verb');
+      if (el.textContent !== verb) el.textContent = verb;
+      box.querySelector('.kg-meta').textContent = loadingMeta();
+    }, 140);
   }
   function stopLoading() { clearInterval(loadingTimer); loadingTimer = null; }
   async function run(action, body, userText) {
@@ -165,7 +183,7 @@
     busy=true; $('ask').disabled=true; $('revise').disabled=true; $('newChat').disabled=true;
     const chat=current();
     chat.messages.push({kind:'user',text:userText}); if(chat.title==='New exploration')chat.title=userText.slice(0,55);
-    render(); $('requestStatus').textContent='Reading graph evidence and building your answer…';
+    render(); $('requestStatus').textContent='';
     try {
       const result=await request(action,body);
       if(result.ask){
@@ -174,7 +192,8 @@
         $('requestStatus').textContent='One short question first, so the graph is searched for the right thing.';
         return;
       }
-      chat.messages.push({kind:'answer',text:result.answer,detail:result.answer_detail||'',evidence:result.evidence,map:result.map});
+      chat.messages.push({kind:'answer',text:result.answer,detail:result.answer_detail||'',evidence:result.evidence,map:result.map,
+                          supplemented:result.supplemented===true,note:result.supplement_note||''});
       if(result.map){chat.maps.push(result.map);viewing=null;}
       if(action==='feedback'){refreshStatus();feedbackRequest=null;$('feedback').value='';$('feedbackForm').hidden=true;}
       $('requestStatus').textContent=result.map ? 'Answer and process map ready.' : 'Answer ready. No ingredient map was created.';

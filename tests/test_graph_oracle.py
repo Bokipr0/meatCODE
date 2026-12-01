@@ -1,4 +1,4 @@
-# Last updated: 2026-11-17 · Codex · graph identity, feedback and isolation regressions.
+# Last updated: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · no-match test pins graph-only mode. Prior: 2026-11-17 · Codex · graph identity, feedback and isolation regressions.
 import importlib.util
 import json
 import os
@@ -45,7 +45,8 @@ class GraphTests(unittest.TestCase):
   m=self.ask()
   with self.assertRaises(ValueError):g.dispatch('feedback',{'map_id':m['id'],'comment':'Correction','entity_ids':['forged'],'request_id':'feedback-request-0123456789'},self.session,self.model)
  def test_no_match_does_not_call_model(self):
-  r=g.dispatch('ask',{'question':'zzzzzzz'},self.session,lambda _:self.fail('model should not run'))
+  # graph-only mode (KG_ORACLE_SUPPLEMENT=0); the default now answers from general knowledge, flagged (test_graph_oracle_funnel.py)
+  with patch.dict(os.environ,{'KG_ORACLE_SUPPLEMENT':'0'}):r=g.dispatch('ask',{'question':'zzzzzzz'},self.session,lambda _:self.fail('model should not run'))
   self.assertIsNone(r['map'])
  def test_fork_retains_map_lineage(self):
   m=self.ask();next_map=g.dispatch('ask',{'question':'reaction','map_id':m['id']},self.session,self.model)['map'];self.assertEqual(next_map['parent_id'],m['id'])

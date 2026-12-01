@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · + the classic 'what are you looking for?' check (type options kept, also with no records); ask replies carry action/asked/max. Prior: 2026-12-01 UTC · graph-aware question funnel + short answers in the Graph Oracle
+# Last updated: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · + tolerant reading of the model reply; + supplementary knowledge beyond the graph (flagged), incl. no-record answers. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · + the classic 'what are you looking for?' check (type options kept, also with no records); ask replies carry action/asked/max. Prior: 2026-12-01 UTC · graph-aware question funnel + short answers in the Graph Oracle
 """The Graph Oracle searches the graph BEFORE deciding whether to ask; it asks at most 2 questions, only about branches
 the retrieved records contain (options named from the graph), and answers in the classic Oracle's short style with the
 supporting detail split off. KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour (test_graph_oracle_guided.py)."""
@@ -51,6 +51,7 @@ class GraphFunnelTests(unittest.TestCase):
                                            "KG_ORACLE_STATE_DIR": str(Path(self.tmp.name) / "state")})
         self.env.start()
         os.environ.pop("KG_ORACLE_GRAPH_FUNNEL", None)
+        os.environ.pop("KG_ORACLE_SUPPLEMENT", None)
         g.CACHE.clear()
         self.session, self.prompts = "tester-session-capability-0123456789", []
 
@@ -123,6 +124,7 @@ class GraphFunnelTests(unittest.TestCase):
         self.assertEqual(out["ask"]["action"], "clarify")
 
     def test_no_graph_records_and_a_branch_question_means_answer(self):
+        os.environ["KG_ORACLE_SUPPLEMENT"] = "0"
         out = self.ask({"question": "zzzz qqqq", "guided": True, "history": []}, dict(ASK, params=[]))
         self.assertNotIn("ask", out)
         self.assertIn("no matching evidence", out["answer"])
@@ -201,6 +203,65 @@ class GraphFunnelTests(unittest.TestCase):
     def test_answer_without_marker_has_empty_detail(self):
         out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, dict(MAP, answer=SHORT))
         self.assertEqual(out["answer_detail"], "")
+
+    # --- reading the model reply ---------------------------------------------------------------------------------
+    def test_text_after_the_json_does_not_fail_the_request(self):
+        reply = json.dumps(MAP) + "\n\nNote: I kept the answer short as requested."
+        out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, reply)
+        self.assertEqual(out["answer"], SHORT)
+
+    def test_text_before_the_json_fences_and_raw_line_breaks_are_accepted(self):
+        raw = 'Here is the result:\n```json\n{"answer": "Line one.\nNext step: check [cysteine].", "ingredient_question": false}\n```'
+        out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, raw)
+        self.assertIn("Next step:", out["answer"])
+
+    def test_a_reply_without_json_is_used_as_the_answer(self):
+        out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, "Plain words. Next step: ask again.")
+        self.assertEqual(out["answer"], "Plain words. Next step: ask again.")
+        self.assertIsNone(out["map"])
+
+    def test_a_cut_off_reply_is_refused_in_plain_words(self):
+        with self.assertRaises(ValueError) as ctx:
+            self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, '{"answer": "Combine cys')
+        self.assertIn("incomplete reply", str(ctx.exception))
+        self.assertNotIn("char", str(ctx.exception))
+
+    # --- beyond the graph ----------------------------------------------------------------------------------------
+    def test_prompt_makes_the_graph_primary_not_closed(self):
+        self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, MAP)
+        p = self.prompts[0]
+        self.assertIn("PRIMARY evidence", p)
+        self.assertIn("not a closed dataset", p)
+        self.assertIn("NO entity ID in brackets", p)
+        self.assertNotIn("Use ONLY the supplied", p)
+
+    def test_supplemented_answer_is_flagged_and_the_map_stays_graph_only(self):
+        reply = dict(MAP, supplemented=True, supplement_note="Strecker degradation background",
+                     stages={"Precursors": ["cysteine", "ribose", "glutathione"]})
+        out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, reply)
+        self.assertTrue(out["supplemented"])
+        self.assertEqual(out["supplement_note"], "Strecker degradation background")
+        self.assertEqual(out["source"], "knowledge_graph_plus_model")
+        self.assertEqual(out["map"]["stages"]["Precursors"], ["cysteine", "ribose"])   # "glutathione" is not a record
+
+    def test_graph_only_answer_is_not_flagged(self):
+        out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, MAP)
+        self.assertFalse(out["supplemented"])
+        self.assertEqual(out["source"], "knowledge_graph_only")
+
+    def test_no_graph_records_still_gets_an_answer_flagged_as_beyond_the_graph(self):
+        reply = {"answer": "The Maillard reaction is... Next step: open a review.", "ingredient_question": False}
+        out = self.ask({"question": "zzzz qqqq", "guided": True, "history": [], "skip": True}, reply)
+        self.assertIn("Maillard", out["answer"])
+        self.assertTrue(out["supplemented"])
+        self.assertIsNone(out["map"])
+        self.assertEqual(out["evidence"], [])
+
+    def test_supplement_switch_restores_graph_only(self):
+        os.environ["KG_ORACLE_SUPPLEMENT"] = "0"
+        out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, dict(MAP, supplemented=True))
+        self.assertIn("Use ONLY the supplied", self.prompts[0])
+        self.assertNotIn("supplemented", out)
 
     # --- the off switch ------------------------------------------------------------------------------------------
     def test_off_switch_restores_the_previous_answer(self):
