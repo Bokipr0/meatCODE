@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · one-time setup for kg_intake.pdf_source on the kg-lightrag branch
-"""Create kg_intake.pdf_source on the kg-lightrag Neon branch and a login for the intake service.
+# Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · one-time setup for knowledge_graph.pdf_source on the kg-lightrag branch
+"""Create knowledge_graph.pdf_source on the kg-lightrag Neon branch and a login for the intake service.
 
     python3 infra/kg-intake/setup_pdf_store.py            # apply SQL, (re)issue the writer password, verify
     python3 infra/kg-intake/setup_pdf_store.py --verify   # only check the saved credential
@@ -46,9 +46,9 @@ def verify(url: str) -> None:
     con = psycopg2.connect(url, connect_timeout=20)
     try:
         cur = con.cursor()
-        cur.execute("SELECT current_user, current_database(), (SELECT count(*) FROM kg_intake.pdf_source)")
+        cur.execute("SELECT current_user, current_database(), (SELECT count(*) FROM knowledge_graph.pdf_source)")
         user, db, n = cur.fetchone()
-        cur.execute("SELECT has_table_privilege('kg_intake.pdf_source','UPDATE'), has_table_privilege('kg_intake.pdf_source','DELETE')")
+        cur.execute("SELECT has_table_privilege('knowledge_graph.pdf_source','UPDATE'), has_table_privilege('knowledge_graph.pdf_source','DELETE')")
         upd, dele = cur.fetchone()
         print(f"writer login OK: user={user} db={db} rows={n} can_update={upd} can_delete={dele}")
         if upd or dele:

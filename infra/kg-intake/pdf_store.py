@@ -1,5 +1,5 @@
 # Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · each row also carries the paper's pipeline status, DOI and reason, copied from the worker ledger · prev Claude (Opus 5.5) · original intake PDFs stored in Neon (kg-lightrag branch) before parsing
-"""Store every PDF the intake accepts in Neon: kg_intake.pdf_source on the kg-lightrag branch.
+"""Store every PDF the intake accepts in Neon: knowledge_graph.pdf_source on the kg-lightrag branch.
 
 * store_now(): called by the upload handler BEFORE the file is moved into the inbox, so a PDF is in Neon before
   the worker can start parsing it. A Neon problem never refuses an upload: the file is still queued and the
@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 URL_ENV = "KG_PDF_DATABASE_URL"
-INSERT = ("INSERT INTO kg_intake.pdf_source (sha256, file_name, uploader, rights, size_bytes, pdf, received_at) "
+INSERT = ("INSERT INTO knowledge_graph.pdf_source (sha256, file_name, uploader, rights, size_bytes, pdf, received_at) "
           "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (sha256) DO NOTHING")
 _wake = threading.Event()
 _state = {"stored": None, "missing_files": 0, "last_sync": None, "last_error": None, "statuses": None}
@@ -89,7 +89,7 @@ def sync_statuses(con, ledger: Path | None) -> int:
     """Bring every Neon row's status, DOI and reason in line with the ledger. Returns how many rows changed."""
     states = ledger_states(ledger)
     with con.cursor() as cur:
-        cur.execute("SELECT sha256, graph_status, doi, status_detail FROM kg_intake.pdf_source")
+        cur.execute("SELECT sha256, graph_status, doi, status_detail FROM knowledge_graph.pdf_source")
         current = {row[0]: (row[1], row[2], row[3]) for row in cur}
     changed, counts = 0, {}
     for sha, have in current.items():
@@ -97,7 +97,7 @@ def sync_statuses(con, ledger: Path | None) -> int:
         counts[want[0]] = counts.get(want[0], 0) + 1
         if want != have:
             with con.cursor() as cur:
-                cur.execute("UPDATE kg_intake.pdf_source SET graph_status=%s, doi=%s, status_detail=%s, status_updated_at=now() "
+                cur.execute("UPDATE knowledge_graph.pdf_source SET graph_status=%s, doi=%s, status_detail=%s, status_updated_at=now() "
                             "WHERE sha256=%s", (want[0], want[1], want[2], sha))
             changed += 1
     con.commit()
@@ -113,7 +113,7 @@ def sync_once(prov: Path, inbox: Path, ledger: Path | None = None) -> int:
     added = missing = 0
     try:
         with con.cursor() as cur:
-            cur.execute("SELECT sha256 FROM kg_intake.pdf_source")
+            cur.execute("SELECT sha256 FROM knowledge_graph.pdf_source")
             have = {row[0] for row in cur}
         for record in sorted(prov.glob("*.json")):
             try:

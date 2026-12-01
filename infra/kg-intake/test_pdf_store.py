@@ -12,7 +12,7 @@ import pdf_store  # noqa: E402
 
 
 class FakeDB:
-    """Stands in for a psycopg2 connection to kg_intake.pdf_source."""
+    """Stands in for a psycopg2 connection to knowledge_graph.pdf_source."""
     def __init__(self, fail=False): self.rows, self.fail, self.opened = {}, fail, 0
     def connect(self):
         if self.fail: raise ConnectionError("neon down")
@@ -22,7 +22,7 @@ class FakeDB:
     def __exit__(self, *a): return False
     def execute(self, sql, params=None):
         if sql.startswith("SELECT sha256, graph_status"): self._result = [(k, v.get("status", "waiting"), v.get("doi"), v.get("detail")) for k, v in self.rows.items()]
-        elif sql.startswith("UPDATE kg_intake.pdf_source SET graph_status"): self.rows[params[3]].update(status=params[0], doi=params[1], detail=params[2])
+        elif sql.startswith("UPDATE knowledge_graph.pdf_source SET graph_status"): self.rows[params[3]].update(status=params[0], doi=params[1], detail=params[2])
         elif sql.startswith("SELECT sha256"): self._result = [(k,) for k in self.rows]
         else:
             sha, name, uploader, rights, size, pdf, received = params
