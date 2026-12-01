@@ -1,0 +1,86 @@
+# Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · runs at 03:00 Israel time all year; also backs up the code (all branches, full history).
+name: Nightly backups to S3 (databases and code)
+
+on:
+  schedule:
+    # 03:00 in Israel, every night. GitHub cron only knows UTC, so there is one entry per season;
+    # the "gate" job lets through only the one that is 03:00 Israel time on that date.
+    - cron: "0 0 * * *"   # 03:00 Israel summer time (UTC+3)
+    - cron: "0 1 * * *"   # 03:00 Israel winter time (UTC+2)
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-neon-s3-backup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  gate:
+    name: Is this the 03:00 Israel run?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - id: decide
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          CRON: ${{ github.event.schedule }}
+        run: |
+          set -euo pipefail
+          # Decided by Israel's UTC offset on this date, not by the clock, so a late start still runs.
+          offset="$(TZ=Asia/Jerusalem date +%z)"
+          run=false
+          if [ "$EVENT" != "schedule" ]; then run=true
+          elif [ "$CRON" = "0 0 * * *" ] && [ "$offset" = "+0300" ]; then run=true
+          elif [ "$CRON" = "0 1 * * *" ] && [ "$offset" = "+0200" ]; then run=true
+          fi
+          echo "event=$EVENT cron=$CRON israel_offset=$offset run=$run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  backup:
+    name: Back up science and research databases, and the code
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      BACKUP_CODE_DIR: ${{ github.workspace }}
+      SCIENCE_DATABASE_URL_UNPOOLED: ${{ secrets.SCIENCE_DATABASE_URL_UNPOOLED }}
+      RESEARCH_DATABASE_URL_UNPOOLED: ${{ secrets.RESEARCH_DATABASE_URL_UNPOOLED }}
+      BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
+      BACKUP_S3_PREFIX: meatcode
+
+    steps:
+      - name: Check out the reviewed backup code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0          # full history of every branch and tag: the code backup needs all of it
+
+      - name: Install PostgreSQL 18 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-common ca-certificates
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install --yes postgresql-client-18
+          pg_dump --version
+          pg_restore --version
+          aws --version
+
+      - name: Obtain short-lived AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: ${{ vars.BACKUP_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.BACKUP_AWS_REGION }}
+          role-session-name: meatcode-nightly-backup
+
+      - name: Create, verify, and upload both database archives and the code bundle
+        run: python3 pipeline/nightly_s3_backup.py
