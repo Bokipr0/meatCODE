@@ -49,7 +49,7 @@ services:
       - {key: EMBEDDING_TIMEOUT, value: "120"}
       - {key: EMBEDDING_BATCH_NUM, value: "32"}
       - {key: EMBEDDING_FUNC_MAX_ASYNC, value: "4"}
-      - {key: MAX_ASYNC, value: "2"}
+      - {key: MAX_ASYNC, value: "6"}                # Claude requests in parallel per paper (was 2 until 2026-12-01; Lior: faster queue). Lower it again on rate-limit errors or memory pressure.
       - {key: MAX_GRAPH_NODES, value: "20000"}       # default 1000 silently truncates graph export/map
 
   # --- Cloud intake (approved 2026-11-21: full GROBID on 4 GB; uploads = intake-key holders, open-access/rights-cleared only) ---
