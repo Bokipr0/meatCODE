@@ -1,5 +1,5 @@
 # Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · runs at 03:00 Israel time all year; also backs up the code (all branches, full history).
-name: Nightly backups to S3 (databases and code)
+name: Nightly backups to S3 (databases, code, knowledge graph)
 
 on:
   schedule:
@@ -51,6 +51,14 @@ jobs:
     timeout-minutes: 50
     env:
       BACKUP_CODE_DIR: ${{ github.workspace }}
+      # Knowledge graph (LightRAG workspace), fetched through the intake service. Skipped while KG_EXPORT_URL is unset.
+      KG_EXPORT_URL: ${{ vars.KG_EXPORT_URL }}
+      KG_EXPORT_KEY: ${{ secrets.KG_EXPORT_KEY }}
+      # Optional second copy of the graph in Neon object storage. Skipped while these are unset.
+      NEON_KG_S3_ENDPOINT: ${{ vars.NEON_KG_S3_ENDPOINT }}
+      NEON_KG_BUCKET: ${{ vars.NEON_KG_BUCKET }}
+      NEON_KG_ACCESS_KEY_ID: ${{ secrets.NEON_KG_ACCESS_KEY_ID }}
+      NEON_KG_SECRET_ACCESS_KEY: ${{ secrets.NEON_KG_SECRET_ACCESS_KEY }}
       SCIENCE_DATABASE_URL_UNPOOLED: ${{ secrets.SCIENCE_DATABASE_URL_UNPOOLED }}
       RESEARCH_DATABASE_URL_UNPOOLED: ${{ secrets.RESEARCH_DATABASE_URL_UNPOOLED }}
       BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
@@ -82,5 +90,5 @@ jobs:
           aws-region: ${{ vars.BACKUP_AWS_REGION }}
           role-session-name: meatcode-nightly-backup
 
-      - name: Create, verify, and upload both database archives and the code bundle
+      - name: Create, verify, and upload the database archives, the code bundle and the knowledge graph
         run: python3 pipeline/nightly_s3_backup.py

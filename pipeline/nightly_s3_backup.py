@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Create verified Neon pg_dump archives and upload them to a versioned S3 bucket.
 
-Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · also backs up the code: when BACKUP_CODE_DIR
+Last updated: 2026-12-01 14:35 UTC · Claude (Opus 5.5) · one dated folder per night (nightly/YYYY-MM-DD/) · prev: Lior with Claude (Fable 5.2) · also backs up the code: when BACKUP_CODE_DIR
 names a full git checkout, every branch and tag with its history is packed into one `code.bundle`, verified
-and uploaded beside the database archives. A code failure never stops the database backup.
+and uploaded beside the database archives. A code failure never stops the database backup. Also backs up the LightRAG knowledge graph
+(KG_EXPORT_URL + KG_EXPORT_KEY: whole workspace as kg.tar.gz, read back before upload; optional copy to Neon
+storage with NEON_KG_*). Each night's files go in
+one folder named by its UTC date: meatcode/nightly/YYYY-MM-DD/. A failure
+also writes a one-line cause to the run summary (program output is kept to the step log).
 
 This program is intentionally dependency-free. It delegates database backup/validation to
 Postgres' pg_dump/pg_restore and storage to the AWS CLI. Credentials are accepted only via
@@ -12,12 +16,17 @@ environment variables and are never placed in command arguments or output.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
+import time
+import urllib.request
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Mapping
@@ -32,6 +41,21 @@ DATABASE_URL_VARIABLES = (
 
 class BackupError(RuntimeError):
     """An expected backup precondition or verification failed."""
+
+
+class CommandError(BackupError):
+    """A program (pg_dump, aws, git) failed. Its own output may name hosts or users, so only the
+    program name is shown in the run summary; the full text stays in the step log."""
+
+    def __init__(self, message: str, summary: str):
+        super().__init__(message)
+        self.summary = summary
+
+
+def public_summary(exc: BackupError) -> str:
+    """One line that is safe to show on the run's summary page (readable without opening the log)."""
+    text = exc.summary if isinstance(exc, CommandError) else str(exc)
+    return " ".join(text.split())[:300]
 
 
 @dataclass(frozen=True)
@@ -58,7 +82,7 @@ def postgres_connection(url: str) -> tuple[dict[str, str], tuple[str, int, str]]
     """
     parsed = urlsplit(url)
     if parsed.scheme not in {"postgres", "postgresql"}:
-        raise BackupError("Database URL must use postgres:// or postgresql://")
+        raise BackupError("the value must start with postgresql:// (paste only the address, without 'psql' or quotes)")
     if not parsed.hostname or not parsed.username or not parsed.path.strip("/"):
         raise BackupError("Database URL must include host, user, and database name")
     if "-pooler." in parsed.hostname:
@@ -85,7 +109,13 @@ def postgres_connection(url: str) -> tuple[dict[str, str], tuple[str, int, str]]
 def load_targets(env: Mapping[str, str]) -> list[DatabaseTarget]:
     targets: list[DatabaseTarget] = []
     for label, variable in DATABASE_URL_VARIABLES:
-        connection, identity = postgres_connection(_required(env, variable))
+        try:
+            connection, identity = postgres_connection(_required(env, variable))
+        except BackupError as exc:
+            # Name the secret at fault (never its value) so the fix is obvious from the run summary.
+            if variable in str(exc):
+                raise
+            raise BackupError(f"{variable}: {exc}") from None
         targets.append(DatabaseTarget(label, variable, connection, identity))
     if len({target.identity for target in targets}) != len(targets):
         raise BackupError("Science and research backup URLs point to the same database")
@@ -106,7 +136,8 @@ def _run(args: list[str], *, env: Mapping[str, str] | None = None) -> subprocess
         raise BackupError(f"Required program is not installed: {args[0]}") from exc
     except subprocess.CalledProcessError as exc:
         diagnostic = (exc.stderr or exc.stdout or "command failed").strip()[:500]
-        raise BackupError(f"{Path(args[0]).name} failed: {diagnostic}") from exc
+        name = Path(args[0]).name
+        raise CommandError(f"{name} failed: {diagnostic}", f"{name} failed; open this step's log for its message") from exc
     except subprocess.TimeoutExpired as exc:
         raise BackupError(f"{Path(args[0]).name} exceeded the 45 minute timeout") from exc
 
@@ -125,7 +156,8 @@ def _database_process_env(connection: Mapping[str, str]) -> dict[str, str]:
     # Remove them so each child process receives only the credential class it requires.
     for _, variable in DATABASE_URL_VARIABLES:
         process_env.pop(variable, None)
-    for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
+    for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+                "KG_EXPORT_KEY", "NEON_KG_ACCESS_KEY_ID", "NEON_KG_SECRET_ACCESS_KEY"):
         process_env.pop(key, None)
     for key in (
         "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGSSLMODE",
@@ -140,7 +172,7 @@ def _aws_process_env() -> dict[str, str]:
     process_env = dict(os.environ)
     for _, variable in DATABASE_URL_VARIABLES:
         process_env.pop(variable, None)
-    for key in ("PGPASSWORD", "PGPASSFILE"):
+    for key in ("PGPASSWORD", "PGPASSFILE", "KG_EXPORT_KEY", "NEON_KG_ACCESS_KEY_ID", "NEON_KG_SECRET_ACCESS_KEY"):
         process_env.pop(key, None)
     return process_env
 
@@ -150,7 +182,8 @@ def _plain_process_env() -> dict[str, str]:
     process_env = dict(os.environ)
     for _, variable in DATABASE_URL_VARIABLES:
         process_env.pop(variable, None)
-    for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "PGPASSWORD", "PGPASSFILE"):
+    for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "PGPASSWORD", "PGPASSFILE",
+                "KG_EXPORT_KEY", "NEON_KG_ACCESS_KEY_ID", "NEON_KG_SECRET_ACCESS_KEY"):
         process_env.pop(key, None)
     return process_env
 
@@ -189,6 +222,99 @@ def create_code_bundle(repo_dir: Path, output: Path) -> dict[str, object]:
         "tags": sum(1 for line in heads if " refs/tags/" in line),
         "bundle_verified": True,
     }
+
+
+def inspect_graph_archive(path: Path) -> dict[str, object]:
+    """Read the whole knowledge-graph archive back: every JSON file must parse and the graph file must hold
+    nodes. A download that was cut off, or taken while LightRAG was rewriting a file, fails here."""
+    files, nodes, edges, documents, graph_seen = 0, 0, 0, None, False
+    try:
+        with gzip.open(path, "rb") as whole:      # to the very end: a missing tail fails the gzip check
+            while whole.read(1 << 20):
+                pass
+        with tarfile.open(path, mode="r:gz") as archive:
+            for member in archive:
+                if not member.isfile():
+                    continue
+                files += 1
+                handle = archive.extractfile(member)
+                name = member.name.rsplit("/", 1)[-1]
+                if name.endswith(".json"):
+                    data = json.load(handle)
+                    if name == "kv_store_doc_status.json" and isinstance(data, dict):
+                        documents = (documents or 0) + len(data)
+                elif name.endswith(".graphml"):
+                    graph_seen = True
+                    for _, element in ET.iterparse(handle):
+                        tag = element.tag.rsplit("}", 1)[-1]
+                        if tag == "node":
+                            nodes += 1
+                        elif tag == "edge":
+                            edges += 1
+                        element.clear()
+                else:
+                    while handle.read(1 << 20):
+                        pass
+    except (OSError, EOFError, ValueError, tarfile.TarError, ET.ParseError) as exc:
+        raise BackupError(f"The knowledge-graph archive is incomplete or unreadable ({type(exc).__name__})") from None
+    if not graph_seen or nodes == 0:
+        raise BackupError("The knowledge-graph archive holds no graph nodes")
+    return {"files": files, "nodes": nodes, "edges": edges, "documents": documents}
+
+
+def download_graph_archive(url: str, key: str, output: Path) -> dict[str, object]:
+    """Download the LightRAG workspace through the intake service and check it. One retry: an archive
+    taken at the moment LightRAG rewrites a file can be inconsistent."""
+    if not url.startswith("https://"):
+        raise BackupError("KG_EXPORT_URL must be an https address")
+    last = None
+    for attempt in (1, 2):
+        try:
+            request = urllib.request.Request(url, headers={"X-Intake-Key": key, "Accept": "application/gzip"})
+            with urllib.request.urlopen(request, timeout=300) as response, output.open("wb") as target:
+                while True:
+                    block = response.read(1 << 20)
+                    if not block:
+                        break
+                    target.write(block)
+            result = inspect_graph_archive(output)
+            result.update(bytes=output.stat().st_size, sha256=_sha256(output), archive_verified=True)
+            return result
+        except urllib.error.HTTPError as exc:
+            last = BackupError(f"The knowledge-graph export answered HTTP {exc.code}")
+        except OSError as exc:
+            last = BackupError(f"The knowledge-graph export is unreachable ({type(exc).__name__})")
+        except BackupError as exc:
+            last = exc
+        if attempt == 1:
+            time.sleep(int(os.environ.get("KG_EXPORT_RETRY_SECONDS", "60")))
+    raise last
+
+
+def copy_graph_to_neon(path: Path, env: Mapping[str, str], sha256: str) -> str | None:
+    """Second home for the graph archive: the Neon project's object storage (S3-compatible). Optional;
+    runs only when all four NEON_KG_* settings exist. Seven rolling copies, one per weekday."""
+    names = ("NEON_KG_S3_ENDPOINT", "NEON_KG_BUCKET", "NEON_KG_ACCESS_KEY_ID", "NEON_KG_SECRET_ACCESS_KEY")
+    values = [str(env.get(name, "")).strip() for name in names]
+    if not any(values):
+        return None
+    if not all(values):
+        raise BackupError("Neon copy of the graph needs all of: " + ", ".join(names))
+    endpoint, bucket, access, secret = values
+    if not endpoint.startswith("https://"):
+        raise BackupError("NEON_KG_S3_ENDPOINT must be an https address")
+    key = f"nightly/weekday-{datetime.now(timezone.utc).isoweekday()}/rag_storage.tar.gz"
+    neon_env = _plain_process_env()
+    neon_env.update(AWS_ACCESS_KEY_ID=access, AWS_SECRET_ACCESS_KEY=secret,
+                    AWS_DEFAULT_REGION=str(env.get("NEON_KG_REGION", "eu-central-1")), AWS_EC2_METADATA_DISABLED="true")
+    neon_env.pop("AWS_SESSION_TOKEN", None)
+    base = ["aws", "--endpoint-url", endpoint]
+    _run(base + ["configure", "set", "default.s3.addressing_style", "path"], env=neon_env)
+    _run(base + ["s3", "cp", str(path), f"s3://{bucket}/{key}", "--only-show-errors", "--metadata", f"sha256={sha256}"], env=neon_env)
+    head = json.loads(_run(base + ["s3api", "head-object", "--bucket", bucket, "--key", key, "--output", "json"], env=neon_env).stdout)
+    if int(head.get("ContentLength", -1)) != path.stat().st_size:
+        raise BackupError("Neon size verification failed for the graph archive")
+    return f"{bucket}/{key}"
 
 
 def verify_bucket(bucket: str) -> None:
@@ -262,7 +388,10 @@ def main(env: Mapping[str, str] | None = None) -> int:
 
     now = datetime.now(timezone.utc)
     run_id = now.strftime("%Y%m%dT%H%M%SZ")
-    base_key = f"{prefix}/nightly/{now:%Y/%m/%d}/{run_id}"
+    # One folder per night, named by its date (e.g. nightly/2026-12-01/), so a month shows ~30 dated folders.
+    # A second run on the same date writes into the same folder; the bucket keeps the replaced files as
+    # older versions (31-day lifecycle), so nothing is lost.
+    base_key = f"{prefix}/nightly/{now:%Y-%m-%d}"
     manifest: dict[str, object] = {
         "format_version": 1,
         "created_utc": now.isoformat(),
@@ -273,8 +402,11 @@ def main(env: Mapping[str, str] | None = None) -> int:
         "databases": [],
         "code": None,
     }
+    manifest["knowledge_graph"] = None
     code_dir = str(source_env.get("BACKUP_CODE_DIR", "")).strip()
     code_error = None
+    graph_url = str(source_env.get("KG_EXPORT_URL", "")).strip()
+    graph_error = None
 
     with tempfile.TemporaryDirectory(prefix="meatcode-nightly-backup-") as temp:
         temp_dir = Path(temp)
@@ -308,6 +440,32 @@ def main(env: Mapping[str, str] | None = None) -> int:
                 code_error = str(exc)
                 manifest["code"] = {"error": code_error}
 
+        if graph_url:
+            # The LightRAG knowledge graph (graph, text chunks, vectors): downloaded whole, read back, stored
+            # beside the databases, and copied to Neon storage when that is configured. Never fatal to the rest.
+            try:
+                archive = temp_dir / "kg.tar.gz"
+                result = download_graph_archive(graph_url, _required(source_env, "KG_EXPORT_KEY"), archive)
+                key = f"{base_key}/kg.tar.gz"
+                upload_verified(
+                    archive, bucket=bucket, key=key, sha256=str(result["sha256"]),
+                    content_type="application/gzip",
+                )
+                result["s3_key"] = key
+                manifest["knowledge_graph"] = result
+                print(f"Uploaded and verified knowledge graph: {result['bytes']} bytes, "
+                      f"{result['nodes']} nodes, {result['edges']} edges, {result['documents']} documents")
+                try:
+                    result["neon_copy"] = copy_graph_to_neon(archive, source_env, str(result["sha256"]))
+                    if result["neon_copy"]:
+                        print(f"Copied the knowledge graph to Neon storage: {result['neon_copy']}")
+                except BackupError as exc:
+                    graph_error = f"stored in S3, but the Neon copy failed: {public_summary(exc)}"
+                    result["neon_copy_error"] = graph_error
+            except BackupError as exc:
+                graph_error = str(exc)
+                manifest["knowledge_graph"] = {"error": public_summary(exc)}
+
         manifest_path = temp_dir / "manifest.json"
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         manifest_sha = _sha256(manifest_path)
@@ -322,8 +480,10 @@ def main(env: Mapping[str, str] | None = None) -> int:
             sha256=manifest_sha, content_type="application/json",
         )
 
-    if code_error:
-        raise BackupError(f"Databases are backed up, but the code backup failed: {code_error}")
+    problems = [text for text in (code_error and f"code backup failed: {code_error}",
+                                  graph_error and f"knowledge-graph backup: {graph_error}") if text]
+    if problems:
+        raise BackupError("Databases are backed up, but the " + "; ".join(problems))
     print(f"Nightly backup complete: s3://{bucket}/{base_key}/manifest.json")
     return 0
 
@@ -333,4 +493,7 @@ if __name__ == "__main__":
         raise SystemExit(main())
     except BackupError as exc:
         print(f"BACKUP FAILED: {exc}", file=os.sys.stderr)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            # Shown on the run's summary page as an annotation, so the cause is visible without the log.
+            print(f"::error title=Backup failed::{public_summary(exc)}")
         raise SystemExit(1)

@@ -145,6 +145,10 @@ class NightlyS3BackupTests(unittest.TestCase):
         self.assertEqual(len(uploads), 5)
         self.assertEqual(manifest["code"]["branches"], ["dev", "main"])
         self.assertTrue(manifest["code"]["s3_key"].endswith("/code.bundle"))
+        dated = [key for key in uploads if not key.startswith("meatcode/latest/")]
+        self.assertTrue(dated)
+        for key in dated:  # one folder per night, named by date: meatcode/nightly/YYYY-MM-DD/<file>
+            self.assertRegex(key, r"^meatcode/nightly/\d{4}-\d{2}-\d{2}/[^/]+$")
 
     def test_a_code_failure_keeps_the_database_backup_and_fails_the_run(self):
         def bundle(repo_dir, output):
@@ -193,6 +197,100 @@ class NightlyS3BackupTests(unittest.TestCase):
         with mock.patch.object(backup, "_run", return_value=mock.Mock(stdout="true\n")):
             with self.assertRaisesRegex(backup.BackupError, "full history"):
                 backup.create_code_bundle(Path("/checkout"), Path("/tmp/code.bundle"))
+
+    def test_run_summary_names_the_cause_but_never_repeats_program_output(self):
+        plain = backup.BackupError("Required environment variable BACKUP_S3_BUCKET is not set")
+        self.assertEqual(backup.public_summary(plain), "Required environment variable BACKUP_S3_BUCKET is not set")
+        failure = backup.subprocess.CalledProcessError(1, ["pg_dump"], stderr='connection to "ep-secret.neon.tech" failed for user "bob"')
+        with mock.patch.object(backup.subprocess, "run", side_effect=failure):
+            with self.assertRaises(backup.CommandError) as caught:
+                backup._run(["pg_dump"])
+        self.assertIn("ep-secret", str(caught.exception))                 # full text for the step log
+        self.assertNotIn("ep-secret", backup.public_summary(caught.exception))
+        self.assertNotIn("bob", backup.public_summary(caught.exception))
+        self.assertIn("pg_dump failed", backup.public_summary(caught.exception))
+
+    # ---- knowledge graph (2026-12-01) ----
+
+    @staticmethod
+    def _graph_archive(folder, *, cut=False, bad_json=False):
+        import io, tarfile
+        path = Path(folder) / "kg.tar.gz"
+        graph = b"<graphml xmlns='http://graphml.graphdrawing.org/xmlns'><graph><node id='a'/><node id='b'/><edge source='a' target='b'/></graph></graphml>"
+        files = {"graph_chunk_entity_relation.graphml": graph, "kv_store_doc_status.json": b'{"d1": {}, "d2": {}}',
+                 "vdb_entities.json": b'{"data": [' if bad_json else b'{"data": []}'}
+        with tarfile.open(path, "w:gz") as archive:
+            for name, body in files.items():
+                info = tarfile.TarInfo(name); info.size = len(body); archive.addfile(info, io.BytesIO(body))
+        if cut:
+            path.write_bytes(path.read_bytes()[:-20])
+        return path
+
+    def test_graph_archive_is_read_back_and_counted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.assertEqual(backup.inspect_graph_archive(self._graph_archive(temp)),
+                             {"files": 3, "nodes": 2, "edges": 1, "documents": 2})
+            for broken in ({"cut": True}, {"bad_json": True}):
+                with self.assertRaisesRegex(backup.BackupError, "incomplete or unreadable"):
+                    backup.inspect_graph_archive(self._graph_archive(temp, **broken))
+
+    def test_graph_is_stored_in_s3_and_copied_to_neon_without_leaking_keys(self):
+        uploads, manifests, commands = [], [], []
+        with tempfile.TemporaryDirectory() as temp:
+            source = self._graph_archive(temp)
+
+            def fake_download(url, key, output):
+                self.assertEqual((url, key), ("https://intake.example/api/kg-export", "machine-key"))
+                output.write_bytes(source.read_bytes())
+                return dict(backup.inspect_graph_archive(output), bytes=output.stat().st_size, sha256="s", archive_verified=True)
+
+            def fake_run(args, env=None):
+                commands.append((args, env))
+                return mock.Mock(stdout=backup.json.dumps({"ContentLength": source.stat().st_size}))
+
+            def fake_upload(path, **kwargs):
+                uploads.append(kwargs["key"])
+                if path.name == "manifest.json":
+                    manifests.append(backup.json.loads(path.read_text()))
+
+            env = {**self.ENV, "KG_EXPORT_URL": "https://intake.example/api/kg-export", "KG_EXPORT_KEY": "machine-key",
+                   "NEON_KG_S3_ENDPOINT": "https://storage.example", "NEON_KG_BUCKET": "lightrag-seed",
+                   "NEON_KG_ACCESS_KEY_ID": "neon-id", "NEON_KG_SECRET_ACCESS_KEY": "neon-secret"}
+            with mock.patch.object(backup, "verify_bucket"), mock.patch.object(backup, "create_archive", side_effect=self._fake_archive), \
+                 mock.patch.object(backup, "download_graph_archive", side_effect=fake_download), \
+                 mock.patch.object(backup, "_run", side_effect=fake_run), mock.patch.object(backup, "upload_verified", side_effect=fake_upload):
+                self.assertEqual(backup.main(env), 0)
+        graph = manifests[-1]["knowledge_graph"]
+        self.assertEqual((graph["nodes"], graph["edges"], graph["documents"]), (2, 1, 2))
+        self.assertTrue(graph["s3_key"].endswith("/kg.tar.gz")); self.assertIn("kg.tar.gz", " ".join(uploads))
+        self.assertRegex(graph["neon_copy"], r"^lightrag-seed/nightly/weekday-[1-7]/rag_storage.tar.gz$")
+        self.assertNotIn("neon-secret", backup.json.dumps(manifests[-1])); self.assertNotIn("machine-key", backup.json.dumps(manifests[-1]))
+        for args, child_env in commands:                                  # secrets travel in the environment, never in arguments
+            self.assertNotIn("neon-secret", " ".join(args)); self.assertEqual(child_env["AWS_SECRET_ACCESS_KEY"], "neon-secret")
+            self.assertIn("https://storage.example", args)
+
+    def test_a_graph_failure_keeps_everything_else_and_fails_the_run(self):
+        uploads, manifests = [], []
+
+        def fake_upload(path, **kwargs):
+            uploads.append(kwargs["key"])
+            if path.name == "manifest.json":
+                manifests.append(backup.json.loads(path.read_text()))
+
+        env = {**self.ENV, "KG_EXPORT_URL": "https://intake.example/api/kg-export", "KG_EXPORT_KEY": "k"}
+        with mock.patch.object(backup, "verify_bucket"), mock.patch.object(backup, "create_archive", side_effect=self._fake_archive), \
+             mock.patch.object(backup, "download_graph_archive", side_effect=backup.BackupError("The knowledge-graph export answered HTTP 502")), \
+             mock.patch.object(backup, "upload_verified", side_effect=fake_upload):
+            with self.assertRaisesRegex(backup.BackupError, "knowledge-graph backup"):
+                backup.main(env)
+        self.assertIn("meatcode/latest/manifest.json", uploads)
+        self.assertEqual(manifests[-1]["knowledge_graph"], {"error": "The knowledge-graph export answered HTTP 502"})
+
+    def test_children_never_receive_the_graph_or_neon_secrets(self):
+        with mock.patch.dict(backup.os.environ, {"KG_EXPORT_KEY": "a", "NEON_KG_SECRET_ACCESS_KEY": "b", "NEON_KG_ACCESS_KEY_ID": "c"}):
+            for child in (backup._database_process_env({}), backup._aws_process_env(), backup._plain_process_env()):
+                for name in ("KG_EXPORT_KEY", "NEON_KG_SECRET_ACCESS_KEY", "NEON_KG_ACCESS_KEY_ID"):
+                    self.assertNotIn(name, child)
 
     def test_workflow_runs_at_three_in_israel_all_year_with_full_history(self):
         workflow = (MODULE_PATH.parents[1] / ".github" / "workflows" / "nightly-neon-s3-backup.yml").read_text()

@@ -1,6 +1,6 @@
 # Nightly backups to S3: databases and code
 
-_Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · runs at 03:00 Israel time; code bundle added. Built and tested locally; NOT live until published to `main` and activated (see "Remaining GitHub activation")._
+_Last updated: 2026-12-01 14:35 UTC · Claude (Opus 5.5) · one dated folder per night (nightly/YYYY-MM-DD/) · prev: LIVE since run 46644373299; knowledge-graph backup, Neon copy and restore drill built, not yet published._
 
 ## What is automated
 
@@ -21,9 +21,14 @@ fails, the database archives and the manifest are still stored and the run is ma
 
 The code backup contains only what is on GitHub. Files that exist only on a computer are not in it.
 
-Each run has an immutable timestamped path:
+Each night has one folder, named by its date (UTC; the 03:00 Israel run falls on the same date):
 
-`s3://BUCKET/meatcode/nightly/YYYY/MM/DD/RUN_TIMESTAMP/`
+`s3://BUCKET/meatcode/nightly/YYYY-MM-DD/` (e.g. `nightly/2026-12-01/`), so a month shows about 30 folders.
+
+A second run on the same date (a manual re-run) writes into that night's folder; the files it replaces stay
+available as older versions (S3 "Show versions") until the 31-day lifecycle removes them. S3 shows no date
+next to a folder, only next to the files inside it; the folder name carries the date. The first run
+(1 Dec 2026) used the older layout `nightly/2026/12/01/20261201T…Z/`.
 
 The stable recovery pointer is:
 
@@ -68,6 +73,39 @@ already exist.
 The database URLs must be Neon **direct/unpooled** URLs: their hostnames must not contain
 `-pooler`. Secrets never appear in command arguments, manifests, or logs. AWS access uses
 GitHub OIDC short-lived credentials; no permanent AWS access key is stored in GitHub.
+
+## Knowledge graph (LightRAG)
+
+The graph lives on the LightRAG service's disk on Render, which only that service can read. The nightly
+job fetches the whole workspace (graph file, text chunks, vectors, document status) as one `kg.tar.gz`:
+
+1. `infra/lightrag-cloud/kg_export.py` runs inside the LightRAG container and serves the workspace on port
+   9700. Render routes only LightRAG's own port publicly, so 9700 is reachable from the private network alone.
+   It requires the LightRAG API key.
+2. The intake service exposes `GET /api/kg-export`, which streams that export. It accepts the machine key
+   (`X-Intake-Key`) only; a person's sign-in is refused, because the archive holds the papers' text.
+3. The job downloads it, reads the whole archive back (every JSON file parses, the graph has nodes),
+   uploads it beside the database archives and records nodes, edges and documents in the manifest.
+
+Settings in GitHub: variable `KG_EXPORT_URL` = `https://meatcode-kg-intake.onrender.com/api/kg-export`,
+secret `KG_EXPORT_KEY` = the intake machine key (`INTAKE_API_KEY`). While the variable is unset the step is skipped.
+
+**Copy in Neon.** When these exist, the same archive is also written to the Neon project's object storage,
+seven rolling copies at `nightly/weekday-<1..7>/rag_storage.tar.gz`: variables `NEON_KG_S3_ENDPOINT` =
+`https://br-crimson-fog-alm2s63w.storage.c-3.eu-central-1.aws.neon.tech`, `NEON_KG_BUCKET` = `lightrag-seed`;
+secrets `NEON_KG_ACCESS_KEY_ID` and `NEON_KG_SECRET_ACCESS_KEY` (a Neon storage credential with write scope on
+branch `kg-lightrag`).
+
+To restore: unpack the archive into an empty LightRAG working folder (`/app/data/rag_storage`) and start the service.
+
+## Restore drill
+
+`.github/workflows/backup-restore-drill.yml` runs on the 2nd of each month and on demand. It takes the newest
+manifest, checks every file's SHA-256, restores both database dumps into a throwaway Postgres 17 inside the job,
+confirms every table in each archive exists and counts its rows, clones the code bundle, and reads the graph
+archive. Neon-only objects (the `pg_session_jwt` extension and what depends on it or on Neon roles) cannot exist
+in plain Postgres and are reported, not failed. The report is stored at `meatcode/restore-drills/<time>.json`
+and a one-line result appears on the run summary. Nothing in Neon is touched.
 
 ## Restoring the code
 
