@@ -4,14 +4,9 @@
 # New -> Blueprint -> this repo -> "Blueprint file path" = infra/lightrag-cloud/render.yaml
 # Sizes are starting points: adjust after `kgctl measure` (graph vectors load into RAM).
 services:
-  - type: pserv                         # private: reachable only on Render's internal network
-    name: meatcode-lightrag-ollama
-    runtime: docker
-    dockerfilePath: infra/lightrag-cloud/Dockerfile.ollama
-    dockerContext: infra/lightrag-cloud
-    plan: standard                      # 2 GB; bge-m3 + 8k context
-    region: frankfurt
-    disk: {name: ollama-models, mountPath: /data, sizeGB: 5}
+  # meatcode-lightrag-ollama (bge-m3 inside Render) was removed from this Blueprint on 2026-12-01: unused since
+  # embeddings moved to DeepInfra on 2026-11-22. Removing it here only stops Render managing it; the service
+  # itself is deleted by hand in the dashboard (Settings -> Delete Service).
   - type: web
     name: meatcode-lightrag
     runtime: docker

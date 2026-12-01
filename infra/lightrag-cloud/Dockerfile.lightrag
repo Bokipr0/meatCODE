@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · + kg_export.py (private workspace export for the nightly backup) · prev 2026-11-21 21:34 UTC · Claude (Sonnet 5.5) · LightRAG 1.5.7 image
+# Last updated: 2026-12-01 UTC · Claude (Fable 5.2, graph audit session) · + prompts/ (food-science entity types via ENTITY_TYPE_PROMPT_FILE) · prev 2026-12-01 UTC · Lior with Claude (Fable 5.2) · + kg_export.py (private workspace export for the nightly backup) · prev 2026-11-21 21:34 UTC · Claude (Sonnet 5.5) · LightRAG 1.5.7 image
 # LightRAG 1.5.7 API + WebUI - same version as the frozen local baseline.
 FROM python:3.12-slim
 ARG LIGHTRAG_VERSION=1.5.7
@@ -8,8 +8,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 WORKDIR /app
 COPY entrypoint-lightrag.sh /entrypoint.sh
 COPY kg_export.py /app/kg_export.py
+COPY prompts /app/prompts
 RUN chmod +x /entrypoint.sh
 ENV HOST=0.0.0.0 PORT=9621 WORKING_DIR=/app/data/rag_storage INPUT_DIR=/app/data/inputs
+# Food-science entity types and naming rules (file in prompts/entity_type/). Remove this line to return to LightRAG defaults.
+ENV PROMPT_DIR=/app/prompts ENTITY_TYPE_PROMPT_FILE=meatcode_food_science.yml
 EXPOSE 9621
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s CMD curl -fs http://localhost:9621/health || exit 1
 ENTRYPOINT ["/entrypoint.sh"]

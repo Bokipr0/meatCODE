@@ -1,0 +1,67 @@
+# Last updated: 2026-12-01 UTC · Claude (Fable 5.2, graph audit session) · first version: food-science entity types and naming rules for MeatCODE (replaces LightRAG's general-purpose list)
+# Loaded by LightRAG through ENTITY_TYPE_PROMPT_FILE (see Dockerfile.lightrag). Applies to papers ingested AFTER deploy;
+# entities already in the graph keep their old types. To go back to LightRAG's defaults, remove the ENV line.
+# Why: the 2026-12-01 audit of the graph found 51% of entities were authors, cited papers, journals and cities,
+# 549 groups of the same thing under several names, and table/figure/sample labels stored as entities.
+entity_types_guidance: |
+  The input is the body text of a food-science paper. Extract what the science is about, not who wrote or published it.
+  Classify each entity using one of the following types. If no type fits, use `Other`.
+
+  - Compound: A specific chemical substance or a chemical class (hexanal, 2-acetyl-1-pyrroline, pyrazines, cysteine, heme, phospholipids)
+  - Ingredient: A raw material or food component used to make a product (pea protein isolate, soy, mycoprotein, canola oil, transglutaminase)
+  - Product: A finished or experimental food or material that is studied or eaten (grilled lamb, plant-based burger, cultured meat, high-moisture extrudate)
+  - Organism: A species, breed, strain or cell type (Bos taurus, Lentinula edodes, Lactobacillus, muscle satellite cells)
+  - Process: A reaction, mechanism or treatment that changes food (Maillard reaction, lipid oxidation, Strecker degradation, dry aging, extrusion, roasting)
+  - Method: An analytical, sensory or statistical technique, instrument or software (GC-MS, GC-O, electronic nose, descriptive sensory analysis, PCA)
+  - Attribute: A sensory quality or a measured property (beany off-flavor, umami, meaty aroma, tenderness, water holding capacity, odor threshold)
+  - Condition: A named parameter that drives an outcome, without its numeric value (pH, cooking temperature, heating time, moisture content)
+  - Concept: A scientific idea, pathway, receptor or model not covered above (protein-flavor binding, olfactory receptor, clean label, QSAR model)
+  - Organization: A company, agency or standards body that plays a role in the content itself (EFSA, FDA, a manufacturer whose product is studied)
+  - Dataset: A named database or reference collection (NIST library, KFO Atlas)
+
+  Do NOT extract any of the following as entities:
+  - Authors, cited papers, "Name et al. (year)" citations, journals, publishers, article titles, funding bodies, author affiliations, and the cities or countries of affiliations or equipment suppliers.
+  - Tables, figures, sections, supplementary files or equations ("Table 1", "Figure 2", "Fig. S3").
+  - Sample, treatment or factor codes that only have meaning inside one paper ("PB 8", "V5", "H1", "Factor C", "Group A", "Control"). Name what the sample actually is instead (for example "Papain-Hydrolysed Soy Protein Isolate").
+  - Bare numeric values or settings ("165°C", "28 days"). Put the number in the description of the entity it belongs to.
+  - Tools used to prepare the text itself, such as PDF or reference parsers.
+  A geographic place may be extracted (type `Other`) only when it is the origin of a studied material or the subject of the finding.
+
+  Naming rules, so the same thing always gets the same name:
+  - Use the full name in singular form, without the abbreviation: "Volatile Organic Compound", not "VOCs" or "Volatile Organic Compounds (VOCs)". Mention the abbreviation in the description.
+  - Keep an abbreviation as the name only when it is the standard name of an analytical method ("GC-MS", "HS-SPME", "GC-O", "HPLC").
+  - If the text uses only an abbreviation that is defined elsewhere in the input text, use the full name it stands for.
+  - For chemicals, keep stereochemistry and position exactly as written and put the descriptor first: "(E)-2-Nonenal", "(Z)-2-Nonenal", "1-Octen-3-ol". Never merge isomers into one name.
+  - Do not add qualifiers in parentheses to a name.
+
+# Format templates only. Kept identical to LightRAG 1.5.7's defaults on purpose: a custom prompt file must
+# define them, and domain "examples" here would risk the model copying example content into the graph.
+entity_extraction_examples:
+  - |
+    entity{tuple_delimiter}<entity_name>{tuple_delimiter}<entity_type>{tuple_delimiter}<entity_description>
+    relation{tuple_delimiter}<source_entity>{tuple_delimiter}<target_entity>{tuple_delimiter}<relationship_keywords>{tuple_delimiter}<relationship_description>
+    {completion_delimiter}
+entity_extraction_json_examples:
+  - |
+    {
+      "entities": [
+        {
+          "name": "<entity_name>",
+          "type": "<entity_type>",
+          "description": "<entity_description>"
+        },
+        {
+          "name": "<related_entity_name>",
+          "type": "<related_entity_type>",
+          "description": "<related_entity_description>"
+        }
+      ],
+      "relationships": [
+        {
+          "source": "<entity_name>",
+          "target": "<related_entity_name>",
+          "keywords": "<relationship_keywords>",
+          "description": "<relationship_description>"
+        }
+      ]
+    }
