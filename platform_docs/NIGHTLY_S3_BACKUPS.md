@@ -96,6 +96,14 @@ seven rolling copies at `nightly/weekday-<1..7>/rag_storage.tar.gz`: variables `
 secrets `NEON_KG_ACCESS_KEY_ID` and `NEON_KG_SECRET_ACCESS_KEY` (a Neon storage credential with write scope on
 branch `kg-lightrag`).
 
+**Tables in Neon.** With secret `KG_NEON_DATABASE_URL` (the direct address of branch `kg-lightrag`; any other
+database is refused), `pipeline/kg_neon_sync.py` loads the same archive into schema `lightrag_demo` of that
+branch each night: batches, documents, chunks, entities, relations, evidence, embeddings. It uses the existing
+loader `pipeline/sync_lightrag_to_neon.py` and its rules: only papers whose DOI matches exactly one row of
+`sources` are loaded, a node or link only when all its evidence comes from such papers, vectors copied as
+stored, no raw chunk text. DOIs come from the intake ledger (`GET /api/ledger-export`, machine key only).
+The manifest records the result and the skipped counts under `knowledge_graph.neon_tables`.
+
 To restore: unpack the archive into an empty LightRAG working folder (`/app/data/rag_storage`) and start the service.
 
 ## Restore drill

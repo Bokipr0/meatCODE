@@ -22,6 +22,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -32,6 +33,8 @@ from datetime import datetime, timezone
 from typing import Mapping
 from urllib.parse import parse_qs, unquote, urlsplit
 
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))      # sibling module kg_neon_sync
 
 DATABASE_URL_VARIABLES = (
     ("science", "SCIENCE_DATABASE_URL_UNPOOLED"),
@@ -157,7 +160,7 @@ def _database_process_env(connection: Mapping[str, str]) -> dict[str, str]:
     for _, variable in DATABASE_URL_VARIABLES:
         process_env.pop(variable, None)
     for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
-                "KG_EXPORT_KEY", "NEON_KG_ACCESS_KEY_ID", "NEON_KG_SECRET_ACCESS_KEY"):
+                "KG_EXPORT_KEY", "NEON_KG_ACCESS_KEY_ID", "NEON_KG_SECRET_ACCESS_KEY", "KG_NEON_DATABASE_URL"):
         process_env.pop(key, None)
     for key in (
         "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGSSLMODE",
@@ -172,7 +175,7 @@ def _aws_process_env() -> dict[str, str]:
     process_env = dict(os.environ)
     for _, variable in DATABASE_URL_VARIABLES:
         process_env.pop(variable, None)
-    for key in ("PGPASSWORD", "PGPASSFILE", "KG_EXPORT_KEY", "NEON_KG_ACCESS_KEY_ID", "NEON_KG_SECRET_ACCESS_KEY"):
+    for key in ("PGPASSWORD", "PGPASSFILE", "KG_EXPORT_KEY", "NEON_KG_ACCESS_KEY_ID", "NEON_KG_SECRET_ACCESS_KEY", "KG_NEON_DATABASE_URL"):
         process_env.pop(key, None)
     return process_env
 
@@ -183,7 +186,7 @@ def _plain_process_env() -> dict[str, str]:
     for _, variable in DATABASE_URL_VARIABLES:
         process_env.pop(variable, None)
     for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "PGPASSWORD", "PGPASSFILE",
-                "KG_EXPORT_KEY", "NEON_KG_ACCESS_KEY_ID", "NEON_KG_SECRET_ACCESS_KEY"):
+                "KG_EXPORT_KEY", "NEON_KG_ACCESS_KEY_ID", "NEON_KG_SECRET_ACCESS_KEY", "KG_NEON_DATABASE_URL"):
         process_env.pop(key, None)
     return process_env
 
@@ -462,6 +465,16 @@ def main(env: Mapping[str, str] | None = None) -> int:
                 except BackupError as exc:
                     graph_error = f"stored in S3, but the Neon copy failed: {public_summary(exc)}"
                     result["neon_copy_error"] = graph_error
+                # The same archive, loaded into the Neon tables of the kg-lightrag branch (optional: KG_NEON_DATABASE_URL).
+                try:
+                    import kg_neon_sync
+                    result["neon_tables"] = kg_neon_sync.sync(archive, source_env, temp_dir)
+                    if result["neon_tables"]:
+                        print(f"Neon tables (kg-lightrag): {result['neon_tables']['status']} {result['neon_tables'].get('counts')}")
+                except Exception as exc:  # noqa: BLE001 - never fatal to the backup; message is class-safe
+                    text = str(exc) if type(exc).__name__ == "SyncProblem" else f"unexpected {type(exc).__name__}"
+                    result["neon_tables_error"] = text
+                    graph_error = "; ".join(filter(None, [graph_error, f"stored in S3, but the Neon table load failed: {text}"]))
             except BackupError as exc:
                 graph_error = str(exc)
                 manifest["knowledge_graph"] = {"error": public_summary(exc)}
