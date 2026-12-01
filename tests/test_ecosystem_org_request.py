@@ -50,13 +50,16 @@ class PageWiringTests(unittest.TestCase):
     def test_organisation_lists_come_from_everyone_not_only_people_with_papers(self):
         rank = self.page[self.page.index("function rank(r){"):]
         rank = rank[:rank.index("\nfunction why(")]
-        org_branch = rank[rank.index("if(r.orgKey){"):rank.index("const rows=LINKED.filter")]
+        org_branch = rank[rank.index("if(r.org&&r.entity!=='organizations'){"):rank.index("const rows=LINKED.filter")]
+        self.assertIn("orgMember(e,r)", org_branch)
         self.assertIn("EXPERTS.map", org_branch)
         self.assertNotIn("LINKED", org_branch)
 
     def test_the_ai_reading_passes_the_organisation_through(self):
         self.assertIn("org:typeof r.org==='string'?r.org.slice(0,120):''", self.page)
         self.assertIn("data-orgrows", self.page)
+        self.assertIn("orgs:Array.isArray(r.orgs)", self.page)          # the names the server chose from the database
+        self.assertIn("data-orgcc", self.page)                          # the country chooser of an organisation list
 
 
 if __name__ == "__main__":
