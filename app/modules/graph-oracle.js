@@ -1,4 +1,4 @@
-/* Last updated: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · kitchen-style working animation (spinning glyph + rotating verb: Marinating, Searing, Flipping… + seconds + the real phase); 'Beyond the graph' note when an answer includes knowledge outside the graph. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
+/* Last updated: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · direction question labelled 'Pick a direction'; answers show 'Understood as: <topic>' so a misread interest is visible and can be corrected by typing. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · kitchen-style working animation (spinning glyph + rotating verb: Marinating, Searing, Flipping… + seconds + the real phase); 'Beyond the graph' note when an answer includes knowledge outside the graph. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -77,7 +77,7 @@
       if (entry.kind === 'ask') {                      // guided question, drawn like the classic Oracle's card
         box.classList.add('ask'); box.replaceChildren();
         const meta = document.createElement('div'); meta.className = 'ask-meta';
-        meta.append(text('span', entry.action === 'clarify' ? 'Quick check' : 'A quick question', 'ask-label'));
+        meta.append(text('span', entry.action === 'clarify' ? 'Pick a direction' : 'A quick question', 'ask-label'));
         if (entry.asked) meta.append(text('span', 'Question ' + entry.asked + ' of ' + (entry.max || 2) + ' max', 'ask-count'));
         box.append(meta, text('p', entry.text));
         if (entry === current().messages.at(-1)) {     // only the open question is answerable
@@ -89,6 +89,7 @@
         }
         $('messages').append(box); return;
       }
+      if (entry.topic) box.insertBefore(text('p', 'Understood as: ' + entry.topic, 'understood'), box.children[1] || null);
       if (entry.detail) {                              // supporting detail stays folded, like the classic Oracle
         const more = document.createElement('details'); more.className = 'answer-detail';
         more.append(text('summary', 'Expand answer'));
@@ -193,7 +194,7 @@
         return;
       }
       chat.messages.push({kind:'answer',text:result.answer,detail:result.answer_detail||'',evidence:result.evidence,map:result.map,
-                          supplemented:result.supplemented===true,note:result.supplement_note||''});
+                          supplemented:result.supplemented===true,note:result.supplement_note||'',topic:(result.brief&&result.brief.topic)||''});
       if(result.map){chat.maps.push(result.map);viewing=null;}
       if(action==='feedback'){refreshStatus();feedbackRequest=null;$('feedback').value='';$('feedbackForm').hidden=true;}
       $('requestStatus').textContent=result.map ? 'Answer and process map ready.' : 'Answer ready. No ingredient map was created.';

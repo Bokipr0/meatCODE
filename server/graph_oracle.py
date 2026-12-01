@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · (1) the model reply is read tolerantly (text after the JSON no longer fails the request: 'Extra data' on staging), with plain wording for an unusable reply; (2) the graph is the primary evidence, not a closed set: where it is silent the model completes the answer from established knowledge, uncited and flagged (supplemented + supplement_note, source knowledge_graph_plus_model), also when no record matches; KG_ORACLE_SUPPLEMENT=0 restores graph-only. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
+# Last updated: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: no more 'what kind of help?' check; the question step works out what the user is interested in (topic), asks at most 2 questions about the SUBJECT (directions the graph has near the user's words; formulation parameters only for an explicit how-do-I-make request) and writes a clean graph search phrase; retrieval drops filler turns and uses that phrase; the answer prompt answers the stated interest, ignores off-topic records, never opens with what is missing and never uses Next step to ask for more; replies carry brief.topic ('Understood as'). Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · (1) the model reply is read tolerantly (text after the JSON no longer fails the request: 'Extra data' on staging), with plain wording for an unusable reply; (2) the graph is the primary evidence, not a closed set: where it is silent the model completes the answer from established knowledge, uncited and flagged (supplemented + supplement_note, source knowledge_graph_plus_model), also when no record matches; KG_ORACLE_SUPPLEMENT=0 restores graph-only. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
 """Graph-only Oracle. Feedback augments a provenance-labelled graph overlay.
 
 Two graph sources (read-only):
@@ -360,25 +360,70 @@ def brief_of(decision):
         return None
     params = [dict(name=p['name'], value=p.get('value'), status=p.get('status'))
               for p in decision.get('params') or [] if isinstance(p, dict) and p.get('name')]
-    return dict(question_type=decision.get('intent') or 'UNCLEAR', parameters=params)
+    brief = dict(question_type=decision.get('intent') or 'UNCLEAR', parameters=params)
+    if decision.get('topic'):
+        brief['topic'] = decision['topic']
+    return brief
 
 
-GRAPH_ELICIT_RULES = """## Graph evidence (these rules override Step 2 and Step 3 above where they differ)
-The answer is built first from the knowledge-graph records listed under GRAPH RECORDS FOUND (general knowledge only fills
-what they leave out). Two kinds of question are allowed.
-A) action "clarify": when you cannot tell what the user wants (the message is vague, e.g. "give me info" or "tell me
-   about flavour", or two question types are equally likely), ask what they are looking for, like the classic Oracle.
-   The options are 2-4 short type labels, e.g. "Compound lookup", "Formulation help", "Analytical method",
-   "Research landscape", "Research gaps". Greetings and system checks ("hi", "do you work?") are not vague: answer.
-B) action "ask": to choose between branches that these records actually contain.
-- For "ask": ask only when the records split into two or more branches that would change the answer: for example different
-  precursor routes, reactions, process conditions, protein bases or target notes, each backed by records below.
-- For "ask", the options must be 2-4 of those branches, written with the entity names exactly as listed. Nothing else.
-- Never ask for a parameter the records cannot tell apart or have no records for. Answer instead; the answer will
-  say what the graph lacks.
-- Answer now when the question is LOOKUP, FIND or OUT_OF_SCOPE, when the records show a single branch and the request is
-  clear, when the user skips, or when you have already asked %d questions in this conversation.
-- The question: one sentence, plus half a sentence on why the choice matters to the chemistry.""" % GRAPH_MAX_QUESTIONS
+GRAPH_FUNNEL_RULES = """## Role
+You are the MeatCODE Graph Oracle, a research assistant for flavour and aroma scientists working on plant-based and
+cultivated meat. Right now you are NOT answering. You work out what the user is interested in and decide whether one
+short question would make the answer fit that interest better, or whether to answer now.
+
+## Step 1 - What is the user interested in?
+Read the whole conversation. Write the subject in one line, in the user's own terms ("topic"). The subject is what
+matters: a compound, a flavour note, a product, a process, an off-note, a method. Do NOT sort the user into a type
+of help and never ask "what kind of help do you need?" or offer labels such as "Compound lookup" or
+"Formulation help". Work out silently whether they want a fact, an explanation, a how-to, a method or an overview.
+
+## Step 2 - Ask or answer
+Answer now (action "answer") when the subject is specific enough to search for: a named compound, reaction, note,
+ingredient, product or method, or a clear question about one. Most messages with a subject should be answered.
+Also answer when the user says "just answer" or "not sure", or when you have already asked %d questions.
+
+Ask (action "clarify") only when the subject is open or broad enough that the answer would probably miss what they
+care about ("burger flavour", "tell me about off-notes", "lets go"):
+- Ask which direction interests them, in one plain sentence about the SUBJECT.
+- Offer 3-4 directions as options, 2-5 words each, in everyday scientific words. Build them from the user's words
+  and the GRAPH RECORDS FOUND, so each option is a direction the graph can say something about.
+- When the user has given no subject at all, offer broad areas, for example "Maillard and roasted notes",
+  "Meaty sulfur volatiles", "Fat and lipid oxidation", "Off-notes in plant proteins".
+
+Ask (action "ask") for a missing parameter only when the user explicitly wants to make, strengthen or fix a flavour
+in a product AND has not named the target note. Then ask for the target note (roasted or grilled, boiled or brothy,
+fatty...). If the note is known but the protein base is not, you may ask for the protein base. Never ask for pH,
+process or matrix: the answer shows how they change the result instead.
+
+Never ask about something the user already said. One question per turn. Reply in the user's language.
+
+## Step 3 - Write the graph search
+"search": 6-15 words to search the knowledge graph for this interest: the subject terms, compounds, notes and
+materials the user means, including what they picked in earlier turns. No filler, no words like "help" or "info".""" % GRAPH_MAX_QUESTIONS
+
+GRAPH_DECISION_FORMAT = """## Output format
+Reply with ONLY one JSON object and no other text:
+{"topic": "one line: what the user is interested in, in their terms",
+ "search": "the graph search phrase",
+ "intent": "LOOKUP|FORMULATION|METHOD|LANDSCAPE|GAP|FIND|OUT_OF_SCOPE|UNCLEAR",
+ "action": "ask|clarify|answer",
+ "question": "your one-sentence question when action is ask or clarify; empty when answering",
+ "options": ["3-4 short options the user can tap; [] when answering"],
+ "params": [{"name": "Target note", "value": "roasted beef", "status": "given"}],
+ "why": "one short sentence: why you ask, or why you can answer now"}
+- params: only what the user stated or clearly implied (Target note, Protein base, Process, pH, Matrix, Analytes,
+  Sample matrix); status "given" or "implied". Do not list parameters the user did not mention. [] is normal."""
+
+FILLER_TURNS = {'not sure', 'just answer', 'just answer with what you have', 'skip questions — answer now', 'answer now',
+                'lets go', "let's go", 'hi', 'hello', 'hey', 'ok', 'okay', 'yes', 'go'}
+
+
+def interest_text(history, question):
+    """What the user said about the subject: latest first, without taps and openers that carry no subject
+    ("Not sure", "Just answer", "lets go"). Used to search the graph."""
+    said = [question] + [t['content'] for t in history if t['role'] == 'user'][::-1]
+    kept = [t for t in said if t.strip().lower().rstrip('!.') not in FILLER_TURNS]
+    return ' '.join(kept)[:600]
 
 
 def graph_summary(selected):
@@ -396,22 +441,11 @@ def graph_decision_prompt(history, question, selected):
     conv = (conv + '\n\n' if conv else '') + 'USER: ' + question
     n = oracle_guided.questions_asked(history)
     return '\n\n---\n\n'.join([
-        oracle_guided.ELICIT_RULES, GRAPH_ELICIT_RULES, oracle_guided.DECISION_FORMAT,
+        GRAPH_FUNNEL_RULES, GRAPH_DECISION_FORMAT,
         '## GRAPH RECORDS FOUND for this conversation\n' + graph_summary(selected),
         '## CONVERSATION SO FAR (oldest first)\n' + conv,
         'Questions you have already asked in this conversation: %d of %d.\nNow write your JSON decision for the last USER message.'
         % (n, GRAPH_MAX_QUESTIONS)])
-
-
-def graph_options(options, selected):
-    """Keep only options that name a retrieved entity (exact, or one contains the other, ignoring case)."""
-    names = [str(n['name']).lower() for n in (selected or {}).get('nodes', [])]
-    keep = []
-    for o in options or []:
-        low = o.lower().strip()
-        if low and any(low == m or (min(len(low), len(m)) >= 3 and (low in m or m in low)) for m in names):
-            keep.append(o)
-    return keep
 
 
 def split_answer(text):
@@ -423,11 +457,21 @@ def split_answer(text):
 
 
 GRAPH_ANSWER_STYLE = (
-    "\nThe answer field must follow this style (the classic MeatCODE Oracle's): " + ANSWER_STYLE +
+    "\nFIT THE USER'S INTEREST. brief.topic, when present, states what the user is interested in: answer exactly "
+    "that, in their terms. Use only the records that address it. Retrieval is approximate: silently ignore records "
+    "that are off the topic (do not mention, cite or map them), even if that leaves few or none.\n"
+    "Lead with the substance the user asked for. Never open with what is missing, what is open, or what you would "
+    "need to know, and never describe the brief or the graph's coverage as your opening.\n"
+    "\"Next step:\" is something the user can do: a measurement, a small experiment, a comparison or a named kind of "
+    "source to read. It is never a request for more information from the user.\n"
+    "When a condition the user did not give changes the result (protein base, pH, heating), show the two cases "
+    "that matter in one sentence each instead of asking.\n"
+    "Stages: Precursors are chemical flavour precursors (amino acids, sugars, lipids, thiamine, nucleotides...), "
+    "not bulk ingredients or finished products; leave a stage empty rather than force a poor fit.\n"
+    "The answer field must follow this style (the classic MeatCODE Oracle's): " + ANSWER_STYLE +
     "\nWithin that style: cite entity IDs in square brackets where a record supports the point. "
-    "When a brief is supplied, put the recap in the detail after the marker, in this shape: "
-    "\"Working from: <given and implied parameters>. Open: <open parameters, or none>.\" "
-    "Say in the short answer, in a few words, when the graph has no record for something the user asked about.\n")
+    "Only when brief.parameters is not empty, add to the detail after the marker one line in this shape: "
+    "\"Working from: <the parameters>.\"\n")
 
 
 CLOSED_RULE = 'Use ONLY the supplied extracted graph records and passages. No model-memory factual additions.'
@@ -483,10 +527,8 @@ greetings and other noningredient/nonprocess questions. Ingredient questions act
 the map automatically. same_process means the prior process is being explored further.
 Do not infer causal direction from an undirected edge. Explain limits of extracted evidence.
 No invented entities or IDs. If graph evidence is missing, say so in a few words.
-When a brief is supplied it states what the user wants: the question type and the parameters
-MeatCODE's guided questions gathered. Answer for that brief and prefer the records that match its
-parameters. Name the parameters the graph has no record for. Never fill an open or missing
-parameter from memory or with a default.
+When a brief is supplied it states what the user wants and any parameters they gave. Answer for
+that brief and prefer the records that match it. Never present a guessed parameter value as the user's.
 ''' + (GRAPH_ANSWER_STYLE if funnel_on() else '') + json.dumps(dict(question=question, brief=brief, prior_map=prior_context, requested_revision=correction, graph=model_graph),ensure_ascii=False)
     result = parse_model(call_model(prompt))
     answer, detail = str(result.get('answer','')).strip()[:16000], ''
@@ -539,7 +581,7 @@ def graph_decision(history, question, skip, prior, call_model):
     if skip:
         return oracle_guided.parse_decision('', history, True), None
     spent = oracle_guided.questions_asked(history) >= GRAPH_MAX_QUESTIONS   # still read the parameters, then answer
-    wanted = ' '.join(filter(None, [oracle_guided.retrieval_query(history, question), prior['question'] if prior else '']))
+    wanted = ' '.join(filter(None, [interest_text(history, question), prior['question'] if prior else '']))
     try:
         data = graph()
         with LOCK:
@@ -552,13 +594,17 @@ def graph_decision(history, question, skip, prior, call_model):
     try:
         raw = call_model(graph_decision_prompt(history, question, selected))
         decision = oracle_guided.parse_decision(raw, history, False)
+        try:                                            # the two fields the classic parser does not know
+            extra = parse_model(raw)
+        except ValueError:
+            extra = {}
+        decision['topic'] = str(extra.get('topic') or '').strip()[:200]
+        decision['search'] = str(extra.get('search') or '').strip()[:300]
     except Exception as exc:
         sys.stderr.write('[graph-oracle] guided step skipped: %s\n' % type(exc).__name__)
         return None, reuse
     if spent:
         decision.update(action='answer', question='', options=[])
-    if decision['action'] == 'ask':                     # a branch choice: only branches the graph has
-        decision['options'] = graph_options(decision['options'], selected)
     if decision['action'] != 'answer' and len(decision['options']) < 2:
         decision.update(action='answer', question='', options=[])   # nothing real to choose between: answer
     return decision, reuse
@@ -638,8 +684,13 @@ def dispatch(action, body, session, call_model):
                                      intent=decision['intent'], params=decision['params'], action=decision['action'],
                                      asked=asked, max=GRAPH_MAX_QUESTIONS if funnel_on() else oracle_guided.MAX_QUESTIONS),
                             answer=None, map=None, source='knowledge_graph_only')
-        result = build(question, owner, call_model, prior, brief=brief_of(decision),
-                       retrieval=oracle_guided.retrieval_query(history, question) if history is not None else None,
+        if history is None:
+            retrieval = None
+        elif funnel_on():      # the model's clean search phrase for this interest, then the user's own subject words
+            retrieval = ' '.join(filter(None, [(decision or {}).get('search'), interest_text(history, question)]))[:700] or question
+        else:
+            retrieval = oracle_guided.retrieval_query(history, question)
+        result = build(question, owner, call_model, prior, brief=brief_of(decision), retrieval=retrieval,
                        preselected=preselected)
         if decision:
             result['brief'] = brief_of(decision)

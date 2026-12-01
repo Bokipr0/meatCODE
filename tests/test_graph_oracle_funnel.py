@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · + tolerant reading of the model reply; + supplementary knowledge beyond the graph (flagged), incl. no-record answers. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · + the classic 'what are you looking for?' check (type options kept, also with no records); ask replies carry action/asked/max. Prior: 2026-12-01 UTC · graph-aware question funnel + short answers in the Graph Oracle
+# Last updated: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: subject questions (no type check), topic + search phrase, filler-free retrieval, focused answer rules. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · + tolerant reading of the model reply; + supplementary knowledge beyond the graph (flagged), incl. no-record answers. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · + the classic 'what are you looking for?' check (type options kept, also with no records); ask replies carry action/asked/max. Prior: 2026-12-01 UTC · graph-aware question funnel + short answers in the Graph Oracle
 """The Graph Oracle searches the graph BEFORE deciding whether to ask; it asks at most 2 questions, only about branches
 the retrieved records contain (options named from the graph), and answers in the classic Oracle's short style with the
 supporting detail split off. KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour (test_graph_oracle_guided.py)."""
@@ -31,6 +31,10 @@ FIXTURE = ('<graphml xmlns="http://graphml.graphdrawing.org/xmlns"><key id="d" a
 ASK = {"intent": "FORMULATION", "action": "ask", "question": "Which precursor route do you want: cysteine or thiamine?",
        "options": ["Cysteine", "Thiamine", "Bacon"], "why": "They give different sulfur volatiles.",
        "params": [{"name": "Target note", "value": "meaty", "status": "given"}]}
+TOPIC = {"topic": "burger flavour", "search": "burger flavour roasted notes", "intent": "UNCLEAR", "action": "clarify",
+         "question": "Which side of burger flavour interests you?",
+         "options": ["Maillard and roasted notes", "Meaty sulfur volatiles", "Off-notes in plant proteins"],
+         "why": "The subject is broad.", "params": []}
 CLARIFY = {"intent": "UNCLEAR", "action": "clarify", "question": "What are you looking for?",
            "options": ["Compound lookup", "Formulation help", "Analytical method", "Research landscape"],
            "why": "The request is open.", "params": []}
@@ -89,22 +93,60 @@ class GraphFunnelTests(unittest.TestCase):
         self.assertIn("- cysteine (precursor)", p)
         self.assertIn("- thiamine (precursor)", p)
         self.assertIn("0 of 2", p)
-        self.assertIn("branches that these records actually contain", p)
-        self.assertIn('action "clarify"', p)
         self.assertIsNone(out["answer"])
         self.assertEqual(out["ask"]["question"], ASK["question"])
         self.assertEqual((out["ask"]["action"], out["ask"]["asked"], out["ask"]["max"]), ("ask", 1, 2))
 
-    def test_options_are_only_branches_present_in_the_graph(self):
-        out = self.ask({"question": "meaty sulfur notes from cysteine or thiamine", "guided": True, "history": []}, ASK)
-        self.assertEqual(out["ask"]["options"], ["Cysteine", "Thiamine"])          # "Bacon" has no record: dropped
+    def test_question_step_asks_about_the_subject_never_the_type_of_help(self):
+        self.ask({"question": "burger flavour", "guided": True, "history": []}, TOPIC)
+        p = self.prompts[0]
+        self.assertIn("What is the user interested in?", p)
+        self.assertIn('never ask "what kind of help do you need?"', p)
+        self.assertIn('"search"', p)
+        self.assertNotIn("FORMULATION needs five parameters", p)          # the classic parameter list is not used
+        self.assertNotIn("Research landscape", p.split("## Output format")[0].replace('"Formulation help"', ""))
 
-    def test_a_question_without_two_graph_branches_becomes_an_answer(self):
-        bad = dict(ASK, options=["Bacon", "Chicken fat", "Cysteine"])             # only one option is in the graph
-        out = self.ask({"question": "meaty notes from cysteine", "guided": True, "history": []}, bad, MAP)
+    def test_a_direction_question_keeps_its_options_as_written(self):
+        out = self.ask({"question": "burger flavour", "guided": True, "history": []}, TOPIC)
+        self.assertEqual(out["ask"]["options"], TOPIC["options"])
+        self.assertEqual(out["ask"]["action"], "clarify")
+
+    def test_a_question_with_fewer_than_two_options_becomes_an_answer(self):
+        out = self.ask({"question": "meaty notes from cysteine", "guided": True, "history": []}, dict(ASK, options=["Cysteine"]), MAP)
         self.assertNotIn("ask", out)
         self.assertEqual(out["answer"], SHORT)
         self.assertEqual(len(self.prompts), 2)
+
+    def test_topic_and_search_phrase_steer_retrieval_and_reach_the_answer_prompt(self):
+        calls = []
+        real = g.select
+
+        def counting(*a):
+            calls.append(a[0])
+            return real(*a)
+        decision = dict(ANSWER_NOW, params=[], topic="how thiamine gives meaty notes", search="thiamine degradation meaty sulfur volatiles")
+        with patch.object(g, "select", counting):
+            out = self.ask({"question": "lets go", "guided": True,
+                            "history": [{"role": "user", "content": "Not sure"}]}, decision, MAP)
+        self.assertTrue(calls[1].startswith("thiamine degradation meaty sulfur volatiles"))
+        self.assertNotIn("lets go", calls[1])
+        self.assertNotIn("Not sure", calls[1])
+        self.assertEqual(out["brief"]["topic"], "how thiamine gives meaty notes")
+        payload = json.loads(self.prompts[1][self.prompts[1].index('{"question"'):])
+        self.assertEqual(payload["brief"]["topic"], "how thiamine gives meaty notes")
+        self.assertIn("thiamine", {n["id"] for n in payload["graph"]["nodes"]})
+
+    def test_filler_turns_are_left_out_of_the_first_search(self):
+        self.assertEqual(g.interest_text([{"role": "user", "content": "burger flavour"}, {"role": "assistant", "content": "q", "kind": "ask"},
+                                          {"role": "user", "content": "Not sure"}], "Just answer with what you have."), "burger flavour")
+        self.assertEqual(g.interest_text([], "lets go"), "")
+
+    def test_answer_prompt_fits_the_interest_and_forbids_non_answers(self):
+        self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, MAP)
+        p = self.prompts[0]
+        for text in ("FIT THE USER'S INTEREST", "silently ignore records", "Never open with what is missing",
+                     "never a request for more information", "not bulk ingredients or finished products"):
+            self.assertIn(text, p)
 
     def test_budget_is_two_questions_and_parameters_are_still_read(self):
         out = self.ask({"question": "cysteine", "guided": True, "history": self.asks(2)}, ASK, MAP)
@@ -117,21 +159,16 @@ class GraphFunnelTests(unittest.TestCase):
         self.assertIn("ask", out)
         self.assertIn("1 of 2", self.prompts[0])
 
-    def test_no_graph_records_still_allows_the_what_are_you_looking_for_check(self):
-        out = self.ask({"question": "zzzz qqqq", "guided": True, "history": []}, CLARIFY)
+    def test_no_graph_records_still_allows_a_direction_question(self):
+        out = self.ask({"question": "zzzz qqqq", "guided": True, "history": []}, TOPIC)
         self.assertIn("- (no records found)", self.prompts[0])
-        self.assertEqual(out["ask"]["options"], CLARIFY["options"])
-        self.assertEqual(out["ask"]["action"], "clarify")
+        self.assertEqual(out["ask"]["options"], TOPIC["options"])
 
-    def test_no_graph_records_and_a_branch_question_means_answer(self):
+    def test_no_graph_records_in_graph_only_mode_says_so(self):
         os.environ["KG_ORACLE_SUPPLEMENT"] = "0"
-        out = self.ask({"question": "zzzz qqqq", "guided": True, "history": []}, dict(ASK, params=[]))
+        out = self.ask({"question": "zzzz qqqq", "guided": True, "history": []}, dict(ASK, options=[], params=[]))
         self.assertNotIn("ask", out)
         self.assertIn("no matching evidence", out["answer"])
-
-    def test_clarify_keeps_its_question_type_options(self):
-        out = self.ask({"question": "tell me about cysteine", "guided": True, "history": []}, CLARIFY)
-        self.assertEqual(out["ask"]["options"], ["Compound lookup", "Formulation help", "Analytical method", "Research landscape"])
 
     def test_clarify_with_fewer_than_two_options_answers(self):
         out = self.ask({"question": "cysteine", "guided": True, "history": []}, dict(CLARIFY, options=["Compound lookup"]), MAP)
