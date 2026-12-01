@@ -60,8 +60,19 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(self.up(body=PDF + b"1")[1]["status"], "already_received"); self.assertEqual(len(set(s.INBOX.glob("*.pdf")) - before), 1)
     def test_status_lists_recent_papers(self):
         con = sqlite3.connect(s.BATCH / "papers.sqlite"); con.execute("CREATE TABLE IF NOT EXISTS papers (pdf_sha256 TEXT, pdf_path TEXT, paper_doi TEXT, status TEXT, reason TEXT, updated_at TEXT)")
-        con.execute("INSERT INTO papers VALUES ('h','/data/inbox/x.pdf','10.1/x','review_required','No DOI','t')"); con.commit(); con.close()
+        con.execute("INSERT INTO papers (pdf_sha256,pdf_path,paper_doi,status,reason,updated_at) VALUES ('h','/data/inbox/x.pdf','10.1/x','review_required','No DOI','t')"); con.commit(); con.close()
         _, j, _ = self.req("GET", "/api/status", Authorization=basic())
         self.assertTrue(any(r["status"] == "waiting" for r in j["recent"]) or not list(s.INBOX.glob("*.pdf")))
         self.assertEqual(j["ledger"]["review_required"], 1); self.assertEqual(j["attention"][0]["file"], "x.pdf"); self.assertIn("10.1/x", [r["doi"] for r in j["recent"]])
+    def test_retry_failed_requeues_only_never_submitted_failures(self):
+        con = sqlite3.connect(s.BATCH / "papers.sqlite"); con.execute("CREATE TABLE IF NOT EXISTS papers (pdf_sha256 TEXT, pdf_path TEXT, paper_doi TEXT, status TEXT, reason TEXT, updated_at TEXT, track_id TEXT)")
+        try: con.execute("ALTER TABLE papers ADD COLUMN track_id TEXT")
+        except sqlite3.OperationalError: pass
+        con.execute("DELETE FROM papers")
+        con.executemany("INSERT INTO papers (pdf_sha256,pdf_path,status,track_id) VALUES (?,?,?,?)",
+                        [("a", "/d/a.pdf", "failed", None), ("b", "/d/b.pdf", "failed", "insert_1"), ("c", "/d/c.pdf", "processed", "insert_2")]); con.commit(); con.close()
+        self.assertEqual(self.req("POST", "/api/retry-failed")[0], 401)
+        code, j, _ = self.req("POST", "/api/retry-failed", Authorization=basic()); self.assertEqual((code, j["requeued"]), (200, 1))
+        con = sqlite3.connect(s.BATCH / "papers.sqlite"); left = sorted(r[0] for r in con.execute("SELECT pdf_sha256 FROM papers")); con.close()
+        self.assertEqual(left, ["b", "c"])
 if __name__ == "__main__": unittest.main()

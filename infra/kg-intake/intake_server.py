@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Last updated: 2026-11-22 05:45 UTC · Claude (Fable 5.2) · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
+# Last updated: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
 """MeatCODE cloud KG intake (Render).
 
 PDF upload (username + password sign-in, open-access / rights-cleared declaration) -> disk inbox -> the existing
@@ -136,6 +136,25 @@ def ledger_status() -> dict:
             "worker": WORKER_STATE.copy(), "paused": (BATCH / "pause.json").exists()}
 
 
+def requeue_failed_parses() -> int:
+    """Forget papers that failed BEFORE reaching the graph (no track id) so the worker parses them again.
+    Papers that were submitted to LightRAG are never touched here (they are retried on the LightRAG side)."""
+    path = BATCH / "papers.sqlite"
+    if not path.exists():
+        return 0
+    con = sqlite3.connect(path, timeout=30)
+    try:
+        n = con.execute("DELETE FROM papers WHERE status='failed' AND track_id IS NULL").rowcount
+        try:
+            con.execute("DELETE FROM attempts WHERE pdf_sha256 NOT IN (SELECT pdf_sha256 FROM papers)")
+        except sqlite3.OperationalError:
+            pass
+        con.commit()
+        return n
+    finally:
+        con.close()
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "meatcode-kg-intake"
 
@@ -176,6 +195,16 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, ledger_status())
         else:
             self._json(404, {"error": "Not found"})
+
+    def do_POST(self):
+        if self.path != "/api/retry-failed":
+            return self._json(404, {"error": "Not found"})
+        who = signed_in(self)
+        if not who:
+            return self._challenge()
+        n = requeue_failed_parses()
+        audit(action="retry_failed", count=n, uploader=who)
+        return self._json(200, {"requeued": n})
 
     def do_PUT(self):
         if self.path != "/api/upload":

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Last updated: 2026-11-22 05:05 UTC · Claude (Fable 5.2) · licence/permission field removed · 04:15 · sign-in is the browser's username/password prompt (no key field); live table of each paper's progress into the graph -->
+<!-- Last updated: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · times shown in the viewer's timezone, 'last activity' line, Retry failed papers button · 05:05 · licence/permission field removed · 04:15 · sign-in is the browser's username/password prompt (no key field); live table of each paper's progress into the graph -->
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MeatCODE · KG intake</title>
 <style>
@@ -23,16 +23,19 @@ a{color:#0f5f58}
 <h2>Progress into the graph</h2>
 <p class="note" id="sum">Loading…</p>
 <p class="note">When a paper shows <span class="pill processed">processed</span>, its entities and connections are in the graph: <a id="graph" href="#" target="_blank" rel="noopener">open the knowledge graph</a> and press its refresh button.</p>
-<table><thead><tr><th>File</th><th>Status</th><th>DOI / note</th><th>Updated (UTC)</th></tr></thead><tbody id="rows"></tbody></table>
+<p><button id="retry" type="button" style="margin-top:0;background:#fff;color:#0f5f58;border:1px solid #0f5f58">Retry failed papers</button> <span class="note" id="retrymsg"></span></p>
+<table><thead><tr><th>File</th><th>Status</th><th>DOI / note</th><th>Updated (your time)</th></tr></thead><tbody id="rows"></tbody></table>
 <script>
 const $=id=>document.getElementById(id);
 function line(t,c){const d=document.createElement('div');d.textContent=t;if(c)d.className=c;$('log').prepend(d)}
 const LABEL={waiting:'waiting',extracting_claims:'reading',submitted:'building graph',submission_unknown:'check needed',retry_wait:'waiting to retry',review_required:'held for review'};
 function cls(s){return s==='processed'?'processed':(s==='failed'||s==='submission_unknown')?'failed':(s==='review_required'||s==='duplicate')?'hold':''}
+function local(u){if(!u)return'';const d=new Date(u.replace(' ','T')+'Z');return isNaN(d)?u:d.toLocaleString([], {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'})}
+function ago(u){const d=new Date(u.replace(' ','T')+'Z');const m=Math.round((Date.now()-d)/60000);return isNaN(m)?'':m<1?'just now':m+' min ago'}
 async function status(){try{const r=await fetch('/api/status');if(!r.ok)return;const j=await r.json();
- const L=j.ledger||{};$('sum').textContent='Received: '+j.inbox_files+' file(s). The first status appears after a few minutes of parsing · '+Object.keys(L).map(k=>(LABEL[k]||k)+' '+L[k]).join(' · ')+(j.paused?' · PAUSED':'')+(j.worker&&!j.worker.running?' · worker restarting':'');
+ const L=j.ledger||{};$('sum').textContent='Received: '+j.inbox_files+' file(s). The first status appears after a few minutes of parsing · '+Object.keys(L).map(k=>(LABEL[k]||k)+' '+L[k]).join(' · ')+(()=>{const t=(j.recent||[]).map(p=>p.updated).filter(Boolean).sort().pop();return t?' · last activity '+ago(t):''})()+(j.paused?' · PAUSED':'')+(j.worker&&!j.worker.running?' · worker restarting':'');
  if(j.graph_url)$('graph').href=j.graph_url;const tb=$('rows');tb.textContent='';
- (j.recent||[]).forEach(p=>{const tr=document.createElement('tr');[p.file,null,(p.doi||'')+(p.note?(p.doi?' — ':'')+p.note:''),p.updated||''].forEach((v,i)=>{const td=document.createElement('td');
+ (j.recent||[]).forEach(p=>{const tr=document.createElement('tr');[p.file,null,(p.doi||'')+(p.note?(p.doi?' — ':'')+p.note:''),local(p.updated)].forEach((v,i)=>{const td=document.createElement('td');
   if(i===1){const s=document.createElement('span');s.className='pill '+cls(p.status);s.textContent=LABEL[p.status]||p.status;td.appendChild(s)}else td.textContent=v;tr.appendChild(td)});tb.appendChild(tr)});
  }catch(e){}}
 $('go').onclick=async()=>{const r=$('rights').value,fs=[...$('files').files];
@@ -41,5 +44,6 @@ $('go').onclick=async()=>{const r=$('rights').value,fs=[...$('files').files];
  for(const f of fs){try{const res=await fetch('/api/upload',{method:'PUT',body:f,headers:{'X-Rights':r,'X-Uploader':$('who').value.trim(),'X-Filename':encodeURIComponent(f.name).slice(0,200),'Content-Type':'application/pdf'}});
   const j=await res.json().catch(()=>({}));line(f.name+': '+(j.status||j.error||res.status),res.ok?'ok':'err');if(res.status===429){line('Hourly limit reached; the remaining files were not sent.','err');break}}catch(err){line(f.name+': upload failed','err')}}
  $('go').disabled=false;status()};
+$('retry').onclick=async()=>{$('retry').disabled=true;try{const r=await fetch('/api/retry-failed',{method:'POST'});const j=await r.json().catch(()=>({}));$('retrymsg').textContent=r.ok?(j.requeued+' paper(s) put back in the queue'):(j.error||'failed')}catch(e){$('retrymsg').textContent='request failed'}$('retry').disabled=false;status()};
 status();setInterval(status,20000);
 </script></body></html>

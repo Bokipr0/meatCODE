@@ -265,9 +265,10 @@ def hosted_unreviewed(base: str, api_key: str | None, known: set[str]) -> list[s
 
 
 def poll_submitted(connection: sqlite3.Connection, base: str,
-                   api_key: str | None) -> None:
+                   api_key: str | None) -> int:
     # A failed LightRAG job can later be recovered through its explicit
     # /reprocess_failed endpoint. Reconcile the same track ID; never re-upload.
+    newly_processed = 0
     for row in connection.execute(
         "SELECT * FROM papers WHERE status IN ('submitted','failed','reprocessing') AND track_id IS NOT NULL"
     ):
@@ -300,6 +301,9 @@ def poll_submitted(connection: sqlite3.Connection, base: str,
                body_path=Path(row["body_path"]) if row["body_path"] else None,
                source_id=row["source_id"], track_id=row["track_id"], reason=reason)
         print(f"{status}: {Path(row['pdf_path']).name}")
+        if status == "processed":
+            newly_processed += 1
+    return newly_processed
 
 
 def process_pdf(path: Path, inbox: Path, output: Path, graph: Path,
@@ -423,11 +427,36 @@ def process_pdf(path: Path, inbox: Path, output: Path, graph: Path,
     print(f"submitted: {path.name}; awaiting LightRAG processing")
 
 
+_SYNC_PENDING = DEFAULT_OUTPUT / "lightrag_neon_sync.pending"
+
+
+def sync_to_neon_if_pending() -> None:
+    """Mirror the finished LightRAG graph into Neon dev (pipeline/sync_lightrag_to_neon.py).
+
+    Runs only after a paper reached 'processed' (marker file), is retried on later passes until Neon is
+    confirmed in step, and can never stop ingestion. LIGHTRAG_NEON_SYNC=0 turns it off.
+    """
+    if not _SYNC_PENDING.exists() or os.environ.get("LIGHTRAG_NEON_SYNC", "1") == "0":
+        return
+    if not (ROOT / ".env.dev").exists():
+        return
+    try:
+        sys.path.insert(0, str(ROOT / "pipeline"))
+        import sync_lightrag_to_neon
+        if sync_lightrag_to_neon.hook():
+            _SYNC_PENDING.unlink(missing_ok=True)
+    except Exception as error:  # ingestion must continue whatever happens here
+        print(f"lightrag->neon sync skipped: {type(error).__name__}")
+
+
 def run_once(args: argparse.Namespace, connection: sqlite3.Connection) -> None:
     if ingestion_control.paused(args.output):
         print('ingestion paused by user or outside the scheduled window')
         return
-    poll_submitted(connection, args.lightrag_url, args.api_key)
+    if poll_submitted(connection, args.lightrag_url, args.api_key):
+        _SYNC_PENDING.parent.mkdir(parents=True, exist_ok=True)
+        _SYNC_PENDING.touch()
+    sync_to_neon_if_pending()
     if not continue_on_failure() and connection.execute(
         "SELECT 1 FROM papers WHERE status='failed' AND track_id IS NOT NULL LIMIT 1"
     ).fetchone():

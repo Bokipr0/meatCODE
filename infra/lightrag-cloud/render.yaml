@@ -53,15 +53,15 @@ services:
       - {key: MAX_GRAPH_NODES, value: "20000"}       # default 1000 silently truncates graph export/map
 
   # --- Cloud intake (approved 2026-11-21: full GROBID on 4 GB; uploads = intake-key holders, open-access/rights-cleared only) ---
-  - type: pserv                         # private GROBID, same pinned image as the local Mac compose file
+  - type: pserv                         # private GROBID (CRF-only since 2026-11-22; the Mac compose file still pins the full image)
     name: meatcode-grobid
     runtime: image
     image:
-      url: docker.io/grobid/grobid:0.8.2@sha256:0057fdcff9280c4b2596b050bb75cc799dc31f57255b001bf2e5144be0f5c190
+      url: docker.io/grobid/grobid:0.8.2-crf      # lightweight CRF-only image (GROBID docs: recommended for full-text/LLM preprocessing). The full DL image ran out of 4 GB six times on 2026-11-22.
     plan: pro                           # 2 CPU / 4 GB (legacy name; Render maps it to 2c-4g)
     region: frankfurt
     envVars:
-      - {key: JAVA_OPTS, value: "-Xmx2g"}          # 4 GB instance ran out of memory at -Xmx3g on 2026-11-22; leave ~2 GB for the DL models
+      - {key: JAVA_OPTS, value: "-Xmx3g"}          # CRF image has no TensorFlow side memory; instance can be downsized once stable
   - type: web
     name: meatcode-kg-intake
     runtime: docker
