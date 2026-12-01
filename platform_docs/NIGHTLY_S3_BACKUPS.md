@@ -1,6 +1,6 @@
 # Nightly backups to S3: databases and code
 
-_Last updated: 2026-12-01 17:53 UTC · Lior with Claude (Fable 5.2) · Neon tables now hold the whole graph (every finished paper, one snapshot) · prev: 2026-12-01 14:35 UTC · Claude (Opus 5.5) · one dated folder per night (nightly/YYYY-MM-DD/)._
+_Last updated: 2026-12-01 18:25 UTC · Lior with Claude (Fable 5.2) · hourly graph-to-Neon sync (in-place update); whole-graph load verified live · prev: 2026-12-01 14:35 UTC · Claude (Opus 5.5) · one dated folder per night (nightly/YYYY-MM-DD/)._
 
 ## What is automated
 
@@ -116,9 +116,31 @@ the way out) with these rules for this branch (changed 2026-12-01):
 
 The manifest records the result under `knowledge_graph.neon_tables` (counts, papers loaded, papers matched to a
 source, items left out and why). The same counts appear as one "Backup result" line on the run's summary page.
-Verified 2026-12-01 against a local Postgres 16 + pgvector with the 21 Nov graph archive: 7,579 of 7,579
-entities, 10,284 of 10,284 relations, 487 chunks, 23,237 evidence links, 32 papers; a second run reports
-`unchanged`. Not yet verified live against Neon.
+Verified live 2026-12-01 (run 46709068276, 6 min 20 s): 14,525 of 14,525 entities, 24,341 of 24,341 relations,
+1,036 chunks, 38,866 embeddings, 55,402 evidence links, 82 papers (67 with a DOI, 31 matched to a source); the
+same node and link counts the intake page showed at that moment. The branch grew from 1,056 MB to 1,585 MB.
+
+**Hourly, on its own.** Workflow "Knowledge graph to Neon (hourly, only when the graph changed)"
+(`.github/workflows/kg-neon-sync.yml`, at :37 every hour, also startable by hand) keeps the tables in step with
+the graph between the nightly runs, with no AWS access and the same three settings (`KG_EXPORT_URL`,
+`KG_EXPORT_KEY`, `KG_NEON_DATABASE_URL`):
+
+1. It asks the intake service (`GET /api/status`, machine key) for the number of finished papers, nodes and
+   links, and reads the same three numbers from the snapshot's record in Neon. Equal: it stops ("No change").
+2. Different: it downloads the graph through the intake, checks it, and updates the one snapshot **in place**:
+   only rows that are new, changed or gone are written (a new paper is a few hundred to a thousand rows).
+3. The result is one line on the run page ("Neon tables updated: ... rows added or changed, ... removed").
+
+If LightRAG cannot report its size at that moment (restart, deploy) the run ends with a warning and the next
+hour tries again. A failed download or write fails the run. The nightly job uses the same in-place update but
+compares the full content, so a change that leaves the graph's size unchanged is caught the same night.
+Each changed hour downloads the whole graph archive from Render (a few hundred MB), which counts towards
+Render's outbound bandwidth; lengthen the schedule (the `cron` line) if that matters.
+
+Verified 2026-12-01 against a local Postgres 16 + pgvector with the 21 Nov graph archive: growing by one paper
+and shrinking by one paper in place both leave all six tables equal, vectors included, to a from-scratch full
+load of the same archive; "no change" is detected without a download. The in-place path and the hourly
+workflow have not yet run against Neon itself.
 
 To restore: unpack the archive into an empty LightRAG working folder (`/app/data/rag_storage`) and start the service.
 

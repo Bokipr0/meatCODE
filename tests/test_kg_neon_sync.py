@@ -1,5 +1,5 @@
-# Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · nightly graph -> Neon tables: target guard, unpacking, ledger fetch, result handling; every finished paper is loaded; tables follow the graph
-import importlib.util, io, sys, tarfile, tempfile, types, unittest
+# Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · nightly graph -> Neon tables: target guard, unpacking, ledger fetch, result handling; every finished paper is loaded; tables follow the graph; in-place update; hourly check
+import contextlib, importlib.util, io, json, sys, tarfile, tempfile, types, unittest, urllib.error
 from pathlib import Path
 from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pipeline"))
@@ -95,25 +95,130 @@ class KgNeonSyncTests(unittest.TestCase):
             self.assertEqual(k.LAST_DOCUMENTS, {"loaded": 4, "with_doi": 3, "matched_to_a_source": 1})
 
     def test_the_write_step_follows_the_graph_but_refuses_a_collapse(self):
-        calls = []
+        calls, updates = [], []
         class Cursor:
-            def __init__(self, entities_before): self.statements, self.before = [], entities_before
-            def execute(self, query, values=None): self.statements.append(query)
-            def fetchone(self): return None if self.before is None else ({"expected_counts": {"entities": self.before}},)
+            def __init__(self, snapshots, tables=7, not_null=0):
+                self.statements, self.snapshots, self.tables, self.not_null, self.one = [], snapshots, tables, not_null, None
+            def execute(self, query, values=None):
+                self.statements.append(query)
+                if "column_name='batch_id'" in query: self.one = (self.tables,)
+                elif "is_nullable='NO'" in query: self.one = (self.not_null,)
+            def fetchone(self): return self.one
+            def fetchall(self): return self.snapshots
         def original(cur, payload, keep, allow_shrink):
-            calls.append((keep, allow_shrink)); return "synced", []
-        write = k.full_load_write(original, lambda: "CREATE SCHEMA IF NOT EXISTS lightrag_demo;")
-        payload = lambda n: {"manifest": {"expected_counts": {"entities": n}}}
-        k.LAST_PROBLEM.clear(); k.ALLOW_ANY_SHRINK[0] = False
-        first = Cursor(None); self.assertEqual(write(first, payload(10), 1, False), ("synced", []))
-        self.assertIn("DROP NOT NULL", first.statements[1]); self.assertIn("lightrag_demo.documents", first.statements[1])   # papers without a source row fit
-        self.assertEqual(write(Cursor(100), payload(90), 1, False), ("synced", []))            # an entity merged, a paper removed: fine
-        self.assertEqual(calls, [(1, True), (1, True)])
-        with self.assertRaises(ValueError):
-            write(Cursor(100), payload(40), 1, False)                                          # most of the graph gone: refused
-        self.assertEqual(len(calls), 2); self.assertIn("40 loadable entities and the tables hold 100", k.LAST_PROBLEM[0])
-        k.ALLOW_ANY_SHRINK[0] = True
-        self.assertEqual(write(Cursor(100), payload(40), 1, False), ("synced", [])); k.ALLOW_ANY_SHRINK[0] = False
+            calls.append((keep, allow_shrink)); return "synced", ["old"]
+        write = k.mirror_write(original, lambda: "CREATE SCHEMA IF NOT EXISTS lightrag_demo;")
+        payload = lambda n, batch="new": {"batch": batch, "manifest": {"expected_counts": {"entities": n}}}
+        snap = lambda n, label="live", content=None: [(label, {"expected_counts": {"entities": n}, "content_id": content})]
+        k.LAST_PROBLEM.clear(); k.LAST_CHANGES.clear(); k.ALLOW_ANY_SHRINK[0] = False
+        with mock.patch.object(k, "live_update", side_effect=lambda cur, p, label: updates.append(label) or {"written": 3, "removed": 1}):
+            empty = Cursor([], tables=5, not_null=2)                                           # empty or damaged tables: rebuilt, then the loader's full write
+            self.assertEqual(write(empty, payload(10), 1, False), ("synced", ["old"])); self.assertEqual(calls, [(1, True)])
+            self.assertTrue(any("CREATE SCHEMA" in q for q in empty.statements))
+            self.assertTrue(any("DROP NOT NULL" in q and "lightrag_demo.documents" in q for q in empty.statements))   # papers without a source row fit
+            one = Cursor(snap(100))                                                            # one snapshot: updated in place, even when a little smaller
+            self.assertEqual(write(one, payload(90), 1, False), ("synced", [])); self.assertEqual((updates, len(calls)), (["live"], 1))
+            self.assertFalse(any("CREATE SCHEMA" in q or "ALTER TABLE" in q for q in one.statements))                 # nothing missing: no table changes
+            self.assertTrue(any("pg_advisory_xact_lock" in q for q in one.statements)); self.assertEqual(k.LAST_CHANGES, {"written": 3, "removed": 1})
+            self.assertEqual(write(Cursor(snap(100, content="new")), payload(100), 1, False), ("unchanged", []))      # same content: nothing written
+            self.assertEqual(write(Cursor(snap(100, label="new")), payload(100), 1, False), ("unchanged", []))
+            write(Cursor(snap(100) + snap(50, "older")), payload(100), 1, False)               # several snapshots: full write, newest kept
+            self.assertEqual((updates, calls), (["live"], [(1, True), (1, True)]))
+            with self.assertRaises(ValueError):
+                write(Cursor(snap(100)), payload(40), 1, False)                                # most of the graph gone: refused
+            self.assertEqual(updates, ["live"]); self.assertIn("40 loadable entities and the tables hold 100", k.LAST_PROBLEM[0])
+            k.ALLOW_ANY_SHRINK[0] = True
+            self.assertEqual(write(Cursor(snap(100)), payload(40), 1, False), ("synced", [])); k.ALLOW_ANY_SHRINK[0] = False
+        k.LAST_PROBLEM.clear(); k.LAST_CHANGES.clear()
+
+    def test_only_rows_that_differ_are_written(self):
+        self.assertEqual(k.diff_rows({"a": (1, "x"), "b": (2, None), "c": (3, "z")}, {"a": (1, "x"), "b": (2, "y"), "d": (None, None)}), (["b", "d"], ["c"]))
+        self.assertEqual(k.diff_rows({}, {"n": None}), (["n"], [])); self.assertEqual(k.diff_rows({"n": None}, {"n": None}), ([], []))
+
+    # ---- hourly, on its own ----
+
+    def test_the_hourly_check_reads_the_graph_size_from_the_intake(self):
+        URL, seen = "https://intake.example/api/kg-export", {}
+        class Reply:
+            def __init__(self, body): self.body = body
+            def read(self, n=-1): return self.body
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        def answers(graph):
+            def urlopen(request, timeout=0):
+                seen.update(url=request.full_url, key=request.get_header("X-intake-key")); return Reply(json.dumps({"graph": graph, "recent": []}).encode())
+            return mock.patch.object(k.urllib.request, "urlopen", urlopen)
+        def fails(error):
+            return mock.patch.object(k.urllib.request, "urlopen", mock.Mock(side_effect=error))
+        with answers({"ok": True, "processed": 82, "documents": 83, "nodes": 14525, "edges": 24341}):
+            self.assertEqual(k.graph_state(URL, "machine"), {"papers": 82, "entities": 14525, "relations": 24341})
+        self.assertEqual(seen, {"url": "https://intake.example/api/status", "key": "machine"})
+        with answers({"ok": True, "processed": 82, "nodes": 1000, "edges": 900, "truncated": True}):
+            self.assertEqual(k.graph_state(URL, "machine"), {"papers": 82, "entities": None, "relations": None})     # a capped count is not trusted
+        with answers({"ok": False, "error": "URLError", "processed": 82, "nodes": 5}):
+            self.assertIsNone(k.graph_state(URL, "machine"))                                                       # LightRAG restarting
+        with fails(urllib.error.HTTPError(URL, 502, "bad gateway", {}, None)):
+            self.assertIsNone(k.graph_state(URL, "machine"))
+        with fails(urllib.error.URLError("no route")):
+            self.assertIsNone(k.graph_state(URL, "machine"))
+        with fails(urllib.error.HTTPError(URL, 403, "forbidden", {}, None)), self.assertRaisesRegex(k.SyncProblem, "refused the machine key"):
+            k.graph_state(URL, "machine")
+        with self.assertRaisesRegex(k.SyncProblem, "https address"):
+            k.graph_state("http://intake.example/api/kg-export", "machine")
+        stored = {"papers": 82, "entities": 14525, "relations": 24341}
+        self.assertTrue(k.same_state({"papers": 82, "entities": 14525, "relations": 24341}, stored))
+        self.assertFalse(k.same_state({"papers": 83, "entities": 14525, "relations": 24341}, stored))              # a paper was added
+        self.assertFalse(k.same_state({"papers": 82, "entities": 14400, "relations": 24341}, stored))              # entities were merged or removed
+        self.assertTrue(k.same_state({"papers": 82, "entities": None, "relations": None}, stored))
+
+    def _main(self, live, stored, result=None, download_fails=False, **env_extra):
+        calls = []
+        backup = types.ModuleType("nightly_s3_backup")
+        class BackupError(RuntimeError): pass
+        backup.BackupError, backup.public_summary = BackupError, (lambda exc: "The knowledge-graph export answered HTTP 502")
+        def download(url, key, output):
+            calls.append("download")
+            if download_fails:
+                raise BackupError("secret-host.example said no")
+            Path(output).write_bytes(b"x"); return {}
+        backup.download_graph_archive = download
+        def fake_sync(archive, env, temp):
+            calls.append("sync"); return result
+        env = {"GITHUB_ACTIONS": "true", "KG_NEON_DATABASE_URL": GOOD, "KG_EXPORT_KEY": "machine", "KG_EXPORT_URL": "https://intake.example/api/kg-export", **env_extra}
+        out = io.StringIO()
+        with mock.patch.dict(sys.modules, {"nightly_s3_backup": backup}), mock.patch.object(k, "graph_state", return_value=live), \
+             mock.patch.object(k, "stored_state", return_value=stored), mock.patch.object(k, "sync", side_effect=fake_sync), contextlib.redirect_stdout(out):
+            code = k.main(env)
+        text = out.getvalue()
+        self.assertNotIn("pw", text); self.assertNotIn("neon.tech", text); self.assertNotIn("secret-host", text)
+        return code, text, calls
+
+    def test_the_hourly_run_downloads_and_writes_only_when_the_graph_changed(self):
+        same = {"papers": 82, "entities": 14525, "relations": 24341}
+        code, text, calls = self._main(dict(same), dict(same))
+        self.assertEqual((code, calls), (0, [])); self.assertIn("::notice title=No change::Neon already holds the graph: 82 papers, 14525 entities, 24341 relations.", text)
+        result = {"status": "synced", "counts": {"documents": 83, "entities": 14700, "relations": 24650}, "skipped": {"graph_totals": {"entities": 14700, "relations": 24650}},
+                  "changes": {"written": 412, "removed": 0}}
+        code, text, calls = self._main({"papers": 83, "entities": 14700, "relations": 24650}, dict(same), result)            # a paper was added
+        self.assertEqual((code, calls), (0, ["download", "sync"]))
+        self.assertIn("::notice title=Neon tables updated::83 papers, 14700 of 14700 entities, 24650 of 24650 relations; 412 rows added or changed, 0 removed", text)
+        self.assertEqual(self._main(dict(same), None, dict(result, status="unchanged"))[2], ["download", "sync"])        # tables unreadable or empty: try a sync
+        self.assertEqual(self._main(dict(same), dict(same), result, KG_NEON_FORCE="1")[2], ["download", "sync"])
+        code, text, calls = self._main(None, dict(same))                                                                    # LightRAG restarting: wait for the next run
+        self.assertEqual((code, calls), (0, [])); self.assertIn("::warning title=Graph not readable just now::", text)
+        code, text, calls = self._main({"papers": 83, "entities": 1, "relations": 1}, dict(same), download_fails=True)
+        self.assertEqual((code, calls), (1, ["download"])); self.assertIn("::error title=Graph to Neon failed::The knowledge-graph export answered HTTP 502", text)
+        code, text, calls = self._main(dict(same), dict(same), KG_EXPORT_KEY="")
+        self.assertEqual((code, calls), (1, [])); self.assertIn("Not set up: KG_EXPORT_KEY missing", text)
+        code, text, calls = self._main(dict(same), dict(same), KG_NEON_DATABASE_URL=GOOD.replace("ep-lucky-base-almg2v17", "ep-blue-moon-alcne3z0"))
+        self.assertEqual((code, calls), (1, [])); self.assertIn("not the kg-lightrag branch", text)
+
+    def test_the_hourly_workflow_needs_no_cloud_storage_access(self):
+        text = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "kg-neon-sync.yml").read_text()
+        for words in ('cron: "37 * * * *"', "workflow_dispatch:", "python3 pipeline/kg_neon_sync.py", "secrets.KG_NEON_DATABASE_URL", "secrets.KG_EXPORT_KEY",
+                      "vars.KG_EXPORT_URL", "cancel-in-progress: false", "psycopg2-binary==2.9.12"):
+            self.assertIn(words, text)
+        self.assertNotIn("id-token", text); self.assertNotIn("aws", text.lower().replace("no aws access", "")); self.assertNotIn("SCIENCE_DATABASE_URL", text)
 
     def test_statements_are_addressed_to_the_renamed_schema_only(self):
         self.assertEqual(k.to_branch_schema("INSERT INTO lightrag_demo.entities VALUES %s"), "INSERT INTO knowledge_graph.entities VALUES %s")

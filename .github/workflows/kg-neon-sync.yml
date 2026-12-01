@@ -1,0 +1,42 @@
+# Last updated: 2026-12-01 18:14 UTC · Lior with Claude (Fable 5.2) · first version: keeps the Neon tables in step with the LightRAG graph, on its own.
+name: Knowledge graph to Neon (hourly, only when the graph changed)
+
+# Every hour this asks the intake service how large the LightRAG graph is and compares that with what the Neon
+# tables (branch kg-lightrag, schema knowledge_graph) hold. Same size: it stops after a few seconds. Different
+# (a paper was added, an entity merged or removed): it downloads the graph and writes only the rows that changed.
+# Uses the same three settings as the nightly backup; no AWS access. Details: platform_docs/NIGHTLY_S3_BACKUPS.md
+
+on:
+  schedule:
+    - cron: "37 * * * *"    # every hour at :37 (away from the nightly backup at :00)
+  workflow_dispatch:
+
+concurrency:
+  group: kg-neon-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: Copy new graph content to the Neon tables
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KG_EXPORT_URL: ${{ vars.KG_EXPORT_URL }}
+      KG_EXPORT_KEY: ${{ secrets.KG_EXPORT_KEY }}
+      KG_NEON_DATABASE_URL: ${{ secrets.KG_NEON_DATABASE_URL }}
+      # Normally unset. Set to 1 for one run after a deliberate clean-up that removes over half of the graph.
+      KG_NEON_ALLOW_SHRINK: ${{ vars.KG_NEON_ALLOW_SHRINK }}
+    steps:
+      - name: Check out the reviewed code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install the database driver
+        run: python3 -m pip install --quiet --break-system-packages psycopg2-binary==2.9.12
+
+      - name: Compare the graph with the Neon tables and write what changed
+        run: python3 pipeline/kg_neon_sync.py
