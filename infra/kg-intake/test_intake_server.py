@@ -21,8 +21,8 @@ class IntakeTests(unittest.TestCase):
         c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port); c.request(method, path, body=body, headers=headers)
         r = c.getresponse(); raw = r.read()
         return r.status, (json.loads(raw or b"{}") if (r.getheader("Content-Type") or "").startswith("application/json") else {}), r
-    def up(self, body=PDF, auth=None, rights="open_access", ev="CC-BY 4.0 https://doi.org/x", name="a.pdf", **extra):
-        h = {"Authorization": auth or basic(), "X-Rights": rights, "X-Rights-Evidence": ev, "X-Filename": name, "Content-Length": str(len(body))}; h.update(extra)
+    def up(self, body=PDF, auth=None, rights="open_access", ev="CC-BY 4.0 https://doi.org/x", name="a.pdf", who="Tester", **extra):
+        h = {"Authorization": auth or basic(), "X-Uploader": who, "X-Rights": rights, "X-Rights-Evidence": ev, "X-Filename": name, "Content-Length": str(len(body))}; h.update(extra)
         return self.req("PUT", "/api/upload", body, **h)[:2]
     def audit(self): return [json.loads(l) for l in s.AUDIT.read_text().splitlines()] if s.AUDIT.exists() else []
     def test_health_public_everything_else_needs_sign_in(self):
@@ -44,9 +44,17 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(self.req("GET", "/api/status", **{"X-Intake-Key": "x" * 40})[0], 401)
     def test_rights_gate(self):
         before = len(list(s.INBOX.glob("*.pdf")))
-        for r, ev in (("publisher", "x" * 10), ("", "x" * 10), ("open_access", "x" * 501)):
+        for r, ev in (("publisher", "x" * 10), ("open_access", "x" * 501)):
             self.assertEqual(self.up(rights=r, ev=ev)[0], 400)
         self.assertEqual(self.audit()[-1]["reason"], "rights"); self.assertEqual(len(list(s.INBOX.glob("*.pdf"))), before)
+    def test_rights_choice_is_optional(self):
+        code, j = self.up(body=PDF + b"no-rights", rights="", ev="")
+        self.assertEqual(code, 202); self.assertEqual(json.loads((s.PROV / f"{j['sha256']}.json").read_text())["rights"], "")
+    def test_name_is_mandatory(self):
+        before = len(list(s.INBOX.glob("*.pdf")))
+        for who in ("", "   "):
+            code, j = self.up(body=PDF + b"anon", who=who); self.assertEqual(code, 400); self.assertIn("name", j["error"].lower())
+        self.assertEqual(self.audit()[-1]["reason"], "no_name"); self.assertEqual(len(list(s.INBOX.glob("*.pdf"))), before)
     def test_licence_note_is_optional(self):
         self.assertEqual(self.up(body=PDF + b"no-note", ev="")[0], 202)
     def test_not_pdf_and_too_big(self):
@@ -56,7 +64,7 @@ class IntakeTests(unittest.TestCase):
         before = set(s.INBOX.glob("*.pdf"))
         code, j = self.up(body=PDF + b"1", name="..%2F..%2Fevil%20name.pdf"); self.assertEqual(code, 202)
         files = list(set(s.INBOX.glob("*.pdf")) - before); self.assertEqual(len(files), 1); self.assertNotIn("..", files[0].name); self.assertIn("evil_name", files[0].name)
-        prov = json.loads((s.PROV / f"{j['sha256']}.json").read_text()); self.assertEqual(prov["rights"], "open_access"); self.assertEqual(prov["uploader"], "team")
+        prov = json.loads((s.PROV / f"{j['sha256']}.json").read_text()); self.assertEqual(prov["rights"], "open_access"); self.assertEqual(prov["uploader"], "Tester")
         self.assertEqual(self.up(body=PDF + b"1")[1]["status"], "already_received"); self.assertEqual(len(set(s.INBOX.glob("*.pdf")) - before), 1)
     def test_status_lists_recent_papers(self):
         con = sqlite3.connect(s.BATCH / "papers.sqlite"); con.execute("CREATE TABLE IF NOT EXISTS papers (pdf_sha256 TEXT, pdf_path TEXT, paper_doi TEXT, status TEXT, reason TEXT, updated_at TEXT)")

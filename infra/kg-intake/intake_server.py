@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# Last updated: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
+# Last updated: 2026-11-30 · Claude (Sonnet 5.5) · uploader name mandatory, Rights choice removed (server accepts none) · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
 """MeatCODE cloud KG intake (Render).
 
-PDF upload (username + password sign-in, open-access / rights-cleared declaration) -> disk inbox -> the existing
+PDF upload (username + password sign-in, uploader name required; rights basis optional) -> disk inbox -> the existing
 guarded worker (pipeline/grobid/batch_worker.py: GROBID parse, DOI/hash/overlap checks, ledger,
 claim extraction, one paper at a time) -> hosted LightRAG. Nothing here writes to Neon or
 promotes canonical knowledge. Never logs or returns secrets.
@@ -212,13 +212,16 @@ class Handler(BaseHTTPRequestHandler):
         who = signed_in(self)
         if not who:
             return self._challenge()
-        rights = (self.headers.get("X-Rights") or "").strip()
+        rights = (self.headers.get("X-Rights") or "").strip()          # optional since 2026-11-30 (Lior removed the Rights choice from the page)
         evidence = (self.headers.get("X-Rights-Evidence") or "").strip()
-        uploader = ((self.headers.get("X-Uploader") or "").strip()[:80] or who)
+        uploader = (urllib.parse.unquote(self.headers.get("X-Uploader") or "").strip()[:80])
         name = safe_name(urllib.parse.unquote(self.headers.get("X-Filename") or ""))
-        if rights not in RIGHTS or len(evidence) > 500:      # the licence/permission note is optional (2026-11-22, Lior)
+        if not uploader:                                                # the uploader's name is mandatory (2026-11-30, Lior)
+            audit(action="refused", reason="no_name", file=name, uploader=who)
+            return self._json(400, {"error": "Enter your name before uploading."})
+        if (rights and rights not in RIGHTS) or len(evidence) > 500:    # a script may still declare a basis; it must be a known one
             audit(action="refused", reason="rights", rights=rights[:40], file=name, uploader=uploader)
-            return self._json(400, {"error": "Only open-access or rights-cleared papers are accepted. Choose which applies."})
+            return self._json(400, {"error": "Unknown rights basis."})
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
