@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 · Claude (Opus 5.5) · + every failed/held paper listed and its PDF/text viewable by signed-in users only · prior: 2026-11-22 04:20 UTC · Claude (Fable 5.2) · intake: username/password sign-in, lockout, optional key, rights gate, PDF check, dedupe, audit, status
+# Last updated: 2026-12-01 · Claude (Opus 5.5) · + uploader on recent rows · prior: 2026-12-01 · Claude (Opus 5.5) · + every failed/held paper listed and its PDF/text viewable by signed-in users only · prior: 2026-11-22 04:20 UTC · Claude (Fable 5.2) · intake: username/password sign-in, lockout, optional key, rights gate, PDF check, dedupe, audit, status
 import base64, http.client, json, os, sqlite3, sys, tempfile, threading, unittest, unittest.mock
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -108,6 +108,7 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual((h["group"], h["uploader"], h["has_pdf"], h["has_text"]), ("review", "Dana", True, True))
         self.assertEqual((review["b" * 64]["group"], review["b" * 64]["has_pdf"]), ("review", False))   # outside the data folder
         self.assertEqual(review[f"{0:064x}"]["group"], "failed")
+        self.assertEqual({r["file"]: r["uploader"] for r in j["recent"]}.get("held.pdf"), "Dana")          # All table names the uploader too
         code, _, r = self.req("GET", f"/api/papers/{held}/pdf"); self.assertEqual(code, 401)
         c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port); c.request("GET", f"/api/papers/{held}/pdf", headers={"Authorization": basic()})
         r = c.getresponse(); data = r.read()

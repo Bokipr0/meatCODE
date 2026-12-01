@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-01 · Claude (Opus 5.5) · live LightRAG indicator: documents, nodes, connections, last active, building-now (read in the background, cached) · prior: 2026-12-01 UTC · Claude (Opus 5.5) · every accepted PDF is stored in Neon (kg-lightrag: kg_intake.pdf_source) before it enters the parsing queue; background sync backfills · prior: 2026-12-01 · Claude (Opus 5.5) · every failed / held-for-review paper listed (no cap) with its reason and uploader; signed-in users can open its PDF and extracted text · prior: 2026-11-30 · Claude (Sonnet 5.5) · uploader name mandatory, Rights choice removed (server accepts none) · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
+# Last updated: 2026-12-01 · Claude (Opus 5.5) · every paper row in /api/status carries its uploader (from the upload's provenance record) · prior: 2026-12-01 · Claude (Opus 5.5) · live LightRAG indicator: documents, nodes, connections, last active, building-now (read in the background, cached) · prior: 2026-12-01 UTC · Claude (Opus 5.5) · every accepted PDF is stored in Neon (kg-lightrag: kg_intake.pdf_source) before it enters the parsing queue; background sync backfills · prior: 2026-12-01 · Claude (Opus 5.5) · every failed / held-for-review paper listed (no cap) with its reason and uploader; signed-in users can open its PDF and extracted text · prior: 2026-11-30 · Claude (Sonnet 5.5) · uploader name mandatory, Rights choice removed (server accepts none) · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
 """MeatCODE cloud KG intake (Render).
 
 PDF upload (username + password sign-in, uploader name required; rights basis optional) -> Neon copy of the original PDF
@@ -140,6 +140,19 @@ def uploader_of(sha: str) -> str:
         return ""
 
 
+def uploaders_by_file() -> dict:
+    """Inbox file name -> uploader, from the provenance records written at upload time (one small JSON per PDF)."""
+    out = {}
+    for path in PROV.glob("*.json") if PROV.exists() else []:
+        try:
+            meta = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if meta.get("file"):
+            out[meta["file"]] = meta.get("uploader") or ""
+    return out
+
+
 def paper_row(sha: str) -> dict | None:
     path = BATCH / "papers.sqlite"
     if not SHA.fullmatch(sha or "") or not path.exists():
@@ -184,7 +197,8 @@ def ledger_status() -> dict:
                 "('review_required','submission_unknown','retry_wait','failed') ORDER BY updated_at DESC LIMIT 50")]
             ledger_files = {Path(r[0]).name for r in con.execute("SELECT pdf_path FROM papers")}
             recent = [{"id": h if SHA.fullmatch(h or "") else None, "file": Path(p).name, "status": st, "doi": d, "note": r,
-                       "updated": u, "has_pdf": bool(inside_data(p))} for h, p, st, d, r, u in con.execute(
+                       "updated": u, "has_pdf": bool(inside_data(p)),
+                       "uploader": uploader_of(h) if SHA.fullmatch(h or "") else ""} for h, p, st, d, r, u in con.execute(
                 "SELECT pdf_sha256,pdf_path,status,paper_doi,reason,updated_at FROM papers ORDER BY updated_at DESC LIMIT 40")]
             review = review_list(con)
         finally:
@@ -192,7 +206,9 @@ def ledger_status() -> dict:
     queued = sorted(p.name for p in INBOX.glob("*.pdf")) if INBOX.exists() else []
     # Files received but not yet in the ledger (GROBID + claim extraction take minutes before the first ledger row).
     seen = {r["file"] for r in recent}
-    waiting = [{"file": n, "status": "waiting", "doi": None, "note": "received; parsing starts in turn", "updated": ""}
+    who = uploaders_by_file() if queued else {}
+    waiting = [{"file": n, "status": "waiting", "doi": None, "note": "received; parsing starts in turn", "updated": "",
+                "uploader": who.get(n, "")}
                for n in queued if n not in seen and n not in ledger_files]
     recent = waiting[:40] + recent
     return {"ledger": counts, "attention": attention, "review": review, "recent": recent, "inbox_files": len(queued),
