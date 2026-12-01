@@ -143,6 +143,33 @@ const COMMENT = 'EXPLICIT_FEEDBACK_COMMENT_2859';
  const blocked=await fixture({blockPosthog:true});await blocked.page.locator('[data-research-accept]').click();await blocked.page.locator('[data-research-close]').click();await blocked.ask(PRIVATE);assert(blocked.events().some(e=>e.name==='oracle.completed'));assert.equal(await blocked.page.evaluate(()=>window.__phInitCount),undefined);await blocked.context.close();
  const race=await fixture({delayPosthog:600,noClarity:true});await race.page.locator('[data-research-accept]').click();await race.page.locator('[data-research-stop]').click();await race.page.waitForTimeout(850);assert.equal(await race.page.evaluate(()=>window.__phInitCount),undefined,'withdraw during SDK loading cannot initialize tracking');assert.equal(await race.page.evaluate(()=>window.MCResearch.startOracle()),null);await race.context.close();
  const pending=await fixture({enabled:false,pending:true});await pending.page.locator('#mcResearchButton').click();assert(await pending.page.locator('[data-research-stop]').isVisible());assert(await pending.page.locator('[data-research-accept]').isDisabled());await pending.page.locator('[data-research-stop]').click();await pending.page.waitForTimeout(200);assert(pending.records.some(r=>r.path==='/api/research/withdraw'));await pending.context.close();
+ // Graph Oracle research logs (2026-12-01): the module reports turns through MCResearch; same production/consent gate.
+ const kgDev=await fixture({demo:true,environment:'dev'});await kgDev.page.waitForTimeout(250);
+ assert.equal(await kgDev.page.evaluate(()=>window.MCResearch.startGraph('burger flavour','chat-1')),null,'development never logs graph turns');
+ assert.equal(kgDev.records.length,0);await kgDev.context.close();
+ const kg=await fixture({demo:true,environment:'prod'});
+ await kg.page.waitForFunction(()=>sessionStorage.getItem('mc_research_consent_v1')==='2026-10-29-demo-v1:yes');await kg.page.waitForTimeout(400);
+ await kg.page.evaluate(()=>{
+  const first=window.MCResearch.startGraph('burger flavour','chat-1');
+  window.MCResearch.finishGraph(first,{status:'clarification',answer:'Which side?\nOptions: a | b',ask_action:'clarify',ask_options:['Maillard and roasted notes','Off-notes'],topic:'burger flavour'});
+  const second=window.MCResearch.startGraph('Maillard and roasted notes','chat-1',{skip:false});
+  window.MCResearch.finishGraph(second,{status:'complete',answer:'Combine [cysteine] with [ribose].',answer_detail:'Detail.',entity_ids:['cysteine','ribose','cysteine'],evidence_count:27,
+   retrieval:'lightrag_query',topic:'roasted notes',search_phrase:'maillard roasted',question_type:'FORMULATION',parameters:[{name:'Target note',value:'roasted',status:'given'}],
+   supplemented:true,supplement_note:'Strecker',map_id:crypto.randomUUID(),map_title:'Roasted',map_stages:{Precursors:['cysteine'],Sauces:['x']},graph_version:'abc'});
+  window.MCResearch.graphFeedback({chatKey:'chat-1',category:'map',rating:'helpful'});
+ });
+ await kg.page.waitForTimeout(400);
+ const kgPosts=kg.records.filter(r=>r.path==='/api/research/kg-chat').map(r=>r.body);
+ assert.deepEqual(kgPosts.map(b=>[b.turn_index,b.status,b.revision]),[[1,'submitted',0],[1,'clarification',1],[2,'submitted',0],[2,'complete',1]]);
+ assert.equal(new Set(kgPosts.map(b=>b.conversation_id)).size,1,'one conversation per graph chat');
+ assert.equal(kgPosts[1].ask_action,'clarify');assert.deepEqual(kgPosts[1].ask_options,['Maillard and roasted notes','Off-notes']);
+ const done=kgPosts[3];
+ assert.deepEqual(done.entity_ids,['cysteine','ribose']);assert.equal(done.evidence_count,27);assert.equal(done.topic,'roasted notes');
+ assert.equal(done.search_phrase,'maillard roasted');assert.equal(done.supplemented,true);assert.deepEqual(done.map_stages,{Precursors:['cysteine']});
+ assert.equal(done.full_chat_consent,true);assert.equal(typeof done.duration_ms,'number');assert.equal(done.answer_detail,'Detail.');
+ const kgFeedback=kg.records.filter(r=>r.path==='/api/research/kg-feedback').map(r=>r.body);
+ assert.equal(kgFeedback.length,1);assert.equal(kgFeedback[0].rating,'helpful');assert.equal(kgFeedback[0].turn_id,done.turn_id);
+ assert.deepEqual(kg.errors,[]);await kg.context.close();
  console.log(JSON.stringify({source:SOURCE,preConsentNoCollection:true,bodyMaskedBeforeSDK:true,oracleSuccessAndSSEFailures:true,feedbackOnlyFirstParty:true,explicitRating:true,withdrawStopsAndRetries:true,disabledNoCollection:true,unsafeURLSkipsSDK:true,pendingDeletionWhenDisabled:true,freshProviderConsent:true,posthogStrictWhitelist:true,posthogMissingOrBlockedSafe:true,posthogOptoutRaceSafe:true,zeroPageErrors:true}));
  } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exit(1);});

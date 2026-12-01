@@ -1,4 +1,4 @@
-/* Last updated: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · direction question labelled 'Pick a direction'; answers show 'Understood as: <topic>' so a misread interest is visible and can be corrected by typing. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · kitchen-style working animation (spinning glyph + rotating verb: Marinating, Searing, Flipping… + seconds + the real phase); 'Beyond the graph' note when an answer includes knowledge outside the graph. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
+/* Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · research logs: each question, clarification, answer, failure and map feedback is reported to the platform's research module (parent MCResearch.startGraph / finishGraph / graphFeedback), which applies consent and the production-only gate. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · direction question labelled 'Pick a direction'; answers show 'Understood as: <topic>' so a misread interest is visible and can be corrected by typing. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · kitchen-style working animation (spinning glyph + rotating verb: Marinating, Searing, Flipping… + seconds + the real phase); 'Beyond the graph' note when an answer includes knowledge outside the graph. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -178,9 +178,14 @@
     }, 140);
   }
   function stopLoading() { clearInterval(loadingTimer); loadingTimer = null; }
+  // Research logs go through the platform page that embeds this module (same origin); standalone = no logging.
+  function research() { try { const host = window.parent !== window ? window.parent : window; return host.MCResearch && host.MCResearch.startGraph ? host.MCResearch : null; } catch (_) { return null; } }
+  function logged(fn) { try { return fn(); } catch (_) { return null; } }   // logging never breaks the Oracle
   async function run(action, body, userText) {
     if (busy) return;
     startLoading();
+    const chatKey = current().id, log = research();
+    const turn = log ? logged(() => log.startGraph(userText, chatKey, { skip: body.skip === true })) : null;
     busy=true; $('ask').disabled=true; $('revise').disabled=true; $('newChat').disabled=true;
     const chat=current();
     chat.messages.push({kind:'user',text:userText}); if(chat.title==='New exploration')chat.title=userText.slice(0,55);
@@ -191,14 +196,27 @@
         chat.messages.push({kind:'ask',text:result.ask.question,options:result.ask.options,why:result.ask.why,question:body.question,
                             action:result.ask.action,asked:result.ask.asked,max:result.ask.max});
         $('requestStatus').textContent='One short question first, so the graph is searched for the right thing.';
+        if (turn) logged(() => log.finishGraph(turn, { status:'clarification', ask_action:result.ask.action, ask_options:result.ask.options,
+          answer:result.ask.question+'\nOptions: '+(result.ask.options||[]).join(' | ')+' | Not sure | Just answer',
+          topic:result.ask.topic, search_phrase:result.ask.search, question_type:result.ask.intent, parameters:result.ask.params }));
         return;
       }
       chat.messages.push({kind:'answer',text:result.answer,detail:result.answer_detail||'',evidence:result.evidence,map:result.map,
                           supplemented:result.supplemented===true,note:result.supplement_note||'',topic:(result.brief&&result.brief.topic)||''});
       if(result.map){chat.maps.push(result.map);viewing=null;}
+      if (turn) logged(() => log.finishGraph(turn, { status:'complete', answer:result.answer, answer_detail:result.answer_detail,
+        entity_ids:(result.evidence||[]).map(n => n.id), evidence_count:(result.evidence||[]).length, retrieval:result.retrieval,
+        topic:result.brief&&result.brief.topic, search_phrase:result.brief&&result.brief.search, question_type:result.brief&&result.brief.question_type,
+        parameters:result.brief&&result.brief.parameters, supplemented:result.supplemented, supplement_note:result.supplement_note,
+        map_id:result.map&&result.map.id, map_title:result.map&&result.map.title, map_stages:result.map&&result.map.stages,
+        graph_version:result.graph_version || (result.map&&result.map.graph_version) }));
+      if (log && action==='feedback') logged(() => log.graphFeedback({ chatKey, category:'map', map_id:body.map_id,
+        rating: body.comment==='This map is useful as shown.' ? 'helpful' : null,
+        comment: body.comment==='This map is useful as shown.' ? '' : body.comment, entity_ids: body.entity_ids }));
       if(action==='feedback'){refreshStatus();feedbackRequest=null;$('feedback').value='';$('feedbackForm').hidden=true;}
       $('requestStatus').textContent=result.map ? 'Answer and process map ready.' : 'Answer ready. No ingredient map was created.';
-    } catch(e){ $('requestStatus').textContent=e.message; }
+    } catch(e){ $('requestStatus').textContent=e.message;
+      if (turn) logged(() => log.finishGraph(turn, { status:'failed', error_code: e instanceof TypeError ? 'network' : /unavailable|credential/i.test(e.message) ? 'model_unavailable' : 'unknown' })); }
     finally { stopLoading(); busy=false; $('ask').disabled=false;$('revise').disabled=false;$('newChat').disabled=false;save();render();
       $('messages').lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }   // show the newest card from its top
   }

@@ -1,4 +1,4 @@
-# Last updated: 2026-10-31 · Self-reported name linked immutably to one research session.
+# Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · + write_kg_chat / write_kg_feedback: Graph Oracle research logs (server/kg_research.py, schema kg_research). Prior: 2026-10-31 · Self-reported name linked immutably to one research session.
 """Private server-side storage; callers own HTTP auth, Origin checks and feature gating.
 
 Transcript capture requires a versioned research policy and enabled full-chat field.
@@ -439,4 +439,15 @@ def _write_chat(cur,environment,sid,turn):
 def write_chat(db_url,app_env,payload):
     sid,turn=validate_chat(payload)
     with transaction(db_url) as cur:return _write_chat(cur,_environment(app_env),sid,turn)
+
+
+# Knowledge Graph Oracle logs: same sessions, consent and withdrawal; own tables (schema kg_research).
+def write_kg_chat(db_url, app_env, payload):
+    import kg_research
+    return kg_research.write_chat(db_url, app_env, payload)
+
+
+def write_kg_feedback(db_url, app_env, payload):
+    import kg_research
+    return kg_research.write_feedback(db_url, app_env, payload)
 

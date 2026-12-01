@@ -1,4 +1,4 @@
-# Last updated: 2026-10-28 15:51 UTC · Data/Backend · private JSONL export and explicit 90-day retention command.
+# Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · purge also covers kg_research (Graph Oracle logs). Prior: 2026-10-28 15:51 UTC · Data/Backend · private JSONL export and explicit 90-day retention command.
 """Manual maintenance only. No automatic retention/import job is scheduled."""
 import argparse
 import datetime
@@ -30,6 +30,14 @@ def purge(environment,apply=False):
                 sql.SQL('DELETE' if apply else 'SELECT count(*)'),sql.Identifier(table),sql.Identifier(TIMESTAMPS[table]))
             cur.execute(query,(environment,RETENTION_DAYS))
             counts[table]=cur.rowcount if apply else cur.fetchone()[0]
+        # Graph Oracle logs (schema kg_research, migration 0039): same 90-day boundary.
+        for table,stamp in (('oracle_turns','updated_at'),('events','created_at'),('feedback','created_at')):
+            cur.execute('SELECT to_regclass(%s)',('kg_research.'+table,))
+            if cur.fetchone()[0] is None:continue
+            query=sql.SQL('{} FROM kg_research.{} WHERE environment=%s AND {} < now() - (%s * interval \'1 day\')').format(
+                sql.SQL('DELETE' if apply else 'SELECT count(*)'),sql.Identifier(table),sql.Identifier(stamp))
+            cur.execute(query,(environment,RETENTION_DAYS))
+            counts['kg_research.'+table]=cur.rowcount if apply else cur.fetchone()[0]
     return {'mode':'purged' if apply else 'preview','environment':environment,'retention_days':RETENTION_DAYS,'rows':counts}
 
 

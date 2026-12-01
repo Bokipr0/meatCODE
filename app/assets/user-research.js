@@ -1,4 +1,4 @@
-/* Last updated: 2026-10-31 · Name-only Oracle welcome, durable session binding and tab isolation. */
+/* Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · + Graph Oracle research logs: MCResearch.startGraph / finishGraph / graphFeedback post to /api/research/kg-chat and /kg-feedback under the same session, consent and withdrawal. Prior: 2026-10-31 · Name-only Oracle welcome, durable session binding and tab isolation. */
 (function () {
   'use strict';
   // Known browser automation must not create research rows or provider sessions.
@@ -438,7 +438,76 @@
       event('feedback.submitted',{}, {},'oracle',context.id);return result;
     }).finally(function(){clearTimeout(timeout);requests.delete(controller);});
   }
-  window.MCResearch = Object.freeze({noteContext:noteContext,submitNote:submitNote,startOracle:startOracle,sourceCount:sourceCount,appendOracle:appendOracle,clarifyOracle:clarifyOracle,completeOracle:function(t){finish(t);},failOracle:function(t,c){finish(t,c||'unknown');},interruptOracle:function(t){finish(t,'unknown',true);}});
+  // ── Knowledge Graph Oracle logs (schema kg_research). Same gate as the classic transcript: production, not an
+  // excluded browser, an active session and the chat-text choice. The module page (an iframe) calls these.
+  var KG_MAP='mc_research_kg_map_v1', kgConversations={};
+  try{kgConversations=JSON.parse(read(KG_MAP)||'{}')||{};}catch(_){kgConversations={};}
+  function clip(value,limit){return typeof value==='string'?chatPrefix(value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,' '),limit):null;}
+  function clipList(list,count,limit){return Array.isArray(list)?list.filter(function(x){return typeof x==='string'&&x.length;}).map(function(x){return clip(x,limit);}).filter(function(x,i,a){return a.indexOf(x)===i;}).slice(0,count):[];}
+  function putGraph(turn,state){
+    if(!current(turn)||!chatConsent)return;
+    var body={session_id:session,consent:true,consent_version:VERSION,full_chat_consent:true,turn_id:turn.id,conversation_id:turn.conversation,
+      turn_index:turn.index,question:turn.question,answer:turn.answer,status:state,revision:turn.revision++,entity_ids:turn.entity_ids,
+      truncated:turn.truncated,elapsed_ms:turn.elapsed_ms,skipped:turn.skipped};
+    Object.keys(turn.extra).forEach(function(key){if(turn.extra[key]!==null&&turn.extra[key]!==undefined)body[key]=turn.extra[key];});
+    journeyFields(body);
+    var controller=new AbortController();requests.add(controller);
+    post('kg-chat',body,controller.signal).catch(function(){}).finally(function(){requests.delete(controller);});
+  }
+  function startGraph(question,chatKey,options){
+    if(!permitted()||!chatConsent||typeof question!=='string'||!question.length)return null;
+    var key=String(chatKey||'active'),conversation=kgConversations[key];
+    if(!conversation||!validUUID(conversation.id))conversation=kgConversations[key]={id:uuid(),next:1};
+    if(!validUUID(conversation.id))return null;
+    var turn={generation:generation,started:performance.now(),finished:false,id:uuid(),conversation:conversation.id,index:conversation.next++,
+      question:clip(question,12000)||'?',answer:'',entity_ids:[],revision:0,truncated:question.length>12000,elapsed_ms:elapsed(),
+      skipped:!!(options&&options.skip),extra:{}};
+    conversation.last_turn_id=turn.id;save(KG_MAP,JSON.stringify(kgConversations));
+    putGraph(turn,'submitted');
+    return turn;
+  }
+  function finishGraph(turn,outcome){
+    if(!current(turn)||!outcome)return;
+    var state=['complete','clarification','failed','interrupted'].indexOf(outcome.status)>=0?outcome.status:'failed';
+    var answer=typeof outcome.answer==='string'?outcome.answer:'';
+    if(answer.length>64000)turn.truncated=true;
+    turn.answer=clip(answer,64000)||'';
+    turn.entity_ids=clipList(outcome.entity_ids,100,300);
+    var kinds=['LOOKUP','FORMULATION','METHOD','LANDSCAPE','GAP','FIND','OUT_OF_SCOPE','UNCLEAR'], stages=null, parameters=[];
+    if(outcome.map_stages&&typeof outcome.map_stages==='object'){stages={};['Precursors','Reactions','Volatiles','Descriptors','Methods'].forEach(function(name){if(Array.isArray(outcome.map_stages[name]))stages[name]=clipList(outcome.map_stages[name],3,300);});}
+    if(Array.isArray(outcome.parameters))outcome.parameters.slice(0,8).forEach(function(item){
+      if(!item||typeof item.name!=='string'||!item.name)return;
+      parameters.push({name:clip(item.name,40),value:typeof item.value==='string'?clip(item.value,80):null,
+        status:['given','implied','open','missing'].indexOf(item.status)>=0?item.status:'given'});});
+    turn.extra={answer_detail:clip(outcome.answer_detail||'',16000)||'',topic:clip(outcome.topic,300)||null,search_phrase:clip(outcome.search_phrase,400)||null,
+      question_type:kinds.indexOf(outcome.question_type)>=0?outcome.question_type:null,parameters:parameters,
+      ask_action:outcome.ask_action==='ask'||outcome.ask_action==='clarify'?outcome.ask_action:null,ask_options:clipList(outcome.ask_options,6,120),
+      retrieval:outcome.retrieval==='lightrag_query'||outcome.retrieval==='keyword'?outcome.retrieval:null,
+      supplemented:typeof outcome.supplemented==='boolean'?outcome.supplemented:null,supplement_note:clip(outcome.supplement_note,200)||null,
+      evidence_count:Number.isInteger(outcome.evidence_count)?Math.max(0,Math.min(1000,outcome.evidence_count)):null,
+      map_id:validUUID(outcome.map_id)?outcome.map_id:null,map_title:clip(outcome.map_title,200)||null,map_stages:stages,
+      graph_version:clip(outcome.graph_version,80)||null,
+      duration_ms:Math.max(0,Math.min(3600000,Math.round(performance.now()-turn.started))),
+      error_code:state==='failed'||state==='interrupted'?(ERRORS.indexOf(outcome.error_code)>=0?outcome.error_code:'unknown'):null};
+    putGraph(turn,state);
+    turn.finished=true;turn.question='';turn.answer='';turn.extra={};
+  }
+  function graphFeedback(detail){
+    if(!permitted()||!detail)return;
+    var id=uuid(),conversation=kgConversations[String(detail.chatKey||'active')];if(!id)return;
+    var comment=chatConsent?(clip(detail.comment||'',2000)||''):'';
+    var rating=['helpful','neutral','unhelpful'].indexOf(detail.rating)>=0?detail.rating:null;
+    if(!rating&&!comment)return;
+    var body={session_id:session,event_id:id,consent:true,consent_version:VERSION,full_chat_consent:chatConsent===true,rating:rating,
+      category:['map','answer','other'].indexOf(detail.category)>=0?detail.category:'other',comment:comment,elapsed_ms:elapsed()};
+    if(conversation&&validUUID(conversation.last_turn_id)){body.turn_id=conversation.last_turn_id;body.conversation_id=conversation.id;}
+    if(validUUID(detail.map_id))body.map_id=detail.map_id;
+    var ids=clipList(detail.entity_ids,30,300);if(ids.length)body.entity_ids=ids;
+    journeyFields(body);
+    var controller=new AbortController();requests.add(controller);
+    post('kg-feedback',body,controller.signal).catch(function(){}).finally(function(){requests.delete(controller);});
+  }
+  window.MCResearch = Object.freeze({startGraph:startGraph,finishGraph:finishGraph,graphFeedback:graphFeedback,noteContext:noteContext,submitNote:submitNote,startOracle:startOracle,sourceCount:sourceCount,appendOracle:appendOracle,clarifyOracle:clarifyOracle,completeOracle:function(t){finish(t);},failOracle:function(t,c){finish(t,c||'unknown');},interruptOracle:function(t){finish(t,'unknown',true);}});
   document.addEventListener('click',function(e){
     if(!permitted()||!e.isTrusted||!e.target||!e.target.closest)return;
     var control=e.target.closest('a[href^="#"],a[href="/app/dev/index.html"],.domains .domain,#invBtn,.mc-toolbench-btn'),target=null;
