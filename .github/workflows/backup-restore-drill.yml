@@ -1,0 +1,66 @@
+# Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · restores the newest nightly backup into a throwaway Postgres and checks code + knowledge graph. Changes nothing in Neon.
+name: Backup restore drill
+
+on:
+  schedule:
+    - cron: "30 2 2 * *"   # the 2nd of every month, 02:30 UTC (after that night's backup)
+  workflow_dispatch:
+
+concurrency:
+  group: backup-restore-drill
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  drill:
+    name: Restore the newest backup and check it
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: drill-only-local
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
+      BACKUP_S3_PREFIX: meatcode
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: drill-only-local   # password of the job's own throwaway database, not a real credential
+
+    steps:
+      - name: Check out the drill code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install PostgreSQL 18 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-common ca-certificates
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install --yes postgresql-client-18
+          pg_restore --version
+
+      - name: Obtain short-lived AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: ${{ vars.BACKUP_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.BACKUP_AWS_REGION }}
+          role-session-name: meatcode-restore-drill
+
+      - name: Restore and check the newest backup
+        run: python3 pipeline/backup_restore_drill.py
