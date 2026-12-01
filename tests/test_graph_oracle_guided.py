@@ -1,5 +1,5 @@
-# Last updated: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation in the Graph Oracle (ask first / answer with a brief)
-"""The Graph Oracle reuses the classic Oracle's elicitation step when the page sends guided:true: one small model call
+# Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · these tests now pin the KG_ORACLE_GRAPH_FUNNEL=0 path (the previous behaviour); the graph-aware funnel is tested in test_graph_oracle_funnel.py. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation in the Graph Oracle (ask first / answer with a brief)
+"""With KG_ORACLE_GRAPH_FUNNEL=0 the Graph Oracle reuses the classic Oracle's elicitation step when the page sends guided:true: one small model call
 decides to ASK one question or to answer; when it answers, the gathered parameters steer retrieval and the prompt."""
 import json
 import os
@@ -30,7 +30,8 @@ class GuidedGraphOracleTests(unittest.TestCase):
         path = Path(self.tmp.name) / "graph.graphml"
         path.write_text(FIXTURE)
         self.env = patch.dict(os.environ, {"KG_ORACLE_GRAPH_PATH": str(path),
-                                           "KG_ORACLE_STATE_DIR": str(Path(self.tmp.name) / "state")})
+                                           "KG_ORACLE_STATE_DIR": str(Path(self.tmp.name) / "state"),
+                                           "KG_ORACLE_GRAPH_FUNNEL": "0"})
         self.env.start()
         g.CACHE.clear()
         self.session, self.prompts = "tester-session-capability-0123456789", []

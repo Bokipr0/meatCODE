@@ -1,4 +1,4 @@
-/* Last updated: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
+/* Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -86,6 +86,12 @@
         }
         $('messages').append(box); return;
       }
+      if (entry.detail) {                              // supporting detail stays folded, like the classic Oracle
+        const more = document.createElement('details'); more.className = 'answer-detail';
+        more.append(text('summary', 'Expand answer'));
+        entry.detail.split(/\n\s*\n/).forEach(part => part.trim() && more.append(text('p', part.trim())));
+        box.append(more);
+      }
       if (entry.evidence?.length) {
         const details = document.createElement('details'); details.append(text('summary', 'Graph evidence · ' + entry.evidence.length + ' records'));
         entry.evidence.forEach(n => details.append(sourceDetails(n))); box.append(details);
@@ -143,7 +149,7 @@
         $('requestStatus').textContent='One short question first, so the graph is searched for the right thing.';
         return;
       }
-      chat.messages.push({kind:'answer',text:result.answer,evidence:result.evidence,map:result.map});
+      chat.messages.push({kind:'answer',text:result.answer,detail:result.answer_detail||'',evidence:result.evidence,map:result.map});
       if(result.map){chat.maps.push(result.map);viewing=null;}
       if(action==='feedback'){refreshStatus();feedbackRequest=null;$('feedback').value='';$('feedbackForm').hidden=true;}
       $('requestStatus').textContent=result.map ? 'Answer and process map ready.' : 'Answer ready. No ingredient map was created.';

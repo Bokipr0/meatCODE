@@ -1,4 +1,4 @@
-# Last updated: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
+# Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
 """Graph-only Oracle. Feedback augments a provenance-labelled graph overlay.
 
 Two graph sources (read-only):
@@ -26,6 +26,20 @@ try:                                   # the classic Oracle's elicitation step (
     import oracle_guided
 except Exception:                      # module missing: the graph Oracle simply answers without asking first
     oracle_guided = None
+try:                                   # the classic Oracle's answer style (short answer + Next step + hidden detail)
+    from oracle_presentation import ANSWER_STYLE, DETAIL_MARKER
+except Exception:
+    ANSWER_STYLE, DETAIL_MARKER = '', '[[MEATCODE_DETAILS]]'
+
+GRAPH_MAX_QUESTIONS = 2                # the graph funnel asks less than the classic Oracle (3)
+SUMMARY_MAX_ITEMS = 40                 # entity names shown to the question step
+ANSWER_MAX_CHARS = 3000                # short answer + detail, as stored and returned
+
+
+def funnel_on():
+    """Graph-aware funnel + short answers. KG_ORACLE_GRAPH_FUNNEL=0 restores the 2026-11-22 behaviour."""
+    return os.environ.get('KG_ORACLE_GRAPH_FUNNEL', '1') != '0'
+
 
 STAGES = ['Precursors', 'Reactions', 'Volatiles', 'Descriptors', 'Methods']
 LOCK = threading.RLock()
@@ -332,7 +346,69 @@ def brief_of(decision):
     return dict(question_type=decision.get('intent') or 'UNCLEAR', parameters=params)
 
 
-def build(question, owner, call_model, prior=None, correction=None, brief=None, retrieval=None):
+GRAPH_ELICIT_RULES = """## Graph evidence (these rules override Step 2 and Step 3 above where they differ)
+Your answer can use ONLY the knowledge-graph records listed under GRAPH RECORDS FOUND. Ask a question only to choose
+between branches that these records actually contain.
+- Ask only when the records split into two or more branches that would change the answer: for example different
+  precursor routes, reactions, process conditions, protein bases or target notes, each backed by records below.
+- The options must be 2-4 of those branches, written with the entity names exactly as listed. Nothing else.
+- Never ask for a parameter the records cannot tell apart or have no records for. Answer instead; the answer will
+  say what the graph lacks.
+- Answer now when the question is LOOKUP, FIND or OUT_OF_SCOPE, when the records show a single branch, when the user
+  skips, or when you have already asked %d questions in this conversation.
+- The question: one sentence, plus half a sentence on why the choice matters to the chemistry.""" % GRAPH_MAX_QUESTIONS
+
+
+def graph_summary(selected):
+    """Compact list of what retrieval found, for the question step: entity names with their type, no passages."""
+    lines = []
+    for n in (selected or {}).get('nodes', [])[:SUMMARY_MAX_ITEMS]:
+        kind = str(n.get('type') or '').strip()
+        lines.append('- %s%s' % (n['name'], ' (%s)' % kind if kind and kind.lower() != 'unknown' else ''))
+    return '\n'.join(lines) or '- (no records found)'
+
+
+def graph_decision_prompt(history, question, selected):
+    conv = '\n\n'.join(('USER: ' if t['role'] == 'user' else 'ORACLE (%s): ' % (t.get('kind') or 'answer')) + t['content']
+                        for t in history)
+    conv = (conv + '\n\n' if conv else '') + 'USER: ' + question
+    n = oracle_guided.questions_asked(history)
+    return '\n\n---\n\n'.join([
+        oracle_guided.ELICIT_RULES, GRAPH_ELICIT_RULES, oracle_guided.DECISION_FORMAT,
+        '## GRAPH RECORDS FOUND for this conversation\n' + graph_summary(selected),
+        '## CONVERSATION SO FAR (oldest first)\n' + conv,
+        'Questions you have already asked in this conversation: %d of %d.\nNow write your JSON decision for the last USER message.'
+        % (n, GRAPH_MAX_QUESTIONS)])
+
+
+def graph_options(options, selected):
+    """Keep only options that name a retrieved entity (exact, or one contains the other, ignoring case)."""
+    names = [str(n['name']).lower() for n in (selected or {}).get('nodes', [])]
+    keep = []
+    for o in options or []:
+        low = o.lower().strip()
+        if low and any(low == m or (min(len(low), len(m)) >= 3 and (low in m or m in low)) for m in names):
+            keep.append(o)
+    return keep
+
+
+def split_answer(text):
+    """Short answer and detail, split on the classic Oracle's marker; both capped together at ANSWER_MAX_CHARS."""
+    text = str(text or '').strip()
+    short, _, detail = text.partition(DETAIL_MARKER)
+    short, detail = short.strip()[:ANSWER_MAX_CHARS], detail.strip()
+    return short, detail[:max(0, ANSWER_MAX_CHARS - len(short))]
+
+
+GRAPH_ANSWER_STYLE = (
+    "\nThe answer field must follow this style (the classic MeatCODE Oracle's): " + ANSWER_STYLE +
+    "\nWithin that style: cite entity IDs in square brackets where a record supports the point. "
+    "When a brief is supplied, put the recap in the detail after the marker, in this shape: "
+    "\"Working from: <given and implied parameters>. Open: <open parameters, or none>.\" "
+    "Say in the short answer, in a few words, when the graph has no record for something the user asked about.\n")
+
+
+def build(question, owner, call_model, prior=None, correction=None, brief=None, retrieval=None, preselected=None):
     data = graph()
     with LOCK:
         state = state_read()
@@ -343,7 +419,10 @@ def build(question, owner, call_model, prior=None, correction=None, brief=None, 
     known = ' '.join(str(p['value']) for p in (brief or {}).get('parameters', []) if p.get('value'))
     wanted = ' '.join(filter(None, [retrieval or question, known, prior['question'] if prior else '']))
     # Hosted graph: LightRAG's vector retrieval picks the evidence. Local graph file, or retrieval down: keyword match.
-    selected = select_remote(wanted, data, feedback) or select(wanted, data, feedback)
+    if preselected and preselected[0] == wanted:      # the question step already searched for exactly this text
+        selected = dict(preselected[1])
+    else:
+        selected = select_remote(wanted, data, feedback) or select(wanted, data, feedback)
     how = selected.pop('retrieval', 'keyword')
     if not selected['nodes']:
         return dict(answer='This graph has no matching evidence for that question. Try an ingredient or process present in the connected graph.', map=None, source='knowledge_graph_only', retrieval=how)
@@ -373,9 +452,11 @@ When a brief is supplied it states what the user wants: the question type and th
 MeatCODE's guided questions gathered. Answer for that brief and prefer the records that match its
 parameters. Name the parameters the graph has no record for. Never fill an open or missing
 parameter from memory or with a default.
-''' + json.dumps(dict(question=question, brief=brief, prior_map=prior_context, requested_revision=correction, graph=model_graph),ensure_ascii=False)
+''' + (GRAPH_ANSWER_STYLE if funnel_on() else '') + json.dumps(dict(question=question, brief=brief, prior_map=prior_context, requested_revision=correction, graph=model_graph),ensure_ascii=False)
     result = parse_model(call_model(prompt))
-    answer = str(result.get('answer','')).strip()[:16000]
+    answer, detail = str(result.get('answer','')).strip()[:16000], ''
+    if funnel_on():
+        answer, detail = split_answer(answer)
     if not answer:
         raise ValueError('The reasoning model did not return an answer.')
     # Both answer and map use only retrieved graph entities. Provenance is server supplied.
@@ -398,7 +479,10 @@ parameter from memory or with a default.
             state = state_read()
             state['maps'][process_map['id']] = dict(owner=owner, map=process_map)
             state_write(state)
-    return dict(answer=answer, map=process_map, evidence=selected['nodes'], source='knowledge_graph_only', retrieval=how)
+    out = dict(answer=answer, map=process_map, evidence=selected['nodes'], source='knowledge_graph_only', retrieval=how)
+    if funnel_on():
+        out['answer_detail'] = detail
+    return out
 
 
 def find_map(identity, owner, state):
@@ -406,6 +490,39 @@ def find_map(identity, owner, state):
     if not record or record['owner'] != owner:
         raise ValueError('The selected map is unavailable in this session.')
     return record['map']
+
+
+def graph_decision(history, question, skip, prior, call_model):
+    """Graph-aware question step: search the graph first, then decide ask/answer with the records in view.
+    Returns (decision or None, (search text, selection) for build() to reuse). Never blocks on a failure."""
+    if skip:
+        return oracle_guided.parse_decision('', history, True), None
+    spent = oracle_guided.questions_asked(history) >= GRAPH_MAX_QUESTIONS   # still read the parameters, then answer
+    wanted = ' '.join(filter(None, [oracle_guided.retrieval_query(history, question), prior['question'] if prior else '']))
+    try:
+        data = graph()
+        with LOCK:
+            feedback = list(state_read()['feedback'])
+        selected = select_remote(wanted, data, feedback) or select(wanted, data, feedback)
+    except Exception as exc:
+        sys.stderr.write('[graph-oracle] funnel search skipped: %s\n' % type(exc).__name__)
+        return None, None
+    reuse = (wanted, selected)
+    if not selected['nodes']:                           # nothing to choose between: answer (build says so)
+        return None, reuse
+    try:
+        raw = call_model(graph_decision_prompt(history, question, selected))
+        decision = oracle_guided.parse_decision(raw, history, False)
+    except Exception as exc:
+        sys.stderr.write('[graph-oracle] guided step skipped: %s\n' % type(exc).__name__)
+        return None, reuse
+    if spent:
+        decision.update(action='answer', question='', options=[])
+    if decision['action'] != 'answer':
+        decision['options'] = graph_options(decision['options'], selected)
+        if len(decision['options']) < 2:                # not a real branch in the graph: answer instead
+            decision.update(action='answer', question='', options=[])
+    return decision, reuse
 
 
 def dispatch(action, body, session, call_model):
@@ -461,24 +578,28 @@ def dispatch(action, body, session, call_model):
         if not isinstance(question,str) or not 1 <= len(question.strip()) <= 2000:
             raise ValueError('Enter a question of up to 2,000 characters.')
         question = question.strip()
-        decision = history = None
+        decision = history = preselected = None
         if body.get('guided') is True and oracle_guided:
             # Elicitation, as in the classic Oracle: one small call decides whether to ASK for the single most
             # important missing parameter (max 3 per conversation) or to answer now. Never blocks on a failure.
             history = oracle_guided.clean_history(body.get('history'))
             skip = body.get('skip') is True
-            try:
-                raw = '' if skip else call_model(oracle_guided.decision_prompt(history, question, skip))
-                decision = oracle_guided.parse_decision(raw, history, skip)
-            except Exception as exc:
-                sys.stderr.write('[graph-oracle] guided step skipped: %s\n' % type(exc).__name__)
-                decision = None
+            if funnel_on():
+                decision, preselected = graph_decision(history, question, skip, prior, call_model)
+            else:
+                try:
+                    raw = '' if skip else call_model(oracle_guided.decision_prompt(history, question, skip))
+                    decision = oracle_guided.parse_decision(raw, history, skip)
+                except Exception as exc:
+                    sys.stderr.write('[graph-oracle] guided step skipped: %s\n' % type(exc).__name__)
+                    decision = None
             if decision and decision['action'] in ('ask', 'clarify') and decision['question']:
                 return dict(ask=dict(question=decision['question'], options=decision['options'], why=decision['why'],
                                      intent=decision['intent'], params=decision['params']),
                             answer=None, map=None, source='knowledge_graph_only')
         result = build(question, owner, call_model, prior, brief=brief_of(decision),
-                       retrieval=oracle_guided.retrieval_query(history, question) if history is not None else None)
+                       retrieval=oracle_guided.retrieval_query(history, question) if history is not None else None,
+                       preselected=preselected)
         if decision:
             result['brief'] = brief_of(decision)
         return result
@@ -497,7 +618,8 @@ def handle(handler, action, client, model):
         def reason(prompt):
             # No `temperature`: the Anthropic SDK 2.x `messages.create()` has no such argument and raises TypeError,
             # which surfaced only as "Graph Oracle is unavailable" (dev, 2026-11-21).
-            response=client.messages.create(model=os.environ.get('KG_ORACLE_MODEL',model),max_tokens=3500,
+            response=client.messages.create(model=os.environ.get('KG_ORACLE_MODEL',model),
+                max_tokens=int(os.environ.get('KG_ORACLE_MAX_TOKENS') or (2000 if funnel_on() else 3500)),
                 timeout=60,messages=[{'role':'user','content':prompt}])
             return ''.join(b.text for b in response.content if getattr(b,'type',None)=='text')
         result=dispatch(action,body,handler.headers.get('X-KG-Session',''),reason)
