@@ -6,7 +6,7 @@ embeddings, entities, relations, evidence to the Neon lightrag branch and keep t
 
 Runs inside the nightly backup job, on the graph archive that job has just downloaded and checked. It unpacks
 the archive, fetches the intake worker's ledger (the DOI of each paper), and hands both to the existing loader
-`sync_lightrag_to_neon.py`, which writes one complete snapshot batch into schema `lightrag_demo`
+`sync_lightrag_to_neon.py`, which writes one complete snapshot batch into schema `knowledge_graph`
 (batches, documents, chunks, entities, relations, evidence, embeddings) and keeps the newest three.
 
 What the loader does and does not upload (its rules, unchanged):
@@ -18,6 +18,7 @@ Target guard: the address must be the kg-lightrag branch endpoint. Production an
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tarfile
 import urllib.request
@@ -28,6 +29,42 @@ from typing import Mapping
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 KG_BRANCH_ENDPOINT = "ep-lucky-base-almg2v17"       # Neon branch kg-lightrag (br-crimson-fog-alm2s63w)
+# On this branch the tables live in schema `knowledge_graph` (renamed from lightrag_demo on 2026-12-01, Lior:
+# "it is not a demo anymore"). The loader's SQL still says lightrag_demo (dev keeps that name), so every
+# statement sent to this branch has the schema name swapped on the way out.
+LOADER_SCHEMA, BRANCH_SCHEMA = "lightrag_demo", "knowledge_graph"
+_SCHEMA_TEXT = re.compile(r"\b%s\b" % LOADER_SCHEMA)
+_SCHEMA_BYTES = re.compile(rb"\b%s\b" % LOADER_SCHEMA.encode())
+
+
+def to_branch_schema(query):
+    """The same statement, addressed to the branch's schema. Index and lock names (lightrag_demo_...) are untouched."""
+    if isinstance(query, bytes):
+        return _SCHEMA_BYTES.sub(BRANCH_SCHEMA.encode(), query)
+    if isinstance(query, str):
+        return _SCHEMA_TEXT.sub(BRANCH_SCHEMA, query)
+    return query
+
+
+def branch_connect(env_file: Path):
+    """Connection to the kg-lightrag branch whose cursors rewrite the schema name. Refuses any other database."""
+    import psycopg2
+    import psycopg2.extensions
+    url = ""
+    for line in Path(env_file).read_text().splitlines():
+        if line.startswith("DATABASE_URL="):
+            url = line.split("=", 1)[1].strip()
+    if KG_BRANCH_ENDPOINT not in url.split("@")[-1]:
+        raise ValueError("Refusing: target is not the kg-lightrag branch")
+
+    class BranchCursor(psycopg2.extensions.cursor):
+        def execute(self, query, vars=None):
+            return super().execute(to_branch_schema(query), vars)
+
+        def mogrify(self, query, vars=None):
+            return super().mogrify(to_branch_schema(query), vars)
+
+    return psycopg2.connect(url, connect_timeout=15, cursor_factory=BranchCursor)
 
 
 class SyncProblem(RuntimeError):
@@ -94,6 +131,7 @@ def sync(archive: Path, env: Mapping[str, str], temp: Path) -> dict | None:
     except ImportError as exc:
         raise SyncProblem(f"The loader could not be imported ({exc.name})") from None
     loader.DEV_ENDPOINT = KG_BRANCH_ENDPOINT        # same guard, pointed at the kg-lightrag branch
+    loader.connect = branch_connect                 # and its statements addressed to schema knowledge_graph
     try:
         result = loader.run(workspace, env_file, ledger, apply=True, keep=3)
     finally:
