@@ -1,5 +1,5 @@
 #!/bin/bash
-# Last updated: 2026-11-21 22:10 UTC · Claude (Opus 5.5) · privacy gate before any commit/push (repo is PUBLIC)
+# Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · also scans for the .env.pdfstore value · prior 2026-11-21 22:10 UTC · privacy gate before any commit/push (repo is PUBLIC)
 # Usage (from repo root, before committing):  bash infra/lightrag-cloud/check_private.sh
 # Checks the files git would commit (staged + untracked-not-ignored) for secrets and private data.
 # Exit 1 = do NOT commit. Prints file names only, never the secret values.
@@ -14,7 +14,7 @@ echo "$files" | grep -E '(^|/)\.env($|\.)|^data/|\.tar\.gz$|\.tgz$|rag_storage|r
 re='X-Amz-Signature=|nak_live_|sk-ant-[A-Za-z0-9_-]{20,}|rnd_[A-Za-z0-9]{20,}|napi_[A-Za-z0-9]{20,}'
 live=$(mktemp); trap 'rm -f "$live"' EXIT
 ER="${CHECK_PRIVATE_ENV_ROOT:-.}"   # where the real .env files live (a temp worktree has none)
-for f in "$ER/infra/lightrag-cloud/.env.kg" "$ER/infra/lightrag-cloud/.env.intake" "$ER/infra/lightrag-cloud/.env.embed" "$ER/infra/lightrag-cloud/.env.cloud" "$ER/.env" "$ER/.env.dev"; do
+for f in "$ER/infra/lightrag-cloud/.env.kg" "$ER/infra/lightrag-cloud/.env.intake" "$ER/infra/lightrag-cloud/.env.embed" "$ER/infra/lightrag-cloud/.env.pdfstore" "$ER/infra/lightrag-cloud/.env.cloud" "$ER/.env" "$ER/.env.dev"; do
   [ -f "$f" ] && grep -E '^[A-Z_]*(KEY|SECRET|PASSWORD|TOKEN|DATABASE_URL[A-Z_]*)=' "$f" | cut -d= -f2- | awk 'length($0)>=20' >> "$live"
 done
 while IFS= read -r f; do [ -f "$f" ] || continue

@@ -1,0 +1,32 @@
+-- Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · original intake PDFs stored in Neon (Lior's request)
+-- Run on the kg-lightrag branch ONLY (br-crimson-fog-alm2s63w, endpoint ep-lucky-base-almg2v17). Idempotent.
+-- Applied by infra/kg-intake/setup_pdf_store.py, which also gives the writer role its login password locally
+-- (the password never appears in chat, logs or git).
+CREATE SCHEMA IF NOT EXISTS kg_intake;
+
+-- One row per uploaded PDF, written by the intake BEFORE the file enters the parsing queue.
+CREATE TABLE IF NOT EXISTS kg_intake.pdf_source (
+  sha256      text PRIMARY KEY CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  file_name   text        NOT NULL,                 -- name in the intake inbox: <sha256[:12]>-<sanitised upload name>
+  uploader    text,                                 -- name typed on the intake page
+  rights      text,                                 -- rights basis if one was declared (optional since 2026-12-01)
+  size_bytes  integer     NOT NULL CHECK (size_bytes > 0),
+  pdf         bytea       NOT NULL,
+  received_at timestamptz,                          -- when the intake accepted the upload
+  stored_at   timestamptz NOT NULL DEFAULT now(),
+  CHECK (octet_length(pdf) = size_bytes)
+);
+COMMENT ON TABLE kg_intake.pdf_source IS 'Original PDFs received by meatcode-kg-intake, stored before GROBID parsing. Candidate material, not canonical knowledge.';
+
+-- Writer used by the Render intake service: may add PDFs and see which hashes exist; cannot read PDF bytes,
+-- update, delete, or touch any other schema.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'kg_intake_writer') THEN
+    CREATE ROLE kg_intake_writer NOLOGIN;
+  END IF;
+END $$;
+REVOKE ALL ON SCHEMA public FROM kg_intake_writer;
+GRANT USAGE ON SCHEMA kg_intake TO kg_intake_writer;
+GRANT INSERT ON kg_intake.pdf_source TO kg_intake_writer;
+GRANT SELECT (sha256, size_bytes, stored_at) ON kg_intake.pdf_source TO kg_intake_writer;
+ALTER ROLE kg_intake_writer SET search_path = kg_intake;
