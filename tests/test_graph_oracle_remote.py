@@ -1,4 +1,4 @@
-# Last updated: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · hosted graph without the download (LeanTests), one read at a time (OneReadTests); the whole-graph tests now set KG_ORACLE_REMOTE_WHOLE_GRAPH=1. Prior: 2026-11-21 22:45 UTC · Claude (Opus 5.5) · hosted LightRAG source: auth header, mapping, truncation flag, URL/key guards, no write-back
+# Last updated: 2026-12-02 13:00 UTC · Claude (Fable 5.2) · the search sends its own keywords; entity names are matched when the search by meaning does not answer. Prior: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · hosted graph without the download (LeanTests), one read at a time (OneReadTests); the whole-graph tests now set KG_ORACLE_REMOTE_WHOLE_GRAPH=1. Prior: 2026-11-21 22:45 UTC · Claude (Opus 5.5) · hosted LightRAG source: auth header, mapping, truncation flag, URL/key guards, no write-back
 import importlib.util, json, os, sys, tempfile, threading, time, unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -26,10 +26,18 @@ class H(BaseHTTPRequestHandler):
         if self.headers.get('X-API-Key') != KEY:
             self.send_response(403); self.end_headers(); return
         time.sleep(SLOW['seconds'])
-        reply = LABELS if self.path.startswith('/graph/label/list') else PAYLOAD
-        if 'max_nodes=1&' in self.path + '&' and 'label=%2A' not in self.path:       # one entity by name: LightRAG returns it alone
-            name = parse_qs(urlsplit(self.path).query)['label'][0]
-            reply = {'nodes': [n for n in ONE if n['id'] == name], 'edges': [], 'is_truncated': True}
+        q = parse_qs(urlsplit(self.path).query)
+        if self.path.startswith('/graph/label/list'):
+            reply = LABELS
+        elif self.path.startswith('/graph/label/search'):                             # entity names containing the word
+            reply = [n for n in LABELS + ['Roasted beef note'] if q['q'][0].lower() in n.lower()]
+        elif q['label'][0] == '*':                                                    # the whole graph
+            reply = PAYLOAD
+        elif q['max_nodes'][0] == '1':                                                # one entity by name: LightRAG returns it alone
+            reply = {'nodes': [n for n in ONE if n['id'] == q['label'][0]], 'edges': [], 'is_truncated': True}
+        else:                                                                         # an entity with its direct neighbours
+            near = q['label'][0] in ('Ingredient', 'Reaction')
+            reply = {'nodes': PAYLOAD['nodes'][:2] if near else [], 'edges': PAYLOAD['edges'][:1] if near else [], 'is_truncated': False}
         body = json.dumps(reply).encode(); self.send_response(200)
         self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(body)
     def do_POST(self):
@@ -169,6 +177,15 @@ class LeanTests(RemoteTests):
         self.assertEqual(out['retrieval'], 'lightrag_query'); self.assertEqual(out['map']['graph_version'], g.dispatch('status', {}, '', None)['graph_version'])
         self.assertIn('PASSAGE-TEXT', prompts[-1]); self.assertNotIn('PASSAGE-TEXT', json.dumps(out))
         self.assertEqual(self.downloads(), [])
+        post = [x for x in SEEN if x[0] == '/query/data'][0][2]                                    # the search text travels as the keywords,
+        self.assertEqual((post['hl_keywords'], post['ll_keywords']), (['how do roasted notes form'], ['how do roasted notes form']))   # so LightRAG asks no model for them
+        with patch.dict(os.environ, {'KG_ORACLE_REMOTE_OWN_KEYWORDS': '0'}):
+            QUERY['data'] = FOUND
+            try:
+                g.select_lean('switch', [])
+            finally:
+                QUERY['data'] = None
+        self.assertNotIn('hl_keywords', [x for x in SEEN if x[0] == '/query/data'][-1][2])
 
     def test_nothing_found_is_an_answer_beyond_the_graph_or_a_plain_no_match(self):
         QUERY['data'] = {'entities': [], 'relationships': [], 'chunks': []}
@@ -182,10 +199,23 @@ class LeanTests(RemoteTests):
         self.assertEqual((out['evidence'], out['map'], out['supplemented']), ([], None, True)); self.assertIn('General knowledge', out['answer'])
         self.assertIn('no matching evidence', closed['answer']); self.assertEqual(self.downloads(), [])
 
-    def test_a_search_that_does_not_answer_is_said_plainly(self):
-        with self.assertRaisesRegex(RuntimeError, 'knowledge graph search is not answering'):     # the stand-in answers 500
-            g.dispatch('ask', {'question': 'ingredient'}, SESSION, lambda p: self.fail('model should not run'))
+    def test_when_the_search_by_meaning_does_not_answer_entity_names_are_matched(self):
+        """2026-12-02 on staging: LightRAG's search did not answer and the person got no answer at all."""
+        model = lambda p: json.dumps({'answer': 'ok [Reaction]', 'ingredient_question': True, 'focus': 'Reactions', 'title': 't',
+                                      'stages': {'Precursors': ['Ingredient'], 'Reactions': ['Reaction']}, 'relation_ids': ['Ingredient-Reaction']})
+        out = g.dispatch('ask', {'question': 'Which reaction gives the roasted note?'}, SESSION, model)   # the stand-in answers 500 to /query/data
+        self.assertEqual(out['retrieval'], 'keyword'); self.assertEqual(sorted(n['id'] for n in out['evidence']), ['Ingredient', 'Reaction'])
+        self.assertEqual(out['evidence'][0]['papers'], ['paperA.pdf']); self.assertEqual([e['id'] for e in out['map']['edges']], ['Ingredient-Reaction'])
+        words = sorted(parse_qs(urlsplit(x[0]).query)['q'][0] for x in SEEN if x[0].startswith('/graph/label/search'))
+        self.assertEqual(words, ['gives', 'note', 'reaction', 'roasted'])                              # filler words are not searched
         self.assertEqual(self.downloads(), [])
+        self.assertIsNone(g.select_by_name('zzzz qqqq', []))                                           # no entity name matches
+
+    def test_lightrag_out_of_reach_is_said_plainly(self):
+        def no_route(*a, **k):
+            raise RuntimeError('The hosted graph is unreachable. It may be starting; retry shortly.')
+        with patch.object(g, 'remote_fetch', no_route), self.assertRaisesRegex(RuntimeError, 'knowledge graph search is not answering'):
+            g.dispatch('ask', {'question': 'ingredient reaction'}, SESSION, lambda p: self.fail('model should not run'))
 
     def test_switches_bring_back_the_whole_graph(self):
         self.assertTrue(g.lean_on())

@@ -1,4 +1,4 @@
-# Last updated: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · hosted graph is no longer downloaded whole (staging ran out of memory at 17,700 entities): evidence is what LightRAG's search returns, status reads a light entity list; one graph read at a time; model-service refusals (no credit, rate limit, overload, timeout) are told in plain words. Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · replies carry brief.search and graph_version so the research log can record what was searched and on which graph. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: no more 'what kind of help?' check; the question step works out what the user is interested in (topic), asks at most 2 questions about the SUBJECT (directions the graph has near the user's words; formulation parameters only for an explicit how-do-I-make request) and writes a clean graph search phrase; retrieval drops filler turns and uses that phrase; the answer prompt answers the stated interest, ignores off-topic records, never opens with what is missing and never uses Next step to ask for more; replies carry brief.topic ('Understood as'). Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · (1) the model reply is read tolerantly (text after the JSON no longer fails the request: 'Extra data' on staging), with plain wording for an unusable reply; (2) the graph is the primary evidence, not a closed set: where it is silent the model completes the answer from established knowledge, uncited and flagged (supplemented + supplement_note, source knowledge_graph_plus_model), also when no record matches; KG_ORACLE_SUPPLEMENT=0 restores graph-only. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
+# Last updated: 2026-12-02 13:00 UTC · Claude (Fable 5.2) · the graph search no longer waits for LightRAG's own keyword model step (the search text is sent as the keywords), and when the search by meaning does not answer the records are found by entity name instead. Prior: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · hosted graph is no longer downloaded whole (staging ran out of memory at 17,700 entities): evidence is what LightRAG's search returns, status reads a light entity list; one graph read at a time; model-service refusals (no credit, rate limit, overload, timeout) are told in plain words. Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · replies carry brief.search and graph_version so the research log can record what was searched and on which graph. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: no more 'what kind of help?' check; the question step works out what the user is interested in (topic), asks at most 2 questions about the SUBJECT (directions the graph has near the user's words; formulation parameters only for an explicit how-do-I-make request) and writes a clean graph search phrase; retrieval drops filler turns and uses that phrase; the answer prompt answers the stated interest, ignores off-topic records, never opens with what is missing and never uses Next step to ask for more; replies carry brief.topic ('Understood as'). Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · (1) the model reply is read tolerantly (text after the JSON no longer fails the request: 'Extra data' on staging), with plain wording for an unusable reply; (2) the graph is the primary evidence, not a closed set: where it is silent the model completes the answer from established knowledge, uncited and flagged (supplemented + supplement_note, source knowledge_graph_plus_model), also when no record matches; KG_ORACLE_SUPPLEMENT=0 restores graph-only. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
 """Graph-only Oracle. Feedback augments a provenance-labelled graph overlay.
 
 Two graph sources (read-only):
@@ -368,9 +368,17 @@ def lightrag_context(question, strict=False):
     if not remote:
         return None
     url, key = remote
-    body = json.dumps(dict(query=question[:4000], mode=os.environ.get('KG_ORACLE_REMOTE_QUERY_MODE', 'mix'),
+    request_body = dict(query=question[:4000], mode=os.environ.get('KG_ORACLE_REMOTE_QUERY_MODE', 'mix'),
         top_k=int(os.environ.get('KG_ORACLE_REMOTE_TOP_K', '30')),
-        chunk_top_k=int(os.environ.get('KG_ORACLE_REMOTE_CHUNK_TOP_K', '8')), enable_rerank=False)).encode()
+        chunk_top_k=int(os.environ.get('KG_ORACLE_REMOTE_CHUNK_TOP_K', '8')), enable_rerank=False)
+    if os.environ.get('KG_ORACLE_REMOTE_OWN_KEYWORDS', '1') != '0':
+        # Without keywords LightRAG first asks its language model to write them: one more model call per search, which
+        # waits behind the papers being read and fails when that model is refused. The search text already is the
+        # subject (the question step wrote it), so it is sent as the keywords and LightRAG goes straight to its index.
+        phrase = ' '.join(question.split())[:400]
+        if phrase:
+            request_body.update(hl_keywords=[phrase], ll_keywords=[phrase])
+    body = json.dumps(request_body).encode()
     request = Request(url + '/query/data', data=body, method='POST',
                       headers={'X-API-Key': key, 'Content-Type': 'application/json', 'Accept': 'application/json'})
     try:
@@ -379,7 +387,7 @@ def lightrag_context(question, strict=False):
     except (OSError, ValueError, HTTPException) as exc:   # HTTPError and timeouts are OSError; never log the URL or the key
         sys.stderr.write('[graph-oracle] LightRAG retrieval unavailable (%s%s); %s\n'
                          % (type(exc).__name__, ' %d' % exc.code if isinstance(exc, HTTPError) else '',
-                            'no answer possible' if strict else 'keyword selection used'))
+                            'entity names searched instead' if strict else 'keyword selection used'))
         if strict:
             raise RuntimeError(SEARCH_DOWN) from None
         return None
@@ -440,12 +448,85 @@ def remote_records(url, key, names, budget=6.0):
     return out
 
 
+NAME_STOP = {'what', 'which', 'with', 'that', 'does', 'from', 'about', 'show', 'explain', 'could', 'would', 'please', 'these',
+             'there', 'their', 'through', 'make', 'made', 'more', 'most', 'better', 'best', 'have', 'into', 'when', 'where',
+             'your', 'mine', 'they', 'them', 'this', 'than', 'then', 'some', 'want', 'need', 'help', 'tell', 'know', 'like'}
+
+
+def select_by_name(question, feedback):
+    """Second way to find records, used when LightRAG's search by meaning does not answer (its embedding service or
+    its model is down or slow): match the words of the question against entity names, then read each match with its
+    direct neighbours. Needs only LightRAG's graph store. Same record shapes; retrieval is reported as 'keyword'.
+    None: no entity name matches. RuntimeError(SEARCH_DOWN): the graph store cannot be reached either."""
+    url, key = remote_configuration()
+    terms = [t for t in dict.fromkeys(re.findall(r'[^\W\d_][\w-]{3,}', question.lower())) if t not in NAME_STOP][:8]
+    if not terms:
+        return None
+    def names(term):
+        got = json.loads(remote_fetch(url, key, '/graph/label/search?' + urlencode({'q': term, 'limit': 4}), timeout=10, limit=2_000_000))
+        return [x for x in got if isinstance(x, str)] if isinstance(got, list) else []
+    def around(name):
+        got = json.loads(remote_fetch(url, key, '/graphs?' + urlencode({'label': name, 'max_depth': 1, 'max_nodes': 10}), timeout=10, limit=5_000_000))
+        return got if isinstance(got, dict) else {}
+    def together(call, items):
+        pool = ThreadPoolExecutor(max_workers=6)
+        try:
+            futures = [pool.submit(call, i) for i in items]
+            wait(futures, timeout=12)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        out, reached = [], False
+        for f in futures:
+            try:
+                out.append(f.result(timeout=0)); reached = True
+            except Exception:                           # one unreadable part never loses the rest
+                out.append(None)
+        return out, reached
+    matches, reached = together(names, terms)
+    if not reached:
+        raise RuntimeError(SEARCH_DOWN)
+    seeds = []
+    for rank in range(4):                               # the best match of every word first, then the second best ...
+        for found in matches:
+            if found and rank < len(found) and found[rank] not in seeds:
+                seeds.append(found[rank])
+    seeds = seeds[:8]
+    if not seeds:
+        return None
+    def refs(value):
+        return sorted(set(filter(None, str(value or '').split('<SEP>'))))[:30]
+    records, edges = {}, {}
+    for payload in together(around, seeds)[0]:
+        for n in (payload or {}).get('nodes') or []:
+            f = n.get('properties') or {} if isinstance(n, dict) else {}
+            name = str(n.get('id') or '') if isinstance(n, dict) else ''
+            if name and name not in records and f.get('entity_type') != 'MEATCODE_FEEDBACK' and len(records) < 60:
+                records[name] = entity_record(name, f.get('entity_type'), f.get('description'), f.get('source_id'), f.get('file_path'))
+        for e in (payload or {}).get('edges') or []:
+            if not isinstance(e, dict) or len(edges) >= 40:
+                continue
+            f, a, b = e.get('properties') or {}, str(e.get('source') or ''), str(e.get('target') or '')
+            identity = str(e.get('id') or '-'.join(sorted((a, b))))
+            if a in records and b in records and identity not in edges:
+                edges[identity] = dict(id=identity, source=a, target=b, description=str(f.get('description') or '')[:3000],
+                    keywords=str(f.get('keywords') or ''), source_ids=refs(f.get('source_id')), evidence_state='extracted', directed=False)
+    if not records:
+        return None
+    notes = [{k:v for k,v in f.items() if k not in ('owner','request_id','native_sync')}
+             for f in feedback if set(f['entity_ids']) & set(records)][-20:]
+    return dict(nodes=[records[i] for i in sorted(records)], edges=list(edges.values()), feedback=notes, passages=[], retrieval='keyword')
+
+
 def select_lean(question, feedback):
     """Hosted graph, nothing downloaded: the evidence is what LightRAG's search returns for this question, in its own
     records (name, type, description, source chunks, papers). Same shapes and IDs as the whole-graph selection:
     an entity's ID is its name, a link's ID is LightRAG's "<first>-<second>" of the two names in sorted order.
-    None: the search answered and found nothing. RuntimeError(SEARCH_DOWN): the search cannot be reached."""
-    found = lightrag_context(question, strict=True)
+    When that search does not answer, entity names are matched instead (select_by_name).
+    None: nothing found. RuntimeError(SEARCH_DOWN): neither way can reach LightRAG."""
+    try:
+        found = lightrag_context(question, strict=True)
+    except RuntimeError:
+        return select_by_name(question, feedback)
     if not found:
         return None
     def refs(value):
