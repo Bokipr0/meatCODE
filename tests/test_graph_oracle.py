@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · no-match test pins graph-only mode. Prior: 2026-11-17 · Codex · graph identity, feedback and isolation regressions.
+# Last updated: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · a model reply with null or text where lists belong is read as empty, not a crash. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · no-match test pins graph-only mode. Prior: 2026-11-17 · Codex · graph identity, feedback and isolation regressions.
 import importlib.util
 import json
 import os
@@ -48,6 +48,11 @@ class GraphTests(unittest.TestCase):
   # graph-only mode (KG_ORACLE_SUPPLEMENT=0); the default now answers from general knowledge, flagged (test_graph_oracle_funnel.py)
   with patch.dict(os.environ,{'KG_ORACLE_SUPPLEMENT':'0'}):r=g.dispatch('ask',{'question':'zzzzzzz'},self.session,lambda _:self.fail('model should not run'))
   self.assertIsNone(r['map'])
+ def test_a_reply_with_null_or_text_where_lists_belong_is_read_as_empty(self):
+  for odd in ({'stages':None,'relation_ids':None},{'stages':'none','relation_ids':'edge-1'},{'stages':{'Precursors':None,'Reactions':'reaction'},'relation_ids':[None,7]},{'stages':[],'relation_ids':{}}):
+   r=g.dispatch('ask',{'question':'ingredient'},self.session,lambda _:json.dumps(dict({'answer':'Fixture answer','ingredient_question':True},**odd)))
+   self.assertEqual(r['answer'],'Fixture answer');self.assertIsNone(r['map'])
+  with self.assertRaisesRegex(ValueError,'did not return an answer'):g.dispatch('ask',{'question':'ingredient'},self.session,lambda _:json.dumps({'answer':None}))
  def test_fork_retains_map_lineage(self):
   m=self.ask();next_map=g.dispatch('ask',{'question':'reaction','map_id':m['id']},self.session,self.model)['map'];self.assertEqual(next_map['parent_id'],m['id'])
 if __name__=='__main__':unittest.main()

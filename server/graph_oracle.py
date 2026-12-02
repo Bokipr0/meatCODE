@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · replies carry brief.search and graph_version so the research log can record what was searched and on which graph. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: no more 'what kind of help?' check; the question step works out what the user is interested in (topic), asks at most 2 questions about the SUBJECT (directions the graph has near the user's words; formulation parameters only for an explicit how-do-I-make request) and writes a clean graph search phrase; retrieval drops filler turns and uses that phrase; the answer prompt answers the stated interest, ignores off-topic records, never opens with what is missing and never uses Next step to ask for more; replies carry brief.topic ('Understood as'). Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · (1) the model reply is read tolerantly (text after the JSON no longer fails the request: 'Extra data' on staging), with plain wording for an unusable reply; (2) the graph is the primary evidence, not a closed set: where it is silent the model completes the answer from established knowledge, uncited and flagged (supplemented + supplement_note, source knowledge_graph_plus_model), also when no record matches; KG_ORACLE_SUPPLEMENT=0 restores graph-only. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
+# Last updated: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · hosted graph is no longer downloaded whole (staging ran out of memory at 17,700 entities): evidence is what LightRAG's search returns, status reads a light entity list; one graph read at a time; model-service refusals (no credit, rate limit, overload, timeout) are told in plain words. Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · replies carry brief.search and graph_version so the research log can record what was searched and on which graph. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: no more 'what kind of help?' check; the question step works out what the user is interested in (topic), asks at most 2 questions about the SUBJECT (directions the graph has near the user's words; formulation parameters only for an explicit how-do-I-make request) and writes a clean graph search phrase; retrieval drops filler turns and uses that phrase; the answer prompt answers the stated interest, ignores off-topic records, never opens with what is missing and never uses Next step to ask for more; replies carry brief.topic ('Understood as'). Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · (1) the model reply is read tolerantly (text after the JSON no longer fails the request: 'Extra data' on staging), with plain wording for an unusable reply; (2) the graph is the primary evidence, not a closed set: where it is silent the model completes the answer from established knowledge, uncited and flagged (supplemented + supplement_note, source knowledge_graph_plus_model), also when no record matches; KG_ORACLE_SUPPLEMENT=0 restores graph-only. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
 """Graph-only Oracle. Feedback augments a provenance-labelled graph overlay.
 
 Two graph sources (read-only):
@@ -17,6 +17,8 @@ import tempfile
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, wait
+from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
@@ -50,6 +52,20 @@ def funnel_on():
 STAGES = ['Precursors', 'Reactions', 'Volatiles', 'Descriptors', 'Methods']
 LOCK = threading.RLock()
 CACHE = {}
+FETCH_LOCK = threading.Lock()          # one read of the hosted graph (or of its overview) at a time
+RECORDS = {}                           # entity name -> (read at, record or None): single records read from the hosted graph
+
+
+def lean_on():
+    """Hosted graph WITHOUT downloading it (default since 2026-12-02). The page used to load the whole graph into this
+    web server: at 17,700 entities one load took about 250 MB, overlapping loads went past the 512 MB of the staging
+    server and restarted it, and LightRAG cuts the download at 20,000 entities anyway. Now the evidence for a question
+    is exactly what LightRAG's own search returns for it, and the page's entity count comes from a light list.
+    KG_ORACLE_REMOTE_WHOLE_GRAPH=1 restores the full download (also used when KG_ORACLE_REMOTE_QUERY=0, because
+    keyword matching needs every record). A local graph file is always read whole."""
+    return (bool(os.environ.get('KG_ORACLE_REMOTE_URL', '').strip())
+            and os.environ.get('KG_ORACLE_REMOTE_WHOLE_GRAPH', '0') != '1'
+            and os.environ.get('KG_ORACLE_REMOTE_QUERY', '1') != '0')
 
 
 def remote_configuration():
@@ -111,26 +127,99 @@ def source_label():
     return 'hosted_lightrag_graph' if os.environ.get('KG_ORACLE_REMOTE_URL', '').strip() else 'local_lightrag_graph'
 
 
-def remote_graph(url, key):
-    """Whole graph from the hosted LightRAG (/graphs label=*). Cached; never silently truncated."""
-    ttl = int(os.environ.get('KG_ORACLE_REMOTE_TTL', '300'))
-    with LOCK:
-        if CACHE.get('remote_url') == url and time.time() - CACHE.get('fetched', 0) < ttl:
-            return CACHE['graph']
-    limit = int(os.environ.get('KG_ORACLE_REMOTE_MAX_NODES', '20000'))
-    request = Request(url + '/graphs?' + urlencode({'label': '*', 'max_depth': 100, 'max_nodes': limit}),
-                      headers={'X-API-Key': key, 'Accept': 'application/json'})
+def remote_fetch(url, key, path, body=None, timeout=120, limit=150_000_000):
+    """One authenticated read of the hosted LightRAG. Every fault becomes a RuntimeError in plain words; the address
+    and the key are never part of it."""
+    headers = {'X-API-Key': key, 'Accept': 'application/json'}
+    if body is not None:
+        headers['Content-Type'] = 'application/json'
+    request = Request(url + path, data=None if body is None else json.dumps(body).encode(),
+                      method='GET' if body is None else 'POST', headers=headers)
     try:
-        with urlopen(request, timeout=int(os.environ.get('KG_ORACLE_REMOTE_TIMEOUT', '120'))) as response:
-            raw = response.read(150_000_001)
+        with urlopen(request, timeout=timeout) as response:
+            raw = response.read(limit + 1)
     except HTTPError as exc:
         raise RuntimeError('The hosted graph refused the request (HTTP %d). Check its API key.' % exc.code if exc.code in (401, 403)
                            else 'The hosted graph is unavailable (HTTP %d).' % exc.code) from None
-    except (OSError, ValueError):
+    except (OSError, ValueError, HTTPException):      # HTTPException: a reply cut off half-way (LightRAG restarting)
         raise RuntimeError('The hosted graph is unreachable. It may be starting; retry shortly.') from None
-    if len(raw) > 150_000_000:
+    if len(raw) > limit:
         raise RuntimeError('The hosted graph response is too large.')
-    payload = json.loads(raw)
+    return raw
+
+
+def remote_overview(url, key):
+    """How large the hosted graph is, without downloading it: LightRAG's list of entity names and its count of
+    finished papers (two small replies). Cached; one reader at a time; the previous answer is served meanwhile."""
+    ttl = int(os.environ.get('KG_ORACLE_REMOTE_TTL', '300'))
+    with LOCK:
+        cached = CACHE.get('overview') if CACHE.get('overview_url') == url else None
+        if cached is not None and time.time() - CACHE.get('overview_fetched', 0) < ttl:
+            return cached
+    if not FETCH_LOCK.acquire(blocking=cached is None):
+        return cached
+    try:
+        with LOCK:                                    # refreshed while this request waited
+            if CACHE.get('overview_url') == url and time.time() - CACHE.get('overview_fetched', 0) < ttl:
+                return CACHE['overview']
+        raw = remote_fetch(url, key, '/graph/label/list', timeout=int(os.environ.get('KG_ORACLE_REMOTE_TIMEOUT', '120')),
+                           limit=30_000_000)
+        try:
+            names = json.loads(raw)
+        except ValueError:
+            names = None
+        if not isinstance(names, list):
+            raise RuntimeError('The hosted graph returned an unexpected reply.')
+        papers = None
+        try:                                          # optional: a missing paper count never blocks the page
+            page = json.loads(remote_fetch(url, key, '/documents/paginated', timeout=30, limit=5_000_000,
+                body={'page': 1, 'page_size': 10, 'sort_field': 'updated_at', 'sort_direction': 'desc'}))
+            counts = {str(k).lower(): v for k, v in (page.get('status_counts') or {}).items()}
+            papers = counts.get('processed') if isinstance(counts.get('processed'), int) else None
+        except (RuntimeError, ValueError, AttributeError, TypeError):
+            papers = None
+        result = dict(version=hashlib.sha256(raw).hexdigest(), nodes=len(names), papers=papers)
+        with LOCK:
+            CACHE.update(overview_url=url, overview_fetched=time.time(), overview=result)
+        return result
+    finally:
+        FETCH_LOCK.release()
+
+
+def remote_graph(url, key):
+    """Whole graph from the hosted LightRAG (/graphs label=*). Only used with KG_ORACLE_REMOTE_WHOLE_GRAPH=1 or
+    KG_ORACLE_REMOTE_QUERY=0. Cached; never silently truncated. ONE download at a time: while it runs, other requests
+    are answered from the previous copy (overlapping downloads multiplied the memory needed)."""
+    ttl = int(os.environ.get('KG_ORACLE_REMOTE_TTL', '300'))
+    with LOCK:
+        cached = CACHE.get('graph') if CACHE.get('remote_url') == url else None
+        if cached is not None and time.time() - CACHE.get('fetched', 0) < ttl:
+            return cached
+    if not FETCH_LOCK.acquire(blocking=cached is None):
+        return cached
+    try:
+        with LOCK:                                    # refreshed while this request waited
+            if CACHE.get('remote_url') == url and CACHE.get('graph') is not None and time.time() - CACHE.get('fetched', 0) < ttl:
+                return CACHE['graph']
+        limit = int(os.environ.get('KG_ORACLE_REMOTE_MAX_NODES', '20000'))
+        raw = remote_fetch(url, key, '/graphs?' + urlencode({'label': '*', 'max_depth': 100, 'max_nodes': limit}),
+                           timeout=int(os.environ.get('KG_ORACLE_REMOTE_TIMEOUT', '120')))
+        cached = None
+        with LOCK:                                    # let go of the previous copy before the new one is built
+            if CACHE.get('remote_url') == url:
+                CACHE.pop('graph', None)
+        return parse_remote_graph(url, raw)
+    finally:
+        FETCH_LOCK.release()
+
+
+def parse_remote_graph(url, raw):
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        raise RuntimeError('The hosted graph returned an unexpected reply.')
     def refs(value):
         return sorted(set(filter(None, str(value or '').split('<SEP>'))))[:30]
     nodes, annotation_count = {}, 0
@@ -261,10 +350,15 @@ def select(question, data, feedback):
     return dict(nodes=nodes, edges=edges, feedback=notes)
 
 
-def lightrag_context(question):
+SEARCH_DOWN = 'The knowledge graph search is not answering right now. Ask again in a minute.'
+
+
+def lightrag_context(question, strict=False):
     """Ask the hosted LightRAG to retrieve for this question: its vector search over entities, relations and text
     chunks, then graph expansion. Returns its data block, or None when not configured or unavailable; the caller
-    then falls back to keyword selection, so a retrieval fault never blocks an answer."""
+    then falls back to keyword selection, so a retrieval fault never blocks an answer. With strict=True (no whole
+    graph to fall back on) an unreachable search raises RuntimeError(SEARCH_DOWN) instead, and None means: it
+    answered and found nothing."""
     if os.environ.get('KG_ORACLE_REMOTE_QUERY', '1') == '0':
         return None
     try:
@@ -282,12 +376,141 @@ def lightrag_context(question):
     try:
         with urlopen(request, timeout=int(os.environ.get('KG_ORACLE_REMOTE_QUERY_TIMEOUT', '45'))) as response:
             payload = json.loads(response.read(20_000_001))
-    except (OSError, ValueError) as exc:      # HTTPError and timeouts are OSError; never log the URL or the key
-        sys.stderr.write('[graph-oracle] LightRAG retrieval unavailable (%s%s); keyword selection used\n'
-                         % (type(exc).__name__, ' %d' % exc.code if isinstance(exc, HTTPError) else ''))
+    except (OSError, ValueError, HTTPException) as exc:   # HTTPError and timeouts are OSError; never log the URL or the key
+        sys.stderr.write('[graph-oracle] LightRAG retrieval unavailable (%s%s); %s\n'
+                         % (type(exc).__name__, ' %d' % exc.code if isinstance(exc, HTTPError) else '',
+                            'no answer possible' if strict else 'keyword selection used'))
+        if strict:
+            raise RuntimeError(SEARCH_DOWN) from None
         return None
     found = payload.get('data') if isinstance(payload, dict) else None
     return found if isinstance(found, dict) else None
+
+
+def entity_record(name, kind='', description='', source_id='', file_path=''):
+    """One entity in the shape the page and the answer prompt use. LightRAG's placeholders are left empty."""
+    kind = str(kind or '')
+    return dict(id=name, name=name, type='' if kind.upper() == 'UNKNOWN' else kind, description=str(description or '')[:4000],
+        source_ids=sorted(set(filter(None, str(source_id or '').split('<SEP>'))))[:30], evidence_state='extracted',
+        papers=sorted(set(Path(p).name for p in str(file_path or '').split('<SEP>') if p and p != 'unknown_source')))
+
+
+def remote_records(url, key, names, budget=6.0):
+    """Full records of a few named entities: one small read each (the entity alone, not its surroundings), six at a
+    time, within a short time budget. Remembered for the cache period. A name that cannot be read in time, or that
+    LightRAG does not know, is simply left out; the caller then keeps the name alone."""
+    ttl, now, out, todo = int(os.environ.get('KG_ORACLE_REMOTE_TTL', '300')), time.time(), {}, []
+    with LOCK:
+        for name in names:
+            hit = RECORDS.get(name)
+            if hit and now - hit[0] < ttl:
+                if hit[1]:
+                    out[name] = hit[1]
+            else:
+                todo.append(name)
+    if not todo:
+        return out
+    def read(name):
+        payload = json.loads(remote_fetch(url, key, '/graphs?' + urlencode({'label': name, 'max_depth': 1, 'max_nodes': 1}),
+                                          timeout=5, limit=2_000_000))
+        for node in (payload.get('nodes') or []) if isinstance(payload, dict) else []:
+            if isinstance(node, dict) and str(node.get('id')) == name:
+                f = node.get('properties') or {}
+                if f.get('entity_type') == 'MEATCODE_FEEDBACK':
+                    return None
+                return entity_record(name, f.get('entity_type'), f.get('description'), f.get('source_id'), f.get('file_path'))
+        return None
+    pool = ThreadPoolExecutor(max_workers=6)
+    try:
+        futures = {pool.submit(read, name): name for name in todo}
+        done, _ = wait(futures, timeout=budget)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    for future in done:
+        try:
+            record = future.result()
+        except (RuntimeError, ValueError, AttributeError, TypeError):
+            continue                               # unreadable just now: not remembered, tried again next time
+        with LOCK:
+            if len(RECORDS) > 5000:
+                RECORDS.clear()
+            RECORDS[futures[future]] = (time.time(), record)
+        if record:
+            out[futures[future]] = record
+    return out
+
+
+def select_lean(question, feedback):
+    """Hosted graph, nothing downloaded: the evidence is what LightRAG's search returns for this question, in its own
+    records (name, type, description, source chunks, papers). Same shapes and IDs as the whole-graph selection:
+    an entity's ID is its name, a link's ID is LightRAG's "<first>-<second>" of the two names in sorted order.
+    None: the search answered and found nothing. RuntimeError(SEARCH_DOWN): the search cannot be reached."""
+    found = lightrag_context(question, strict=True)
+    if not found:
+        return None
+    def refs(value):
+        return sorted(set(filter(None, str(value or '').split('<SEP>'))))[:30]
+    records = {}
+    for e in found.get('entities') or []:
+        if not isinstance(e, dict):
+            continue
+        name = str(e.get('entity_name') or e.get('entity') or e.get('id') or '').strip()
+        kind = str(e.get('entity_type') or e.get('type') or '')
+        if not name or name in records or kind == 'MEATCODE_FEEDBACK':
+            continue
+        records[name] = entity_record(name, kind, e.get('description'), e.get('source_id'), e.get('file_path'))
+    ids = set(list(records)[:30])                 # LightRAG lists the most relevant first
+    edges = {}
+    for r in found.get('relationships') or []:
+        if not isinstance(r, dict) or len(edges) >= 40:
+            continue
+        a, b = str(r.get('src_id') or r.get('entity1') or '').strip(), str(r.get('tgt_id') or r.get('entity2') or '').strip()
+        identity = '-'.join(sorted((a, b)))
+        if not a or not b or a == b or identity in edges:
+            continue
+        # LightRAG labels every edge "DIRECTED", but its NetworkX store is undirected: do not invent causality.
+        edges[identity] = dict(id=identity, source=a, target=b, description=str(r.get('description') or '')[:3000],
+            keywords=str(r.get('keywords') or ''), source_ids=refs(r.get('source_id')), evidence_state='extracted', directed=False)
+        ids.update((a, b))
+    if not ids:
+        return None
+    # A link often ends at an entity the search did not list (a neighbour). Read those records one by one, a few at
+    # a time; whatever cannot be read in time stays as a name only.
+    unlisted = [i for i in sorted(ids) if i not in records][:24]
+    if unlisted:
+        try:
+            records.update(remote_records(*remote_configuration(), unlisted))
+        except RuntimeError:
+            pass
+    def record(name):
+        return records.get(name) or entity_record(name)
+    passages = []
+    if os.environ.get('KG_ORACLE_REMOTE_PASSAGES', '1') != '0':
+        passages = [dict(paper=Path(str(c.get('file_path') or '')).name, text=str(c.get('content') or '')[:1800])
+                    for c in (found.get('chunks') or [])[:8] if isinstance(c, dict) and c.get('content')]
+    notes = [{k:v for k,v in f.items() if k not in ('owner','request_id','native_sync')}
+             for f in feedback if set(f['entity_ids']) & ids][-20:]
+    return dict(nodes=[record(i) for i in sorted(ids)], edges=list(edges.values()), feedback=notes,
+                passages=passages, retrieval='lightrag_query')
+
+
+def find_evidence(wanted, feedback):
+    """The graph records for this search text. Hosted graph: LightRAG's own search (nothing found is an empty
+    selection). Local graph file or the whole-graph switch: the loaded graph, by retrieval or keyword match."""
+    if lean_on():
+        return select_lean(wanted, feedback) or dict(nodes=[], edges=[], feedback=[], passages=[], retrieval='lightrag_query')
+    data = graph()
+    return select_remote(wanted, data, feedback) or select(wanted, data, feedback)
+
+
+def graph_version():
+    """Label of the graph an answer was made on. Hosted, lean: a fingerprint of LightRAG's entity list."""
+    if not lean_on():
+        return graph()['version']
+    try:
+        return remote_overview(*remote_configuration())['version']
+    except RuntimeError:
+        return 'unknown'
 
 
 def select_remote(question, data, feedback):
@@ -490,7 +713,6 @@ SUPPLEMENT_RULE = (
 
 
 def build(question, owner, call_model, prior=None, correction=None, brief=None, retrieval=None, preselected=None):
-    data = graph()
     with LOCK:
         state = state_read()
         feedback = list(state['feedback'])
@@ -503,7 +725,8 @@ def build(question, owner, call_model, prior=None, correction=None, brief=None, 
     if preselected and preselected[0] == wanted:      # the question step already searched for exactly this text
         selected = dict(preselected[1])
     else:
-        selected = select_remote(wanted, data, feedback) or select(wanted, data, feedback)
+        selected = find_evidence(wanted, feedback)
+    version = graph_version()
     how = selected.pop('retrieval', 'keyword')
     if not selected['nodes'] and not supplement_on():
         return dict(answer='This graph has no matching evidence for that question. Try an ingredient or process present in the connected graph.', map=None, source='knowledge_graph_only', retrieval=how)
@@ -533,23 +756,26 @@ When a brief is supplied it states what the user wants and any parameters they g
 that brief and prefer the records that match it. Never present a guessed parameter value as the user's.
 ''' + (GRAPH_ANSWER_STYLE if funnel_on() else '') + json.dumps(dict(question=question, brief=brief, prior_map=prior_context, requested_revision=correction, graph=model_graph),ensure_ascii=False)
     result = parse_model(call_model(prompt))
-    answer, detail = str(result.get('answer','')).strip()[:16000], ''
+    answer, detail = str(result.get('answer') or '').strip()[:16000], ''
     if funnel_on():
         answer, detail = split_answer(answer)
     if not answer:
         raise ValueError('The reasoning model did not return an answer.')
     # Both answer and map use only retrieved graph entities. Provenance is server supplied.
     available = {n['id']:n for n in selected['nodes']}
-    stages = {s: list(dict.fromkeys(i for i in result.get('stages',{}).get(s,[]) if isinstance(i,str) and i in available))[:3] for s in STAGES}
+    # The model sometimes writes null or a bare string where a list belongs (a question with no map): read it as empty.
+    given = result.get('stages') if isinstance(result.get('stages'), dict) else {}
+    stages = {s: list(dict.fromkeys(i for i in (given.get(s) if isinstance(given.get(s), list) else [])
+                                    if isinstance(i,str) and i in available))[:3] for s in STAGES}
     active_ids = {i for values in stages.values() for i in values}
-    requested = result.get('relation_ids', [])
+    requested = {i for i in result.get('relation_ids') if isinstance(i, str)} if isinstance(result.get('relation_ids'), list) else set()
     edges = [e for e in selected['edges'] if e['id'] in requested and e['source'] in active_ids and e['target'] in active_ids]
     process_map = None
     if result.get('ingredient_question') is True and active_ids:
         process_map = dict(id=str(uuid.uuid4()), parent_id=prior['id'] if prior else None,
             family_id=prior['family_id'] if prior and result.get('same_process') is True else str(uuid.uuid4()),
             title=str(result.get('title') or question)[:120], question=question,
-            graph_version=data['version'], feedback_revision=revision, stages=stages,
+            graph_version=version, feedback_revision=revision, stages=stages,
             focus=result.get('focus') if result.get('focus') in STAGES else STAGES[0],
             nodes=[available[i] for i in sorted(active_ids)], edges=edges,
             feedback=[f for f in selected['feedback'] if set(f['entity_ids']) & active_ids],
@@ -561,7 +787,7 @@ that brief and prefer the records that match it. Never present a guessed paramet
     out = dict(answer=answer, map=process_map, evidence=selected['nodes'], source='knowledge_graph_only', retrieval=how)
     if funnel_on():
         out['answer_detail'] = detail
-        out['graph_version'] = data['version']
+        out['graph_version'] = version
     if supplement_on():                                 # say plainly when the answer goes beyond the graph
         beyond = result.get('supplemented') is True or not selected['nodes']
         out['supplemented'] = beyond
@@ -586,10 +812,9 @@ def graph_decision(history, question, skip, prior, call_model):
     spent = oracle_guided.questions_asked(history) >= GRAPH_MAX_QUESTIONS   # still read the parameters, then answer
     wanted = ' '.join(filter(None, [interest_text(history, question), prior['question'] if prior else '']))
     try:
-        data = graph()
         with LOCK:
             feedback = list(state_read()['feedback'])
-        selected = select_remote(wanted, data, feedback) or select(wanted, data, feedback)
+        selected = find_evidence(wanted, feedback)
     except Exception as exc:
         sys.stderr.write('[graph-oracle] funnel search skipped: %s\n' % type(exc).__name__)
         return None, None
@@ -616,20 +841,29 @@ def graph_decision(history, question, skip, prior, call_model):
 def dispatch(action, body, session, call_model):
     if action == 'status':
         try:
-            data = graph()
+            if lean_on():                               # entity count and papers from two small replies; no graph download
+                seen = remote_overview(*remote_configuration())
+                # connections stays a number (0) because a page loaded before this change formats it; the flag says it is not counted
+                size = dict(nodes=seen['nodes'], connections=0, connections_known=False, papers=seen['papers'],
+                            graph_version=seen['version'], graph_truncated=False)
+                annotations = 0
+            else:
+                data = graph()
+                size = dict(nodes=len(data['nodes']), connections=len(data['edges']), connections_known=True, papers=None,
+                            graph_version=data['version'], graph_truncated=bool(data.get('truncated')))
+                annotations = data['annotation_count']
             with LOCK:
                 state = state_read()
                 revision = state['revision']
-            return dict(ready=True, nodes=len(data['nodes']), connections=len(data['edges']),
-                graph_version=data['version'], feedback_revision=revision,
-                source=source_label(), explorer_url=explorer_url(), graph_truncated=bool(data.get('truncated')),
+            return dict(size, ready=True, feedback_revision=revision,
+                source=source_label(), explorer_url=explorer_url(),
                 retrieval=('lightrag_query' if source_label() == 'hosted_lightrag_graph'
                            and os.environ.get('KG_ORACLE_REMOTE_QUERY', '1') != '0' else 'keyword'),
                 feedback_target=('provenance_overlay_only' if source_label() == 'hosted_lightrag_graph'
                                  else 'native_lightrag_and_provenance_overlay'),
                 lightrag_index_sync=bool(os.environ.get('KG_ORACLE_LIGHTRAG_URL')),
                 feedback_sync=graph_feedback_sync.status(state['feedback']),
-                feedback_annotations=data['annotation_count'])
+                feedback_annotations=annotations)
         except RuntimeError as exc:
             return dict(ready=False, message=str(exc))
     owner = token(session)
@@ -702,6 +936,31 @@ def dispatch(action, body, session, call_model):
     raise ValueError('Unknown graph Oracle action.')
 
 
+def model_fault(exc):
+    """(code, words for the person) when the reasoning model's service refused or failed the call; None for anything
+    else. Plain words, the provider is never named. On 2026-12-02 an account without credit showed only "Graph Oracle
+    is unavailable", and so did every rate limit and timeout."""
+    status = getattr(exc, 'status_code', None)
+    name, text = type(exc).__name__, str(exc).lower()
+    kind = getattr(exc, 'type', None) if isinstance(getattr(exc, 'type', None), str) else ''     # the service's own error category
+    if name == 'CreditsRequired':
+        return 'your_credit', 'Your connected reasoning-model account has no usable credit. Add credit under Account, then ask again.'
+    if status == 402 or kind == 'billing_error' or 'credit balance' in text or 'usage limits' in text or 'spend limit' in text:
+        return 'model_account', ('The reasoning model account is out of credit or has reached its spending limit, so no question '
+                                 'can be answered until it is topped up. Nothing is wrong with your question; your maps are kept.')
+    if status == 429 or kind == 'rate_limit_error':
+        return 'model_busy', 'The reasoning model is handling too many requests right now. Wait a minute, then ask again.'
+    if status == 413 or 'prompt is too long' in text:
+        return 'question_too_large', 'The evidence gathered for this question was too large for the reasoning model. Ask a narrower question.'
+    if (isinstance(status, int) and status >= 500) or kind == 'overloaded_error' or 'overloaded' in text:
+        return 'model_overloaded', 'The reasoning model service is overloaded right now. Ask again in a minute.'
+    if 'timeout' in name.lower() or kind == 'timeout_error' or 'timed out' in text:
+        return 'model_timeout', 'The reasoning model took too long to reply. Ask again; a narrower question is answered faster.'
+    if 'connection' in name.lower():
+        return 'model_unreachable', 'The reasoning model could not be reached. Ask again in a minute.'
+    return None
+
+
 def handle(handler, action, client, model):
     try:
         if source_label() != 'hosted_lightrag_graph':  # native write-back is loopback-only; hosted = read-only + overlay
@@ -729,4 +988,7 @@ def handle(handler, action, client, model):
             return handler._send_json({'error':'The reasoning-model credential was rejected. Update the local Anthropic API key and restart the demo.'},503)
         # Say WHY in the server log (type + short message, never the prompt or a key); the person sees fixed wording.
         sys.stderr.write('[graph-oracle] %s failed: %s %s\n' % (action, type(exc).__name__, str(exc)[:300]))
-        return handler._send_json({'error':'Graph Oracle is unavailable. Your previous maps are preserved. Retry shortly.'},503)
+        fault = model_fault(exc)
+        if fault:                                       # the model service refused or failed: say which, in plain words
+            return handler._send_json({'error': fault[1], 'code': fault[0]}, 503)
+        return handler._send_json({'error':'Graph Oracle is unavailable. Your previous maps are preserved. Retry shortly.','code':'internal'},503)

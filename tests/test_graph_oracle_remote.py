@@ -1,8 +1,9 @@
-# Last updated: 2026-11-21 22:45 UTC · Claude (Opus 5.5) · hosted LightRAG source: auth header, mapping, truncation flag, URL/key guards, no write-back
-import importlib.util, json, os, sys, tempfile, threading, unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+# Last updated: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · hosted graph without the download (LeanTests), one read at a time (OneReadTests); the whole-graph tests now set KG_ORACLE_REMOTE_WHOLE_GRAPH=1. Prior: 2026-11-21 22:45 UTC · Claude (Opus 5.5) · hosted LightRAG source: auth header, mapping, truncation flag, URL/key guards, no write-back
+import importlib.util, json, os, sys, tempfile, threading, time, unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
 spec = importlib.util.spec_from_file_location('graph_oracle_remote_t', Path(__file__).parents[1] / 'server/graph_oracle.py')
 g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
@@ -15,16 +16,28 @@ PAYLOAD = {'nodes': [
             {'id': 'note-Ingredient', 'type': 'DIRECTED', 'source': 'note', 'target': 'Ingredient', 'properties': {}}],
   'is_truncated': True}
 SEEN = []
+LABELS = ['Ingredient', 'Reaction', 'Pyrazine']        # LightRAG's light list of entity names
+ONE = [{'id': 'Cysteine', 'labels': ['Cysteine'], 'properties': {'entity_id': 'Cysteine', 'entity_type': 'chemical', 'description': 'Sulfur amino acid precursor',
+                                                                   'source_id': 'chunk-9', 'file_path': '/x/paperC.pdf'}}]
+SLOW = {'seconds': 0}                                  # how long the stand-in LightRAG takes to answer a GET
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
         SEEN.append((self.path, self.headers.get('X-API-Key')))
         if self.headers.get('X-API-Key') != KEY:
             self.send_response(403); self.end_headers(); return
-        body = json.dumps(PAYLOAD).encode(); self.send_response(200)
+        time.sleep(SLOW['seconds'])
+        reply = LABELS if self.path.startswith('/graph/label/list') else PAYLOAD
+        if 'max_nodes=1&' in self.path + '&' and 'label=%2A' not in self.path:       # one entity by name: LightRAG returns it alone
+            name = parse_qs(urlsplit(self.path).query)['label'][0]
+            reply = {'nodes': [n for n in ONE if n['id'] == name], 'edges': [], 'is_truncated': True}
+        body = json.dumps(reply).encode(); self.send_response(200)
         self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(body)
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get('Content-Length', '0')))
         SEEN.append((self.path, self.headers.get('X-API-Key'), json.loads(body)))
+        if self.path == '/documents/paginated' and self.headers.get('X-API-Key') == KEY:
+            out = json.dumps({'documents': [], 'status_counts': {'all': 9, 'processed': 7, 'failed': 2}}).encode(); self.send_response(200)
+            self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(out); return
         if QUERY['data'] is None or self.headers.get('X-API-Key') != KEY:
             self.send_response(500); self.end_headers(); return
         out = json.dumps({'status': 'success', 'data': QUERY['data']}).encode(); self.send_response(200)
@@ -32,15 +45,18 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 QUERY = {'data': None}
 class RemoteTests(unittest.TestCase):
+    """The whole graph downloaded into the web server: kept behind KG_ORACLE_REMOTE_WHOLE_GRAPH=1 (2026-12-02)."""
+    WHOLE = '1'
     @classmethod
     def setUpClass(cls):
-        cls.srv = HTTPServer(('127.0.0.1', 0), H); threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.srv = ThreadingHTTPServer(('127.0.0.1', 0), H); threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
         cls.url = 'http://127.0.0.1:%d' % cls.srv.server_port
     @classmethod
     def tearDownClass(cls): cls.srv.shutdown()
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); g.CACHE.clear(); SEEN.clear()
-        self.env = patch.dict(os.environ, {'KG_ORACLE_REMOTE_URL': self.url, 'KG_ORACLE_REMOTE_API_KEY': KEY, 'KG_ORACLE_STATE_DIR': self.tmp.name}, clear=False)
+        self.tmp = tempfile.TemporaryDirectory(); g.CACHE.clear(); g.RECORDS.clear(); SEEN.clear(); SLOW['seconds'] = 0
+        self.env = patch.dict(os.environ, {'KG_ORACLE_REMOTE_URL': self.url, 'KG_ORACLE_REMOTE_API_KEY': KEY, 'KG_ORACLE_STATE_DIR': self.tmp.name,
+                                           'KG_ORACLE_REMOTE_WHOLE_GRAPH': self.WHOLE}, clear=False)
         self.env.start(); os.environ.pop('KG_ORACLE_GRAPH_PATH', None); os.environ.pop('KG_ORACLE_LIGHTRAG_URL', None)
     def tearDown(self): self.env.stop(); self.tmp.cleanup()
     def test_status_maps_graph_and_flags_truncation(self):
@@ -92,6 +108,125 @@ class RemoteTests(unittest.TestCase):
             with patch.dict(os.environ, {'KG_ORACLE_REMOTE_URL': url, 'KG_ORACLE_REMOTE_API_KEY': key}):
                 self.assertFalse(g.dispatch('status', {}, '', None)['ready'])
         self.assertEqual(SEEN, [])
+
+
+SESSION = 'tester-session-capability-0123456789'
+FOUND = {'entities': [{'entity_name': 'Reaction', 'entity_type': 'process', 'description': 'Maillard browning step', 'source_id': 'chunk-2<SEP>chunk-1',
+                       'file_path': '/x/paperA.pdf<SEP>/y/paperB.pdf', 'created_at': 1},
+                      {'entity_name': 'Pyrazine', 'entity_type': 'UNKNOWN', 'description': 'Roasted note volatile', 'source_id': 'chunk-3', 'file_path': 'unknown_source'}],
+         'relationships': [{'src_id': 'Reaction', 'tgt_id': 'Pyrazine', 'description': 'forms', 'keywords': 'roasting', 'weight': 2.0, 'source_id': 'chunk-3'},
+                           {'src_id': 'Reaction', 'tgt_id': 'Cysteine', 'description': 'consumes', 'keywords': 'precursor', 'source_id': 'chunk-2'},
+                           {'src_id': 'Unlisted thing', 'tgt_id': 'Reaction', 'description': 'mentions'},
+                           {'src_id': 'Pyrazine', 'tgt_id': 'Reaction', 'description': 'same link again'}],
+         'chunks': [{'content': 'PASSAGE-TEXT about browning', 'file_path': '/x/paperA.pdf', 'chunk_id': 'chunk-2'}], 'references': []}
+
+
+class LeanTests(RemoteTests):
+    """Default for a hosted graph since 2026-12-02: nothing is downloaded; the evidence is LightRAG's own search result.
+    (Staging loaded the whole graph into a 512 MB web server and restarted when the graph passed 17,700 entities.)"""
+    WHOLE = '0'
+    test_status_maps_graph_and_flags_truncation = test_edges_are_undirected_and_cached = None      # whole-graph behaviour
+    test_ask_uses_hosted_records_only = test_ask_retrieves_through_lightrag_and_keeps_passages_server_side = None
+    test_retrieval_fault_falls_back_to_keywords = None
+
+    def downloads(self):
+        return [x for x in SEEN if x[0].startswith('/graphs') and 'label=%2A' in x[0]]
+
+    def test_status_counts_entities_and_papers_without_downloading_the_graph(self):
+        s = g.dispatch('status', {}, '', None); g.dispatch('status', {}, '', None)
+        self.assertTrue(s['ready']); self.assertEqual((s['nodes'], s['papers']), (3, 7)); self.assertEqual(s['retrieval'], 'lightrag_query')
+        self.assertEqual((s['connections'], s['connections_known']), (0, False))          # a number, so a page loaded earlier still renders
+        self.assertEqual(len(s['graph_version']), 64); self.assertFalse(s['graph_truncated']); self.assertEqual(s['source'], 'hosted_lightrag_graph')
+        self.assertEqual(self.downloads(), [])
+        self.assertEqual([x[0] for x in SEEN], ['/graph/label/list', '/documents/paginated'])      # two small reads, then the cache
+
+    def test_evidence_is_exactly_what_the_search_returned(self):
+        QUERY['data'] = FOUND
+        prompts = []
+        def model(p):
+            prompts.append(p)
+            return json.dumps({'answer': 'ok [Reaction]', 'ingredient_question': True, 'focus': 'Reactions', 'title': 't',
+                               'stages': {'Precursors': ['Cysteine', 'Invented'], 'Reactions': ['Reaction'], 'Volatiles': ['Pyrazine']},
+                               'relation_ids': ['Pyrazine-Reaction', 'Cysteine-Reaction', 'made-up']})
+        try:
+            out = g.dispatch('ask', {'question': 'how do roasted notes form'}, SESSION, model)
+            singles = [x[0] for x in SEEN if 'max_nodes=1' in x[0]]
+            g.select_lean('again', [])                                                       # same neighbours: remembered, not read twice
+            self.assertEqual(len([x for x in SEEN if 'max_nodes=1' in x[0]]), len(singles))
+        finally:
+            QUERY['data'] = None
+        by_id = {n['id']: n for n in out['evidence']}
+        self.assertEqual(sorted(by_id), ['Cysteine', 'Pyrazine', 'Reaction', 'Unlisted thing'])
+        self.assertEqual((by_id['Reaction']['type'], by_id['Reaction']['description'], by_id['Reaction']['source_ids'], by_id['Reaction']['papers']),
+                         ('process', 'Maillard browning step', ['chunk-1', 'chunk-2'], ['paperA.pdf', 'paperB.pdf']))
+        self.assertEqual((by_id['Pyrazine']['type'], by_id['Pyrazine']['papers']), ('', []))        # LightRAG's placeholders are not shown as facts
+        # an end of a link that the search did not list is read on its own: full record when LightRAG has it, the name alone otherwise
+        self.assertEqual((by_id['Cysteine']['type'], by_id['Cysteine']['description'], by_id['Cysteine']['papers']), ('chemical', 'Sulfur amino acid precursor', ['paperC.pdf']))
+        self.assertEqual((by_id['Unlisted thing']['description'], by_id['Unlisted thing']['source_ids']), ('', []))
+        self.assertEqual(len(singles), 2); self.assertTrue(all('max_depth=1' in x for x in singles))
+        self.assertEqual(sorted(e['id'] for e in out['map']['edges']), ['Cysteine-Reaction', 'Pyrazine-Reaction'])   # LightRAG's own link IDs, once each
+        self.assertFalse(out['map']['edges'][0]['directed']); self.assertEqual(out['map']['stages']['Precursors'], ['Cysteine'])
+        self.assertEqual(out['retrieval'], 'lightrag_query'); self.assertEqual(out['map']['graph_version'], g.dispatch('status', {}, '', None)['graph_version'])
+        self.assertIn('PASSAGE-TEXT', prompts[-1]); self.assertNotIn('PASSAGE-TEXT', json.dumps(out))
+        self.assertEqual(self.downloads(), [])
+
+    def test_nothing_found_is_an_answer_beyond_the_graph_or_a_plain_no_match(self):
+        QUERY['data'] = {'entities': [], 'relationships': [], 'chunks': []}
+        try:
+            out = g.dispatch('ask', {'question': 'grilling a steak'}, SESSION, lambda p: json.dumps({'answer': 'General knowledge.', 'ingredient_question': False,
+                                                                                                    'stages': None, 'relation_ids': None, 'supplemented': True}))
+            with patch.dict(os.environ, {'KG_ORACLE_SUPPLEMENT': '0'}):
+                closed = g.dispatch('ask', {'question': 'grilling a steak'}, SESSION, lambda p: self.fail('model should not run'))
+        finally:
+            QUERY['data'] = None
+        self.assertEqual((out['evidence'], out['map'], out['supplemented']), ([], None, True)); self.assertIn('General knowledge', out['answer'])
+        self.assertIn('no matching evidence', closed['answer']); self.assertEqual(self.downloads(), [])
+
+    def test_a_search_that_does_not_answer_is_said_plainly(self):
+        with self.assertRaisesRegex(RuntimeError, 'knowledge graph search is not answering'):     # the stand-in answers 500
+            g.dispatch('ask', {'question': 'ingredient'}, SESSION, lambda p: self.fail('model should not run'))
+        self.assertEqual(self.downloads(), [])
+
+    def test_switches_bring_back_the_whole_graph(self):
+        self.assertTrue(g.lean_on())
+        for switch in ({'KG_ORACLE_REMOTE_WHOLE_GRAPH': '1'}, {'KG_ORACLE_REMOTE_QUERY': '0'}):   # keyword matching needs every record
+            with patch.dict(os.environ, switch):
+                self.assertFalse(g.lean_on())
+        with patch.dict(os.environ, {'KG_ORACLE_REMOTE_URL': ''}):
+            self.assertFalse(g.lean_on())                                                          # a local graph file is read whole
+
+
+class OneReadTests(RemoteTests):
+    """Requests that arrive while the graph is being read must not each start their own read (2026-12-02: three
+    overlapping whole-graph downloads needed over 500 MB and restarted the staging server)."""
+    test_status_maps_graph_and_flags_truncation = test_edges_are_undirected_and_cached = None
+    test_ask_uses_hosted_records_only = test_ask_retrieves_through_lightrag_and_keeps_passages_server_side = None
+    test_retrieval_fault_falls_back_to_keywords = test_wrong_key_is_a_clear_error = None
+    test_refuses_plain_http_remote_short_key_and_embedded_creds = None
+
+    def together(self, call, n=6):
+        results, threads = [], [threading.Thread(target=lambda: results.append(call())) for _ in range(n)]
+        [t.start() for t in threads]; [t.join() for t in threads]
+        return results
+
+    def test_overlapping_requests_share_one_download(self):
+        SLOW['seconds'] = 0.4
+        first = self.together(g.graph)
+        self.assertEqual(len([x for x in SEEN if x[0].startswith('/graphs')]), 1); self.assertTrue(all(r is first[0] for r in first))
+        g.CACHE['fetched'] = 0                                   # the copy is now too old
+        started = time.time(); again = self.together(g.graph)
+        self.assertEqual(len([x for x in SEEN if x[0].startswith('/graphs')]), 2)                  # one refresh ...
+        self.assertEqual(len([r for r in again if r is first[0]]), 5)                              # ... the other five answered from the previous copy
+        self.assertLess(time.time() - started, 2.0)
+
+    def test_overlapping_status_requests_share_one_overview(self):
+        SLOW['seconds'] = 0.4
+        with patch.dict(os.environ, {'KG_ORACLE_REMOTE_WHOLE_GRAPH': '0'}):
+            seen = self.together(lambda: g.dispatch('status', {}, '', None))
+        self.assertTrue(all(s['ready'] and s['nodes'] == 3 for s in seen))
+        self.assertEqual(len([x for x in SEEN if x[0] == '/graph/label/list']), 1)
+
+
 if __name__ == '__main__': unittest.main()
 
 
