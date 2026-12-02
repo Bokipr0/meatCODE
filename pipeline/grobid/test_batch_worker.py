@@ -211,6 +211,39 @@ class BatchWorkerTests(unittest.TestCase):
             called = self._run_once_with(self._hosted_args(), lambda *a: None)
         self.assertEqual(called.call_count, 2)   # both inbox files are visited; nothing pauses the pass
 
+    def test_pause_set_during_a_pass_stops_before_the_next_paper(self):
+        self.pdf("a-first.pdf", "one"); self.pdf("b-second.pdf", "two")
+        args = self._hosted_args()
+        health = {"configuration": {}}
+        class R:
+            def __enter__(s): return s
+            def __exit__(s, *a): return False
+            def read(s): return b"true"
+        seen = []
+        def process(path, *a):
+            seen.append(Path(path).name)
+            (args.output / "pause.json").write_text('{"paused": true, "by": "Lior"}')     # someone presses Pause now
+        with patch.dict(os.environ, {"INGEST_CONTINUE_ON_FAILURE": "1"}), \
+             patch.object(worker, "poll_submitted"), patch.object(worker, "sync_to_neon_if_pending"), \
+             patch.object(worker.urllib.request, "urlopen", return_value=R()), \
+             patch.object(worker, "api_json", return_value=health), patch.object(worker, "check_runtime_reasoning"), \
+             patch.object(worker, "validate_target"), patch.object(worker, "hosted_unreviewed", return_value=[]), \
+             patch.object(worker, "process_pdf", side_effect=process):
+            worker.run_once(args, self.ledger)
+        self.assertEqual(seen, ["a-first.pdf"])
+        (args.output / "pause.json").unlink()
+
+    def test_paused_cloud_worker_still_records_the_paper_lightrag_is_finishing(self):
+        args = self._hosted_args(); self.pdf("a.pdf", "x")
+        (args.output / "pause.json").write_text('{"paused": true}')
+        for cloud, polls in ((False, 0), (True, 1)):
+            with patch.dict(os.environ, {"INGEST_CONTINUE_ON_FAILURE": "1" if cloud else "0"}), \
+                 patch.object(worker, "poll_submitted", return_value=False) as poll, \
+                 patch.object(worker, "sync_to_neon_if_pending"), patch.object(worker, "process_pdf") as process:
+                worker.run_once(args, self.ledger)
+            self.assertEqual(poll.call_count, polls); process.assert_not_called()
+        (args.output / "pause.json").unlink()
+
     def test_retry_wait_file_is_reached_even_when_finished_files_sort_first(self):
         done, waiting = self.pdf("a-done.pdf", "done"), self.pdf("b-waiting.pdf", "waiting")
         worker.record(self.ledger, "h-done", done, "processed")

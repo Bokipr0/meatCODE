@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 · Claude (Opus 5.5) · + uploader on recent rows · prior: 2026-12-01 · Claude (Opus 5.5) · + every failed/held paper listed and its PDF/text viewable by signed-in users only · prior: 2026-11-22 04:20 UTC · Claude (Fable 5.2) · intake: username/password sign-in, lockout, optional key, rights gate, PDF check, dedupe, audit, status
+# Last updated: 2026-12-02 · Claude (Fable 5.2) · + pause / resume · prior: 2026-12-01 · Claude (Opus 5.5) · + uploader on recent rows · prior: 2026-12-01 · Claude (Opus 5.5) · + every failed/held paper listed and its PDF/text viewable by signed-in users only · prior: 2026-11-22 04:20 UTC · Claude (Fable 5.2) · intake: username/password sign-in, lockout, optional key, rights gate, PDF check, dedupe, audit, status
 import base64, http.client, json, os, sqlite3, sys, tempfile, threading, unittest, unittest.mock
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -66,6 +66,34 @@ class IntakeTests(unittest.TestCase):
         files = list(set(s.INBOX.glob("*.pdf")) - before); self.assertEqual(len(files), 1); self.assertNotIn("..", files[0].name); self.assertIn("evil_name", files[0].name)
         prov = json.loads((s.PROV / f"{j['sha256']}.json").read_text()); self.assertEqual(prov["rights"], "open_access"); self.assertEqual(prov["uploader"], "Tester")
         self.assertEqual(self.up(body=PDF + b"1")[1]["status"], "already_received"); self.assertEqual(len(set(s.INBOX.glob("*.pdf")) - before), 1)
+    def test_pause_and_resume_need_sign_in_write_the_worker_file_and_are_audited(self):
+        s.PAUSE.unlink(missing_ok=True)
+        for path in ("/api/pause", "/api/resume"):
+            self.assertEqual(self.req("POST", path)[0], 401)
+        self.assertFalse(self.req("GET", "/api/status", Authorization=basic())[1]["paused"])
+        code, j, _ = self.req("POST", "/api/pause", Authorization=basic(), **{"X-Uploader": "Lior"})
+        self.assertEqual(code, 200); self.assertTrue(j["paused"]); self.assertEqual(j["by"], "Lior"); self.assertIn("in_flight", j)
+        policy = json.loads(s.PAUSE.read_text()); self.assertIs(policy["paused"], True)          # the file the worker reads
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pipeline/grobid")); import ingestion_control
+        self.assertTrue(ingestion_control.paused(s.BATCH))
+        first = policy["at"]; self.req("POST", "/api/pause", Authorization=basic(), **{"X-Uploader": "Someone else"})
+        self.assertEqual(json.loads(s.PAUSE.read_text())["by"], "Lior")                          # a second pause changes nothing
+        st = self.req("GET", "/api/status", Authorization=basic())[1]
+        self.assertTrue(st["paused"]); self.assertEqual(st["pause"]["by"], "Lior"); self.assertEqual(st["pause"]["at"], first)
+        self.assertEqual(self.up(body=PDF + b"while-paused")[0], 202)                             # uploads still accepted
+        code, j, _ = self.req("POST", "/api/resume", Authorization=basic())
+        self.assertEqual(code, 200); self.assertFalse(j["paused"]); self.assertFalse(s.PAUSE.exists())
+        self.assertFalse(ingestion_control.paused(s.BATCH))
+        self.assertEqual(self.req("POST", "/api/resume", Authorization=basic())[1]["paused"], False)   # resume twice is harmless
+        acts = [(e.get("action"), e.get("by")) for e in self.audit() if e.get("action") in ("paused", "resumed")]
+        self.assertEqual(acts[-2:], [("paused", "Lior"), ("resumed", "team")])
+    def test_unreadable_pause_file_counts_as_paused_and_in_flight_is_counted(self):
+        s.PAUSE.write_text("{not json"); self.assertTrue(s.pause_state()["paused"]); s.PAUSE.unlink()
+        con = sqlite3.connect(s.BATCH / "papers.sqlite")
+        con.execute("CREATE TABLE IF NOT EXISTS papers(pdf_sha256 TEXT PRIMARY KEY, pdf_path TEXT, status TEXT, paper_doi TEXT, reason TEXT, updated_at TEXT, track_id TEXT, body_path TEXT)")
+        con.execute("INSERT OR REPLACE INTO papers(pdf_sha256,pdf_path,status,updated_at) VALUES('f'||hex(randomblob(8)),'/x/inflight.pdf','submitted','2026-12-02 10:00:00')"); con.commit(); con.close()
+        self.assertGreaterEqual(self.req("GET", "/api/status", Authorization=basic())[1]["in_flight"], 1)
+        con = sqlite3.connect(s.BATCH / "papers.sqlite"); con.execute("DELETE FROM papers WHERE pdf_path='/x/inflight.pdf'"); con.commit(); con.close()
     def test_status_lists_recent_papers(self):
         con = sqlite3.connect(s.BATCH / "papers.sqlite"); con.execute("CREATE TABLE IF NOT EXISTS papers (pdf_sha256 TEXT, pdf_path TEXT, paper_doi TEXT, status TEXT, reason TEXT, updated_at TEXT)")
         con.execute("INSERT INTO papers (pdf_sha256,pdf_path,paper_doi,status,reason,updated_at) VALUES ('h','/data/inbox/x.pdf','10.1/x','review_required','No DOI','t')"); con.commit(); con.close()

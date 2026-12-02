@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-01 · Claude (Opus 5.5) · every paper row in /api/status carries its uploader (from the upload's provenance record) · prior: 2026-12-01 · Claude (Opus 5.5) · live LightRAG indicator: documents, nodes, connections, last active, building-now (read in the background, cached) · prior: 2026-12-01 UTC · Claude (Opus 5.5) · every accepted PDF is stored in Neon (kg-lightrag: knowledge_graph.pdf_source) before it enters the parsing queue; background sync backfills · prior: 2026-12-01 · Claude (Opus 5.5) · every failed / held-for-review paper listed (no cap) with its reason and uploader; signed-in users can open its PDF and extracted text · prior: 2026-11-30 · Claude (Sonnet 5.5) · uploader name mandatory, Rights choice removed (server accepts none) · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
+# Last updated: 2026-12-02 · Claude (Fable 5.2) · Pause / Resume: POST /api/pause and /api/resume write or remove the worker's pause file (batch/pause.json, on the disk, survives restarts); /api/status reports who paused, when, and whether a paper is still finishing · prior: 2026-12-01 · Claude (Opus 5.5) · every paper row in /api/status carries its uploader (from the upload's provenance record) · prior: 2026-12-01 · Claude (Opus 5.5) · live LightRAG indicator: documents, nodes, connections, last active, building-now (read in the background, cached) · prior: 2026-12-01 UTC · Claude (Opus 5.5) · every accepted PDF is stored in Neon (kg-lightrag: knowledge_graph.pdf_source) before it enters the parsing queue; background sync backfills · prior: 2026-12-01 · Claude (Opus 5.5) · every failed / held-for-review paper listed (no cap) with its reason and uploader; signed-in users can open its PDF and extracted text · prior: 2026-11-30 · Claude (Sonnet 5.5) · uploader name mandatory, Rights choice removed (server accepts none) · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
 """MeatCODE cloud KG intake (Render).
 
 PDF upload (username + password sign-in, uploader name required; rights basis optional) -> Neon copy of the original PDF
@@ -186,6 +186,38 @@ def review_list(con: sqlite3.Connection) -> list[dict]:
     return out
 
 
+PAUSE = BATCH / "pause.json"            # the worker reads this file (pipeline/grobid/ingestion_control.py)
+IN_FLIGHT = ("extracting_claims", "submitted", "reprocessing")   # a paper already being worked on
+
+
+def pause_state() -> dict:
+    """Whether processing is paused, and by whom. An unreadable file counts as paused (as the worker treats it)."""
+    if not PAUSE.exists():
+        return {"paused": False}
+    try:
+        policy = json.loads(PAUSE.read_text())
+        if not isinstance(policy, dict):
+            raise ValueError
+    except (OSError, ValueError):
+        return {"paused": True, "by": "", "at": ""}
+    return {"paused": bool(policy.get("paused", True)), "by": str(policy.get("by") or "")[:80], "at": str(policy.get("at") or "")[:40]}
+
+
+def set_paused(paused: bool, who: str) -> dict:
+    """Pause: no new paper starts (the one in progress finishes). Resume: the worker continues on its next pass.
+    Uploads are accepted either way. Written atomically so the worker never reads half a file."""
+    BATCH.mkdir(parents=True, exist_ok=True)
+    with _lock:
+        if paused:
+            if not pause_state()["paused"]:
+                tmp = PAUSE.with_suffix(".tmp")
+                tmp.write_text(json.dumps({"paused": True, "by": who[:80], "at": now(), "source": "intake_page"}))
+                os.replace(tmp, PAUSE)
+        else:
+            PAUSE.unlink(missing_ok=True)
+    return pause_state()
+
+
 def ledger_status() -> dict:
     path = BATCH / "papers.sqlite"
     counts, attention, recent, ledger_files, review = {}, [], [], set(), []
@@ -214,7 +246,8 @@ def ledger_status() -> dict:
     recent = waiting[:40] + recent
     return {"ledger": counts, "attention": attention, "review": review, "recent": recent, "inbox_files": len(queued),
             "graph_url": os.environ.get("LIGHTRAG_URL", "").rstrip("/") + "/webui/",
-            "worker": WORKER_STATE.copy(), "paused": (BATCH / "pause.json").exists(),
+            "worker": WORKER_STATE.copy(), "paused": pause_state()["paused"], "pause": pause_state(),
+            "in_flight": sum(counts.get(s, 0) for s in IN_FLIGHT),
             "pdf_store": pdf_store.status(), "graph": dict(GRAPH_LIVE), "received": len(list(PROV.glob("*.json"))) if PROV.exists() else 0}
 
 
@@ -417,11 +450,19 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
-        if self.path != "/api/retry-failed":
+        if self.path not in ("/api/retry-failed", "/api/pause", "/api/resume"):
             return self._json(404, {"error": "Not found"})
         who = signed_in(self)
         if not who:
             return self._challenge()
+        if self.path in ("/api/pause", "/api/resume"):
+            pausing = self.path == "/api/pause"
+            name = urllib.parse.unquote(self.headers.get("X-Uploader") or "").strip()[:80] or who
+            before = pause_state()["paused"]
+            state = set_paused(pausing, name)
+            if before != state["paused"]:
+                audit(action="paused" if pausing else "resumed", by=name)
+            return self._json(200, {**state, "in_flight": ledger_status()["in_flight"]})
         n = requeue_failed_parses()
         audit(action="retry_failed", count=n, uploader=who)
         return self._json(200, {"requeued": n})

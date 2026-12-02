@@ -1,4 +1,4 @@
-# Last updated: 2026-11-22 11:55 UTC · Claude (Fable 5.2) · INGEST_CONTINUE_ON_FAILURE=1 (cloud intake): a failed or unclear paper no longer pauses the queue; GROBID 5xx/timeout retries are capped · 2026-11-21 Sonnet 5.5 · hosted LightRAG target: https+key validation, unreviewed-document guard, hosted preflight
+# Last updated: 2026-12-02 · Claude (Fable 5.2) · pause (pause.json, set from the intake page): checked before EVERY paper, not only at the start of a pass; in cloud mode a paused worker still records the result of the paper LightRAG is finishing, and starts nothing new · 2026-11-22 11:55 UTC · Claude (Fable 5.2) · INGEST_CONTINUE_ON_FAILURE=1 (cloud intake): a failed or unclear paper no longer pauses the queue; GROBID 5xx/timeout retries are capped · 2026-11-21 Sonnet 5.5 · hosted LightRAG target: https+key validation, unreviewed-document guard, hosted preflight
 """Local PDF inbox -> GROBID -> guarded LightRAG candidate ingestion.
 
 Run once with ``python3 pipeline/grobid/batch_worker.py --once`` or keep polling
@@ -452,6 +452,13 @@ def sync_to_neon_if_pending() -> None:
 def run_once(args: argparse.Namespace, connection: sqlite3.Connection) -> None:
     if ingestion_control.paused(args.output):
         print('ingestion paused by user or outside the scheduled window')
+        if continue_on_failure():
+            # Cloud intake: the paper already inside LightRAG finishes there; keep its ledger row truthful
+            # (otherwise it would read "building graph" for as long as the pause lasts). Nothing new starts.
+            if poll_submitted(connection, args.lightrag_url, args.api_key):
+                _SYNC_PENDING.parent.mkdir(parents=True, exist_ok=True)
+                _SYNC_PENDING.touch()
+            sync_to_neon_if_pending()
         return
     if poll_submitted(connection, args.lightrag_url, args.api_key):
         _SYNC_PENDING.parent.mkdir(parents=True, exist_ok=True)
@@ -501,6 +508,9 @@ def run_once(args: argparse.Namespace, connection: sqlite3.Connection) -> None:
         print(f"waiting for local services: {type(error).__name__}; no PDF submitted")
         return
     for path in pdfs:
+        if ingestion_control.paused(args.output):      # paused while this pass was running: start no further paper
+            print('ingestion paused by user; the pass stops before the next paper')
+            return
         process_pdf(path, args.inbox, args.output, args.graph,
                     connection, args.lightrag_url, args.api_key, args.min_age)
         # Stop the pass when LightRAG is busy with a paper, or when THIS paper has to be retried.
