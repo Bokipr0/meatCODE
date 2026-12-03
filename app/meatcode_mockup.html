@@ -9490,9 +9490,6 @@ document.addEventListener('keydown', function(e){
 </script>
 <style>
   /* Release Center in-app overlay — only wired on dev environments. */
-  #rcHint{ position:fixed; bottom:14px; left:14px; z-index:99998; background:rgba(20,14,16,.82); color:#fff;
-           font:600 12px -apple-system,BlinkMacSystemFont,sans-serif; padding:6px 11px; border-radius:999px; display:none; }
-  body.rc-dev #rcHint{ display:block; }
   #rcOverlay{ position:fixed; inset:0; z-index:99999; display:none; background:rgba(20,14,16,.5); }
   #rcOverlay.open{ display:block; }
   #rcPanel{ position:absolute; top:0; right:0; bottom:0; width:min(880px,96vw); background:#fff;
@@ -9503,7 +9500,7 @@ document.addEventListener('keydown', function(e){
   #rcBar button{ border:none; background:#f0e9ea; border-radius:8px; padding:6px 11px; cursor:pointer; font-size:13px; color:#5c2130; }
   #rcFrame{ flex:1; border:none; width:100%; }
 </style>
-<div id="rcHint">Press H · Release Center</div>
+<!-- 2026-12-03 · the "Press H · Release Center" pill was removed (Lior). The H shortcut still opens the panel on dev. -->
 <div id="rcOverlay" aria-hidden="true">
   <div id="rcPanel" role="dialog" aria-label="Release Center">
     <div id="rcBar"><span>MeatCODE · Release Center</span><button type="button" id="rcClose">Close (H / Esc)</button></div>
