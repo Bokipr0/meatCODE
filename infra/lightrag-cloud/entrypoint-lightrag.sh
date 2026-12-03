@@ -36,16 +36,32 @@ python3 /app/kg_export.py &
 
 # --- Postgres (Neon) storage, 2026-12-03. Three hand-set variables on this service; none set = files, as before. ---
 # KG_MIGRATE_TO_POSTGRES=check  compare the files with Postgres and print the result (writes no data)
-# KG_MIGRATE_TO_POSTGRES=1      copy the files into Postgres, rebuild the vectors, compare. Runs ONCE per value, in
-#                               the background 90 s after LightRAG started; LightRAG keeps serving from the files.
-#                               Pause intake first. To run again use a new value (2, 3, ...).
+# KG_MIGRATE_TO_POSTGRES=1      copy the files into Postgres, rebuild the vectors, compare. Runs ONCE per value,
+#                               BEFORE LightRAG starts (it is down for about 10 minutes). Pause intake first.
+#                               To run again use a new value (2, 3, ...). With KG_STORAGE=postgres also set, the
+#                               same start then serves from Postgres straight away if the copy was complete.
 # KG_STORAGE=postgres           serve from Postgres. Honoured ONLY when a COMPLETE copy of exactly the files on the
 #                               disk exists AND KG_STORAGE_SWITCH_ACK=readers-updated is set: the files stop
 #                               changing after the switch, so their readers must read Postgres first (audit:
 #                               KG_DATABASE_URL; nightly backup: KG_LIGHTRAG_DATABASE_URL_UNPOOLED). The file
 #                               export answers 409 from then on, so a reader that was missed fails loudly. Otherwise LightRAG starts on the files and says why.
 rm -f /app/data/serving-from-postgres
-SERVING=files
+# 1. The copy, BEFORE LightRAG starts. It used to run in the background beside the server, and twice on 3 Dec the
+#    two together went over the instance's 2 GB and Render killed it ("Ran out of memory"). Alone, the copy has the
+#    whole instance. LightRAG is down while it runs (about 10 minutes); Render shows the deploy as in progress.
+#    A value is used once: a restart or a failed copy never repeats it (change the value to run another copy).
+if [ "${KG_MIGRATE_TO_POSTGRES:-}" = "check" ]; then
+  ( sleep 90; nice -n 10 python3 /app/kg_to_postgres.py 2>&1 | grep -v "^INFO" || true ) &
+elif [ -n "${KG_MIGRATE_TO_POSTGRES:-}" ]; then
+  if [ "$(cat /app/data/migration-started 2>/dev/null)" = "$KG_MIGRATE_TO_POSTGRES" ]; then
+    echo "Copy to Postgres '$KG_MIGRATE_TO_POSTGRES' was already started once; not repeating. Change the value to run again."
+  else
+    echo "Copy to Postgres '$KG_MIGRATE_TO_POSTGRES' runs now, before LightRAG starts (about 10 minutes)."
+    timeout 690 python3 /app/kg_to_postgres.py --apply 2>&1 | grep -v "^INFO" || true
+    echo "Copy step finished; starting LightRAG."
+  fi
+fi
+# 2. Which storage to serve from.
 if [ "${KG_STORAGE:-}" = "postgres" ]; then
   if [ "${KG_STORAGE_SWITCH_ACK:-}" != "readers-updated" ]; then
     echo "KG_STORAGE=postgres ignored: KG_STORAGE_SWITCH_ACK=readers-updated is not set (file readers not confirmed updated). Serving from files."
@@ -54,23 +70,8 @@ if [ "${KG_STORAGE:-}" = "postgres" ]; then
     touch /app/data/serving-from-postgres      # kg_export.py then refuses to hand out the frozen files
     export LIGHTRAG_KV_STORAGE=PGKVStorage LIGHTRAG_VECTOR_STORAGE=PGVectorStorage
     export LIGHTRAG_GRAPH_STORAGE=PGTableGraphStorage LIGHTRAG_DOC_STATUS_STORAGE=PGDocStatusStorage
-    SERVING=postgres
   else
     echo "KG_STORAGE=postgres ignored for now: no complete copy of the current files. Serving from files."
-  fi
-fi
-# The copy is independent of KG_STORAGE (it used to be skipped whenever KG_STORAGE was set, which left no way
-# to make the copy the switch was waiting for). It never runs once LightRAG serves from Postgres.
-if [ "$SERVING" = "files" ] && [ "${KG_MIGRATE_TO_POSTGRES:-}" = "check" ]; then
-  ( sleep 90; nice -n 10 python3 /app/kg_to_postgres.py 2>&1 | grep -v "^INFO" || true ) &
-elif [ "$SERVING" = "files" ] && [ -n "${KG_MIGRATE_TO_POSTGRES:-}" ]; then
-  # Any other value starts ONE copy. The value is remembered on the disk, so a restart (or a crash of the copy)
-  # never starts it again by itself: to run another copy, change the value (1 -> 2 -> 3 ...).
-  if [ "$(cat /app/data/migration-started 2>/dev/null)" = "$KG_MIGRATE_TO_POSTGRES" ]; then
-    echo "Copy to Postgres '$KG_MIGRATE_TO_POSTGRES' was already started once; not repeating. Change the value to run again."
-  else
-    echo "Copy to Postgres '$KG_MIGRATE_TO_POSTGRES' starts in 90 seconds, in the background."
-    ( sleep 90; nice -n 10 python3 /app/kg_to_postgres.py --apply 2>&1 | grep -v "^INFO" || true ) &
   fi
 fi
 exec lightrag-server
