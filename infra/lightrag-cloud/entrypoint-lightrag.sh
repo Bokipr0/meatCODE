@@ -45,6 +45,7 @@ python3 /app/kg_export.py &
 #                               KG_DATABASE_URL; nightly backup: KG_LIGHTRAG_DATABASE_URL_UNPOOLED). The file
 #                               export answers 409 from then on, so a reader that was missed fails loudly. Otherwise LightRAG starts on the files and says why.
 rm -f /app/data/serving-from-postgres
+SERVING=files
 if [ "${KG_STORAGE:-}" = "postgres" ]; then
   if [ "${KG_STORAGE_SWITCH_ACK:-}" != "readers-updated" ]; then
     echo "KG_STORAGE=postgres ignored: KG_STORAGE_SWITCH_ACK=readers-updated is not set (file readers not confirmed updated). Serving from files."
@@ -53,17 +54,22 @@ if [ "${KG_STORAGE:-}" = "postgres" ]; then
     touch /app/data/serving-from-postgres      # kg_export.py then refuses to hand out the frozen files
     export LIGHTRAG_KV_STORAGE=PGKVStorage LIGHTRAG_VECTOR_STORAGE=PGVectorStorage
     export LIGHTRAG_GRAPH_STORAGE=PGTableGraphStorage LIGHTRAG_DOC_STATUS_STORAGE=PGDocStatusStorage
+    SERVING=postgres
   else
-    echo "KG_STORAGE=postgres ignored: no complete copy of the current files. Serving from files."
+    echo "KG_STORAGE=postgres ignored for now: no complete copy of the current files. Serving from files."
   fi
-elif [ "${KG_MIGRATE_TO_POSTGRES:-}" = "check" ]; then
+fi
+# The copy is independent of KG_STORAGE (it used to be skipped whenever KG_STORAGE was set, which left no way
+# to make the copy the switch was waiting for). It never runs once LightRAG serves from Postgres.
+if [ "$SERVING" = "files" ] && [ "${KG_MIGRATE_TO_POSTGRES:-}" = "check" ]; then
   ( sleep 90; nice -n 10 python3 /app/kg_to_postgres.py 2>&1 | grep -v "^INFO" || true ) &
-elif [ -n "${KG_MIGRATE_TO_POSTGRES:-}" ]; then
+elif [ "$SERVING" = "files" ] && [ -n "${KG_MIGRATE_TO_POSTGRES:-}" ]; then
   # Any other value starts ONE copy. The value is remembered on the disk, so a restart (or a crash of the copy)
   # never starts it again by itself: to run another copy, change the value (1 -> 2 -> 3 ...).
   if [ "$(cat /app/data/migration-started 2>/dev/null)" = "$KG_MIGRATE_TO_POSTGRES" ]; then
     echo "Copy to Postgres '$KG_MIGRATE_TO_POSTGRES' was already started once; not repeating. Change the value to run again."
   else
+    echo "Copy to Postgres '$KG_MIGRATE_TO_POSTGRES' starts in 90 seconds, in the background."
     ( sleep 90; nice -n 10 python3 /app/kg_to_postgres.py --apply 2>&1 | grep -v "^INFO" || true ) &
   fi
 fi

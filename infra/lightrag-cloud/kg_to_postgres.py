@@ -237,13 +237,22 @@ async def copy_and_compare(name: str, path: Path, storage, apply: bool) -> dict:
             await flush(batch)
             batch, size = {}, 0
     await flush(batch)
-    extra = len(await table_ids(storage) - set(seen))
+    # Records the files no longer hold (an entity merged away, a paper deleted) must leave Postgres too,
+    # otherwise a second copy after any clean-up would keep what the clean-up removed.
+    stale = sorted(await table_ids(storage) - set(seen))
+    if apply and stale:
+        for start in range(0, len(stale), BATCH):
+            await storage.delete(stale[start:start + BATCH])
+        await storage.index_done_callback()
+        log(f"{name}: removed {len(stale)} records that are no longer in the files")
+        stale = sorted(await table_ids(storage) - set(seen))
+    extra = len(stale)
     result = {"store": name, "source": len(seen), "in_postgres": len(seen) - len(missing), "missing": len(missing),
               "different": len(differing), "extra_in_postgres": extra, "fields_that_differ": fields,
               "examples": (missing + differing)[:5]}
-    result["complete"] = not missing and not differing
+    result["complete"] = not missing and not differing and not extra
     log(f"{name}: {result['in_postgres']} of {result['source']} records in Postgres, {result['missing']} missing, "
-        f"{result['different']} different" + (f" {fields}" if fields else ""))
+        f"{result['different']} different, {extra} extra" + (f" {fields}" if fields else ""))
     return result
 
 
@@ -279,10 +288,25 @@ async def copy_graph(nodes, edges, graph, apply: bool) -> dict:
         for start in range(0, len(edges), 500):
             await graph.upsert_edges_batch(edges[start:start + 500])
         await graph.index_done_callback()
-    stored_nodes = {str(n.get("id") or n.get("entity_id")): n for n in await graph.get_all_nodes()}
-    stored_edges = {}
-    for e in await graph.get_all_edges():
-        stored_edges[tuple(sorted((str(e["source"]), str(e["target"]))))] = e
+
+    async def stored():
+        nodes_now = {str(n.get("id") or n.get("entity_id")): n for n in await graph.get_all_nodes()}
+        edges_now = {}
+        for e in await graph.get_all_edges():
+            edges_now[tuple(sorted((str(e["source"]), str(e["target"]))))] = e
+        return nodes_now, edges_now
+    stored_nodes, stored_edges = await stored()
+    wanted_nodes = {n for n, _ in nodes}
+    wanted_edges = {tuple(sorted((u, v))) for u, v, _ in edges}
+    stale_edges, stale_nodes = sorted(set(stored_edges) - wanted_edges), sorted(set(stored_nodes) - wanted_nodes)
+    if apply and (stale_edges or stale_nodes):          # merged-away or removed since the last copy
+        for start in range(0, len(stale_edges), 500):
+            await graph.remove_edges(stale_edges[start:start + 500])
+        for start in range(0, len(stale_nodes), 500):
+            await graph.remove_nodes(stale_nodes[start:start + 500])
+        await graph.index_done_callback()
+        log(f"graph: removed {len(stale_nodes)} entities and {len(stale_edges)} relations that are no longer in the files")
+        stored_nodes, stored_edges = await stored()
     skip = {"id", "source", "target"}
     strip = lambda d: {k: v for k, v in d.items() if k not in skip}       # noqa: E731
     bad_nodes = [n for n, data in nodes if n not in stored_nodes or digest(strip(data)) != digest(strip(stored_nodes[n]))]
@@ -294,9 +318,10 @@ async def copy_graph(nodes, edges, graph, apply: bool) -> dict:
               "extra_entities": len(set(stored_nodes) - {n for n, _ in nodes}),
               "extra_relations": len(set(stored_edges) - set(source_edges)),
               "examples": bad_nodes[:3] + [" <-> ".join(k) for k in bad_edges[:3]]}
-    result["complete"] = not bad_nodes and not bad_edges
-    log(f"graph: {len(stored_nodes)} of {len(nodes)} entities and {len(stored_edges)} of {len(source_edges)} relations "
-        f"in Postgres; {len(bad_nodes)} entities and {len(bad_edges)} relations missing or different")
+    result["complete"] = (not bad_nodes and not bad_edges and not result["extra_entities"] and not result["extra_relations"])
+    log(f"graph: {len(stored_nodes) - result['extra_entities']} of {len(nodes)} entities and "
+        f"{len(stored_edges) - result['extra_relations']} of {len(source_edges)} relations in Postgres; {len(bad_nodes)} entities and "
+        f"{len(bad_edges)} relations missing or different; {result['extra_entities']} + {result['extra_relations']} extra")
     return result
 
 
@@ -323,7 +348,7 @@ async def vectors(target: Target, passages: int, entities: int, relations: int, 
     result = {"store": "vectors", "vectors_in_postgres": counts, "expected": {"entity": entities, "relation": relations,
               "passage": passages}, "graph_records_without_a_vector": missing,
               "rebuilds_with_errors": failed}
-    result["complete"] = (counts["entity"] >= entities and counts["relation"] >= relations and counts["passage"] >= passages
+    result["complete"] = (counts["entity"] == entities and counts["relation"] == relations and counts["passage"] == passages
                           and not any(missing.values()) and not failed and bool(report.get("consistent")))
     log(f"vectors: {counts} (expected {result['expected']}); without a vector: {missing}")
     return result
