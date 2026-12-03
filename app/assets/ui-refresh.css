@@ -1,0 +1,293 @@
+/* Last updated: 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · NEW: the refreshed MeatCODE look (white page, GFI Seaweed / Ocean / Oat / Soil / Sun / Sky, IBM Plex Sans + Plex Mono labels, pill navigation, outline and primary buttons, soft chips, flat Oat cards) for the platform page and the Science, Ecosystem and Graph Oracle modules. */
+/* ROLLBACK RULE: every rule in this file is scoped under body.ff-ui_refresh (the class the Release Center flag
+   `ui_refresh` puts on <body>) or html.mc-ui-refresh (set only together with it by ui-refresh.js). Flag off = no
+   rule matches = the previous look, untouched. tests/test_ui_refresh.py enforces the scoping. Presentation only:
+   no rule hides, moves or disables a control. Seaweed means "you can press it"; flat Oat / grey means information. */
+
+/* ── 1. Tokens: the existing variable names, new values ─────────────────────────────────────────────── */
+html.mc-ui-refresh { background: #ffffff; }
+body.ff-ui_refresh {
+  --bg: #ffffff; --bg-deep: #f3f3f3; --surface: #ffffff; --surface-2: #faf8f0;
+  --wine: #367b88; --wine-deep: #265b64; --wine-soft: #5d9aa5; --wine-tint: #b6dbdd; --wine-mist: #dbedf0;
+  --ink: #111111; --ink-dim: #4a4a4a; --ink-faint: #5c5c5c;
+  --line: #e4e4e4; --line-strong: #cfcfcf;
+  --brass: #7b5e44; --brass-soft: #f1eae3; --olive: #6b6a3d; --olive-soft: #ecead8;
+  --shadow: 0 2px 6px rgba(38, 91, 100, 0.10); --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.12);
+  --round: "IBM Plex Sans", "Heebo", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --mono: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  /* names used only by this sheet */
+  --ur-sea: #367b88; --ur-sea-text: #2f6f7b; --ur-ocean: #265b64; --ur-fresh: #dbedf0;
+  --ur-oat: #f6f5ee; --ur-oat2: #ecead8; --ur-card: #faf8f0; --ur-soft: #f3f3f3;
+  --ur-soil: #7b5e44; --ur-sun: #f7df4b; --ur-sun-text: #6b5a10; --ur-sky: #4a8ac7; --ur-sky-text: #2d6aa3;
+  /* module-local names that were computed from the old palette on :root (Science, Ecosystem) */
+  --bg-2: #faf8f0; --sand: #f3f3f3; --ink-2: #4a4a4a; --ink-3: #333333; --line-2: #cfcfcf;
+  --green: #367b88; --green-d: #265b64; --mist: #dbedf0; --mist-2: #f1f8f9; --tint: #b6dbdd; --teal: #5d9aa5;
+  --coral: #7b5e44; --coral-d: #5a4331; --coral-s: #f1eae3; --coral-xs: #f8f4ef;
+  --font: var(--round);
+  --sunk: #f3f3f3; --muted: #4a4a4a; --faint: #5c5c5c;
+  --brand: #367b88; --brand-soft: #dbedf0; --spark: #7b5e44;
+  --acad: #4a8ac7; --ind: #7b5e44; --ngo: #265b64;
+  --map-dot: #cfcfcf; --c-events: #c9b21f; --c-courses: #7b5e44; --c-news: #4a8ac7; --c-eco: #265b64;
+  --sans: var(--round);
+  background: var(--bg); color: var(--ink);
+  font-family: var(--round);
+}
+body.ff-ui_refresh :focus-visible { outline: 3px solid var(--ur-sea); outline-offset: 2px; }
+body.ff-ui_refresh h1, body.ff-ui_refresh h2, body.ff-ui_refresh h3 { text-wrap: balance; }
+body.ff-ui_refresh button, body.ff-ui_refresh input, body.ff-ui_refresh textarea, body.ff-ui_refresh select { font-family: inherit; }
+
+/* ── 2. Top bar: brand left, pill navigation centred, tools and avatar right ─────────────────────────── */
+body.ff-ui_refresh .topbar {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px 20px;
+  background: var(--bg); border-bottom: 1px solid var(--line); box-shadow: none;
+}
+body.ff-ui_refresh .topbar .brand { justify-self: start; margin-right: 0; }
+body.ff-ui_refresh .topbar .domains { justify-self: center; }
+body.ff-ui_refresh .topbar .topbar-right { justify-self: end; width: auto; flex: none; gap: 10px; }
+body.ff-ui_refresh .brand-name {
+  font-family: var(--round); font-weight: 600; font-size: 20px; letter-spacing: -0.2px; color: var(--ink) !important;
+}
+body.ff-ui_refresh .gfi-cobrand { border-right-color: var(--line) !important; }
+body.ff-ui_refresh .mc-dev-label, body.ff-ui_refresh .brand-name::after, body.ff-ui_refresh .mc-demo-badge {
+  font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.04em;
+  padding: 3px 7px; border-radius: 4px; border: 0; background: var(--ur-fresh); color: var(--ur-ocean);
+}
+body.ff-ui_refresh .domains {
+  gap: 4px; padding: 5px; background: var(--ur-soft); border: 1px solid var(--line); border-radius: 14px;
+}
+body.ff-ui_refresh .domain {
+  min-height: 40px; padding: 0 16px; border-radius: 10px; font-size: 15px; font-weight: 500; color: var(--ink-dim);
+  text-decoration: none; transition: background .15s, color .15s;
+}
+body.ff-ui_refresh .domain:hover { background: var(--surface); color: var(--ink); }
+body.ff-ui_refresh .domain.active, body.ff-ui_refresh .domain.active:hover {
+  background: var(--ur-sea); color: #ffffff; font-weight: 500; box-shadow: 0 2px 6px rgba(38, 91, 100, 0.30);
+}
+body.ff-ui_refresh .domain.new::after { background: var(--ur-fresh); color: var(--ur-ocean); font-family: var(--mono); border-radius: 4px; }
+body.ff-ui_refresh .domain.active.new::after { background: rgba(255, 255, 255, 0.22); color: #ffffff; }
+body.ff-ui_refresh .mc-devarea-btn, body.ff-ui_refresh .mc-dashboard-btn, body.ff-ui_refresh .mc-backup-btn,
+body.ff-ui_refresh .mc-toolbench-btn, body.ff-ui_refresh .inv-btn {
+  min-height: 40px; border-radius: 10px; border: 1.5px solid var(--ur-sea); background: var(--surface);
+  color: var(--ur-sea-text); font-weight: 500;
+}
+body.ff-ui_refresh .mc-devarea-btn:hover, body.ff-ui_refresh .mc-dashboard-btn:hover, body.ff-ui_refresh .mc-backup-btn:hover,
+body.ff-ui_refresh .mc-toolbench-btn:hover, body.ff-ui_refresh .inv-btn:hover {
+  background: var(--surface); border-color: var(--ur-ocean); color: var(--ur-ocean);
+}
+/* Avatar button and its pop-out card (the elements are added by the accounts feature; styled here). */
+body.ff-ui_refresh #mcProfileBtn {
+  width: 34px; height: 34px; min-width: 34px; padding: 0; border: 0; border-radius: 999px;
+  background: var(--ur-ocean); color: #ffffff; display: inline-grid; place-items: center;
+  font-family: var(--round); font-size: 12px; font-weight: 600; letter-spacing: 0; cursor: pointer; overflow: hidden;
+}
+body.ff-ui_refresh #mcProfileBtn:hover { background: var(--ur-sea); }
+body.ff-ui_refresh #mcProfileBtn img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+body.ff-ui_refresh .mc-profile-card {
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: var(--shadow-lg); padding: 16px 18px; font-family: var(--round); font-size: 14px; min-width: 260px;
+}
+body.ff-ui_refresh .mc-profile-card h2, body.ff-ui_refresh .mc-profile-card h3 { font-size: 17px; font-weight: 600; margin: 0 0 4px; }
+body.ff-ui_refresh .mc-profile-card a { color: var(--ur-sea-text); }
+body.ff-ui_refresh .mc-profile-card button {
+  min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1.5px solid var(--ur-sea); background: var(--surface);
+  color: var(--ur-sea-text); font-weight: 500; cursor: pointer;
+}
+body.ff-ui_refresh .mc-profile-card button.primary, body.ff-ui_refresh .mc-profile-card button[type="submit"] {
+  background: var(--ur-sea); color: #ffffff; font-weight: 600;
+}
+
+/* ── 3. Platform page: side panel, Oracle, cards, buttons, chips ─────────────────────────────────────── */
+body.ff-ui_refresh .context { background: var(--bg); border-right: 1px solid var(--line); }
+body.ff-ui_refresh .canvas { background: var(--bg); }
+body.ff-ui_refresh .eyebrow, body.ff-ui_refresh .ctx-label, body.ff-ui_refresh .home-eyebrow, body.ff-ui_refresh .home-section-label {
+  font-family: var(--mono); font-weight: 500; letter-spacing: 0.1em; color: var(--ink-faint);
+}
+body.ff-ui_refresh .oracle-sidebar-newchat {
+  min-height: 44px; border-radius: 10px; border: 1.5px solid var(--ur-sea); background: var(--ur-sea); color: #ffffff;
+  font-weight: 600; box-shadow: none;
+}
+body.ff-ui_refresh .oracle-sidebar-newchat:hover { background: var(--ur-ocean); border-color: var(--ur-ocean); }
+body.ff-ui_refresh .context-item { border-radius: 8px; }
+body.ff-ui_refresh .context-item.active, body.ff-ui_refresh .context-item.on { background: var(--ur-fresh); color: var(--ur-ocean); }
+body.ff-ui_refresh .user-card { background: var(--ur-card); border: 0; border-radius: 14px; }
+body.ff-ui_refresh .user-avatar { background: var(--ur-fresh); }
+
+/* Oracle: welcome, composer, answer */
+body.ff-ui_refresh .oracle-answer.empty .title { font-weight: 600; letter-spacing: -0.8px; }
+body.ff-ui_refresh .oracle-answer.empty .icon, body.ff-ui_refresh .oracle-answer.empty .mc-avatar-change { background: var(--ur-fresh); box-shadow: none; }
+body.ff-ui_refresh .oracle-welcome-points .pt { background: var(--ur-card); border: 0; border-radius: 14px; }
+body.ff-ui_refresh .oracle-welcome-points .pt b {
+  font-family: var(--mono); font-size: 12px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ur-sea-text);
+}
+body.ff-ui_refresh .oracle-starter, body.ff-ui_refresh .oracle-newchat {
+  min-height: 40px; display: inline-flex; align-items: center; padding: 0 16px; border-radius: 999px; border: 0;
+  background: var(--ur-fresh); color: var(--ur-ocean); font-size: 14px; font-weight: 400;
+}
+body.ff-ui_refresh .oracle-starter:hover, body.ff-ui_refresh .oracle-newchat:hover { background: var(--wine-tint); color: var(--ur-ocean); }
+body.ff-ui_refresh .oracle-newchat { background: var(--surface); border: 1.5px solid var(--ur-sea); color: var(--ur-sea-text); font-weight: 500; }
+body.ff-ui_refresh #oracle .oracle-input, body.ff-ui_refresh .oracle-input {
+  border: 1.5px solid var(--ink); border-radius: 16px; box-shadow: none; background: var(--surface);
+}
+body.ff-ui_refresh .oracle-input.focused { border-color: var(--ur-sea); box-shadow: 0 0 0 4px var(--ur-fresh); }
+body.ff-ui_refresh .oracle-input textarea:focus-visible, body.ff-ui_refresh .composer textarea:focus-visible,
+body.ff-ui_refresh .ask input:focus-visible { outline: none; }
+body.ff-ui_refresh .oracle-ask {
+  min-height: 44px; padding: 0 18px; border-radius: 10px; background: var(--ur-sea); color: #ffffff; font-weight: 600; box-shadow: none;
+}
+body.ff-ui_refresh .oracle-ask:hover:not(:disabled) { background: var(--ur-ocean); }
+body.ff-ui_refresh .oracle-mic, body.ff-ui_refresh .oracle-attach { width: 44px; height: 44px; border-radius: 10px; border: 1px solid var(--line); }
+body.ff-ui_refresh .oracle-mic.recording { background: var(--ur-sea); border-color: var(--ur-sea); }
+body.ff-ui_refresh .oracle-bubble {
+  background: var(--ur-soft); color: var(--ink); border: 0; border-radius: 14px 14px 4px 14px; font-weight: 400;
+}
+body.ff-ui_refresh .oracle-who, body.ff-ui_refresh .oracle-answer h3, body.ff-ui_refresh .oracle-evidence-label,
+body.ff-ui_refresh .oracle-consensus .cs-lbl, body.ff-ui_refresh .opm-eyebrow, body.ff-ui_refresh .oracle-ask-label, body.ff-ui_refresh .oracle-ask-count {
+  font-family: var(--mono); font-weight: 500; letter-spacing: 0.08em;
+}
+body.ff-ui_refresh .oracle-answer h3 { color: var(--ur-sea-text); }
+body.ff-ui_refresh .oracle-answer:not(.empty) { background: var(--ur-card); border: 0; border-radius: 14px; box-shadow: none; }
+body.ff-ui_refresh .oracle-answer p { font-size: 17px; }
+body.ff-ui_refresh .oracle-consensus { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; font-family: var(--mono); }
+body.ff-ui_refresh .oracle-cite-chip.inline { background: transparent; color: var(--ur-sea-text); font-family: var(--mono); font-weight: 500; border-radius: 4px; }
+body.ff-ui_refresh .oracle-cite-chip.inline:hover { background: var(--ur-fresh); color: var(--ur-ocean); }
+body.ff-ui_refresh .oracle-answer-detail > summary {
+  min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1.5px solid var(--ur-sea); background: var(--surface);
+  color: var(--ur-sea-text); font-weight: 500;
+}
+body.ff-ui_refresh .oracle-answer-detail > summary:hover { background: var(--surface); border-color: var(--ur-ocean); color: var(--ur-ocean); }
+body.ff-ui_refresh .oracle-paper { background: var(--surface); border-radius: 10px; border-color: var(--line); }
+body.ff-ui_refresh .oracle-paper:hover { border-color: var(--ur-sea); }
+body.ff-ui_refresh .oracle-stance {
+  font-family: var(--mono); font-size: 11px; font-weight: 400; text-transform: uppercase; letter-spacing: 0.02em;
+  padding: 4px 8px; border-radius: 4px; border: 1px solid var(--line); background: transparent; color: var(--ink-dim); white-space: nowrap;
+}
+body.ff-ui_refresh .oracle-ask-opt {
+  min-height: 40px; border-radius: 999px; border: 1.5px solid var(--ur-sea); background: var(--surface); color: var(--ink); font-weight: 400;
+}
+body.ff-ui_refresh .oracle-ask-opt:hover:not(:disabled) { background: var(--ur-fresh); color: var(--ink); }
+body.ff-ui_refresh .oracle-ask-opt.picked { background: var(--ur-sea); color: #ffffff; }
+body.ff-ui_refresh .oracle-ask-skip { color: var(--ur-sea-text); font-weight: 500; }
+body.ff-ui_refresh .oracle-answer p.oracle-nextstep { border-left-color: var(--ur-soil); }
+body.ff-ui_refresh .oracle-loading .dot { background: var(--ur-sea); }
+/* Process-map panel */
+body.ff-ui_refresh .opm-panel { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: none; }
+body.ff-ui_refresh .opm-hide { min-height: 32px; border-radius: 8px; border: 1.5px solid var(--ur-sea); color: var(--ur-sea-text); background: var(--surface); }
+/* Generic platform buttons, chips, cards and tags used on the other scenes */
+body.ff-ui_refresh .btn-primary, body.ff-ui_refresh .home-btn {
+  min-height: 44px; border-radius: 10px; background: var(--ur-sea); border: 1.5px solid var(--ur-sea); color: #ffffff; font-weight: 600; box-shadow: none;
+}
+body.ff-ui_refresh .btn-primary:hover, body.ff-ui_refresh .home-btn:hover { background: var(--ur-ocean); border-color: var(--ur-ocean); }
+body.ff-ui_refresh .btn-ghost {
+  min-height: 44px; border-radius: 10px; background: var(--surface); border: 1.5px solid var(--ur-sea); color: var(--ur-sea-text); font-weight: 500;
+}
+body.ff-ui_refresh .btn-ghost:hover { border-color: var(--ur-ocean); color: var(--ur-ocean); background: var(--surface); }
+body.ff-ui_refresh .topic-card, body.ff-ui_refresh .home-tile { background: var(--ur-card); border: 1.5px solid transparent; border-radius: 14px; box-shadow: none; }
+body.ff-ui_refresh .topic-card:hover, body.ff-ui_refresh .home-tile:hover { border-color: var(--ur-sea); }
+body.ff-ui_refresh .mc-backup-menu, body.ff-ui_refresh .inv-drawer { border-radius: 16px; border: 1px solid var(--line); box-shadow: var(--shadow-lg); }
+body.ff-ui_refresh .mono { font-family: var(--mono); }
+
+/* ── 4. Graph Oracle module (body[data-ur-page="graph"]) ─────────────────────────────────────────────── */
+body.ff-ui_refresh[data-ur-page="graph"] { background: var(--bg); }
+body.ff-ui_refresh[data-ur-page="graph"] button {
+  min-height: 40px; border-radius: 10px; border: 1.5px solid var(--ur-sea); background: var(--surface); color: var(--ur-sea-text); font-weight: 500;
+}
+body.ff-ui_refresh[data-ur-page="graph"] button:hover { background: var(--surface); border-color: var(--ur-ocean); color: var(--ur-ocean); }
+body.ff-ui_refresh[data-ur-page="graph"] button.primary, body.ff-ui_refresh[data-ur-page="graph"] .primary {
+  background: var(--ur-sea); border-color: var(--ur-sea); color: #ffffff; font-weight: 600;
+}
+body.ff-ui_refresh[data-ur-page="graph"] button.primary:hover { background: var(--ur-ocean); border-color: var(--ur-ocean); color: #ffffff; }
+body.ff-ui_refresh[data-ur-page="graph"] .history { background: var(--bg); border-right: 1px solid var(--line); }
+body.ff-ui_refresh[data-ur-page="graph"] .history #chatList button {
+  border: 0; border-radius: 8px; background: transparent; color: var(--ink); font-weight: 400; min-height: 40px;
+}
+body.ff-ui_refresh[data-ur-page="graph"] .history #chatList button:hover { background: var(--ur-soft); }
+body.ff-ui_refresh[data-ur-page="graph"] .history button[aria-current] { background: var(--ur-fresh); color: var(--ur-ocean); font-weight: 500; }
+body.ff-ui_refresh[data-ur-page="graph"] .history h2, body.ff-ui_refresh[data-ur-page="graph"] .previous-title,
+body.ff-ui_refresh[data-ur-page="graph"] .eyebrow, body.ff-ui_refresh[data-ur-page="graph"] .ask-label, body.ff-ui_refresh[data-ur-page="graph"] .ask-count,
+body.ff-ui_refresh[data-ur-page="graph"] small {
+  font-family: var(--mono); font-weight: 500; letter-spacing: 0.1em;
+}
+body.ff-ui_refresh[data-ur-page="graph"] .history h2, body.ff-ui_refresh[data-ur-page="graph"] .previous-title { font-size: 11px; color: var(--ink-faint); }
+body.ff-ui_refresh[data-ur-page="graph"] .eyebrow { color: var(--ur-sea-text); font-size: 12px; }
+body.ff-ui_refresh[data-ur-page="graph"] .intro h1 { font-size: clamp(36px, 5vw, 52px); font-weight: 600; letter-spacing: -1.4px; }
+body.ff-ui_refresh[data-ur-page="graph"] .message { background: var(--ur-card); border: 0; border-radius: 14px; }
+body.ff-ui_refresh[data-ur-page="graph"] .message.user { background: var(--ur-soft); color: var(--ink); border-radius: 14px 14px 4px 14px; }
+body.ff-ui_refresh[data-ur-page="graph"] .message.ask { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+body.ff-ui_refresh[data-ur-page="graph"] .message.waiting { background: var(--surface); border: 1px solid var(--line); }
+body.ff-ui_refresh[data-ur-page="graph"] .message .ask-opt { border-radius: 999px; color: var(--ink); font-weight: 400; }
+body.ff-ui_refresh[data-ur-page="graph"] .message .ask-opt:hover:not(:disabled) { background: var(--ur-fresh); color: var(--ink); }
+body.ff-ui_refresh[data-ur-page="graph"] .message .ask-opt.quiet { border-style: dashed; border-color: var(--line-strong); color: var(--ink-dim); }
+body.ff-ui_refresh[data-ur-page="graph"] .message .ask-skip { border: 0; background: transparent; }
+body.ff-ui_refresh[data-ur-page="graph"] .message .chip { border-radius: 999px; }
+body.ff-ui_refresh[data-ur-page="graph"] .message .beyond-note { border-left-color: var(--ur-soil); }
+body.ff-ui_refresh[data-ur-page="graph"] .kg-glyph { color: var(--ur-soil); }
+body.ff-ui_refresh[data-ur-page="graph"] .composer { border: 1.5px solid var(--ink); border-radius: 16px; background: var(--surface); box-shadow: none; }
+body.ff-ui_refresh[data-ur-page="graph"] .composer:focus-within { border-color: var(--ur-sea); box-shadow: 0 0 0 4px var(--ur-fresh); }
+body.ff-ui_refresh[data-ur-page="graph"] .composer button { min-height: 44px; padding: 0 18px; }
+body.ff-ui_refresh[data-ur-page="graph"] .map-rail { background: var(--bg); border-left: 1px solid var(--line); }
+body.ff-ui_refresh[data-ur-page="graph"] .stage > button { border-radius: 10px; border: 1px solid var(--line); background: var(--ur-card); color: var(--ink); min-height: 44px; }
+body.ff-ui_refresh[data-ur-page="graph"] .stage.active > button { background: var(--ur-sea); border-color: var(--ur-sea); color: #ffffff; }
+body.ff-ui_refresh[data-ur-page="graph"] .components button { border-radius: 999px; min-height: 32px; font-weight: 400; color: var(--ink); }
+body.ff-ui_refresh[data-ur-page="graph"] .previous-map summary { background: var(--ur-card); border: 0; border-radius: 10px; color: var(--ink); }
+body.ff-ui_refresh[data-ur-page="graph"] .explorer-link {
+  min-height: 44px; border-radius: 10px; border: 1.5px solid var(--ur-sea); background: var(--surface); color: var(--ur-sea-text); font-weight: 500;
+}
+body.ff-ui_refresh[data-ur-page="graph"] dialog { border-radius: 16px; border: 1px solid var(--line); background: var(--surface); }
+body.ff-ui_refresh[data-ur-page="graph"] textarea { border-color: var(--line-strong); border-radius: 12px; }
+
+/* ── 5. Science module (body[data-ur-page="science"]) ────────────────────────────────────────────────── */
+body.ff-ui_refresh[data-ur-page="science"] .eyebrow { font-family: var(--mono); font-weight: 500; letter-spacing: 0.08em; color: var(--ur-sea-text); }
+body.ff-ui_refresh[data-ur-page="science"] h1 { font-weight: 600; letter-spacing: -0.8px; }
+body.ff-ui_refresh[data-ur-page="science"] h2, body.ff-ui_refresh[data-ur-page="science"] h3 { font-weight: 600; }
+body.ff-ui_refresh[data-ur-page="science"] .crumbs { background: var(--ur-oat); border-bottom: 1px solid var(--line); }
+body.ff-ui_refresh[data-ur-page="science"] .btn { border-radius: 10px; font-weight: 500; border-width: 1.5px; }
+body.ff-ui_refresh[data-ur-page="science"] .btn-solid { background: var(--ur-sea); border-color: var(--ur-sea); color: #ffffff; font-weight: 600; }
+body.ff-ui_refresh[data-ur-page="science"] .btn-solid:hover { background: var(--ur-ocean); border-color: var(--ur-ocean); }
+body.ff-ui_refresh[data-ur-page="science"] .btn-line { background: var(--surface); border-color: var(--ur-sea); color: var(--ur-sea-text); }
+body.ff-ui_refresh[data-ur-page="science"] .btn-line:hover { background: var(--surface); border-color: var(--ur-ocean); color: var(--ur-ocean); }
+body.ff-ui_refresh[data-ur-page="science"] .btn-quiet { color: var(--ur-sea-text); }
+body.ff-ui_refresh[data-ur-page="science"] .btn-sm { border-radius: 10px; border: 1.5px solid var(--ur-sea); color: var(--ur-sea-text); font-weight: 500; }
+body.ff-ui_refresh[data-ur-page="science"] .stage { border-radius: 16px; border: 1px solid var(--line); background: #fbfaf4; }
+body.ff-ui_refresh[data-ur-page="science"] .guide { background: var(--ur-oat); border: 1px solid var(--line); border-radius: 16px; box-shadow: none; }
+body.ff-ui_refresh[data-ur-page="science"] .pin .dot { border-color: var(--ur-sea); }
+body.ff-ui_refresh[data-ur-page="science"] .pin .dot::after { background: var(--ur-sea); }
+body.ff-ui_refresh[data-ur-page="science"] .pin .lbl { border: 1.5px solid var(--ur-sea); color: var(--ur-sea-text); font-weight: 500; box-shadow: none; }
+body.ff-ui_refresh[data-ur-page="science"] .tdot[aria-current="step"]::before { background: var(--ur-sea); }
+body.ff-ui_refresh[data-ur-page="science"] .card { background: var(--ur-card); border: 1.5px solid transparent; border-radius: 14px; box-shadow: none; }
+body.ff-ui_refresh[data-ur-page="science"] .card:hover { border-color: var(--ur-sea); transform: translateY(-1px); box-shadow: none; }
+body.ff-ui_refresh[data-ur-page="science"] .method { font-family: var(--mono); border-radius: 4px; background: transparent; border: 1px solid var(--line); color: var(--ink-dim); }
+
+/* ── 6. Ecosystem module (body[data-ur-page="ecosystem"]) ────────────────────────────────────────────── */
+body.ff-ui_refresh[data-ur-page="ecosystem"] .top { background: var(--bg); border-bottom: 1px solid var(--line); backdrop-filter: none; }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .start h1, body.ff-ui_refresh[data-ur-page="ecosystem"] .q { font-weight: 600; letter-spacing: -1.4px; }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .start h1 { font-size: clamp(36px, 5vw, 52px); }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .composer { border: 1.5px solid var(--ink); border-radius: 16px; box-shadow: none; padding: 7px 7px 7px 20px; }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .composer:focus-within { border-color: var(--ur-sea); box-shadow: 0 0 0 4px var(--ur-fresh); }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .send { width: 44px; height: 44px; border-radius: 10px; background: var(--ur-sea); color: #ffffff; }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .send:hover { background: var(--ur-ocean); }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .chip { border: 1.5px solid var(--ur-sea); background: var(--surface); color: var(--ink); }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .chip:hover { background: var(--ur-fresh); }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .starters .chip { border: 0; background: var(--ur-fresh); color: var(--ur-ocean); }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .starters .chip:hover { background: var(--wine-tint); }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .chip[aria-pressed="true"], body.ff-ui_refresh[data-ur-page="ecosystem"] .chip.on { background: var(--ur-sea); border-color: var(--ur-sea); color: #ffffff; }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .ccchips button { border: 1.5px solid var(--ur-sea); min-height: 40px; }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .btn { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1.5px solid var(--ur-sea); background: var(--surface); color: var(--ur-sea-text); font-weight: 500; }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .btn:hover { border-color: var(--ur-ocean); color: var(--ur-ocean); }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .btn.pri { background: var(--ur-sea); border-color: var(--ur-sea); color: #ffffff; font-weight: 600; }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .btn.pri:hover { background: var(--ur-ocean); border-color: var(--ur-ocean); color: #ffffff; }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .btn[aria-pressed="true"][data-follow] { background: var(--ur-fresh); color: var(--ur-ocean); border-color: var(--ur-sea); }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .seg { background: var(--ur-soft); border-radius: 12px; padding: 4px; gap: 4px; }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .seg button { min-height: 40px; border-radius: 9px; padding: 0 14px; }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .card { background: var(--ur-card); border: 1.5px solid transparent; border-radius: 14px; }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .card:hover { border-color: var(--ur-sea); }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .gcard { border-radius: 16px; border: 1px solid var(--line); box-shadow: var(--shadow-lg); }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .gtile { background: var(--ur-card); border-radius: 14px; }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .demo { font-family: var(--mono); font-size: 11px; border-radius: 4px; }
+body.ff-ui_refresh[data-ur-page="ecosystem"] :focus-visible { outline: 3px solid var(--ur-sea); outline-offset: 2px; border-radius: inherit; }
+body.ff-ui_refresh[data-ur-page="ecosystem"] .composer textarea:focus-visible { outline: none; }
+
+/* ── 7. Motion ───────────────────────────────────────────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  body.ff-ui_refresh .domain, body.ff-ui_refresh[data-ur-page="science"] .card { transition: none; }
+}

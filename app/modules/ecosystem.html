@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- Last updated: 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · loads the UI refresh stylesheet and its switch script (new look only when the ui_refresh switch is on; off = previous UI). -->
 <!-- Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · Ask: "people who work for <organisation>" lists everyone
      the loaded people data has at that organisation (see "People at an organisation" below); nothing else changes.
      Prev 2026-11-24 UTC · Yochai (PM) with Claude · Directory (behind flag ecosystem_directory, from
@@ -329,6 +330,7 @@ mark.hl{background:color-mix(in srgb,var(--spark) 28%,transparent);color:inherit
 @media (max-width:700px){.top{padding:0 18px}.results{padding:8px 18px 200px}.q{font-size:23px}.demo{display:none}.kpis{grid-template-columns:repeat(3,1fr)}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 </style>
+<link rel="stylesheet" href="/app/assets/ui-refresh.css">
 </head>
 <body>
 <header class="top">
@@ -1265,5 +1267,6 @@ MC.init('ecosystem',p=>{if(!p)return;const g=document.getElementById('guide');if
 
 })();
 </script>
+<script src="/app/assets/ui-refresh.js" defer></script>
 </body>
 </html>

@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
+<!-- Last updated: 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · loads the UI refresh stylesheet and its switch script (new look only when the ui_refresh switch is on; off = previous UI). -->
 <!-- Last updated: 2026-11-22 UTC · Claude (Sonnet 5.5) · handles the credits_required event (guided Add-credits card via account-menu.js). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · loads app/assets/account-menu.js: the sidebar profile card becomes the signed-in user's profile pop-out (Claude connection, usage, log out). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · /api/ask 402 (individual not yet connected to Claude) now shows a clear message pointing to /account; nothing else touched. Prior 2026-11-18 09:04 UTC · Codex · Two-source preview, whole-card links and shared answer expansion. -->
 <meta charset="utf-8" />
 <!-- Last updated: 2026-10-28 · Codex UI/UX · optional masked research integration and content-free Oracle lifecycle hooks; no question/answer payloads. -->
@@ -2648,6 +2649,7 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
   .dock { display: none !important; }
   .dev-show-tab, .dev-nav { display: none !important; }
 </style>
+<link rel="stylesheet" href="/app/assets/ui-refresh.css">
 </head>
 <body data-clarity-mask="true">
 
@@ -10291,6 +10293,7 @@ body:not(.ff-analytics) a[href="/analytics"] {display:none!important}
 <script src="/app/assets/graph-oracle-nav.js" defer></script>
 <script src="/app/assets/oracle-process-map.js" defer></script>
 <script src="/app/assets/account-menu.js" defer></script>
+<script src="/app/assets/ui-refresh.js" defer></script>
 </body>
 </html>
 
