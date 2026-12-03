@@ -112,6 +112,7 @@ services:
       - {key: AUDIT_PASSWORD, sync: false}
       - {key: LIGHTRAG_API_KEY, sync: false}        # same value as meatcode-lightrag LIGHTRAG_API_KEY
       - {key: ANTHROPIC_API_KEY, sync: false}       # the agent's checks; without it only the rule checks run
+      - {key: KG_DATABASE_URL, sync: false}         # LightRAG's Postgres (Neon kg-lightrag / lightrag), read-only use; when set the audit reads the graph from there
       - {key: LIGHTRAG_URL, value: "https://meatcode-lightrag.onrender.com"}
       - {key: KG_EXPORT_UPSTREAM, value: "http://meatcode-lightrag:9700/export"}   # private network: read-only graph copy
       - {key: AUDIT_HOUR_UTC, value: "1"}           # nightly run, 01:00 UTC (03:00 Israel time in winter)

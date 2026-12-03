@@ -45,9 +45,17 @@ def log(text: str) -> None:
 
 
 def fingerprint(folder: Path) -> dict:
-    """Size and modification time of every source file: changes mean LightRAG wrote during the copy."""
-    return {p.name: [p.stat().st_size, int(p.stat().st_mtime)] for p in sorted(folder.iterdir())
-            if p.is_file() and (p.name.startswith("kv_store_") or p.name == GRAPH_FILE)}
+    """Size and content hash of every source file. Content, not modification time: LightRAG may re-save an
+    unchanged file when it stops or starts, and that must not make a finished copy look out of date."""
+    out = {}
+    for p in sorted(folder.iterdir()):
+        if p.is_file() and (p.name.startswith("kv_store_") or p.name == GRAPH_FILE):
+            h = hashlib.sha256()
+            with p.open("rb") as f:
+                for block in iter(lambda: f.read(1 << 20), b""):
+                    h.update(block)
+            out[p.name] = [p.stat().st_size, h.hexdigest()]
+    return out
 
 
 def iter_records(path: Path, block: int = 1 << 20):

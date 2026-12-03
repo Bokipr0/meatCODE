@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · private export of the whole LightRAG workspace for the nightly backup.
+# Last updated: 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · answers 409 while LightRAG serves from Postgres (the files are frozen then) · prev 2026-12-01 UTC · Lior with Claude (Fable 5.2) · private export of the whole LightRAG workspace for the nightly backup.
 """Serve the LightRAG working folder as one tar.gz, on the PRIVATE network only.
 
 Runs beside lightrag-server in the same container (the only place the disk is mounted). Render routes
@@ -20,6 +20,9 @@ from pathlib import Path
 
 ROOT = Path(os.environ.get("WORKING_DIR", "/app/data/rag_storage"))
 KEY = os.environ.get("LIGHTRAG_API_KEY", "")
+# Written by entrypoint-lightrag.sh while LightRAG serves from Postgres. The files are then a frozen copy, and
+# handing them out as "the graph" would make every reader (backup, mirror, audit) silently stale: refuse instead.
+RETIRED = ROOT.parent / "serving-from-postgres"
 
 
 def members(root: Path):
@@ -41,6 +44,10 @@ class Handler(BaseHTTPRequestHandler):
         given = self.headers.get("X-Export-Token") or ""
         if self.path != "/export" or len(KEY) < 32 or not hmac.compare_digest(given.encode(), KEY.encode()):
             self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers()
+            return
+        if RETIRED.exists():
+            body = b"LightRAG serves from Postgres; the file export is retired. Read the database instead."
+            self.send_response(409); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
             return
         self.send_response(200)
         self.send_header("Content-Type", "application/gzip")

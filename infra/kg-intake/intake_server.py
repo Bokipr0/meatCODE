@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-02 · Claude (Fable 5.2) · Pause / Resume: POST /api/pause and /api/resume write or remove the worker's pause file (batch/pause.json, on the disk, survives restarts); /api/status reports who paused, when, and whether a paper is still finishing · prior: 2026-12-01 · Claude (Opus 5.5) · every paper row in /api/status carries its uploader (from the upload's provenance record) · prior: 2026-12-01 · Claude (Opus 5.5) · live LightRAG indicator: documents, nodes, connections, last active, building-now (read in the background, cached) · prior: 2026-12-01 UTC · Claude (Opus 5.5) · every accepted PDF is stored in Neon (kg-lightrag: knowledge_graph.pdf_source) before it enters the parsing queue; background sync backfills · prior: 2026-12-01 · Claude (Opus 5.5) · every failed / held-for-review paper listed (no cap) with its reason and uploader; signed-in users can open its PDF and extracted text · prior: 2026-11-30 · Claude (Sonnet 5.5) · uploader name mandatory, Rights choice removed (server accepts none) · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
+# Last updated: 2026-12-03 · Claude (Fable 5.2, graph audit session) · /api/kg-export relays LightRAG's 409 (graph served from Postgres, file export retired) instead of reporting it unreachable · prior: 2026-12-02 · Claude (Fable 5.2) · Pause / Resume: POST /api/pause and /api/resume write or remove the worker's pause file (batch/pause.json, on the disk, survives restarts); /api/status reports who paused, when, and whether a paper is still finishing · prior: 2026-12-01 · Claude (Opus 5.5) · every paper row in /api/status carries its uploader (from the upload's provenance record) · prior: 2026-12-01 · Claude (Opus 5.5) · live LightRAG indicator: documents, nodes, connections, last active, building-now (read in the background, cached) · prior: 2026-12-01 UTC · Claude (Opus 5.5) · every accepted PDF is stored in Neon (kg-lightrag: knowledge_graph.pdf_source) before it enters the parsing queue; background sync backfills · prior: 2026-12-01 · Claude (Opus 5.5) · every failed / held-for-review paper listed (no cap) with its reason and uploader; signed-in users can open its PDF and extracted text · prior: 2026-11-30 · Claude (Sonnet 5.5) · uploader name mandatory, Rights choice removed (server accepts none) · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
 """MeatCODE cloud KG intake (Render).
 
 PDF upload (username + password sign-in, uploader name required; rights basis optional) -> Neon copy of the original PDF
@@ -20,6 +20,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 import threading
 import time
@@ -406,6 +407,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(503, {"error": "The knowledge-graph export is not configured."})
         try:
             source = urllib.request.urlopen(urllib.request.Request(upstream, headers={"X-Export-Token": token}), timeout=120)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 409:       # LightRAG serves from Postgres: its files are frozen, the export is retired
+                audit(event="kg_export_retired")
+                return self._json(409, {"error": "The knowledge graph is served from Postgres; the file export is retired."})
+            audit(event="kg_export_failed", reason="HTTP %s" % exc.code)
+            return self._json(502, {"error": "LightRAG's export answered HTTP %s." % exc.code})
         except (OSError, ValueError) as exc:
             audit(event="kg_export_failed", reason=type(exc).__name__)
             return self._json(502, {"error": "LightRAG's export is unreachable (%s)." % type(exc).__name__})

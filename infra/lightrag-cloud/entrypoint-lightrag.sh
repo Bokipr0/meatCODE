@@ -40,14 +40,17 @@ python3 /app/kg_export.py &
 #                               the background 90 s after LightRAG started; LightRAG keeps serving from the files.
 #                               Pause intake first. To run again use a new value (2, 3, ...).
 # KG_STORAGE=postgres           serve from Postgres. Honoured ONLY when a COMPLETE copy of exactly the files on the
-#                               disk exists AND KG_STORAGE_SWITCH_ACK=readers-updated is set, because the backup,
-#                               the Neon mirror, the intake inventory and the audit still read the FILES, which
-#                               stop changing after the switch. Otherwise LightRAG starts on the files and says why.
+#                               disk exists AND KG_STORAGE_SWITCH_ACK=readers-updated is set: the files stop
+#                               changing after the switch, so their readers must read Postgres first (audit:
+#                               KG_DATABASE_URL; nightly backup: KG_LIGHTRAG_DATABASE_URL_UNPOOLED). The file
+#                               export answers 409 from then on, so a reader that was missed fails loudly. Otherwise LightRAG starts on the files and says why.
+rm -f /app/data/serving-from-postgres
 if [ "${KG_STORAGE:-}" = "postgres" ]; then
   if [ "${KG_STORAGE_SWITCH_ACK:-}" != "readers-updated" ]; then
     echo "KG_STORAGE=postgres ignored: KG_STORAGE_SWITCH_ACK=readers-updated is not set (file readers not confirmed updated). Serving from files."
   elif python3 /app/kg_to_postgres.py --ready; then
     echo "Serving from Postgres (complete, verified copy)."
+    touch /app/data/serving-from-postgres      # kg_export.py then refuses to hand out the frozen files
     export LIGHTRAG_KV_STORAGE=PGKVStorage LIGHTRAG_VECTOR_STORAGE=PGVectorStorage
     export LIGHTRAG_GRAPH_STORAGE=PGTableGraphStorage LIGHTRAG_DOC_STATUS_STORAGE=PGDocStatusStorage
   else

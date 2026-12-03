@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · first version: nightly audit of the hosted knowledge graph, an editable table of proposed changes, and a guarded Apply that changes LightRAG only for the rows a signed-in person ticked.
+# Last updated: 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · reads the graph from LightRAG's Postgres tables when KG_DATABASE_URL is set (read-only session), file export and endpoint remain as fallbacks · prev 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · first version: nightly audit of the hosted knowledge graph, an editable table of proposed changes, and a guarded Apply that changes LightRAG only for the rows a signed-in person ticked.
 """MeatCODE knowledge-graph audit (Render web service).
 
 Every night (AUDIT_HOUR_UTC) and on request:
@@ -45,6 +45,8 @@ DB_PATH = DATA / "audit.sqlite"
 HERE = Path(__file__).resolve().parent
 LIGHTRAG_URL = os.environ.get("LIGHTRAG_URL", "").rstrip("/")
 EXPORT_URL = os.environ.get("KG_EXPORT_UPSTREAM", "")
+KG_DB = os.environ.get("KG_DATABASE_URL", "")              # LightRAG's own Postgres tables (Neon); read-only use
+KG_WORKSPACE = os.environ.get("KG_WORKSPACE", "default")
 HOUR = int(os.environ.get("AUDIT_HOUR_UTC", "1"))
 N_SPOT = int(os.environ.get("AUDIT_SPOTCHECKS", "30"))
 N_LINK = int(os.environ.get("AUDIT_LINK_PASSAGES", "12"))
@@ -191,6 +193,51 @@ def read_api_graph():
     return nodes, edges, bool(graph.get("is_truncated"))
 
 
+def pg_connect():
+    import psycopg2                                         # only needed when KG_DATABASE_URL is set
+    con = psycopg2.connect(KG_DB, connect_timeout=30, application_name="kg-audit")
+    con.set_session(readonly=True)                         # the audit never writes to the graph database
+    return con
+
+
+def read_postgres():
+    """The graph as LightRAG stores it in Postgres: nodes, edges and document statuses, streamed row by row."""
+    nodes, edges, statuses = {}, [], {}
+    with pg_connect() as con:
+        with con.cursor(name="audit_nodes") as cur:
+            cur.itersize = 2000
+            cur.execute("SELECT id, properties FROM lightrag_graph_nodes WHERE workspace = %s", (KG_WORKSPACE,))
+            for name, p in cur:
+                p = p if isinstance(p, dict) else json.loads(p or "{}")
+                nodes[name] = {"entity_type": p.get("entity_type") or "", "description": (p.get("description") or "")[:700],
+                               "file_path": p.get("file_path") or "", "chunks": chunk_ids(p.get("source_id") or "", 8)}
+        with con.cursor(name="audit_edges") as cur:
+            cur.itersize = 2000
+            cur.execute("SELECT src_id, tgt_id, properties FROM lightrag_graph_edges WHERE workspace = %s", (KG_WORKSPACE,))
+            for s, t, p in cur:
+                p = p if isinstance(p, dict) else json.loads(p or "{}")
+                edges.append({"s": s, "t": t, "description": (p.get("description") or "")[:700],
+                              "keywords": (p.get("keywords") or "")[:200], "file_path": p.get("file_path") or "",
+                              "chunks": chunk_ids(p.get("source_id") or "", 4)})
+        with con.cursor() as cur:
+            cur.execute("SELECT id, status, file_path, chunks_count, error_msg FROM lightrag_doc_status WHERE workspace = %s",
+                        (KG_WORKSPACE,))
+            for doc, status, file_path, chunks, error in cur:
+                statuses[doc] = {"status": status, "file_path": file_path, "chunks_count": chunks, "error_msg": error}
+    if not nodes:
+        raise ValueError("the graph tables in Postgres are empty")
+    return nodes, edges, statuses
+
+
+def load_passages_postgres(wanted: set[str]) -> dict:
+    if not wanted:
+        return {}
+    with pg_connect() as con, con.cursor() as cur:
+        cur.execute("SELECT id, content, file_path FROM lightrag_doc_chunks WHERE workspace = %s AND id = ANY(%s)",
+                    (KG_WORKSPACE, sorted(wanted)))
+        return {key: {"content": content or "", "file_path": file_path or ""} for key, content, file_path in cur}
+
+
 def load_passages(path: Path | None, wanted: set[str]) -> dict:
     """Only the passages the agent asked for. Streamed with ijson when installed."""
     if not path or not path.exists() or not wanted:
@@ -259,7 +306,7 @@ def store_proposals(con, run_id: int, fresh: list[dict], nodes: dict, pairs: set
                         " WHERE id=?", (now(), old["id"]))
 
 
-def agent_stage(run_id: int, nodes: dict, edges: list, passages_file: Path | None, note: list) -> dict:
+def agent_stage(run_id: int, nodes: dict, edges: list, passages, note: list) -> dict:
     """The three model checks. Any failure of the model service stops this stage only; the audit still finishes."""
     summary = {"merge_reviews": 0, "spot_checked": 0, "unsupported": 0, "partly": 0, "links_proposed": 0}
     if not agent.available():
@@ -305,7 +352,7 @@ def agent_stage(run_id: int, nodes: dict, edges: list, passages_file: Path | Non
                          if c not in done_passages and len(names) >= 3), reverse=True)
         link_passages = [c for score, c in ranked[:N_LINK] if score >= 2]
 
-        texts = load_passages(passages_file, {e["chunks"][0] for e in sample} | set(link_passages))
+        texts = passages({e["chunks"][0] for e in sample} | set(link_passages))     # a function: ids -> passages
         if not texts:
             note.append("relation spot-check and missing-link search skipped: source passages not available")
             return summary
@@ -363,13 +410,21 @@ def run_audit(trigger: str) -> None:
                              (now(), "running", trigger, "", "{}")).lastrowid
     note, stats, status = [], {}, "finished"
     try:
-        files, truncated = {}, False
-        if EXPORT_URL:
+        files, truncated, from_db, doc_status = {}, False, False, {}
+        if KG_DB:
+            try:
+                nodes, edges, doc_status = read_postgres()
+                from_db = True
+            except Exception as error:      # noqa: BLE001 - any database fault falls back to the other sources
+                note.append(f"graph database not readable ({type(error).__name__}); used the file export")
+        if not from_db and EXPORT_URL:
             try:
                 files = fetch_export()
             except (urllib.error.URLError, TimeoutError, OSError, ValueError, tarfile.TarError) as error:
                 note.append(f"private export not available ({type(error).__name__}); used LightRAG's own endpoint")
-        if files:
+        if from_db:
+            pass
+        elif files:
             nodes, edges = read_graphml(files["graph_chunk_entity_relation.graphml"])
         else:
             nodes, edges, truncated = read_api_graph()
@@ -377,7 +432,6 @@ def run_audit(trigger: str) -> None:
             note.append("LightRAG returned only part of the graph (its export limit): results are incomplete")
         pairs_list = [(e["s"], e["t"]) for e in edges]
         fresh = rules.proposals(nodes, pairs_list)
-        doc_status = {}
         if files.get("kv_store_doc_status.json"):
             doc_status = json.loads(files["kv_store_doc_status.json"].read_text(encoding="utf-8"))
         papers = rules.paper_quality(nodes, pairs_list, doc_status)
@@ -395,7 +449,9 @@ def run_audit(trigger: str) -> None:
                  "unlinked": sum(1 for n in nodes if degree[n] == 0),
                  "duplicate_groups": sum(1 for p in fresh if p["kind"] == "merge" and p["confidence"] == "high"),
                  "types": types.most_common(14)}
-        stats["agent"] = agent_stage(run_id, nodes, edges, files.get("kv_store_text_chunks.json"), note)
+        stats["source"] = "graph database" if from_db else "file export" if files else "LightRAG endpoint"
+        passages = load_passages_postgres if from_db else (lambda wanted: load_passages(files.get("kv_store_text_chunks.json"), wanted))
+        stats["agent"] = agent_stage(run_id, nodes, edges, passages, note)
     except Exception as error:      # noqa: BLE001 - the service must survive any failed run and say why
         status = "failed"
         note.append(f"{type(error).__name__}: {error}"[:300])
@@ -558,7 +614,7 @@ def state() -> dict:
                 "trigger": r["trigger"], "note": r["note"], "stats": json.loads(r["stats"] or "{}")} if r else None
     return {"last_run": run(last), "history": [run(r) for r in good], "counts": counts, "ticked": ticked,
             "spotchecks": spot, "job": dict(_job), "agent": agent.available(), "nightly_hour_utc": HOUR,
-            "source": "private export" if EXPORT_URL else "LightRAG endpoint"}
+            "source": "graph database" if KG_DB else "private export" if EXPORT_URL else "LightRAG endpoint"}
 
 
 class Handler(BaseHTTPRequestHandler):
