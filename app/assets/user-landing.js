@@ -106,7 +106,10 @@
     } else if (!v.password) return bad('password', 'Enter your password.');
     busy = true; go.disabled = true; err.textContent = '';
     api(mode === 'signup' ? '/api/account/signup' : '/api/account/login', v).then(function (r) {
-      if (r.ok) { go.textContent = 'Opening MeatCODE…'; location.reload(); return; }
+      if (r.ok) {
+        try { if (r.json && r.json.user && r.json.user.id != null) localStorage.setItem('mc_account_uid', String(r.json.user.id)); } catch (e) {}   // this person's own chats from the first paint
+        go.textContent = 'Opening MeatCODE…'; location.reload(); return;
+      }
       busy = false; go.disabled = false;
       err.textContent = (r.json && r.json.error) || 'That did not work. Please try again.';
       if (r.status === 409) { mode = 'login'; draw(); root.querySelector('.err').textContent = 'This email already has an account. Sign in below.'; root.querySelector('[name=email]').value = v.email; }
@@ -132,6 +135,8 @@
     api('/api/account/me').then(function (r) {
       if (!r.ok || !r.json || !r.json.enabled) return;         // accounts off on this server: nothing to do
       ME = r.json;
+      // Chats are kept per person in this browser: tell the page whose store to show (blank for a new person).
+      try { if (window.mcSetOracleOwner) window.mcSetOracleOwner(ME.signed_in && ME.user ? ME.user.id : ''); } catch (e) {}
       if (ME.features && ME.features.landing && !ME.signed_in) show();
     }).catch(function () {});
   }

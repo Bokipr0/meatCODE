@@ -62,6 +62,7 @@
   function closeCard() { if (card) { card.remove(); card = null; if (anchor) anchor.setAttribute('aria-expanded', 'false'); } }
   function signOut(btn) {
     if (btn) btn.disabled = true;
+    try { localStorage.removeItem('mc_account_uid'); } catch (e) {}      // the next person on this browser starts on a blank rail
     api('/api/account/logout', {}).then(function () { location.reload(); }).catch(function () { location.reload(); });
   }
   function openCard(btn) {

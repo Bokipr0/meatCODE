@@ -5590,11 +5590,32 @@ var oracleActiveId = null;
 function mcOracleId() {
   return 'oq-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
 }
-function mcSeedOracleChats() {
-  return MC_ORACLE_SEED.map(function (c) {
-    return { id: c.id, q: c.q, pinned: c.pinned, ts: c.ts };
-  });
+/* 2026-12-03 · every person starts blank and keeps their own chats in their own browser.
+   - No sample chats: an empty store is an empty rail (the lists show their own "nothing yet" lines).
+   - The store is per signed-in person: mc_oracle_history_v1:u<id>. The id comes from mc_account_uid, which
+     user-landing.js writes after /api/account/me, so two people sharing one browser never see each other's chats.
+     Without an account (shared-password access) the store is the plain key, as before.
+   - A browser that already holds chats under the plain key hands them, once, to the first person who signs in
+     there (the plain key is then removed), so nobody loses their own history and nobody else inherits it. */
+function mcSeedOracleChats() { return []; }
+function mcOracleOwner() { try { return localStorage.getItem('mc_account_uid') || ''; } catch (e) { return ''; } }
+function mcOracleKey() { var o = mcOracleOwner(); return o ? MC_ORACLE_KEY + ':u' + o : MC_ORACLE_KEY; }
+function mcClaimLegacyOracleChats() {
+  try {
+    if (!mcOracleOwner() || localStorage.getItem(mcOracleKey()) !== null) return;
+    var legacy = localStorage.getItem(MC_ORACLE_KEY);
+    if (legacy === null) return;
+    localStorage.setItem(mcOracleKey(), legacy);
+    localStorage.removeItem(MC_ORACLE_KEY);
+  } catch (e) {}
 }
+window.mcSetOracleOwner = function (uid) {
+  uid = uid ? String(uid) : '';
+  if (uid === mcOracleOwner()) return;
+  try { if (uid) localStorage.setItem('mc_account_uid', uid); else localStorage.removeItem('mc_account_uid'); } catch (e) { return; }
+  oracleChats = mcLoadOracleChats(); oracleActiveId = null;
+  try { renderOracleSidebar(); } catch (e) {}
+};
 function mcOracleRecent(a, b) { return (b.ts || 0) - (a.ts || 0); }
 function mcCapOracleChats(list) {
   var pinned = list.filter(function (c) { return c.pinned; }).sort(mcOracleRecent).slice(0, MC_ORACLE_MAX);
@@ -5603,7 +5624,8 @@ function mcCapOracleChats(list) {
 }
 function mcLoadOracleChats() {
   var raw = null;
-  try { raw = localStorage.getItem(MC_ORACLE_KEY); } catch (e) { raw = null; }
+  mcClaimLegacyOracleChats();
+  try { raw = localStorage.getItem(mcOracleKey()); } catch (e) { raw = null; }
   if (!raw) return mcSeedOracleChats();
   try {
     var parsed = JSON.parse(raw);
@@ -5611,6 +5633,7 @@ function mcLoadOracleChats() {
     var clean = [];
     parsed.forEach(function (c) {
       if (!c || typeof c.q !== 'string' || !c.q.trim()) return;
+      if (/^seed-/.test(String(c.id || '')) && !Array.isArray(c.turns)) return;   // old sample chats that were never opened
       var row = {
         id:     String(c.id || mcOracleId()),
         q:      c.q.trim().slice(0, 300),
@@ -5643,7 +5666,7 @@ function mcLoadOracleChats() {
   }
 }
 function mcSaveOracleChats() {
-  try { localStorage.setItem(MC_ORACLE_KEY, JSON.stringify(oracleChats)); }
+  try { localStorage.setItem(mcOracleKey(), JSON.stringify(oracleChats)); }
   catch (e) { /* private mode: the rail still works for this session, just won't persist */ }
 }
 function mcFindOracleChat(id) {
@@ -8423,7 +8446,7 @@ window.rebuildExpertList = function () {};
       }
     } catch (e) {}
     try {
-      var raw = localStorage.getItem('mc_oracle_history_v1');
+      var raw = localStorage.getItem(typeof mcOracleKey === 'function' ? mcOracleKey() : 'mc_oracle_history_v1');
       var arr = raw ? JSON.parse(raw) : [];
       return Array.isArray(arr) ? arr.filter(function (c) { return c && c.pinned; }) : [];
     } catch (e) { return []; }
@@ -10296,8 +10319,8 @@ body:not(.ff-analytics) a[href="/analytics"] {display:none!important}
 <script src="/app/assets/graph-oracle-nav.js" defer></script>
 <script src="/app/assets/oracle-process-map.js?v=20261203" defer></script>
 <script src="/app/assets/account-menu.js?v=20261203b" defer></script>
-<script src="/app/assets/user-landing.js?v=20261203b" defer></script>
-<script src="/app/assets/user-profile.js?v=20261203b" defer></script>
+<script src="/app/assets/user-landing.js?v=20261203c" defer></script>
+<script src="/app/assets/user-profile.js?v=20261203c" defer></script>
 <script src="/app/assets/ui-refresh.js" defer></script>
 </body>
 </html>

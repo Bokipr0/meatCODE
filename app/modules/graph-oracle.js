@@ -3,7 +3,8 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const stages = ['Precursors', 'Reactions', 'Volatiles', 'Descriptors', 'Methods'];
-  const storeKey = 'mc_graph_oracle_v1';
+  // Conversations are kept per signed-in person (mc_account_uid, written by the platform page), so two people on one browser tab never share them.
+  const storeKey = 'mc_graph_oracle_v1' + (() => { try { const u = localStorage.getItem('mc_account_uid'); return u ? ':u' + u : ''; } catch (_) { return ''; } })();
   let session = sessionStorage.getItem('mc_graph_session');
   if (!session) { session = crypto.randomUUID(); sessionStorage.setItem('mc_graph_session', session); }
   let chats = [], activeId, busy = false, forkMap = null, feedbackRequest = null, viewing = null;

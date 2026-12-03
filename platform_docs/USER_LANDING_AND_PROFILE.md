@@ -59,6 +59,10 @@ The sign-up pop-up tells people that their sessions, questions and answers are s
 - The process map (Oracle side panel and the Graph Oracle rail) starts hidden on every landing. A "Process map" tab at the right edge opens it; Hide / × closes it. The choice is not remembered between visits.
 - Claude linking: a refusal now reads "Claude linking isn't working on this site yet…" instead of suggesting a request was sent to the team. Nothing on the MeatCODE side approves or holds a link request; see `CLAUDE_LINKED_BILLING_SETUP.md`, Open risk 1.
 
+## Chats belong to each person
+
+Oracle chats (pinned and history) live only in the person's own browser, never on the server. From 2026-12-03 the store is per signed-in person (`mc_oracle_history_v1:u<id>`), there are no sample chats, and a new person starts on a blank rail. Two people sharing one browser do not see each other's chats. A browser that already held chats hands them once to the first person who signs in there. Graph Oracle conversations follow the same rule (per tab, per person). Because chats live in the browser, they do not follow a person to another device.
+
 ## Known limits
 
 - No email verification and no "forgot password" email yet. A person who forgets the password needs an admin to reset it.
