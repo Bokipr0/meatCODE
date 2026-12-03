@@ -46,6 +46,39 @@ class NightlyS3BackupTests(unittest.TestCase):
                 "RESEARCH_DATABASE_URL_UNPOOLED": same,
             })
 
+    def test_knowledge_graph_database_is_backed_up_only_when_its_secret_is_set(self):
+        env = {"SCIENCE_DATABASE_URL_UNPOOLED": "postgresql://u:p@science.example/neondb",
+               "RESEARCH_DATABASE_URL_UNPOOLED": "postgresql://u:p@research.example/research_prod"}
+        self.assertEqual([t.label for t in backup.load_targets(env)], ["science", "research"])
+        env["KG_LIGHTRAG_DATABASE_URL_UNPOOLED"] = "  "
+        self.assertEqual(len(backup.load_targets(env)), 2)
+        env["KG_LIGHTRAG_DATABASE_URL_UNPOOLED"] = "postgresql://u:p@kg.example/lightrag"
+        targets = backup.load_targets(env)
+        self.assertEqual([t.label for t in targets], ["science", "research", "knowledge_graph"])
+        self.assertEqual(targets[2].identity[2], "lightrag")
+        env["KG_LIGHTRAG_DATABASE_URL_UNPOOLED"] = env["SCIENCE_DATABASE_URL_UNPOOLED"]
+        with self.assertRaisesRegex(backup.BackupError, "same database"):
+            backup.load_targets(env)
+
+    def test_knowledge_graph_database_url_never_reaches_child_processes(self):
+        original = backup.os.environ.copy()
+        try:
+            backup.os.environ["KG_LIGHTRAG_DATABASE_URL_UNPOOLED"] = "kg-secret"
+            connection, _ = backup.postgres_connection("postgresql://u:p@kg.example/lightrag")
+            for child in (backup._database_process_env(connection), backup._aws_process_env(), backup._plain_process_env()):
+                self.assertNotIn("KG_LIGHTRAG_DATABASE_URL_UNPOOLED", child)
+        finally:
+            backup.os.environ.clear()
+            backup.os.environ.update(original)
+
+    def test_retired_file_export_is_not_a_failure_when_the_graph_database_is_dumped(self):
+        import urllib.error
+        refuse = urllib.error.HTTPError("https://x", 409, "Conflict", None, None)
+        with mock.patch.object(backup.urllib.request, "urlopen", side_effect=refuse):
+            with self.assertRaises(backup.GraphInDatabase):
+                backup.download_graph_archive("https://intake.example/api/kg-export", "k" * 40, Path(tempfile.mkdtemp()) / "kg.tar.gz")
+        self.assertIn("in the knowledge_graph database archive", backup.run_summary({"knowledge_graph": {"in_database_backup": True}}))
+
     def test_child_processes_receive_only_the_credentials_they_need(self):
         original = backup.os.environ.copy()
         try:
