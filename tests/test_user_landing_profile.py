@@ -1,4 +1,4 @@
-# Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · sign-up / sign-in pop-up (switch user_landing) and personal card + profile (switch user_profile)
+# Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · organisation and role mandatory at sign-up; per-person audit (events, shared-key activity, admin-only views). Prior: sign-up / sign-in pop-up (switch user_landing) and personal card + profile (switch user_profile)
 """Drives the real Handler over HTTP with in-memory stores (as tests/test_accounts_server.py does). The two switches
 are independent of each other and of the original user_accounts layer; with both off nothing changes."""
 import base64
@@ -67,7 +67,8 @@ class LandingProfileTests(unittest.TestCase):
             conn.close()
 
     def register(self, email="lior@example.com", headers=BASIC, **extra):
-        body = {"email": email, "password": PW, "password_confirm": PW, **extra}
+        body = {"email": email, "password": PW, "password_confirm": PW, "organization": "GFI Israel",
+                "job_title": "Food scientist", **extra}
         return self.call("POST", "/api/account/signup", body, {**self.origin, **(headers or {})})
 
     def session(self, email="lior@example.com"):
@@ -186,6 +187,113 @@ class LandingProfileTests(unittest.TestCase):
         status, _, _ = self.call("POST", "/api/account/signup", {"email": "x@example.com", "password": PW, "password_confirm": PW},
                                  {**BASIC, "Origin": "https://evil.example"})
         self.assertEqual(status, 403)
+
+
+class RegistrationFieldsAndAuditTests(LandingProfileTests):
+    """Organisation and role are mandatory in the pop-up's sign-up; every person leaves an audit trail that only the
+    people named in AUDIT_ADMIN_EMAILS can open."""
+
+    def test_sign_up_needs_an_organisation_and_a_role(self):
+        self.assertEqual(self.register(organization="")[1]["error"], "Enter your organisation.")
+        self.assertEqual(self.register(job_title=" ")[1]["error"], "Enter your role.")
+        self.assertEqual(self.register(organization="x" * 121)[0], 400)
+        self.assertEqual(self.users.users, {})                                   # nothing was created by the refusals
+        status, body, _ = self.register()
+        self.assertEqual((status, body["user"]["organization"], body["user"]["job_title"]),
+                         (201, "GFI Israel", "Food scientist"))
+        self.assertTrue(self.call("GET", "/api/account/me", headers=BASIC)[1]["require_profile"])
+
+    def test_sign_up_sign_out_and_sign_in_are_written_to_the_persons_trail(self):
+        cookie = self.session()
+        self.call("POST", "/api/account/logout", {}, {**self.origin, **cookie})
+        self.call("POST", "/api/account/login", {"email": "lior@example.com", "password": PW}, {**self.origin, **BASIC})
+        rows = self.users.audit_rows
+        self.assertEqual([r["event"] for r in rows], ["signup", "logout", "login"])
+        self.assertEqual(rows[0]["session_ref"], rows[1]["session_ref"])         # sign-out closes the session sign-up opened
+        self.assertEqual(len(rows[0]["session_ref"]), 12)
+        self.assertNotIn(PW, json.dumps(rows))
+
+    def test_a_missing_audit_table_never_breaks_sign_up(self):
+        def boom(*a, **k):
+            raise RuntimeError("relation app_audit_log does not exist")
+        self.users.add_audit = boom
+        self.assertEqual(self.register()[0], 201)
+
+    def test_the_audit_is_hidden_from_everyone_but_the_named_admins(self):
+        admin, other = self.session("lior@example.com"), self.session("guest@example.com")
+        for path in ("/api/admin/audit/users", "/api/admin/audit/user?id=1"):
+            self.assertEqual(self.call("GET", path, headers=other)[0], 404, path)          # no admin list configured
+            self.assertEqual(self.call("GET", path, headers=BASIC)[0], 404, path)          # not signed in
+        with patch.dict(os.environ, {"AUDIT_ADMIN_EMAILS": " Lior@Example.com , boss@example.com"}):
+            self.assertEqual(self.call("GET", "/api/admin/audit/users", headers=other)[0], 404)
+            self.assertFalse(self.call("GET", "/api/account/me", headers=other)[1]["audit_admin"])
+            self.assertTrue(self.call("GET", "/api/account/me", headers=admin)[1]["audit_admin"])
+            status, body, hdr = self.call("GET", "/api/admin/audit/users", headers=admin)
+            self.assertEqual((status, sorted(u["email"] for u in body["users"])), (200, ["guest@example.com", "lior@example.com"]))
+            self.assertEqual(hdr["cache-control"], "no-store")
+            status, body, _ = self.call("GET", "/api/admin/audit/user?id=2", headers=admin)
+            self.assertEqual((status, body["user"]["email"], body["events"][0]["event"]), (200, "guest@example.com", "signup"))
+            self.assertNotIn("password_hash", json.dumps(body))
+            self.assertEqual(self.call("GET", "/api/admin/audit/user?id=999", headers=admin)[0], 404)
+            self.assertEqual(self.call("GET", "/api/admin/audit/user?id=abc", headers=admin)[0], 404)
+        self.assertEqual(self.users.audit_rows[-1]["event"], "audit_viewed")       # looking is itself recorded
+
+    def test_questions_on_the_team_key_are_logged_to_the_signed_in_person(self):
+        cookie, usage = self.session(), MemoryUsageStore(self.users, self.links)
+
+        class FakeMessages:
+            def create(self, **kw):
+                return type("R", (), {"usage": type("U", (), {"input_tokens": 7, "output_tokens": 3})(),
+                                      "content": [type("B", (), {"type": "text", "text": "an answer"})()]})()
+        fake = type("C", (), {"messages": FakeMessages()})()
+        seen = {}
+
+        class Probe(server.Handler):
+            def do_GET(inner):
+                if inner.path == "/probe":
+                    llm = inner._resolve_llm()
+                    seen["wrapped"] = llm is not fake
+                    llm.messages.create(model="m", max_tokens=5, messages=[{"role": "user", "content": "why is beef meaty?"}])
+                    return inner._send_json({"ok": True})
+                return server.Handler.do_GET(inner)
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Probe)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        with patch.object(server, "client", fake), patch.object(server, "_usage_store", lambda: usage):
+            for headers, expect in ((cookie, True), (BASIC, False)):               # signed in: logged; team only: untouched
+                conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
+                conn.request("GET", "/probe", headers=headers)
+                self.assertEqual(conn.getresponse().status, 200)
+                conn.close()
+                self.assertEqual(seen["wrapped"], expect)
+        self.assertEqual(len(usage.rows), 1)
+        row = usage.rows[0]
+        self.assertEqual((row["user_id"], row["billed_to"], row["route"], row["input_tokens"], len(row["session_ref"])),
+                         (1, "shared", "/probe", 7, 12))
+        self.assertEqual(row["kind"], "helper")                                   # a plain model call: tokens, no text
+
+    def test_a_graph_oracle_question_is_logged_with_its_text(self):
+        cookie, usage = self.session(), MemoryUsageStore(self.users, self.links)
+
+        class Probe(server.Handler):
+            def do_GET(inner):
+                if inner.path == "/probe":
+                    inner._audit_graph_turn({"question": "what links cysteine to meaty aroma?"}, {"answer": "Thiols."})
+                    return inner._send_json({"ok": True})
+                return server.Handler.do_GET(inner)
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Probe)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        with patch.object(server, "_usage_store", lambda: usage):
+            for headers in (cookie, BASIC):                                        # the team without an account: nothing logged
+                conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
+                conn.request("GET", "/probe", headers=headers)
+                self.assertEqual(conn.getresponse().status, 200)
+                conn.close()
+        self.assertEqual([(r["user_id"], r["kind"], r["input_text"], r["output_text"], r["billed_to"]) for r in usage.rows],
+                         [(1, "graph_turn", "what links cysteine to meaty aroma?", "Thiols.", "shared")])
 
 
 class ProfileOnlyTests(LandingProfileTests):

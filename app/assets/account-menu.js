@@ -186,6 +186,7 @@
   /* ── make the card real ─────────────────────────────────────────────── */
   function personalize(card) {
     if (card.classList.contains('mc-acct')) return;
+    if (!ME.signed_in && !document.body.classList.contains('ff-sidebar_profile_card')) return;   // team view: the demo person shows only when its switch is on
     card.classList.add('mc-acct'); card.setAttribute('role', 'button'); card.tabIndex = 0;
     card.setAttribute('aria-haspopup', 'dialog'); card.setAttribute('aria-expanded', 'false'); card.title = 'Your profile';
     if (!ME.signed_in) return;                               // team: card keeps its demo text, only the pop-out is added
@@ -199,6 +200,7 @@
   function start() {
     fetch('/api/account/me', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
       if (!d || !d.enabled || !(d.signed_in || d.team)) return;   // accounts off, or neither a person nor the team: leave the product untouched
+      if (d.features && !d.features.accounts) return;             // only the sign-up pop-up / personal card are on: they have their own button, the sidebar card stays as it is
       ME = d; injectStyle();
       Array.prototype.forEach.call(document.querySelectorAll('.user-card'), personalize);
       document.addEventListener('click', function (e) {

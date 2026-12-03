@@ -83,6 +83,11 @@
     var o = el('button', { type: 'button', class: 'mc-pbtn quiet' }, 'Sign out');
     o.addEventListener('click', function () { signOut(o); });
     acts.appendChild(p); acts.appendChild(o); card.appendChild(acts);
+    if (ME && ME.audit_admin) {                                // only for the people named in AUDIT_ADMIN_EMAILS
+      var au = el('a', { class: 'mc-paudit', href: '/app/internal/user-audit.html' }, 'User audit');
+      au.style.cssText = 'display:block;padding:0 16px 14px;font-size:13px;color:var(--mcP)';
+      card.appendChild(au);
+    }
     document.body.appendChild(card);
     var r = btn.getBoundingClientRect();
     card.style.top = Math.round(r.bottom + 8) + 'px';

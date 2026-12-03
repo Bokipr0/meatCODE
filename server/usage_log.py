@@ -105,7 +105,7 @@ class PgUsageStore:
                 if status != "error":
                     # a call billed to the person's own org that succeeded proves they have credit: clear the flag
                     cur.execute("UPDATE claude_connections SET last_used_at=now()" +
-                                (", needs_credits=FALSE" if billed_to != "trial" else "") + " WHERE user_id=%s", (user_id,))
+                                (", needs_credits=FALSE" if billed_to == "user_profile" else "") + " WHERE user_id=%s", (user_id,))
             conn.commit()
         finally:
             conn.close()

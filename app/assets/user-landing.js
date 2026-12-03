@@ -73,6 +73,10 @@
         mode === 'signup' ? 'At least ' + min + ' characters.' : null));
       if (mode === 'signup') {
         form.appendChild(field('Password again', 'password_confirm', 'password', 'new-password'));
+        if (!ME || ME.require_profile !== false) {            // mandatory: the server refuses a registration without them
+          form.appendChild(field('Organisation', 'organization', 'text', 'organization', 'Company, university or institute.'));
+          form.appendChild(field('Role', 'job_title', 'text', 'organization-title', 'For example: food scientist, R&D manager, student.'));
+        }
         if (invite) form.appendChild(field('Invitation code', 'invite_code', 'text', 'off', 'From the MeatCODE team.'));
       }
       var err = el('div', { class: 'err', role: 'alert', 'aria-live': 'assertive' });
@@ -82,7 +86,7 @@
       form.addEventListener('submit', function (e) { e.preventDefault(); submit(form, err, go, min); });
     }
     box.appendChild(form);
-    box.appendChild(el('p', { class: 'foot' }, 'Your password is stored only as a one-way hash' + (ME && ME.separate_store ? ', in a database separate from the scientific data.' : '.')));
+    box.appendChild(el('p', { class: 'foot' }, 'Your password is stored only as a one-way hash' + (ME && ME.separate_store ? ', in a database separate from the scientific data.' : '.') + ' Your sessions, questions and answers are saved with your account and can be reviewed by the MeatCODE team.'));
     var first = form.querySelector('input'); if (first) first.focus();
   }
   function submit(form, err, go, min) {
@@ -94,6 +98,11 @@
     if (mode === 'signup') {
       if ((v.password || '').length < min) return bad('password', 'Use a password of at least ' + min + ' characters.');
       if (v.password !== v.password_confirm) return bad('password_confirm', 'The two passwords do not match.');
+      if (form.querySelector('[name=organization]')) {
+        v.organization = (v.organization || '').trim(); v.job_title = (v.job_title || '').trim();
+        if (v.organization.length < 2) return bad('organization', 'Enter your organisation.');
+        if (v.job_title.length < 2) return bad('job_title', 'Enter your role.');
+      }
     } else if (!v.password) return bad('password', 'Enter your password.');
     busy = true; go.disabled = true; err.textContent = '';
     api(mode === 'signup' ? '/api/account/signup' : '/api/account/login', v).then(function (r) {

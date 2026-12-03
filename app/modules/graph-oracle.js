@@ -7,6 +7,7 @@
   let session = sessionStorage.getItem('mc_graph_session');
   if (!session) { session = crypto.randomUUID(); sessionStorage.setItem('mc_graph_session', session); }
   let chats = [], activeId, busy = false, forkMap = null, feedbackRequest = null, viewing = null;
+  let seenMapId = null;                                   // the process map starts hidden; the tab shows a dot when a new map is ready
   // Session-scoped storage keeps maps tied to their server session capability.
   try { chats = JSON.parse(sessionStorage.getItem(storeKey) || '[]'); } catch (_) {}
   function button(text, fn, className) {
@@ -118,6 +119,8 @@
     const map = railMap(), latest = currentMap(); $('stages').replaceChildren(); $('previousMaps').replaceChildren();
     $('mapEmpty').hidden = !!map; $('mapTools').hidden = !map || (latest && map.id !== latest.id);   // refine/feedback act on the current map only
     $('mapTitle').textContent = map?.title || 'Start with an ingredient';
+    if (map && map.id !== seenMapId && $('workspace')?.classList.contains('map-closed')) $('mapDot').hidden = false;   // a new map is waiting behind the tab
+    if (map && !$('workspace')?.classList.contains('map-closed')) seenMapId = map.id;
     if (map) {
       // Shared rail (process-map.js): a step toggles blue, a component opens a short info card in the rail.
       // The rail follows the conversation but never writes into it.
@@ -233,6 +236,12 @@
   }
   $('questionForm').addEventListener('submit',e=>{e.preventDefault();const q=$('question').value.trim();if(!q||busy)return;$('question').value='';ask(q);});
   $('newChat').addEventListener('click',()=>newChat());
+  function setMapOpen(open) {
+    $('workspace').classList.toggle('map-closed', !open); $('mapShow').setAttribute('aria-expanded', String(open));
+    if (open) { $('mapDot').hidden = true; seenMapId = (railMap() || {}).id || seenMapId; $('mapHide').focus(); } else $('mapShow').focus();
+  }
+  $('mapShow').addEventListener('click', () => setMapOpen(true));
+  $('mapHide').addEventListener('click', () => setMapOpen(false));
   $('mapHelpful').addEventListener('click', () => {
     const map = currentMap();
     if (!map || busy) return;

@@ -516,7 +516,7 @@ def begin_link(store, user, env, op_client=None, op_factory=None) -> str:
     if status != 201 or not body.get("request_uri"):
         _log_refusal("PAR", status, body, env)
         store.set_error(user["id"], "par_refused")
-        raise LinkError("Claude didn't accept the linking request. The MeatCODE team has been notified in the server log.", 502)
+        raise LinkError("Claude linking isn't working on this site yet. It is a setup problem on our side, not your account, and nothing is waiting for approval.", 502)
     from urllib.parse import urlencode
     return "%s/oauth/authorize?%s" % (auth_base(env), urlencode(
         {"client_id": env["CLAUDE_OAUTH_CLIENT_ID"], "request_uri": body["request_uri"]}))

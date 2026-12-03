@@ -10,8 +10,10 @@
   let panel, tab, body, title, note, loaded = false, pending = null, shown = null, serial = 0;
 
   function flagOn() { return document.body.classList.contains('ff-graph_oracle'); }
-  function isOpen() { try { return localStorage.getItem(OPEN_KEY) !== '0'; } catch (e) { return true; } }
-  function setOpen(value) { try { localStorage.setItem(OPEN_KEY, value ? '1' : '0'); } catch (e) {} apply(); if (value && pending) load(pending); }
+  // 2026-12-03 · hidden on every landing: the 'Process map' tab at the right edge opens it for this visit (not remembered).
+  let openNow = false;
+  function isOpen() { return openNow; }
+  function setOpen(value) { openNow = !!value; apply(); if (value && pending) load(pending); }
 
   function session() {
     let id = null;
@@ -36,6 +38,7 @@
     own.textContent =
       '.opm-panel{position:fixed;right:16px;top:84px;bottom:16px;width:286px;z-index:40;display:flex;flex-direction:column;' +
       'background:var(--bg,#FAF6EF);border:1px solid var(--line,#E5DDD0);border-radius:16px;box-shadow:var(--shadow-lg,0 10px 32px rgba(0,67,64,.12));overflow:hidden}' +
+      '.opm-panel[hidden],.opm-tab[hidden]{display:none !important}' +   /* display:flex above would otherwise beat the hidden attribute */
       '.opm-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:16px 16px 6px}' +
       '.opm-eyebrow{font-size:10px;letter-spacing:.14em;font-weight:bold;color:var(--wine,#00736E)}' +
       '.opm-title{font-size:15px;line-height:1.4;margin:6px 0 0;color:var(--ink,#1A1A1A)}' +

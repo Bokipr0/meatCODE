@@ -1077,6 +1077,12 @@ def handle(handler, action, client, model):
             return ''.join(b.text for b in response.content if getattr(b,'type',None)=='text')
         result=dispatch(action,body,handler.headers.get('X-KG-Session',''),reason)
         staging_record(handler, action, body, started, result=result)
+        hook = getattr(handler, '_audit_graph_turn', None)       # signed-in person: the question joins their activity log
+        if hook and action == 'ask':
+            try:
+                hook(body, result)
+            except Exception:
+                pass
         return handler._send_json(result)
     except ValueError as exc:
         staging_record(handler, action, body, started, error=('invalid', str(exc)))

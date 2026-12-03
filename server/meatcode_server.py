@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · accounts can live in their own database (ACCOUNTS_DATABASE_URL, Neon branch user-accounts); two new switches: user_landing (sign-up / sign-in pop-up; the platform API answers 401 sign_in_required without a personal session; staging sign-up is open to people past the site password) and user_profile (personal card + profile: POST /api/account/profile with organisation and role, POST /api/account/password); /api/account/me reports features, open_signup, min_password. Prior: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
+# Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · per-person audit: GET /api/admin/audit/users|user (AUDIT_ADMIN_EMAILS only), signed-in people's questions logged on the team key too (billed_to shared) and Graph Oracle questions with their text; sign-up needs organisation and role when user_landing is on. Prior: 2026-12-03 UTC · Claude (Fable 5.2) · accounts can live in their own database (ACCOUNTS_DATABASE_URL, Neon branch user-accounts); two new switches: user_landing (sign-up / sign-in pop-up; the platform API answers 401 sign_in_required without a personal session; staging sign-up is open to people past the site password) and user_profile (personal card + profile: POST /api/account/profile with organisation and role, POST /api/account/password); /api/account/me reports features, open_signup, min_password. Prior: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
 #   `crosslinks` = flag `ecosystem_crosslinks` for this environment.
 # Prev 2026-11-17 20:26 UTC · Codex · Explicit paper access lookup and complete per-source stance accounting.
 #   `ecosystem_module`): the Ecosystem's people + papers LIVE from Neon via ecosystem.live_people(pg_rows)
@@ -1168,6 +1168,18 @@ class Handler(SimpleHTTPRequestHandler):
         Shared-password team (or accounts off): our own client — unchanged. A signed-in individual: ONLY their
         linked Claude organization; never our key as a fallback."""
         if not (_accounts_on() and SITE_PASSWORD) or self._basic_ok():
+            # Shared key, unchanged. When the person is ALSO signed in to a personal account (the staging pop-up),
+            # each call is written to their activity log so an admin can audit one person's use. Best effort.
+            try:
+                person = self._session_user() if _accounts_on() else None
+                if person:
+                    route, uid, usage = urlparse(self.path).path, person["id"], _usage_store()
+                    ref = user_accounts.session_ref(self.headers)
+                    return claude_link.BilledClient(client, None, recorder=lambda model, i, o, status, input_text=None,
+                        output_text=None, kind=None: usage.record(uid, route, model, i, o, status, input_text=input_text,
+                        output_text=output_text, kind=kind, billed_to="shared", session_ref=ref))
+            except Exception as e:
+                sys.stderr.write("[accounts] activity log not attached: %s\n" % type(e).__name__)
             return client
         user = self._session_user()
         if not user:
@@ -1201,6 +1213,21 @@ class Handler(SimpleHTTPRequestHandler):
         except claude_link.LinkError as e:
             self._send_json({"error": str(e)}, e.status)
             return None
+
+    def _audit_graph_turn(self, body, result):
+        """A Graph Oracle question asked by a signed-in person, in their activity log (the model call itself carries a
+        built prompt, not the question). Whoever pays; kind 'graph_turn' never counts towards the free trial."""
+        if not _accounts_on():
+            return
+        person = self._session_user()
+        if not person:
+            return
+        ask = result.get("ask") if isinstance(result, dict) else None
+        answer = (result.get("answer") if isinstance(result, dict) else None) or (ask or {}).get("question")
+        _usage_store().record(person["id"], "/api/graph-oracle/ask", None, 0, 0, "ok",
+                              input_text=str(body.get("question") or "")[:4000], output_text=str(answer or "") or None,
+                              kind="graph_turn", billed_to="shared" if self._basic_ok() else "user_profile",
+                              session_ref=user_accounts.session_ref(self.headers))
 
     def _deny(self):
         self.send_response(401)
@@ -1365,14 +1392,47 @@ class Handler(SimpleHTTPRequestHandler):
             out["claude_setup"] = {"available": claude_link.configured(os.environ)}     # known to everyone, so /connect can say so up front
             if not out["claude_setup"]["available"] and (os.environ.get("APP_ENV") or "").lower() != "prod":
                 out["claude_setup"]["setup_missing"] = claude_link.missing_env(os.environ)   # names only, never on production
+            out["require_profile"] = _landing_on()           # the pop-up asks for organisation and role, and the server insists
             if user:
                 out["user"] = user_accounts.public_user(user_accounts.profile_details(users, user))
+                out["audit_admin"] = user_accounts.is_audit_admin(user, os.environ)
                 try:
                     out["claude"] = claude_link.public_status(links, user, os.environ)
                 except Exception as e:
                     sys.stderr.write("[accounts] claude status failed: %s\n" % type(e).__name__)
                     out["claude"] = {"available": False, "status": "unknown"}
             self._send_json(out)
+            return True
+        if path in ("/api/admin/audit/users", "/api/admin/audit/user"):
+            # One person's sessions, account events and questions, for the people named in AUDIT_ADMIN_EMAILS only.
+            # Anyone else gets the same 404 as a route that does not exist.
+            user = self._session_user()
+            if not (user and user_accounts.is_audit_admin(user, os.environ)):
+                self._send_json({"error": "not found"}, 404)
+                return True
+            users = _acct_store()[0]
+            try:
+                if path.endswith("/users"):
+                    out = {"users": users.audit_users()}
+                else:
+                    raw = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
+                    out = users.audit_user(int(raw)) if raw.isdigit() else None
+                    if out is None:
+                        self._send_json({"error": "not found"}, 404)
+                        return True
+                user_accounts.audit(users, user["id"], "audit_viewed", user_accounts.session_ref(self.headers), self.headers,
+                                    detail=("user %s" % out["user"]["id"]) if "user" in out else "user list")
+                self.close_connection = True
+                body = json.dumps(out, default=lambda v: v.isoformat() if hasattr(v, "isoformat") else str(v)).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as e:
+                sys.stderr.write("[accounts] audit unavailable: %s\n" % type(e).__name__)
+                self._send_json({"error": "audit unavailable"}, 503)
             return True
         if path == "/api/account/usage":
             user = self._session_user()
@@ -1432,7 +1492,8 @@ class Handler(SimpleHTTPRequestHandler):
                     # this address by itself, so ask: it answers from what the person already typed, without a prompt.
                     return self._deny()
                 code, obj, cookie = user_accounts.op_signup(users, body, os.environ, self._client_ip(), self.headers,
-                                                            allow_open=self._open_signup())
+                                                            allow_open=self._open_signup(),
+                                                            require_profile=_landing_on())
             elif path == "/api/account/login":
                 code, obj, cookie = user_accounts.op_login(users, body, self._client_ip(), self.headers)
             elif path == "/api/account/logout":
@@ -1452,6 +1513,9 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._send_json({"error": "sign in required"}, 401)
                 fn = user_accounts.op_update_profile if path.endswith("/profile") else user_accounts.op_set_credentials
                 code, obj = fn(users, user, body)
+                if code == 200:
+                    user_accounts.audit(users, user["id"], "profile_updated" if path.endswith("/profile") else "credentials_set",
+                                        user_accounts.session_ref(self.headers), self.headers)
             elif path == "/api/account/password":
                 user = self._session_user()
                 if not user:

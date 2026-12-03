@@ -1,6 +1,6 @@
 # Sign-up pop-up, personal card + profile, and the new UI
 
-_Last updated: 2026-12-03 17:30 UTC · Claude (Fable 5.2) · first version (built and tested locally; all three switches ship OFF; not verified on staging)_
+_Last updated: 2026-12-03 22:20 UTC · Claude (Fable 5.2) · organisation and role mandatory at sign-up; per-person audit; demo profile card switch; process map starts hidden (built and tested locally, not verified on staging)_
 
 Three independent switches in the Release Center. Each can be turned on or off without the others.
 
@@ -37,7 +37,27 @@ Do step 2 before step 3. If `user_landing` is switched on first, accounts are cr
 - **Staging:** anyone who has already passed the shared site password can create an account, no invitation needed. The browser is asked for the site password once more on the first sign-up request if it has not sent it.
 - **Production:** open sign-up never applies. Sign-up stays by invitation (`SIGNUP_MODE` / `SIGNUP_INVITE_CODE`), and the switch is OFF.
 
-Rules: a valid email, a password of at least 10 characters, typed twice and matching. Changing the password needs the current one and signs out the person's other devices.
+Rules: a valid email, a password of at least 10 characters, typed twice and matching, plus **organisation and role (both mandatory** when `user_landing` is on; the server refuses a registration without them). Changing the password needs the current one and signs out the person's other devices.
+
+## Auditing one person
+
+Everything a registered person does under their account is kept in the accounts database and can be read per person:
+
+- **Sessions:** `app_sessions` (open sign-ins: started, expires, browser).
+- **Account events:** `app_audit_log` (migration `0042_app_audit_log.sql`, applied to `accounts_dev` and `accounts_prod` on 2026-12-03): registered, signed in, signed out, profile updated, password changed, audit opened. No password, token or IP address is stored; `session_ref` is a short id that ties events and questions to the same sign-in.
+- **Questions and answers:** `app_usage_log`. From this version a signed-in person's Oracle questions are logged even when the answer runs on the team key (`billed_to = shared`), and each Graph Oracle question is logged with its text (`kind = graph_turn`). People who use the site with the shared password only, without an account, are not logged here.
+
+**Where to look:** `/app/internal/user-audit.html` (also linked as "User audit" in the personal card). It lists everyone registered; choosing a person shows their details, open sessions, account events and questions grouped by session. Opening it is itself recorded.
+
+**Who can open it:** only signed-in people whose email is listed in the environment variable `AUDIT_ADMIN_EMAILS` (comma separated) on that service. Unset means nobody; everyone else gets "not found". Set it in Render (`dev-meatCODE`), then sign in with that email.
+
+The sign-up pop-up tells people that their sessions, questions and answers are saved with their account and can be reviewed by the MeatCODE team.
+
+## Other switches and behaviour added with this
+
+- `sidebar_profile_card` (dev OFF, prod ON): the hard-coded sample person at the bottom of the left sidebar. Off hides it, with no flash while the page loads.
+- The process map (Oracle side panel and the Graph Oracle rail) starts hidden on every landing. A "Process map" tab at the right edge opens it; Hide / × closes it. The choice is not remembered between visits.
+- Claude linking: a refusal now reads "Claude linking isn't working on this site yet…" instead of suggesting a request was sent to the team. Nothing on the MeatCODE side approves or holds a link request; see `CLAUDE_LINKED_BILLING_SETUP.md`, Open risk 1.
 
 ## Known limits
 
@@ -48,4 +68,4 @@ Rules: a valid email, a password of at least 10 characters, typed twice and matc
 
 ## Files
 
-Server: `server/meatcode_server.py` (gate, `/api/account/me|signup|login|logout|profile|password`), `server/user_accounts.py`. Browser: `app/assets/user-landing.js`, `app/assets/user-profile.js`, `app/assets/ui-refresh.css`, `app/assets/ui-refresh.js`. Tests: `tests/test_user_landing_profile.py`, `tests/test_accounts_server.py`, `tests/test_user_accounts.py`, `tests/test_ui_refresh.py`.
+Server: `server/meatcode_server.py` (gate, `/api/account/me|signup|login|logout|profile|password`), `server/user_accounts.py`. Browser: `app/assets/user-landing.js`, `app/assets/user-profile.js`, `app/assets/ui-refresh.css`, `app/assets/ui-refresh.js`. Audit: `app/internal/user-audit.html`, `GET /api/admin/audit/users`, `GET /api/admin/audit/user?id=`. Tests: `tests/test_user_landing_profile.py`, `tests/test_accounts_server.py`, `tests/test_user_accounts.py`, `tests/test_ui_refresh.py`.

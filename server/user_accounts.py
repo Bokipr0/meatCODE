@@ -175,8 +175,23 @@ def public_user(u) -> dict:
 
 
 # ─── operations: each returns (http_status, payload, set_cookie_or_None) ────
-def op_signup(store, body, env, ip, headers, allow_open=False):
-    """allow_open: the caller has already decided this request may register without an invitation (the staging
+def _ref(token: str) -> str:
+    """Same short session id as session_ref(), from a token we just issued."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+
+
+def audit(store, user_id, event, ref="", headers=None, detail=None):
+    """One line in the person's audit trail (sign-up, sign-in, sign-out, profile and password changes). Best effort:
+    a store without the audit table (migration 0042 not applied) or a database blip never affects the request."""
+    try:
+        store.add_audit(user_id, event, ref or None, ((headers.get("User-Agent") or "")[:200] if headers else None), detail)
+    except Exception:
+        pass
+
+
+def op_signup(store, body, env, ip, headers, allow_open=False, require_profile=False):
+    """require_profile: organisation and role are mandatory (the sign-up pop-up asks for them).
+    allow_open: the caller has already decided this request may register without an invitation (the staging
     sign-up pop-up, for people who passed the shared site password). Everything else is unchanged."""
     ok, why = (True, "") if allow_open else signup_allowed(env, body.get("invite_code"))
     if THROTTLE.blocked("ip:" + ip):
@@ -192,12 +207,22 @@ def op_signup(store, body, env, ip, headers, allow_open=False):
         return 400, {"error": "Use a password of at least %d characters." % MIN_PASSWORD}, None
     if "password_confirm" in body and body.get("password_confirm") != password:
         return 400, {"error": "The two passwords do not match."}, None
+    organization, job_title = _clean(body.get("organization"), 120) or "", _clean(body.get("job_title"), 80) or ""
+    if require_profile:
+        if not (2 <= len(organization) <= 120):
+            return 400, {"error": "Enter your organisation."}, None
+        if not (2 <= len(job_title) <= 80):
+            return 400, {"error": "Enter your role."}, None
     if store.get_user_by_email(email):
         return 409, {"error": "An account with this email already exists — sign in instead."}, None
     name = (body.get("display_name") or "").strip()[:80] or None
     user = store.create_user(email, hash_password(password), name)
+    if require_profile:
+        store.set_profile(user["id"], organization, job_title)
+        user = dict(user, organization=organization, job_title=job_title)
     token = secrets.token_urlsafe(32)
     store.create_session(_hash_token(token), user["id"], SESSION_DAYS, headers.get("User-Agent", "")[:200])
+    audit(store, user["id"], "signup", _ref(token), headers)
     return 201, {"ok": True, "user": public_user(user)}, cookie_header(token, headers)
 
 
@@ -216,12 +241,19 @@ def op_login(store, body, ip, headers):
     token = secrets.token_urlsafe(32)
     store.create_session(_hash_token(token), user["id"], SESSION_DAYS, headers.get("User-Agent", "")[:200])
     store.touch_login(user["id"])
+    audit(store, user["id"], "login", _ref(token), headers)
     return 200, {"ok": True, "user": public_user(user)}, cookie_header(token, headers)
 
 
 def op_logout(store, headers):
     token = session_token_from_headers(headers)
     if token:
+        try:
+            who = store.session_user(_hash_token(token))
+        except Exception:
+            who = None
+        if who:
+            audit(store, who["id"], "logout", _ref(token), headers)
         store.delete_session(_hash_token(token))
     return 200, {"ok": True}, cookie_header("", headers, clear=True)
 
@@ -291,6 +323,16 @@ def op_update_profile(store, user, body):
     return 200, out
 
 
+def audit_admins(env) -> set:
+    """Emails allowed to open the user audit (AUDIT_ADMIN_EMAILS, comma separated). Empty = nobody."""
+    return {e for e in (normalize_email(x) for x in (env.get("AUDIT_ADMIN_EMAILS") or "").split(",")) if e}
+
+
+def is_audit_admin(user, env) -> bool:
+    email = normalize_email((user or {}).get("email"))
+    return bool(email and email in audit_admins(env))
+
+
 def op_change_password(store, user, body, ip, headers):
     """Needs the current password. On success every OTHER session of this person is signed out."""
     keys = ("ip:" + ip, "pw:%s" % user["id"])
@@ -312,6 +354,7 @@ def op_change_password(store, user, body, ip, headers):
     THROTTLE.reset(*keys)
     store.set_password(user["id"], hash_password(new))
     store.delete_other_sessions(user["id"], _hash_token(session_token_from_headers(headers) or ""))
+    audit(store, user["id"], "password_changed", session_ref(headers), headers)
     return 200, {"ok": True}
 
 
@@ -381,6 +424,44 @@ class PgStore:
 
     def set_profile(self, user_id, organization, job_title):
         self._run("UPDATE app_users SET organization=%s, job_title=%s WHERE id=%s", (organization, job_title, user_id))
+
+    def add_audit(self, user_id, event, ref, user_agent, detail=None):
+        self._run("INSERT INTO app_audit_log (user_id, event, session_ref, user_agent, detail) VALUES (%s,%s,%s,%s,%s)",
+                  (user_id, event[:40], ref, user_agent, (detail or None) and str(detail)[:300]))
+
+    # ── audit views (admin only; see AUDIT_ADMIN_EMAILS) ──
+    def audit_users(self):
+        return self._run(
+            "SELECT u.id, u.email, u.display_name, u.organization, u.job_title, u.disabled, u.created_at, u.last_login_at, "
+            "(SELECT count(*)::int FROM app_sessions s WHERE s.user_id=u.id AND s.expires_at > now()) AS open_sessions, "
+            "(SELECT count(*)::int FROM app_usage_log l WHERE l.user_id=u.id) AS requests, "
+            "(SELECT max(l.created_at) FROM app_usage_log l WHERE l.user_id=u.id) AS last_request_at, "
+            "(SELECT c.status FROM claude_connections c WHERE c.user_id=u.id) AS claude_status "
+            "FROM app_users u ORDER BY u.created_at DESC LIMIT 500", (), "all") or []
+
+    def audit_user(self, user_id, limit=500):
+        user = self._run(
+            "SELECT id, email, display_name, organization, job_title, disabled, claude_only, created_at, last_login_at "
+            "FROM app_users WHERE id=%s", (user_id,), "one")
+        if not user:
+            return None
+        sessions = self._run(
+            "SELECT left(token_hash, 12) AS session_ref, created_at, expires_at, user_agent, pending FROM app_sessions "
+            "WHERE user_id=%s ORDER BY created_at DESC", (user_id,), "all") or []
+        try:
+            events = self._run(
+                "SELECT created_at, event, session_ref, user_agent, detail FROM app_audit_log WHERE user_id=%s "
+                "ORDER BY created_at DESC, id DESC LIMIT %s", (user_id, int(limit)), "all") or []
+        except Exception:                                    # migration 0042 not applied yet
+            events = None
+        activity = self._run(
+            "SELECT created_at, route, kind, model, input_tokens, output_tokens, status, billed_to, session_ref, "
+            "input_text, output_text FROM app_usage_log WHERE user_id=%s ORDER BY created_at DESC, id DESC LIMIT %s",
+            (user_id, int(limit)), "all") or []
+        claude = self._run(
+            "SELECT status, linked_at, last_used_at, last_error, needs_credits FROM claude_connections WHERE user_id=%s",
+            (user_id,), "one")
+        return {"user": user, "sessions": sessions, "events": events, "activity": activity, "claude": claude}
 
     def profile_fields(self, user_id):
         return self._run("SELECT organization, job_title, created_at, last_login_at FROM app_users WHERE id=%s",

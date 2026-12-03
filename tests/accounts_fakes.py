@@ -34,6 +34,27 @@ class MemoryStore:
     def set_profile(self, user_id, organization, job_title):
         self.by_id[user_id].update(organization=organization, job_title=job_title)
 
+    def add_audit(self, user_id, event, ref, user_agent, detail=None):
+        if not hasattr(self, "audit_rows"):
+            self.audit_rows = []
+        self.audit_rows.append({"user_id": user_id, "event": event, "session_ref": ref, "user_agent": user_agent,
+                                "detail": detail, "created_at": time.time()})
+
+    def audit_users(self):
+        return [{"id": u["id"], "email": u["email"], "display_name": u["display_name"],
+                 "organization": u.get("organization"), "job_title": u.get("job_title"), "requests": 0}
+                for u in self.by_id.values()]
+
+    def audit_user(self, user_id, limit=500):
+        u = self.by_id.get(user_id)
+        if not u:
+            return None
+        usage = getattr(self, "usage", None)
+        return {"user": {k: v for k, v in u.items() if k != "password_hash"},
+                "sessions": [{"session_ref": h[:12]} for h, x in self.sessions.items() if x["user_id"] == user_id],
+                "events": [r for r in reversed(getattr(self, "audit_rows", [])) if r["user_id"] == user_id],
+                "activity": [r for r in reversed(usage.rows if usage else []) if r["user_id"] == user_id], "claude": None}
+
     def profile_fields(self, user_id):
         u = self.by_id[user_id]
         return {k: u.get(k) for k in ("organization", "job_title", "created_at", "last_login_at")}

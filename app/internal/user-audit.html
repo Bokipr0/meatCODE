@@ -1,0 +1,151 @@
+<!doctype html>
+<!-- Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · NEW: user audit. One person's sessions, account events and questions, for the people named in AUDIT_ADMIN_EMAILS only (GET /api/admin/audit/users, /api/admin/audit/user?id=). The page holds no data; everyone else gets "not available". -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>User audit · MeatCODE</title>
+<style>
+:root{--bg:#f7f8f8;--card:#fff;--ink:#12201f;--dim:#5c6b69;--line:#e1e6e5;--teal:#367b88;--deep:#1f5560;--soft:#e6f1f3;--bad:#a34737}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;align-items:center;gap:16px;padding:16px 24px;background:var(--card);border-bottom:1px solid var(--line)}
+header h1{font-size:19px;margin:0;font-weight:600}
+header a{margin-left:auto;color:var(--deep)}
+.wrap{display:grid;grid-template-columns:320px minmax(0,1fr);min-height:calc(100vh - 62px)}
+.people{background:var(--card);border-right:1px solid var(--line);padding:16px;overflow:auto}
+.people input{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;font:inherit;margin-bottom:12px}
+.person{display:block;width:100%;text-align:left;min-height:44px;padding:10px 12px;border:1px solid transparent;border-radius:10px;background:none;font:inherit;color:inherit;cursor:pointer}
+.person:hover{background:var(--soft)}
+.person[aria-current=true]{background:var(--soft);border-color:var(--teal)}
+.person b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.person span{display:block;color:var(--dim);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+main{padding:24px;min-width:0}
+.hint{color:var(--dim)}
+.err{color:var(--bad)}
+h2{font-size:22px;margin:0 0 4px}
+h3{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:28px 0 10px;font-weight:600}
+.facts{display:flex;flex-wrap:wrap;gap:8px 24px;color:var(--dim);font-size:14px;margin-top:6px}
+.facts b{color:var(--ink);font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:10px}
+.row{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13.5px;color:var(--dim)}
+.row b{color:var(--ink);font-weight:600}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;background:var(--soft);color:var(--deep);font-size:12px;font-weight:600}
+.pill.bad{background:#f6e4df;color:var(--bad)}
+.q{margin:8px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+details{margin-top:8px}
+summary{cursor:pointer;color:var(--deep);min-height:28px}
+details p{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0;color:#2c3a39}
+button.plain{min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);font:inherit;cursor:pointer}
+:focus-visible{outline:3px solid #9fcbd3;outline-offset:2px}
+@media(max-width:800px){.wrap{grid-template-columns:1fr}.people{border-right:0;border-bottom:1px solid var(--line);max-height:40vh}}
+</style>
+</head>
+<body>
+<header><h1>User audit</h1><span class="hint" id="count"></span><a href="/app/meatcode_mockup.html">Back to MeatCODE</a></header>
+<div class="wrap">
+  <aside class="people" aria-label="People"><input id="find" type="search" placeholder="Search name, email, organisation" aria-label="Search people"><div id="list"><p class="hint">Loading…</p></div></aside>
+  <main id="detail" aria-live="polite"><p class="hint">Choose a person to see their sessions and activity.</p></main>
+</div>
+<script>
+(function () {
+  'use strict';
+  var PEOPLE = [], CURRENT = null;
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+  function when(v) { if (!v) return 'never'; var d = new Date(v); return isNaN(d) ? String(v) : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); }
+  function get(url) { return fetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' } }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, json: j }; }); }); }
+  function fact(label, value) { var s = el('span'); s.appendChild(document.createTextNode(label + ' ')); s.appendChild(el('b', null, value)); return s; }
+  var EVENTS = { signup: 'Registered', login: 'Signed in', logout: 'Signed out', password_changed: 'Changed password', profile_updated: 'Updated profile', credentials_set: 'Set email and password', audit_viewed: 'Opened the user audit' };
+  var ROUTES = { '/api/ask': 'Oracle', '/api/graph-oracle/ask': 'Graph Oracle' };
+
+  function drawList() {
+    var q = ($('find').value || '').toLowerCase(), box = $('list'); box.replaceChildren();
+    var shown = PEOPLE.filter(function (p) { return !q || [p.display_name, p.email, p.organization, p.job_title].join(' ').toLowerCase().indexOf(q) >= 0; });
+    if (!shown.length) { box.appendChild(el('p', 'hint', PEOPLE.length ? 'No one matches.' : 'No one has registered yet.')); return; }
+    shown.forEach(function (p) {
+      var b = el('button', 'person'); b.type = 'button';
+      if (CURRENT === p.id) b.setAttribute('aria-current', 'true');
+      b.appendChild(el('b', null, p.display_name || p.email || ('User ' + p.id)));
+      b.appendChild(el('span', null, [p.email, p.organization].filter(Boolean).join(' · ')));
+      b.appendChild(el('span', null, p.requests + ' question' + (p.requests === 1 ? '' : 's') + ' · last sign-in ' + when(p.last_login_at)));
+      b.addEventListener('click', function () { openPerson(p.id); });
+      box.appendChild(b);
+    });
+  }
+
+  function openPerson(id) {
+    CURRENT = id; drawList();
+    var main = $('detail'); main.replaceChildren(el('p', 'hint', 'Loading…'));
+    get('/api/admin/audit/user?id=' + encodeURIComponent(id)).then(function (r) {
+      if (!r.ok) { main.replaceChildren(el('p', 'err', 'Could not load this person. Try again.')); return; }
+      drawPerson(r.json);
+    }).catch(function () { main.replaceChildren(el('p', 'err', 'Could not reach MeatCODE. Try again.')); });
+  }
+
+  function drawPerson(d) {
+    var main = $('detail'), u = d.user; main.replaceChildren();
+    main.appendChild(el('h2', null, u.display_name || u.email || ('User ' + u.id)));
+    var f = el('div', 'facts');
+    if (u.email) f.appendChild(fact('Email', u.email));
+    if (u.organization) f.appendChild(fact('Organisation', u.organization));
+    if (u.job_title) f.appendChild(fact('Role', u.job_title));
+    f.appendChild(fact('Registered', when(u.created_at)));
+    f.appendChild(fact('Last sign-in', when(u.last_login_at)));
+    f.appendChild(fact('Claude', d.claude ? d.claude.status : 'not connected'));
+    if (u.disabled) f.appendChild(el('span', 'pill bad', 'Disabled'));
+    main.appendChild(f);
+
+    main.appendChild(el('h3', null, 'Open sessions (' + d.sessions.length + ')'));
+    if (!d.sessions.length) main.appendChild(el('p', 'hint', 'Not signed in anywhere right now.'));
+    d.sessions.forEach(function (s) {
+      var c = el('div', 'card'), r = el('div', 'row');
+      r.appendChild(fact('Session', s.session_ref)); r.appendChild(fact('Started', when(s.created_at))); r.appendChild(fact('Expires', when(s.expires_at)));
+      c.appendChild(r); if (s.user_agent) c.appendChild(el('div', 'hint', s.user_agent)); main.appendChild(c);
+    });
+
+    main.appendChild(el('h3', null, 'Account events'));
+    if (d.events === null) main.appendChild(el('p', 'hint', 'The event log is not set up on this database yet.'));
+    else if (!d.events.length) main.appendChild(el('p', 'hint', 'No events recorded yet. Events are recorded from the day this log was switched on.'));
+    else d.events.forEach(function (e) {
+      var c = el('div', 'card'), r = el('div', 'row');
+      r.appendChild(el('b', null, EVENTS[e.event] || e.event)); r.appendChild(el('span', null, when(e.created_at)));
+      if (e.session_ref) r.appendChild(fact('Session', e.session_ref));
+      if (e.detail) r.appendChild(el('span', null, e.detail));
+      c.appendChild(r); main.appendChild(c);
+    });
+
+    main.appendChild(el('h3', null, 'Questions and answers (' + d.activity.length + ')'));
+    if (!d.activity.length) main.appendChild(el('p', 'hint', 'Nothing asked yet.'));
+    var lastRef = null, quiet = 0;
+    d.activity.forEach(function (a) {
+      if (!a.input_text && !a.output_text) { quiet++; return; }          // supporting model calls carry no text
+      if (a.session_ref !== lastRef) { lastRef = a.session_ref; main.appendChild(el('p', 'hint', 'Session ' + (a.session_ref || 'unknown'))); }
+      var c = el('div', 'card'), r = el('div', 'row');
+      r.appendChild(el('b', null, ROUTES[a.route] || a.route)); r.appendChild(el('span', null, when(a.created_at)));
+      
+      if (a.input_tokens + a.output_tokens) r.appendChild(el('span', null, (a.input_tokens + a.output_tokens).toLocaleString() + ' tokens'));
+      r.appendChild(el('span', 'pill' + (a.status === 'error' ? ' bad' : ''), a.status === 'error' ? 'Failed' : ({ shared: 'Team key', trial: 'Free trial', user_profile: 'Their Claude' }[a.billed_to] || a.billed_to)));
+      c.appendChild(r);
+      if (a.input_text) c.appendChild(el('p', 'q', a.input_text));
+      if (a.output_text) { var det = el('details'); det.appendChild(el('summary', null, 'Show the answer')); det.appendChild(el('p', null, a.output_text)); c.appendChild(det); }
+      main.appendChild(c);
+    });
+    if (quiet) main.appendChild(el('p', 'hint', quiet + ' supporting model call' + (quiet === 1 ? '' : 's') + ' without text not shown.'));
+  }
+
+  $('find').addEventListener('input', drawList);
+  get('/api/admin/audit/users').then(function (r) {
+    if (!r.ok) {
+      $('list').replaceChildren(el('p', 'hint', 'Not available.'));
+      $('detail').replaceChildren(el('p', 'hint', 'The user audit is open only to MeatCODE administrators who are signed in.'));
+      return;
+    }
+    PEOPLE = r.json.users || []; $('count').textContent = PEOPLE.length + ' registered'; drawList();
+  }).catch(function () { $('list').replaceChildren(el('p', 'err', 'Could not reach MeatCODE.')); });
+})();
+</script>
+</body>
+</html>

@@ -30,7 +30,7 @@ class ProcessMapWiringTests(unittest.TestCase):
         self.assertIn("if (answerNotified || !askedQuestion || !fullText) return;", body)
 
     def test_panel_script_is_loaded_and_listens(self):
-        self.assertIn('<script src="/app/assets/oracle-process-map.js" defer></script>', PAGE)
+        self.assertIn('<script src="/app/assets/oracle-process-map.js?v=20261203" defer></script>', PAGE)
         panel = (ROOT / "app" / "assets" / "oracle-process-map.js").read_text(encoding="utf-8")
         self.assertIn("document.addEventListener('mc:oracle-answer-done'", panel)
         self.assertIn("'/api/graph-oracle/ask'", panel)

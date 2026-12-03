@@ -14,3 +14,17 @@ html.mc-embed .workspace{height:100vh}
 .kg-cooking{display:flex;align-items:baseline;gap:9px;padding:4px 0;font-size:15px}.kg-glyph{display:inline-block;width:1.1em;text-align:center;color:var(--brass);font-size:17px}.kg-verb{font-weight:700;color:var(--wine);background:linear-gradient(90deg,var(--wine) 0%,var(--wine) 35%,var(--brass) 50%,var(--wine) 65%,var(--wine) 100%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:kg-shimmer 2.2s linear infinite}.kg-meta{font-size:12.5px;color:var(--ink-faint)}@keyframes kg-shimmer{0%{background-position:110% 0}100%{background-position:-110% 0}}@media (prefers-reduced-motion:reduce){.kg-verb{animation:none;-webkit-text-fill-color:currentColor;background:none}}
 .message .beyond-note{font-size:12.5px;color:var(--ink-dim);border-left:3px solid var(--brass);padding:4px 0 4px 10px;margin:10px 0 4px;white-space:normal}
 .message .understood{font-size:12.5px;color:var(--ink-faint);margin:-4px 0 8px;white-space:normal}
+/* 2026-12-03 · process map hidden on landing; a tab at the right edge opens it as a side panel */
+.workspace.map-closed{grid-template-columns:205px minmax(360px,1fr)}
+.workspace.map-closed .map-rail{display:none}
+.map-rail{position:relative}
+.rail-close{position:absolute;top:10px;right:10px;width:44px;height:44px;border:0;border-radius:10px;background:transparent;color:var(--ink-dim);font-size:22px;line-height:1;cursor:pointer}
+.rail-close:hover{background:rgba(0,0,0,.06)}
+.map-tab{display:none;position:fixed;right:0;top:42%;z-index:30;writing-mode:vertical-rl;min-height:132px;min-width:44px;padding:14px 10px;border:1px solid var(--line);border-right:0;border-radius:12px 0 0 12px;background:#fff;color:var(--ink);font:inherit;font-weight:600;letter-spacing:.02em;cursor:pointer;box-shadow:-4px 6px 18px rgba(0,0,0,.08)}
+.workspace.map-closed .map-tab{display:flex;align-items:center;gap:8px}
+.map-tab:hover{background:#f3f7f7}
+.map-tab i{width:9px;height:9px;border-radius:50%;background:#c2452f}
+.map-tab i[hidden]{display:none}
+.map-tab:focus-visible,.rail-close:focus-visible{outline:3px solid #9fcbd3;outline-offset:2px}
+@media(max-width:1050px){.workspace.map-closed{grid-template-columns:160px minmax(320px,1fr)}}
+@media(max-width:800px){.workspace.map-closed{grid-template-columns:minmax(0,1fr)}.map-tab{top:auto;bottom:96px;min-height:104px}}

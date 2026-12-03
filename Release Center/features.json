@@ -18,7 +18,7 @@
       "dev": "boolean — ON in the dev environment.",
       "prod": "boolean — ON in production."
     },
-    "last_updated": "2026-12-03 UTC · Claude (Fable 5.2) · add user_landing, user_profile and ui_refresh (all off in dev and prod until Lior switches them on); preserve every existing switch."
+    "last_updated": "2026-12-03 UTC · Claude (Fable 5.2) · sidebar_profile_card (the demo person card; dev off); user_landing asks for organisation and role. Prev: 2026-12-03 UTC · Claude (Fable 5.2) · add user_landing, user_profile and ui_refresh (all off in dev and prod until Lior switches them on); preserve every existing switch."
   },
   "flags": {
     "new_logo": {
@@ -499,7 +499,7 @@
     },
     "user_landing": {
       "label": "Sign-up / sign-in pop-up (gate)",
-      "description": "On entering MeatCODE a pop-up asks the person to register (email, password, password again) or sign in. Until then the platform's API refuses them. Works with or without the Profile switch.",
+      "description": "On entering MeatCODE a pop-up asks the person to register (email, password, password again, organisation, role) or sign in. Until then the platform's API refuses them. Works with or without the Profile switch.",
       "kind": "feature",
       "added": "2026-12-03",
       "status": "preview",
@@ -510,7 +510,8 @@
       },
       "note": "Switch ON locks everyone on that site until they register, the team included. Set ACCOUNTS_DATABASE_URL first so credentials go to the user-accounts Neon branch. On staging anyone past the site password may register; production keeps invitation-only sign-up. No email verification yet. See platform_docs/USER_LANDING_AND_PROFILE.md.",
       "dev": false,
-      "prod": false
+      "prod": false,
+      "updated": "2026-12-03"
     },
     "user_profile": {
       "label": "Personal card + profile",
@@ -541,6 +542,21 @@
       "note": "ROLLBACK: switch this OFF to return to the previous UI at once. Nothing is deleted; the old styles stay in place underneath.",
       "dev": false,
       "prod": false
+    },
+    "sidebar_profile_card": {
+      "label": "Demo profile card (sidebar)",
+      "description": "The sample person card at the bottom of the left sidebar (a hard-coded demo name, role and university). Switch OFF to hide it.",
+      "kind": "feature",
+      "added": "2026-12-03",
+      "status": "placeholder",
+      "where": {
+        "screen": "All screens",
+        "spot": "Bottom of the left sidebar: .user-card.",
+        "file": "app/meatcode_mockup.html"
+      },
+      "note": "Illustrative only: it is not the signed-in person. The real personal card is the Personal card + profile switch. Stays visible when Individual accounts turns it into the account menu.",
+      "dev": false,
+      "prod": true
     }
   }
 }
