@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<!-- Last updated: 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · first version: audit summary, editable table of proposed changes (tick, edit any name / description cell, add a row, dismiss, download / upload CSV, Apply), per-paper quality, relation spot-check, change history -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MeatCODE · KG audit</title>
+<style>
+*{box-sizing:border-box}body{font:14px/1.5 -apple-system,system-ui,sans-serif;max-width:1280px;margin:28px auto;padding:0 20px;color:#1f2b2a}
+h1{font-size:20px;font-weight:600;color:#0f5f58;margin:0 0 2px}.note{font-size:13px;color:#5b6b69}
+button{padding:7px 14px;border:1px solid #0f5f58;border-radius:6px;background:#0f5f58;color:#fff;font:inherit;cursor:pointer}
+button.ghost{background:#fff;color:#0f5f58}button.warn{background:#a8541a;border-color:#a8541a}button:disabled{opacity:.5;cursor:not-allowed}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:16px 0}
+.card{border:1px solid #e3e9e8;border-radius:8px;padding:10px 12px;background:#fafcfb}.card b{display:block;font-size:20px;font-weight:600;color:#0f5f58}.card span{font-size:12px;color:#5b6b69}
+.banner{margin:10px 0;padding:9px 12px;border-radius:8px;background:#f4fbf8;border:1px solid #d7efe8;font-size:13px}.banner.busy{background:#faeeda;border-color:#e6c98f;color:#633806}.banner.bad{background:#fcebeb;border-color:#f0c4c4;color:#791f1f}
+.tabs{display:flex;gap:6px;margin:18px 0 10px;border-bottom:1px solid #e3e9e8}.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;color:#5b6b69;padding:8px 12px}.tabs button.on{color:#0f5f58;border-bottom-color:#0f5f58;font-weight:600}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}.bar select,.bar input[type=search]{padding:6px 8px;border:1px solid #c9d3d1;border-radius:6px;font:inherit}.bar .grow{flex:1}
+.wrap{overflow-x:auto;border:1px solid #e3e9e8;border-radius:8px}table{width:100%;border-collapse:collapse;font-size:13px}
+th{position:sticky;top:0;background:#f1f5f4;text-align:left;padding:7px 8px;font-weight:600;white-space:nowrap}td{padding:6px 8px;border-top:1px solid #edf1f0;vertical-align:top}
+td.edit{background:#fffef6;cursor:text;min-width:150px;outline:none}td.edit:focus{box-shadow:inset 0 0 0 2px #0f5f58;background:#fff}td.edit.saved{background:#e9f7f1}td.edit.err{background:#fcebeb}
+.pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;background:#eef2f1;white-space:nowrap}.pill.merge{background:#e3eefc;color:#1c467e}.pill.remove,.pill.remove_relation{background:#fcebeb;color:#791f1f}.pill.connect{background:#e1f5ee;color:#085041}
+.pill.high{background:#e1f5ee;color:#085041}.pill.review{background:#faeeda;color:#633806}.small{font-size:12px;color:#5b6b69}.agent{color:#3b3f8f}
+.pager{display:flex;gap:10px;align-items:center;margin:8px 0;font-size:13px}dialog{border:1px solid #c9d3d1;border-radius:10px;padding:18px;max-width:460px}dialog label{display:block;margin:10px 0 3px;font-weight:600}dialog input,dialog select,dialog textarea{width:100%;padding:7px;border:1px solid #c9d3d1;border-radius:6px;font:inherit}
+.flag{color:#8a4b0a}.ok{color:#0f6e56}.bad{color:#a32d2d}
+</style></head><body>
+<h1>MeatCODE knowledge-graph audit</h1>
+<p class="note">Every night an agent re-reads the graph and lists what looks wrong. Nothing changes in the graph until you tick rows and press Apply. Yellow cells can be edited.</p>
+<div id="banner" class="banner">Loading…</div>
+<div class="cards" id="cards"></div>
+<div class="tabs" id="tabs"><button data-t="proposals" class="on">Proposed changes</button><button data-t="papers">Papers</button><button data-t="spot">Relation spot-check</button><button data-t="changes">Change history</button></div>
+
+<section id="t-proposals">
+<div class="bar">
+<select id="fkind"><option value="">All kinds</option><option value="merge">Merge duplicates</option><option value="remove">Remove entity</option><option value="remove_relation">Remove relation</option><option value="connect">New connection</option></select>
+<select id="fconf"><option value="">Any confidence</option><option value="high">Confident</option><option value="review">Needs your judgement</option></select>
+<select id="ftick"><option value="">Ticked or not</option><option value="1">Ticked</option><option value="0">Not ticked</option></select>
+<input type="search" id="fq" placeholder="Search names…"><span class="grow"></span>
+<button class="ghost" id="add">Add a row</button><button class="ghost" id="csvdown">Download CSV</button><button class="ghost" id="csvup">Upload edited CSV</button><input type="file" id="csvfile" accept=".csv,text/csv" hidden>
+</div>
+<div class="bar"><button class="ghost" id="tickall">Tick all shown</button><button class="ghost" id="untickall">Untick all shown</button><button class="ghost" id="dismiss">Dismiss ticked</button><span class="grow"></span><span class="note" id="ticked"></span><button class="warn" id="apply">Apply ticked rows to the graph</button></div>
+<div class="wrap"><table><thead><tr><th>Apply</th><th>Change</th><th id="ha">Keep / entity / from</th><th id="hb">Merge these in / to</th><th>Keywords</th><th>Description</th><th>Why</th><th>Confidence</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="pager"><button class="ghost" id="prev">‹ Previous</button><span id="pageinfo"></span><button class="ghost" id="next">Next ›</button></div>
+</section>
+<section id="t-papers" hidden><p class="note">One row per ingested paper. Flagged papers first.</p><div class="wrap"><table><thead><tr><th>Paper file</th><th>LightRAG status</th><th>Passages</th><th>Entities</th><th>Authors / citations / places</th><th>Unlinked</th><th>Flag</th></tr></thead><tbody id="prow"></tbody></table></div></section>
+<section id="t-spot" hidden><p class="note">A random sample of relations, each compared with the passage it was extracted from. Unsupported ones also appear under Proposed changes as “Remove relation”.</p><div class="wrap"><table><thead><tr><th>Verdict</th><th>Relation</th><th>Stored description</th><th>Agent's reason</th><th>Supporting text</th><th>Paper</th></tr></thead><tbody id="srow"></tbody></table></div></section>
+<section id="t-changes" hidden><p class="note">Everything that was applied to the graph from this page.</p><div class="wrap"><table><thead><tr><th>When (UTC)</th><th>Who</th><th>Change</th><th>Result</th></tr></thead><tbody id="crow"></tbody></table></div></section>
+
+<dialog id="dlg"><form method="dialog"><b>Add a row</b>
+<label>Kind</label><select id="nk"><option value="connect">New connection between two entities</option><option value="merge">Merge duplicates</option><option value="remove">Remove an entity</option><option value="remove_relation">Remove a relation</option></select>
+<label id="nla">First entity (exact name)</label><input id="na"><label id="nlb">Second entity (exact name)</label><input id="nb">
+<label>Keywords</label><input id="nkw"><label>Description</label><textarea id="nd" rows="3"></textarea>
+<p class="bar"><button value="ok" id="nok">Add</button><button value="cancel" class="ghost">Cancel</button></p></form></dialog>
+
+<script>
+const $=id=>document.getElementById(id), esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const KIND={merge:'Merge duplicates',remove:'Remove entity',remove_relation:'Remove relation',connect:'New connection'};
+let ROWS=[],page=0,lastRun=null,wasBusy=null;const PER=100;
+async function api(path,body,raw){const o=body===undefined?{}:{method:'POST',headers:{'Content-Type':raw?'text/csv':'application/json'},body:raw?body:JSON.stringify(body)};const r=await fetch(path,o);let j={};try{j=await r.json()}catch(e){}return{ok:r.ok,status:r.status,...j}}
+function shown(){const k=$('fkind').value,c=$('fconf').value,t=$('ftick').value,q=$('fq').value.trim().toLowerCase();
+ return ROWS.filter(r=>(!k||r.kind===k)&&(!c||r.confidence===c)&&(t===''||String(r.apply)===t)&&(!q||(r.a+' '+r.b+' '+r.description).toLowerCase().includes(q)))}
+function draw(){const list=shown(),pages=Math.max(1,Math.ceil(list.length/PER));page=Math.min(page,pages-1);
+ $('rows').innerHTML=list.slice(page*PER,page*PER+PER).map(r=>`<tr data-id="${r.id}">
+ <td><input type="checkbox" class="tick" ${r.apply?'checked':''}></td><td><span class="pill ${r.kind}">${KIND[r.kind]}</span>${r.edited?'<div class="small">edited</div>':''}</td>
+ <td class="edit" contenteditable data-f="a">${esc(r.a)}</td><td class="edit" contenteditable data-f="b">${esc(r.kind==='remove'?'':r.b)}</td>
+ <td class="edit" contenteditable data-f="keywords">${esc(r.keywords)}</td><td class="edit" contenteditable data-f="description">${esc(r.description)}</td>
+ <td>${esc(r.reason)}${r.agent_note?`<div class="agent">${esc(r.agent_note)}</div>`:''}${r.paper?`<div class="small">${esc(r.paper)}</div>`:''}</td>
+ <td><span class="pill ${r.confidence}">${r.confidence==='high'?'confident':'your call'}</span><div class="small">${esc(r.source)}</div></td></tr>`).join('')||'<tr><td colspan="8" class="note">Nothing here. Run an audit, or change the filters.</td></tr>';
+ $('pageinfo').textContent=`${list.length} rows · page ${page+1} of ${pages}`;$('prev').disabled=page===0;$('next').disabled=page>=pages-1;
+ const n=ROWS.filter(r=>r.apply).length;$('ticked').textContent=`${n} ticked of ${ROWS.length} open`;$('apply').disabled=!n}
+async function loadRows(){const r=await api('/api/proposals');ROWS=r.rows||[];draw()}
+function card(v,l){return `<div class="card"><b>${v}</b><span>${l}</span></div>`}
+async function loadState(){const s=await api('/api/state');if(!s.ok){$('banner').className='banner bad';$('banner').textContent='Could not read the audit state.';return}
+ const run=s.last_run,st=(s.history[0]||{}).stats||{},ag=st.agent||{},pct=x=>x==null?'–':Math.round(x*100)+'%';
+ const b=$('banner');
+ if(s.job.running==='audit'){b.className='banner busy';b.textContent='The audit is running now (started '+s.job.since+' UTC). This page updates by itself.'}
+ else if(s.job.running==='apply'){b.className='banner busy';b.textContent=s.job.note||'Applying your ticked rows…'}
+ else if(!run){b.className='banner';b.innerHTML='No audit has run yet. <button id="runnow">Run the first audit now</button>'}
+ else{b.className='banner'+(run.status==='failed'?' bad':'');b.innerHTML=`Last audit: ${esc(run.started.replace('T',' ').replace('Z',''))} UTC (${esc(run.trigger)}), ${esc(run.status)}. ${run.note?esc(run.note)+'. ':''}${s.job.note?'<b>'+esc(s.job.note)+'</b> ':''}Next nightly run at ${String(s.nightly_hour_utc).padStart(2,'0')}:00 UTC. Agent checks: ${s.agent?'on':'off'}. <button class="ghost" id="runnow">Run audit now</button>`}
+ const rn=$('runnow');if(rn)rn.onclick=async()=>{rn.disabled=true;await api('/api/run',{});loadState()};
+ const open=k=>s.counts[k+':open']||0,sp=s.spotchecks||{},spAll=Object.values(sp).reduce((a,b)=>a+b,0);
+ $('cards').innerHTML=card((st.entities??'–').toLocaleString(),'entities')+card((st.relations??'–').toLocaleString(),'relations')+card(st.papers??'–','papers ('+(st.papers_flagged??0)+' flagged)')+card(pct(st.clutter_share),'authors, citations, places')+card(open('merge'),'duplicate groups to merge')+card(open('remove')+open('remove_relation'),'removals proposed')+card(open('connect'),'new connections proposed')+card(spAll?Math.round(100*(sp.supported||0)/spAll)+'%':'–','relations supported by text ('+spAll+' checked)');
+ const busy=!!s.job.running;if(wasBusy&&!busy||(run&&lastRun!==run.id+run.status)){lastRun=run?run.id+run.status:null;loadRows();loadSide()}wasBusy=busy;
+ ['apply','add','csvup','dismiss'].forEach(i=>$(i).disabled=busy||(i==='apply'&&!ROWS.some(r=>r.apply)))}
+async function loadSide(){const[p,sc,ch]=await Promise.all([api('/api/papers'),api('/api/spotchecks'),api('/api/changes')]);
+ $('prow').innerHTML=(p.rows||[]).map(r=>`<tr><td>${esc(r.file)}</td><td>${esc(r.status)}</td><td>${r.chunks||''}</td><td>${r.entities}</td><td>${Math.round(r.clutter_share*100)}%</td><td>${r.unlinked}</td><td class="flag">${esc(r.flag)}${r.error?'<div class="small">'+esc(r.error)+'</div>':''}</td></tr>`).join('')||'<tr><td colspan="7" class="note">No audit yet.</td></tr>';
+ $('srow').innerHTML=(sc.rows||[]).map(r=>`<tr><td class="${r.verdict==='supported'?'ok':r.verdict==='unsupported'?'bad':'flag'}">${esc(r.verdict)}</td><td>${esc(r.source)} ↔ ${esc(r.target)}</td><td>${esc(r.description)}</td><td>${esc(r.reason)}</td><td class="small">${esc(r.quote)}</td><td class="small">${esc(r.paper)}</td></tr>`).join('')||'<tr><td colspan="6" class="note">No relations checked yet (needs the agent and the source passages).</td></tr>';
+ $('crow').innerHTML=(ch.rows||[]).map(r=>`<tr><td>${esc(r.at.replace('T',' ').replace('Z',''))}</td><td>${esc(r.who)}</td><td><span class="pill ${r.kind}">${KIND[r.kind]||r.kind}</span> ${esc(r.a)}${r.b?' · '+esc(r.b):''}</td><td class="${r.ok?'ok':'bad'}">${esc(r.detail)}</td></tr>`).join('')||'<tr><td colspan="4" class="note">Nothing has been applied yet.</td></tr>'}
+$('rows').addEventListener('change',async e=>{if(!e.target.classList.contains('tick'))return;const id=+e.target.closest('tr').dataset.id,row=ROWS.find(r=>r.id===id);row.apply=e.target.checked?1:0;await api('/api/proposal',{id,field:'apply',value:row.apply});draw()});
+$('rows').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.classList.contains('edit')){e.preventDefault();e.target.blur()}});
+$('rows').addEventListener('focusout',async e=>{const td=e.target;if(!td.classList||!td.classList.contains('edit'))return;const id=+td.closest('tr').dataset.id,row=ROWS.find(r=>r.id===id),f=td.dataset.f,v=td.textContent.trim();
+ if(!row||v===(row[f]||'')||(row.kind==='remove'&&f==='b'))return;const r=await api('/api/proposal',{id,field:f,value:v});
+ if(r.ok){row[f]=v;row.edited=1;td.classList.add('saved');setTimeout(()=>td.classList.remove('saved'),900)}else{td.classList.add('err');td.title=r.error||'not saved';td.textContent=row[f]||'';setTimeout(()=>td.classList.remove('err'),1500)}});
+['fkind','fconf','ftick'].forEach(i=>$(i).onchange=()=>{page=0;draw()});$('fq').oninput=()=>{page=0;draw()};$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};
+async function tickShown(v){const ids=shown().map(r=>r.id);if(!ids.length)return;await api('/api/tick',{ids,value:v});ROWS.forEach(r=>{if(ids.includes(r.id))r.apply=v});draw()}
+$('tickall').onclick=()=>tickShown(1);$('untickall').onclick=()=>tickShown(0);
+$('dismiss').onclick=async()=>{const ids=ROWS.filter(r=>r.apply).map(r=>r.id);if(!ids.length||!confirm(`Dismiss ${ids.length} ticked row(s)? They will not be proposed again.`))return;await api('/api/dismiss',{ids});loadRows();loadState()};
+$('apply').onclick=async()=>{const n=ROWS.filter(r=>r.apply).length;if(!n||!confirm(`Apply ${n} change(s) to the live knowledge graph?\n\nMerges and removals cannot be undone from this page.`))return;const r=await api('/api/apply',{confirm:'apply'});if(!r.ok)alert(r.error||'The service is busy with another job.');loadState()};
+$('csvdown').onclick=()=>{location.href='/api/proposals.csv'};$('csvup').onclick=()=>$('csvfile').click();
+$('csvfile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const r=await api('/api/proposals.csv',await f.text(),true);alert(r.ok?`${r.rows_changed} row(s) updated from the file.`:(r.error||'Upload failed.'));e.target.value='';loadRows()};
+function labels(){const k=$('nk').value;$('nla').textContent=k==='merge'?'Name to keep':k==='remove'?'Entity to remove (exact name)':'First entity (exact name)';$('nlb').textContent=k==='merge'?'Names to merge in (separate with  | )':'Second entity (exact name)';$('nb').disabled=k==='remove'}
+$('nk').onchange=labels;$('add').onclick=()=>{labels();$('dlg').showModal()};
+$('dlg').addEventListener('close',async()=>{if($('dlg').returnValue!=='ok')return;const r=await api('/api/proposal/new',{kind:$('nk').value,a:$('na').value,b:$('nb').value,keywords:$('nkw').value,description:$('nd').value});if(!r.ok)alert(r.error||'Could not add the row.');else{['na','nb','nkw','nd'].forEach(i=>$(i).value='');loadRows();loadState()}});
+$('tabs').onclick=e=>{const t=e.target.dataset.t;if(!t)return;document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b===e.target));['proposals','papers','spot','changes'].forEach(x=>$('t-'+x).hidden=x!==t)};
+loadState().then(()=>{loadRows();loadSide()});setInterval(loadState,8000);
+</script></body></html>
