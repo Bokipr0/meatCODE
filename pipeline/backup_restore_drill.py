@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Restore drill: prove the newest nightly backup can really be loaded.
 
-Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · first version.
+Last updated: 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · creates the vector extension in the drill database when an archive needs it (knowledge-graph embeddings) · prev: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · first version.
 
 Reads `<prefix>/latest/manifest.json` from the backup bucket, downloads every file it lists, checks each
 against its recorded SHA-256, then:
@@ -83,10 +83,16 @@ def drill_database(entry: dict, bucket: str, temp: Path) -> dict:
     dump, name = temp / f"{label}.dump", f"drill_{label}"
     fetch(bucket, entry["s3_key"], dump, entry["sha256"])
     pg_env = backup._plain_process_env()
-    tables, with_data, keep = toc_tables(run(["pg_restore", "--list", str(dump)], env=pg_env).stdout)
+    listing = run(["pg_restore", "--list", str(dump)], env=pg_env).stdout
+    tables, with_data, keep = toc_tables(listing)
     (temp / f"{label}.list").write_text("\n".join(keep) + "\n")
     run(["dropdb", "--if-exists", name], env=pg_env)
     run(["createdb", name], env=pg_env)
+    # Extension entries are left out of the restore (most are Neon-only). pgvector is the exception: tables with
+    # vector columns (the knowledge graph's embeddings) cannot be created without it, and the job's Postgres has it.
+    wants_vector = bool(re.search(r"^\d+; \d+ \d+ EXTENSION - vector\b", listing, re.M))
+    vector_ready = wants_vector and run(["psql", "-At", "-d", name, "-c", "CREATE EXTENSION IF NOT EXISTS vector"],
+                                        env=pg_env, check=False).returncode == 0
     restore = run(["pg_restore", "--no-owner", "--no-privileges", "--dbname", name,
                    "--use-list", str(temp / f"{label}.list"), str(dump)], env=pg_env, check=False)
     kinds, critical = classify_errors(restore.stderr)
@@ -100,6 +106,8 @@ def drill_database(entry: dict, bucket: str, temp: Path) -> dict:
         rows[table] = int(run(["psql", "-At", "-d", name, "-c", f'SELECT count(*) FROM "{schema}"."{relation}"'], env=pg_env).stdout.strip())
     run(["dropdb", "--if-exists", name], env=pg_env)
     problems = [f"missing table {t}" for t in missing] + [f"restore error on {c}" for c in critical]
+    if wants_vector and not vector_ready:
+        problems.append("the archive needs the vector extension, which the drill database does not have")
     if not tables:
         problems.append("the archive lists no tables")
     return {"database": entry["database"], "tables_in_archive": len(tables), "tables_restored": len(tables & found),
