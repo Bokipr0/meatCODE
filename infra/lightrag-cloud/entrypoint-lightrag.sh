@@ -57,7 +57,29 @@ elif [ -n "${KG_MIGRATE_TO_POSTGRES:-}" ]; then
     echo "Copy to Postgres '$KG_MIGRATE_TO_POSTGRES' was already started once; not repeating. Change the value to run again."
   else
     echo "Copy to Postgres '$KG_MIGRATE_TO_POSTGRES' runs now, before LightRAG starts (about 10 minutes)."
+    # Render must find the service healthy on ITS port the whole time. Without this stand-in it found only the
+    # export helper's port, sent the public address there, and then restarted the instance (4 Dec, copy 7).
+    # The stand-in says "busy" on /health and refuses everything else, so no reader mistakes it for LightRAG.
+    python3 -c '
+import json, os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self):
+        ok = self.path.split("?")[0] == "/health"
+        body = json.dumps({"status": "healthy" if ok else "copying", "pipeline_busy": True,
+                           "note": "LightRAG is copying its data to Postgres and starts when the copy ends"}).encode()
+        self.send_response(200 if ok else 503)
+        self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD": self.wfile.write(body)
+    do_GET = do_POST = do_DELETE = do_PUT = do_HEAD = _send
+ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", "9621"))), H).serve_forever()
+' &
+    STANDIN=$!
     timeout 690 python3 /app/kg_to_postgres.py --apply 2>&1 | grep -v "^INFO" || true
+    kill "$STANDIN" 2>/dev/null || true
+    wait "$STANDIN" 2>/dev/null || true
     echo "Copy step finished; starting LightRAG."
   fi
 fi
