@@ -1,5 +1,5 @@
 #!/bin/sh
-# Last updated: 2026-11-21 23:20 UTC · Claude (Opus 5.5) · seed URL trim + secret-free 403 diagnostics; URL-shape check no longer contains a literal "Signature=" (tripped check_private.sh) · prev 21:34 Sonnet 5.5
+# Last updated: 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · optional copy to Postgres and a guarded switch to serve from it (off unless set by hand) · prev 2026-11-21 23:20 UTC · Claude (Opus 5.5) · seed URL trim + secret-free 403 diagnostics; URL-shape check no longer contains a literal "Signature=" (tripped check_private.sh) · prev 21:34 Sonnet 5.5
 # Refuses to start unauthenticated. Seeds an EMPTY disk from a verified baseline archive.
 set -eu
 [ -n "${LIGHTRAG_API_KEY:-}" ] || { echo "FATAL: LIGHTRAG_API_KEY is required" >&2; exit 1; }
@@ -33,4 +33,28 @@ fi
 # Private export of the workspace for the nightly backup (port 9700, private network only, API key required).
 # Started in the background; if it stops, LightRAG keeps running.
 python3 /app/kg_export.py &
+
+# --- Postgres (Neon) storage, 2026-12-03. Three hand-set variables on this service; none set = files, as before. ---
+# KG_MIGRATE_TO_POSTGRES=check  compare the files with Postgres and print the result (writes no data)
+# KG_MIGRATE_TO_POSTGRES=1      copy the files into Postgres, rebuild the vectors, compare. Runs in the background
+#                               90 s after LightRAG started; LightRAG keeps serving from the files. Pause intake first.
+# KG_STORAGE=postgres           serve from Postgres. Honoured ONLY when a COMPLETE copy of exactly the files on the
+#                               disk exists AND KG_STORAGE_SWITCH_ACK=readers-updated is set, because the backup,
+#                               the Neon mirror, the intake inventory and the audit still read the FILES, which
+#                               stop changing after the switch. Otherwise LightRAG starts on the files and says why.
+if [ "${KG_STORAGE:-}" = "postgres" ]; then
+  if [ "${KG_STORAGE_SWITCH_ACK:-}" != "readers-updated" ]; then
+    echo "KG_STORAGE=postgres ignored: KG_STORAGE_SWITCH_ACK=readers-updated is not set (file readers not confirmed updated). Serving from files."
+  elif python3 /app/kg_to_postgres.py --ready; then
+    echo "Serving from Postgres (complete, verified copy)."
+    export LIGHTRAG_KV_STORAGE=PGKVStorage LIGHTRAG_VECTOR_STORAGE=PGVectorStorage
+    export LIGHTRAG_GRAPH_STORAGE=PGTableGraphStorage LIGHTRAG_DOC_STATUS_STORAGE=PGDocStatusStorage
+  else
+    echo "KG_STORAGE=postgres ignored: no complete copy of the current files. Serving from files."
+  fi
+elif [ "${KG_MIGRATE_TO_POSTGRES:-}" = "1" ]; then
+  ( sleep 90; nice -n 10 python3 /app/kg_to_postgres.py --apply 2>&1 | grep -v "^INFO" || true ) &
+elif [ "${KG_MIGRATE_TO_POSTGRES:-}" = "check" ]; then
+  ( sleep 90; nice -n 10 python3 /app/kg_to_postgres.py 2>&1 | grep -v "^INFO" || true ) &
+fi
 exec lightrag-server
