@@ -50,12 +50,56 @@ def fingerprint(folder: Path) -> dict:
             if p.is_file() and (p.name.startswith("kv_store_") or p.name == GRAPH_FILE)}
 
 
-def load_json(path: Path) -> dict:
+def iter_records(path: Path, block: int = 1 << 20):
+    """Yield (id, record) from a store file ({"id": {...}, ...}) without loading the file: memory stays at the
+    size of one record. The model-answer cache is tens of megabytes; loading it whole next to the running server
+    ran the 2 GB instance out of memory on the first live attempt (2026-12-03)."""
     if not path.exists():
-        return {}
+        return
+    decoder = json.JSONDecoder()
     with path.open(encoding="utf-8") as f:
-        data = json.load(f)
-    return data if isinstance(data, dict) else {}
+        buffer, pos, started = f.read(block), 0, False
+        while True:
+            while pos < len(buffer) and buffer[pos] in " \t\r\n,":
+                pos += 1
+            if pos >= len(buffer):
+                more = f.read(block)
+                if not more:
+                    return
+                buffer, pos = more, 0
+                continue
+            if not started:
+                if buffer[pos] != "{":
+                    raise ValueError(f"{path.name} is not a JSON object")
+                started, pos = True, pos + 1
+                continue
+            if buffer[pos] == "}":
+                return
+            while True:                                   # one "id": value pair; read more of the file until it parses
+                try:
+                    key, end = decoder.raw_decode(buffer, pos)
+                    colon = end
+                    while buffer[colon] in " \t\r\n":
+                        colon += 1
+                    if buffer[colon] != ":":
+                        raise ValueError(f"{path.name}: expected ':' after a key")
+                    start = colon + 1
+                    while buffer[start] in " \t\r\n":
+                        start += 1
+                    value, end = decoder.raw_decode(buffer, start)
+                    after = end
+                    while buffer[after] in " \t\r\n":   # IndexError = the block ends here: read on
+                        after += 1
+                    if buffer[after] not in ",}":         # a number cut in half by the block boundary
+                        raise IndexError
+                    break
+                except (json.JSONDecodeError, IndexError):
+                    more = f.read(block)
+                    if not more:
+                        raise ValueError(f"{path.name} ends in the middle of a record") from None
+                    buffer, pos = buffer[pos:] + more, 0
+            yield key, value
+            buffer, pos = buffer[end:], 0
 
 
 def canonical(value):
@@ -152,36 +196,43 @@ async def table_ids(storage) -> set[str]:
     return {r["id"] for r in (rows or [])}
 
 
-async def read_back(storage, ids: list[str]) -> dict:
-    out = {}
-    for start in range(0, len(ids), BATCH):
-        part = ids[start:start + BATCH]
-        for key, value in zip(part, await storage.get_by_ids(part)):
-            out[key] = value
-    return out
+async def copy_and_compare(name: str, path: Path, storage, apply: bool) -> dict:
+    """One key-value or status store, in small batches: upsert, read the same records back, compare. Nothing but
+    the current batch and the list of ids is held in memory."""
+    seen, missing, differing, fields = [], [], [], {}
 
-
-async def copy_and_compare(name: str, source: dict, storage, apply: bool) -> dict:
-    """One key-value or status store: upsert in batches, then read every record back and compare."""
-    keys = sorted(source)
-    if apply:
-        for start in range(0, len(keys), BATCH):
-            await storage.upsert({k: source[k] for k in keys[start:start + BATCH]})
-        await storage.index_done_callback()
-    present = await table_ids(storage)
-    stored = await read_back(storage, [k for k in keys if k in present])
-    differing, fields = [], {}
-    for k in keys:
-        if k in present:
-            diff = field_differences(source[k], stored.get(k))
+    async def flush(batch: dict):
+        if not batch:
+            return
+        if apply:
+            await storage.upsert(batch)
+            await storage.index_done_callback()
+        keys = list(batch)
+        for key, stored in zip(keys, await storage.get_by_ids(keys)):
+            if stored is None:
+                missing.append(key)
+                continue
+            diff = field_differences(batch[key], stored)
             if diff:
-                differing.append(k)
+                differing.append(key)
                 for f in diff:
                     fields[f] = fields.get(f, 0) + 1
-    missing = [k for k in keys if k not in present]
-    result = {"store": name, "source": len(keys), "in_postgres": len(present & set(keys)), "missing": len(missing),
-              "different": len(differing), "extra_in_postgres": len(present - set(keys)),
-              "fields_that_differ": fields, "examples": (missing + differing)[:5]}
+
+    batch, size = {}, 0
+    for key, record in iter_records(path):
+        if not isinstance(record, dict):
+            continue
+        seen.append(key)
+        batch[key] = record
+        size += len(json.dumps(record, ensure_ascii=False))
+        if len(batch) >= BATCH or size >= 4_000_000:
+            await flush(batch)
+            batch, size = {}, 0
+    await flush(batch)
+    extra = len(await table_ids(storage) - set(seen))
+    result = {"store": name, "source": len(seen), "in_postgres": len(seen) - len(missing), "missing": len(missing),
+              "different": len(differing), "extra_in_postgres": extra, "fields_that_differ": fields,
+              "examples": (missing + differing)[:5]}
     result["complete"] = not missing and not differing
     log(f"{name}: {result['in_postgres']} of {result['source']} records in Postgres, {result['missing']} missing, "
         f"{result['different']} different" + (f" {fields}" if fields else ""))
@@ -189,10 +240,27 @@ async def copy_and_compare(name: str, source: dict, storage, apply: bool) -> dic
 
 
 def read_graph(path: Path):
-    import networkx as nx
-    graph = nx.read_graphml(path)
-    nodes = [(str(n), {k: v for k, v in data.items()}) for n, data in graph.nodes(data=True)]
-    edges = [(str(u), str(v), dict(data)) for u, v, data in graph.edges(data=True)]
+    """Entities and relations straight from the GraphML file, streamed (no graph object is built)."""
+    import xml.etree.ElementTree as ET
+    ns = "{http://graphml.graphdrawing.org/xmlns}"
+    keys, nodes, edges = {}, [], []
+
+    def data(el):
+        out = {}
+        for d in el.findall(ns + "data"):
+            name, kind = keys.get(d.get("key"), (d.get("key"), "string"))
+            text = d.text or ""
+            out[name] = float(text) if kind in ("double", "float") and text else (int(text) if kind in ("int", "long") and text else text)
+        return out
+    for _, el in ET.iterparse(path, events=("end",)):
+        if el.tag == ns + "key":
+            keys[el.get("id")] = (el.get("attr.name"), el.get("attr.type"))
+        elif el.tag == ns + "node":
+            nodes.append((el.get("id"), data(el)))
+            el.clear()
+        elif el.tag == ns + "edge":
+            edges.append((el.get("source"), el.get("target"), data(el)))
+            el.clear()
     return nodes, edges
 
 
@@ -259,6 +327,9 @@ async def run(args) -> bool:
         folder = folder / os.environ["WORKSPACE"]
     if not (folder / GRAPH_FILE).exists():
         raise SystemExit(f"no graph file in {folder}; nothing was changed")
+    token = os.environ.get("KG_MIGRATE_TO_POSTGRES", "")
+    if args.apply and token:
+        (folder.parent / "migration-started").write_text(token)     # read by the start script: never auto-repeat a run
     before = fingerprint(folder)
     log(f"source: {folder} ({len(before)} files). Mode: {'COPY + compare' if args.apply else 'compare only'}")
     target = Target(args.fake_embedding)
@@ -267,12 +338,9 @@ async def run(args) -> bool:
     try:
         counts = {}
         for name in KV_STORES:
-            data = load_json(folder / f"kv_store_{name}.json")
-            counts[name] = len(data)
-            results.append(await copy_and_compare(name, data, target.kv[name], args.apply))
-            del data
-        status = load_json(folder / "kv_store_doc_status.json")
-        results.append(await copy_and_compare("doc_status", status, target.doc_status, args.apply))
+            results.append(await copy_and_compare(name, folder / f"kv_store_{name}.json", target.kv[name], args.apply))
+            counts[name] = results[-1]["source"]
+        results.append(await copy_and_compare("doc_status", folder / "kv_store_doc_status.json", target.doc_status, args.apply))
         nodes, edges = read_graph(folder / GRAPH_FILE)
         results.append(await copy_graph(nodes, edges, target.graph, args.apply))
         relations = len({tuple(sorted((u, v))) for u, v, _ in edges})

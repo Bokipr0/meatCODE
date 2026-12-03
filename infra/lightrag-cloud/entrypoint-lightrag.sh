@@ -36,8 +36,9 @@ python3 /app/kg_export.py &
 
 # --- Postgres (Neon) storage, 2026-12-03. Three hand-set variables on this service; none set = files, as before. ---
 # KG_MIGRATE_TO_POSTGRES=check  compare the files with Postgres and print the result (writes no data)
-# KG_MIGRATE_TO_POSTGRES=1      copy the files into Postgres, rebuild the vectors, compare. Runs in the background
-#                               90 s after LightRAG started; LightRAG keeps serving from the files. Pause intake first.
+# KG_MIGRATE_TO_POSTGRES=1      copy the files into Postgres, rebuild the vectors, compare. Runs ONCE per value, in
+#                               the background 90 s after LightRAG started; LightRAG keeps serving from the files.
+#                               Pause intake first. To run again use a new value (2, 3, ...).
 # KG_STORAGE=postgres           serve from Postgres. Honoured ONLY when a COMPLETE copy of exactly the files on the
 #                               disk exists AND KG_STORAGE_SWITCH_ACK=readers-updated is set, because the backup,
 #                               the Neon mirror, the intake inventory and the audit still read the FILES, which
@@ -52,9 +53,15 @@ if [ "${KG_STORAGE:-}" = "postgres" ]; then
   else
     echo "KG_STORAGE=postgres ignored: no complete copy of the current files. Serving from files."
   fi
-elif [ "${KG_MIGRATE_TO_POSTGRES:-}" = "1" ]; then
-  ( sleep 90; nice -n 10 python3 /app/kg_to_postgres.py --apply 2>&1 | grep -v "^INFO" || true ) &
 elif [ "${KG_MIGRATE_TO_POSTGRES:-}" = "check" ]; then
   ( sleep 90; nice -n 10 python3 /app/kg_to_postgres.py 2>&1 | grep -v "^INFO" || true ) &
+elif [ -n "${KG_MIGRATE_TO_POSTGRES:-}" ]; then
+  # Any other value starts ONE copy. The value is remembered on the disk, so a restart (or a crash of the copy)
+  # never starts it again by itself: to run another copy, change the value (1 -> 2 -> 3 ...).
+  if [ "$(cat /app/data/migration-started 2>/dev/null)" = "$KG_MIGRATE_TO_POSTGRES" ]; then
+    echo "Copy to Postgres '$KG_MIGRATE_TO_POSTGRES' was already started once; not repeating. Change the value to run again."
+  else
+    ( sleep 90; nice -n 10 python3 /app/kg_to_postgres.py --apply 2>&1 | grep -v "^INFO" || true ) &
+  fi
 fi
 exec lightrag-server
