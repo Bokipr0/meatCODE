@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Create verified Neon pg_dump archives and upload them to a versioned S3 bucket.
 
-Last updated: 2026-12-01 17:53 UTC · Lior with Claude (Fable 5.2) · one "Backup result" line of counts on the run page · prev: 2026-12-01 14:35 UTC · Claude (Opus 5.5) · one dated folder per night (nightly/YYYY-MM-DD/) · prev: Lior with Claude (Fable 5.2) · also backs up the code: when BACKUP_CODE_DIR
+Last updated: 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · optional third database (LightRAG's Postgres storage, KG_LIGHTRAG_DATABASE_URL_UNPOOLED); a 409 from the file export is not a failure when that database is dumped · prev: 2026-12-01 17:53 UTC · Lior with Claude (Fable 5.2) · one "Backup result" line of counts on the run page · prev: 2026-12-01 14:35 UTC · Claude (Opus 5.5) · one dated folder per night (nightly/YYYY-MM-DD/) · prev: Lior with Claude (Fable 5.2) · also backs up the code: when BACKUP_CODE_DIR
 names a full git checkout, every branch and tag with its history is packed into one `code.bundle`, verified
 and uploaded beside the database archives. A code failure never stops the database backup. Also backs up the LightRAG knowledge graph
 (KG_EXPORT_URL + KG_EXPORT_KEY: whole workspace as kg.tar.gz, read back before upload; optional copy to Neon
@@ -40,10 +40,20 @@ DATABASE_URL_VARIABLES = (
     ("science", "SCIENCE_DATABASE_URL_UNPOOLED"),
     ("research", "RESEARCH_DATABASE_URL_UNPOOLED"),
 )
+# Backed up only when its secret is set. knowledge_graph = LightRAG's own Postgres storage (Neon branch kg-lightrag,
+# database lightrag): once LightRAG serves from Postgres, this dump IS the knowledge-graph backup.
+OPTIONAL_DATABASE_URL_VARIABLES = (
+    ("knowledge_graph", "KG_LIGHTRAG_DATABASE_URL_UNPOOLED"),
+)
+ALL_DATABASE_URL_VARIABLES = DATABASE_URL_VARIABLES + OPTIONAL_DATABASE_URL_VARIABLES
 
 
 class BackupError(RuntimeError):
     """An expected backup precondition or verification failed."""
+
+
+class GraphInDatabase(BackupError):
+    """The export refused because LightRAG's files are no longer the live graph (it serves from Postgres)."""
 
 
 class CommandError(BackupError):
@@ -111,7 +121,9 @@ def postgres_connection(url: str) -> tuple[dict[str, str], tuple[str, int, str]]
 
 def load_targets(env: Mapping[str, str]) -> list[DatabaseTarget]:
     targets: list[DatabaseTarget] = []
-    for label, variable in DATABASE_URL_VARIABLES:
+    wanted = DATABASE_URL_VARIABLES + tuple(
+        pair for pair in OPTIONAL_DATABASE_URL_VARIABLES if str(env.get(pair[1], "")).strip())
+    for label, variable in wanted:
         try:
             connection, identity = postgres_connection(_required(env, variable))
         except BackupError as exc:
@@ -121,7 +133,7 @@ def load_targets(env: Mapping[str, str]) -> list[DatabaseTarget]:
             raise BackupError(f"{variable}: {exc}") from None
         targets.append(DatabaseTarget(label, variable, connection, identity))
     if len({target.identity for target in targets}) != len(targets):
-        raise BackupError("Science and research backup URLs point to the same database")
+        raise BackupError("Two of the backup URLs point to the same database")
     return targets
 
 
@@ -157,7 +169,7 @@ def _database_process_env(connection: Mapping[str, str]) -> dict[str, str]:
     process_env = dict(os.environ)
     # pg_dump needs neither the original database URLs nor temporary AWS credentials.
     # Remove them so each child process receives only the credential class it requires.
-    for _, variable in DATABASE_URL_VARIABLES:
+    for _, variable in ALL_DATABASE_URL_VARIABLES:
         process_env.pop(variable, None)
     for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
                 "KG_EXPORT_KEY", "NEON_KG_ACCESS_KEY_ID", "NEON_KG_SECRET_ACCESS_KEY", "KG_NEON_DATABASE_URL"):
@@ -173,7 +185,7 @@ def _database_process_env(connection: Mapping[str, str]) -> dict[str, str]:
 
 def _aws_process_env() -> dict[str, str]:
     process_env = dict(os.environ)
-    for _, variable in DATABASE_URL_VARIABLES:
+    for _, variable in ALL_DATABASE_URL_VARIABLES:
         process_env.pop(variable, None)
     for key in ("PGPASSWORD", "PGPASSFILE", "KG_EXPORT_KEY", "NEON_KG_ACCESS_KEY_ID", "NEON_KG_SECRET_ACCESS_KEY", "KG_NEON_DATABASE_URL"):
         process_env.pop(key, None)
@@ -183,7 +195,7 @@ def _aws_process_env() -> dict[str, str]:
 def _plain_process_env() -> dict[str, str]:
     """Environment for git: it needs neither database nor AWS credentials."""
     process_env = dict(os.environ)
-    for _, variable in DATABASE_URL_VARIABLES:
+    for _, variable in ALL_DATABASE_URL_VARIABLES:
         process_env.pop(variable, None)
     for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "PGPASSWORD", "PGPASSFILE",
                 "KG_EXPORT_KEY", "NEON_KG_ACCESS_KEY_ID", "NEON_KG_SECRET_ACCESS_KEY", "KG_NEON_DATABASE_URL"):
@@ -284,6 +296,8 @@ def download_graph_archive(url: str, key: str, output: Path) -> dict[str, object
             result.update(bytes=output.stat().st_size, sha256=_sha256(output), archive_verified=True)
             return result
         except urllib.error.HTTPError as exc:
+            if exc.code == 409:      # LightRAG serves from Postgres: its files are frozen and must not be stored as current
+                raise GraphInDatabase("The knowledge graph is served from Postgres; the file export is retired") from None
             last = BackupError(f"The knowledge-graph export answered HTTP {exc.code}")
         except OSError as exc:
             last = BackupError(f"The knowledge-graph export is unreachable ({type(exc).__name__})")
@@ -331,6 +345,8 @@ def run_summary(manifest: Mapping[str, object]) -> str:
     graph = manifest.get("knowledge_graph")
     if not isinstance(graph, dict):
         parts.append("knowledge graph NOT included (KG_EXPORT_URL is not set)")
+    elif graph.get("in_database_backup"):
+        parts.append("knowledge graph: in the knowledge_graph database archive (LightRAG serves from Postgres)")
     elif graph.get("error"):
         parts.append("knowledge graph FAILED")
     else:
@@ -503,6 +519,13 @@ def main(env: Mapping[str, str] | None = None) -> int:
                     text = str(exc) if type(exc).__name__ == "SyncProblem" else f"unexpected {type(exc).__name__}"
                     result["neon_tables_error"] = text
                     graph_error = "; ".join(filter(None, [graph_error, f"stored in S3, but the Neon table load failed: {text}"]))
+            except GraphInDatabase as exc:
+                if any(target.label == "knowledge_graph" for target in targets):
+                    manifest["knowledge_graph"] = {"in_database_backup": True}
+                    print("Knowledge graph: served from Postgres; stored tonight as the knowledge_graph database archive")
+                else:
+                    graph_error = str(exc) + ", and KG_LIGHTRAG_DATABASE_URL_UNPOOLED is not set: the graph was NOT backed up"
+                    manifest["knowledge_graph"] = {"error": graph_error}
             except BackupError as exc:
                 graph_error = str(exc)
                 manifest["knowledge_graph"] = {"error": public_summary(exc)}

@@ -65,6 +65,8 @@ jobs:
       KG_NEON_ALLOW_SHRINK: ${{ vars.KG_NEON_ALLOW_SHRINK }}
       SCIENCE_DATABASE_URL_UNPOOLED: ${{ secrets.SCIENCE_DATABASE_URL_UNPOOLED }}
       RESEARCH_DATABASE_URL_UNPOOLED: ${{ secrets.RESEARCH_DATABASE_URL_UNPOOLED }}
+      # Optional: LightRAG's own Postgres storage (Neon branch kg-lightrag, database lightrag, direct host). Dumped when set.
+      KG_LIGHTRAG_DATABASE_URL_UNPOOLED: ${{ secrets.KG_LIGHTRAG_DATABASE_URL_UNPOOLED }}
       BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
       BACKUP_S3_PREFIX: meatcode
 
