@@ -18,7 +18,7 @@
       "dev": "boolean — ON in the dev environment.",
       "prod": "boolean — ON in production."
     },
-    "last_updated": "2026-11-24 UTC · Yochai (PM) with Claude · add ecosystem_directory flag (dev on, prod off); preserve every existing switch."
+    "last_updated": "2026-12-03 UTC · Claude (Fable 5.2) · add user_landing, user_profile and ui_refresh (all off in dev and prod until Lior switches them on); preserve every existing switch."
   },
   "flags": {
     "new_logo": {
@@ -496,6 +496,51 @@
       "note": "Only an explicit OFF hides Denver (a registry without this entry keeps him visible). Reload the page after switching.",
       "dev": true,
       "prod": true
+    },
+    "user_landing": {
+      "label": "Sign-up / sign-in pop-up (gate)",
+      "description": "On entering MeatCODE a pop-up asks the person to register (email, password, password again) or sign in. Until then the platform's API refuses them. Works with or without the Profile switch.",
+      "kind": "feature",
+      "added": "2026-12-03",
+      "status": "preview",
+      "where": {
+        "screen": "All screens",
+        "spot": "Blocking pop-up over the platform until signed in.",
+        "file": "app/assets/user-landing.js · server/meatcode_server.py"
+      },
+      "note": "Switch ON locks everyone on that site until they register, the team included. Set ACCOUNTS_DATABASE_URL first so credentials go to the user-accounts Neon branch. On staging anyone past the site password may register; production keeps invitation-only sign-up. No email verification yet. See platform_docs/USER_LANDING_AND_PROFILE.md.",
+      "dev": false,
+      "prod": false
+    },
+    "user_profile": {
+      "label": "Personal card + profile",
+      "description": "An initials button at the right of the top bar opens a personal card (name, email, sign out). Profile lets the person edit name, organisation and role and change the password.",
+      "kind": "feature",
+      "added": "2026-12-03",
+      "status": "preview",
+      "where": {
+        "screen": "All screens",
+        "spot": "Top bar, far right; pop-out card and Profile dialog.",
+        "file": "app/assets/user-profile.js"
+      },
+      "note": "Independent of the pop-up: with the pop-up off, people who are not signed in see a Sign in button instead. Organisation and role need migration 0041 on the accounts database.",
+      "dev": false,
+      "prod": false
+    },
+    "ui_refresh": {
+      "label": "New UI (refresh)",
+      "description": "The new look from the design prototype: white background, GFI seaweed buttons, IBM Plex type, new top bar and navigation, chips and cards. Same features and data.",
+      "kind": "feature",
+      "added": "2026-12-03",
+      "status": "preview",
+      "where": {
+        "screen": "All screens and the Science, Ecosystem and Graph Oracle modules",
+        "spot": "Whole interface.",
+        "file": "app/assets/ui-refresh.css · app/assets/ui-refresh.js"
+      },
+      "note": "ROLLBACK: switch this OFF to return to the previous UI at once. Nothing is deleted; the old styles stay in place underneath.",
+      "dev": false,
+      "prod": false
     }
   }
 }

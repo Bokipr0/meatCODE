@@ -1,4 +1,4 @@
-# Last updated: 2026-11-21 UTC · Claude (Sonnet 5.5) · Claude-first profiles (start with the Claude link; name + optional credentials afterwards; pending sessions are not sign-ins). Prior: NEW — individual user accounts (signup / login / sessions) for the `user_accounts` flag
+# Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · sign-up checks the repeated password and can be opened by the caller (staging pop-up); profile fields (organisation, role), change password, sign out everywhere else. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · Claude-first profiles (start with the Claude link; name + optional credentials afterwards; pending sessions are not sign-ins). Prior: NEW — individual user accounts (signup / login / sessions) for the `user_accounts` flag
 """Individual MeatCODE user accounts.
 
 Why this exists: the site is gated by ONE shared password (SITE_PASSWORD, HTTP Basic). To let each person
@@ -162,14 +162,23 @@ def public_user(u) -> dict:
     email = u.get("email")
     name = u.get("display_name") or (email.split("@")[0] if email else "")
     claude_only = bool(u.get("claude_only"))
-    return {"id": u["id"], "email": email, "display_name": name, "claude_only": claude_only,
-            "has_credentials": bool(email),                          # can sign in with email + password
-            "needs_name": claude_only and not (u.get("display_name") or "").strip()}
+    out = {"id": u["id"], "email": email, "display_name": name, "claude_only": claude_only,
+           "has_credentials": bool(email),                          # can sign in with email + password
+           "needs_name": claude_only and not (u.get("display_name") or "").strip()}
+    for key in ("organization", "job_title"):                       # profile fields (migration 0041); absent before it
+        if u.get(key):
+            out[key] = u[key]
+    for key in ("created_at", "last_login_at"):
+        if u.get(key) is not None:
+            out[key] = u[key].isoformat() if hasattr(u[key], "isoformat") else str(u[key])
+    return out
 
 
 # ─── operations: each returns (http_status, payload, set_cookie_or_None) ────
-def op_signup(store, body, env, ip, headers):
-    ok, why = signup_allowed(env, body.get("invite_code"))
+def op_signup(store, body, env, ip, headers, allow_open=False):
+    """allow_open: the caller has already decided this request may register without an invitation (the staging
+    sign-up pop-up, for people who passed the shared site password). Everything else is unchanged."""
+    ok, why = (True, "") if allow_open else signup_allowed(env, body.get("invite_code"))
     if THROTTLE.blocked("ip:" + ip):
         return 429, {"error": "Too many attempts. Try again in a few minutes."}, None
     if not ok:
@@ -181,6 +190,8 @@ def op_signup(store, body, env, ip, headers):
         return 400, {"error": "Enter a valid email address."}, None
     if not isinstance(password, str) or len(password) < MIN_PASSWORD or len(password) > MAX_PASSWORD:
         return 400, {"error": "Use a password of at least %d characters." % MIN_PASSWORD}, None
+    if "password_confirm" in body and body.get("password_confirm") != password:
+        return 400, {"error": "The two passwords do not match."}, None
     if store.get_user_by_email(email):
         return 409, {"error": "An account with this email already exists — sign in instead."}, None
     name = (body.get("display_name") or "").strip()[:80] or None
@@ -259,6 +270,60 @@ def op_set_name(store, user, body):
     return 200, {"ok": True, "display_name": name}
 
 
+def _clean(value, limit):
+    text = " ".join(str(value or "").split())
+    return None if any(ord(c) < 32 for c in text) or len(text) > limit else text
+
+
+def op_update_profile(store, user, body):
+    """Name (required) plus optional organisation and role. A body with only display_name behaves as op_set_name."""
+    name = _clean(body.get("display_name"), 80)
+    if name is None or len(name) < 2:
+        return 400, {"error": "Enter a name between 2 and 80 characters."}
+    store.set_display_name(user["id"], name)
+    out = {"ok": True, "display_name": name}
+    if "organization" in body or "job_title" in body:
+        organization, job_title = _clean(body.get("organization"), 120), _clean(body.get("job_title"), 80)
+        if organization is None or job_title is None:
+            return 400, {"error": "Organisation is limited to 120 characters and role to 80."}
+        store.set_profile(user["id"], organization or None, job_title or None)
+        out.update(organization=organization, job_title=job_title)
+    return 200, out
+
+
+def op_change_password(store, user, body, ip, headers):
+    """Needs the current password. On success every OTHER session of this person is signed out."""
+    keys = ("ip:" + ip, "pw:%s" % user["id"])
+    if THROTTLE.blocked(*keys):
+        return 429, {"error": "Too many attempts. Try again in a few minutes."}
+    current, new = body.get("current_password") or "", body.get("new_password") or ""
+    stored = store.password_hash(user["id"])
+    if not stored:
+        return 409, {"error": "This profile has no password yet. Add an email and password first."}
+    if not isinstance(current, str) or len(current) > MAX_PASSWORD or not verify_password(current, stored):
+        THROTTLE.fail(*keys)
+        return 401, {"error": "The current password is incorrect."}
+    if not isinstance(new, str) or len(new) < MIN_PASSWORD or len(new) > MAX_PASSWORD:
+        return 400, {"error": "Use a password of at least %d characters." % MIN_PASSWORD}
+    if body.get("new_password_confirm") != new:
+        return 400, {"error": "The two passwords do not match."}
+    if new == current:
+        return 400, {"error": "Choose a password different from the current one."}
+    THROTTLE.reset(*keys)
+    store.set_password(user["id"], hash_password(new))
+    store.delete_other_sessions(user["id"], _hash_token(session_token_from_headers(headers) or ""))
+    return 200, {"ok": True}
+
+
+def profile_details(store, user):
+    """The user plus the profile fields, tolerant of a database that has not had migration 0041 yet."""
+    try:
+        extra = store.profile_fields(user["id"]) or {}
+    except Exception:
+        extra = {}
+    return {**user, **extra}
+
+
 def op_set_credentials(store, user, body):
     """A Claude-only profile can add email + password so it can sign in from another device."""
     if user.get("email"):
@@ -313,6 +378,23 @@ class PgStore:
 
     def set_display_name(self, user_id, name):
         self._run("UPDATE app_users SET display_name=%s WHERE id=%s", (name, user_id))
+
+    def set_profile(self, user_id, organization, job_title):
+        self._run("UPDATE app_users SET organization=%s, job_title=%s WHERE id=%s", (organization, job_title, user_id))
+
+    def profile_fields(self, user_id):
+        return self._run("SELECT organization, job_title, created_at, last_login_at FROM app_users WHERE id=%s",
+                         (user_id,), "one")
+
+    def password_hash(self, user_id):
+        row = self._run("SELECT password_hash FROM app_users WHERE id=%s", (user_id,), "one")
+        return (row or {}).get("password_hash")
+
+    def set_password(self, user_id, password_hash):
+        self._run("UPDATE app_users SET password_hash=%s WHERE id=%s", (password_hash, user_id))
+
+    def delete_other_sessions(self, user_id, keep_token_hash):
+        self._run("DELETE FROM app_sessions WHERE user_id=%s AND token_hash<>%s", (user_id, keep_token_hash))
 
     def set_credentials(self, user_id, email, password_hash):
         """False when the email is taken (unique index) — never raises for that."""

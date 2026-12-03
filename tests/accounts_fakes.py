@@ -31,6 +31,23 @@ class MemoryStore:
     def set_display_name(self, user_id, name):
         self.by_id[user_id]["display_name"] = name
 
+    def set_profile(self, user_id, organization, job_title):
+        self.by_id[user_id].update(organization=organization, job_title=job_title)
+
+    def profile_fields(self, user_id):
+        u = self.by_id[user_id]
+        return {k: u.get(k) for k in ("organization", "job_title", "created_at", "last_login_at")}
+
+    def password_hash(self, user_id):
+        return self.by_id[user_id].get("password_hash")
+
+    def set_password(self, user_id, password_hash):
+        self.by_id[user_id]["password_hash"] = password_hash
+
+    def delete_other_sessions(self, user_id, keep_token_hash):
+        for key in [k for k, s in self.sessions.items() if s["user_id"] == user_id and k != keep_token_hash]:
+            del self.sessions[key]
+
     def set_credentials(self, user_id, email, password_hash):
         u = self.by_id[user_id]
         if email.lower() in self.users or u["email"]:

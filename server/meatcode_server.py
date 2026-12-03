@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Last updated: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
+# Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · accounts can live in their own database (ACCOUNTS_DATABASE_URL, Neon branch user-accounts); two new switches: user_landing (sign-up / sign-in pop-up; the platform API answers 401 sign_in_required without a personal session; staging sign-up is open to people past the site password) and user_profile (personal card + profile: POST /api/account/profile with organisation and role, POST /api/account/password); /api/account/me reports features, open_signup, min_password. Prior: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
 #   `crosslinks` = flag `ecosystem_crosslinks` for this environment.
 # Prev 2026-11-17 20:26 UTC · Codex · Explicit paper access lookup and complete per-source stance accounting.
 #   `ecosystem_module`): the Ecosystem's people + papers LIVE from Neon via ecosystem.live_people(pg_rows)
@@ -667,10 +667,25 @@ def _flag_on(key):
 
 
 # ─── Individual accounts + Claude linked billing (flag `user_accounts`) ───
+# Where account records live. ACCOUNTS_DATABASE_URL points at the dedicated Neon branch `user-accounts`
+# (credentials, sessions, Claude links, usage log: never in the scientific database). Unset: the old behaviour,
+# the same database as DATABASE_URL.
+ACCOUNTS_DATABASE_URL = (os.environ.get("ACCOUNTS_DATABASE_URL") or "").strip() or DATABASE_URL
+ACCOUNT_FLAGS = ("user_accounts", "user_landing", "user_profile")
+# With the sign-in gate on, these still answer without a personal session (the gate itself, switches, health).
+_LANDING_OPEN = ("/api/account/", "/api/flags", "/api/version", "/api/health", "/api/research/", "/api/release")
+
+
 def _accounts_on():
-    """Live only when the flag is on AND the modules and database are present; otherwise the site behaves exactly
-    as before (one shared password, our own API key)."""
-    return bool(user_accounts and claude_link and DATABASE_URL and _flag_on("user_accounts"))
+    """Live only when one of the account switches is on AND the modules and database are present; otherwise the
+    site behaves exactly as before (one shared password, our own API key).
+    user_accounts = the original layer (welcome page, Connect Claude); user_landing = the sign-up / sign-in pop-up
+    that gates the platform; user_profile = the personal card and profile. Each can be on without the others."""
+    return bool(user_accounts and claude_link and ACCOUNTS_DATABASE_URL and any(_flag_on(k) for k in ACCOUNT_FLAGS))
+
+
+def _landing_on():
+    return _accounts_on() and _flag_on("user_landing")
 
 
 _acct_cache = {}
@@ -680,8 +695,8 @@ _acct_lock = threading.Lock()
 def _acct_store():
     with _acct_lock:
         if "users" not in _acct_cache:
-            _acct_cache["users"] = user_accounts.PgStore(DATABASE_URL)
-            _acct_cache["links"] = claude_link.PgLinkStore(DATABASE_URL)
+            _acct_cache["users"] = user_accounts.PgStore(ACCOUNTS_DATABASE_URL)
+            _acct_cache["links"] = claude_link.PgLinkStore(ACCOUNTS_DATABASE_URL)
         return _acct_cache["users"], _acct_cache["links"]
 
 
@@ -697,7 +712,7 @@ def _usage_store():
     """Per-user usage log (metadata only) behind the profile pop-out."""
     with _acct_lock:
         if "usage" not in _acct_cache:
-            _acct_cache["usage"] = usage_log.PgUsageStore(DATABASE_URL)
+            _acct_cache["usage"] = usage_log.PgUsageStore(ACCOUNTS_DATABASE_URL)
         return _acct_cache["usage"]
 
 
@@ -1296,10 +1311,28 @@ class Handler(SimpleHTTPRequestHandler):
         fwd = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
         return fwd or (self.client_address[0] if self.client_address else "unknown")
 
+    def _open_signup(self):
+        """The sign-up pop-up (switch user_landing) may register people without an invitation ONLY outside
+        production and only for a request that already passed the shared site password (or a local run with no
+        site password). Production keeps SIGNUP_MODE (invitation by default)."""
+        return bool(_flag_on("user_landing") and APP_ENV != "prod" and (self._basic_ok() or not SITE_PASSWORD))
+
+    def _open_signup_site(self):
+        """This SITE lets the pop-up register people without an invitation (staging / local, never production)."""
+        return bool(_flag_on("user_landing") and APP_ENV != "prod")
+
+    def _landing_blocks(self, path):
+        """Sign-in gate (switch user_landing): the platform's own API answers only to a signed-in person."""
+        if not _landing_on() or not path.startswith("/api/") or path.startswith(_LANDING_OPEN):
+            return False
+        if self._local_admin_ok():
+            return False
+        return self._session_user() is None
+
     def _handle_account_get(self, path):
         """Landing + account pages, GET /api/account/me and the Claude approval callback. These work BEFORE the
         shared-password gate (a new person has no password). Returns True when it answered the request."""
-        if path in ("/", ""):
+        if path in ("/", "") and _flag_on("user_accounts"):   # only the original layer has a welcome page; the pop-up lives in the app
             self._redirect("/welcome")               # the landing page is the front door for EVERYONE (the team has its
             return True                              # own "Open MeatCODE" button on it) — not only visitors without a login
         if path == "/app/assets/gfi_logo.png":        # public brand asset: the pre-sign-in pages show it
@@ -1324,11 +1357,16 @@ class Handler(SimpleHTTPRequestHandler):
             user = self._session_user()
             out = {"enabled": True, "signed_in": bool(user), "signup_mode": user_accounts.signup_mode(os.environ),
                    "team": self._basic_ok()}           # shared-password team member: the landing page offers "Open MeatCODE"
+            out["features"] = {"landing": _flag_on("user_landing"), "profile": _flag_on("user_profile"),
+                               "accounts": _flag_on("user_accounts")}
+            out["open_signup"] = self._open_signup_site()   # the pop-up registers without an invitation (site password is asked at sign-up)
+            out["min_password"] = user_accounts.MIN_PASSWORD
+            out["separate_store"] = bool(ACCOUNTS_DATABASE_URL and ACCOUNTS_DATABASE_URL != DATABASE_URL)   # credentials outside the scientific database
             out["claude_setup"] = {"available": claude_link.configured(os.environ)}     # known to everyone, so /connect can say so up front
             if not out["claude_setup"]["available"] and (os.environ.get("APP_ENV") or "").lower() != "prod":
                 out["claude_setup"]["setup_missing"] = claude_link.missing_env(os.environ)   # names only, never on production
             if user:
-                out["user"] = user_accounts.public_user(user)
+                out["user"] = user_accounts.public_user(user_accounts.profile_details(users, user))
                 try:
                     out["claude"] = claude_link.public_status(links, user, os.environ)
                 except Exception as e:
@@ -1389,7 +1427,12 @@ class Handler(SimpleHTTPRequestHandler):
         cookie = None
         try:
             if path == "/api/account/signup":
-                code, obj, cookie = user_accounts.op_signup(users, body, os.environ, self._client_ip(), self.headers)
+                if self._open_signup_site() and SITE_PASSWORD and not self._basic_ok() and not body.get("invite_code"):
+                    # Open sign-up is only for people who know the site password. A browser does not attach it to
+                    # this address by itself, so ask: it answers from what the person already typed, without a prompt.
+                    return self._deny()
+                code, obj, cookie = user_accounts.op_signup(users, body, os.environ, self._client_ip(), self.headers,
+                                                            allow_open=self._open_signup())
             elif path == "/api/account/login":
                 code, obj, cookie = user_accounts.op_login(users, body, self._client_ip(), self.headers)
             elif path == "/api/account/logout":
@@ -1407,8 +1450,13 @@ class Handler(SimpleHTTPRequestHandler):
                 user = self._session_user()           # a real session only (the Claude link has completed)
                 if not user:
                     return self._send_json({"error": "sign in required"}, 401)
-                fn = user_accounts.op_set_name if path.endswith("/profile") else user_accounts.op_set_credentials
+                fn = user_accounts.op_update_profile if path.endswith("/profile") else user_accounts.op_set_credentials
                 code, obj = fn(users, user, body)
+            elif path == "/api/account/password":
+                user = self._session_user()
+                if not user:
+                    return self._send_json({"error": "sign in required"}, 401)
+                code, obj = user_accounts.op_change_password(users, user, body, self._client_ip(), self.headers)
             elif path == "/api/account/claude/unlink":
                 user = self._session_user()
                 if not user:
@@ -2948,18 +2996,28 @@ if user_accounts is not None and claude_link is not None:
             return True
         return _accounts_on() and self._session_user() is not None
 
+    def _sign_in_required(self):
+        self.close_connection = True
+        return self._send_json({"error": "sign_in_required", "message": "Sign in to use MeatCODE."}, 401)
+
     def _do_GET_with_accounts(self):
-        if _accounts_on() and self._handle_account_get(urlparse(self.path).path):
+        path = urlparse(self.path).path
+        if _accounts_on() and self._handle_account_get(path):
             return                                  # landing / account pages, /api/account/me, Claude callback
+        if self._authorized() and self._landing_blocks(path):
+            return self._sign_in_required()         # past the site password but no personal sign-in yet
         return _plain_do_GET(self)
 
     def _do_POST_with_accounts(self):
         path = urlparse(self.path).path
         if _accounts_on() and path.startswith("/api/account/"):
             return self._handle_account_post(path)  # sign-up / login / logout / Claude link — self-authenticating
+        if self._authorized() and self._landing_blocks(path):
+            return self._sign_in_required()
         return _plain_do_POST(self)
 
     Handler._basic_ok = _basic_ok
+    Handler._sign_in_required = _sign_in_required
     Handler._authorized = _authorized_or_session
     Handler.do_GET = _do_GET_with_accounts
     Handler.do_POST = _do_POST_with_accounts

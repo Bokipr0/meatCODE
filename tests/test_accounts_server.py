@@ -82,6 +82,7 @@ class AccountsServerTests(unittest.TestCase):
         env = {**os.environ, **ENV, "ANTHROPIC_IDENTITY_TOKEN_FILE": token}
         patches = [
             patch.object(server, "_accounts_on", lambda: True),
+            patch.object(server, "_flag_on", lambda key: key == "user_accounts"),   # the original layer only; the pop-up and profile have their own tests
             patch.object(server, "_acct_store", lambda: (self.users, self.links)),
             patch.object(server, "_usage_store", lambda: self.usage),
             patch.object(server, "SITE_PASSWORD", "team-pw"),
@@ -153,8 +154,11 @@ class AccountsServerTests(unittest.TestCase):
         base = claude_link.OIDC_PATH
         for path in (base + "/.well-known/openid-configuration", base + "/jwks.json"):
             self.assertEqual(self.call("GET", path)[0], 404, path)            # off by default: nothing is published
-        from cryptography.hazmat.primitives import serialization
-        from cryptography.hazmat.primitives.asymmetric import rsa
+        try:                                                                  # optional package: absent on some machines
+            from cryptography.hazmat.primitives import serialization
+            from cryptography.hazmat.primitives.asymmetric import rsa
+        except ImportError:
+            self.skipTest("needs the 'cryptography' package")
         pem = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
         with patch.dict(os.environ, {"CLAUDE_OAUTH_ISSUER": "https://site.test" + base, "CLAUDE_OAUTH_SIGNING_KEY_PEM": pem}):
