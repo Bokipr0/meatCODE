@@ -1,4 +1,4 @@
-# Last updated: 2026-12-02 · Claude (Fable 5.2) · pause (pause.json, set from the intake page): checked before EVERY paper, not only at the start of a pass; in cloud mode a paused worker still records the result of the paper LightRAG is finishing, and starts nothing new · 2026-11-22 11:55 UTC · Claude (Fable 5.2) · INGEST_CONTINUE_ON_FAILURE=1 (cloud intake): a failed or unclear paper no longer pauses the queue; GROBID 5xx/timeout retries are capped · 2026-11-21 Sonnet 5.5 · hosted LightRAG target: https+key validation, unreviewed-document guard, hosted preflight
+# Last updated: 2026-12-03 16:40 UTC · Claude (Fable 5.2, KG cloud session) · a paper cut off by a LightRAG restart is resumed automatically (LightRAG's own request for failed, pending or interrupted documents; one request per 10 minutes, 3 per paper, then the paper is marked failed so the queue moves on; hosted intake only, never while paused); a refused model call says its HTTP status and meaning. Prior: 2026-12-02 · Claude (Fable 5.2) · pause (pause.json, set from the intake page): checked before EVERY paper, not only at the start of a pass; in cloud mode a paused worker still records the result of the paper LightRAG is finishing, and starts nothing new · 2026-11-22 11:55 UTC · Claude (Fable 5.2) · INGEST_CONTINUE_ON_FAILURE=1 (cloud intake): a failed or unclear paper no longer pauses the queue; GROBID 5xx/timeout retries are capped · 2026-11-21 Sonnet 5.5 · hosted LightRAG target: https+key validation, unreviewed-document guard, hosted preflight
 """Local PDF inbox -> GROBID -> guarded LightRAG candidate ingestion.
 
 Run once with ``python3 pipeline/grobid/batch_worker.py --once`` or keep polling
@@ -264,14 +264,70 @@ def hosted_unreviewed(base: str, api_key: str | None, known: set[str]) -> list[s
         page += 1
 
 
+RESUME_AFTER_IDLE_CHECKS = 2      # LightRAG idle on this many passes in a row while a paper of ours is unfinished there
+RESUME_EVERY_SECONDS = 600        # at most one resume request in this time
+MAX_RESUME_REQUESTS = 3           # per paper; after that it is marked failed and the queue moves on
+GAVE_UP = "LightRAG did not resume this paper"
+_RESUME: dict = {"idle": 0, "last": 0.0, "asked": {}}   # asked: track id -> resume requests that covered that paper
+
+
+def resume_stranded(connection: sqlite3.Connection, rows: list, base: str, api_key: str | None) -> None:
+    """LightRAG holds papers of ours unfinished while LightRAG itself is idle: a restart cut them off, and LightRAG
+    does not pick them up again on its own (from 2026-12-02 12:17 UTC, right after a deploy, nothing moved for
+    more than 28 hours: one paper in progress, LightRAG idle, 160 papers waiting behind it). Ask LightRAG to
+    resume, with its own request for failed, pending or interrupted documents (what its Retry button sends; a
+    paper keeps its track ID, nothing is uploaded again, and each document LightRAG holds as failed gets one more
+    attempt from the same request). One request serves every unfinished paper. A paper covered by
+    MAX_RESUME_REQUESTS requests and still unfinished is marked failed so the queue moves on. Only the hosted
+    intake does this, and never while the queue is paused (see run_once)."""
+    try:
+        busy = bool(api_json(base, "GET", "/documents/pipeline_status", api_key=api_key).get("busy"))
+    except (OSError, ValueError):
+        return                                  # LightRAG not reachable right now: decide on a later pass
+    if busy:
+        _RESUME["idle"] = 0                     # it is working (on these papers or on others): nothing to do
+        return
+    _RESUME["idle"] += 1
+    if _RESUME["idle"] < RESUME_AFTER_IDLE_CHECKS or time.time() - _RESUME["last"] < RESUME_EVERY_SECONDS:
+        return
+    asked = _RESUME["asked"]
+
+    def keep(row, status: str, reason: str) -> None:
+        record(connection, row["pdf_sha256"], Path(row["pdf_path"]), status, doi=row["paper_doi"],
+               body_hash=row["body_sha256"], body_path=Path(row["body_path"]) if row["body_path"] else None,
+               source_id=row["source_id"], track_id=row["track_id"], reason=reason)
+
+    waiting = []
+    for row in rows:
+        if asked.get(row["track_id"], 0) >= MAX_RESUME_REQUESTS:
+            keep(row, "failed", f"{GAVE_UP} after {MAX_RESUME_REQUESTS} requests; inspect its document status")
+            print(f"failed: {Path(row['pdf_path']).name} (LightRAG did not resume it)")
+        else:
+            waiting.append(row)
+    if not waiting:
+        return
+    try:
+        api_json(base, "POST", "/documents/reprocess_failed", payload={}, api_key=api_key)
+    except (OSError, ValueError) as error:
+        print(f"resume request not accepted ({type(error).__name__}); trying again on a later pass")
+        return
+    _RESUME.update(idle=0, last=time.time())
+    for row in waiting:
+        asked[row["track_id"]] = asked.get(row["track_id"], 0) + 1
+        keep(row, "reprocessing", "LightRAG restarted while reading this paper; resumed automatically "
+                                  f"(request {asked[row['track_id']]} of {MAX_RESUME_REQUESTS})")
+        print(f"resumed: {Path(row['pdf_path']).name} (LightRAG was idle with this paper unfinished; "
+              f"request {asked[row['track_id']]} of {MAX_RESUME_REQUESTS})")
+
+
 def poll_submitted(connection: sqlite3.Connection, base: str,
-                   api_key: str | None) -> int:
+                   api_key: str | None, resume: bool = False) -> int:
     # A failed LightRAG job can later be recovered through its explicit
     # /reprocess_failed endpoint. Reconcile the same track ID; never re-upload.
-    newly_processed = 0
+    newly_processed, unfinished = 0, []
     for row in connection.execute(
         "SELECT * FROM papers WHERE status IN ('submitted','failed','reprocessing') AND track_id IS NOT NULL"
-    ):
+    ).fetchall():
         try:
             result = api_json(base, "GET", f"/documents/track_status/{row['track_id']}",
                               api_key=api_key)
@@ -279,7 +335,10 @@ def poll_submitted(connection: sqlite3.Connection, base: str,
             print(f"still waiting: {Path(row['pdf_path']).name} ({type(error).__name__})")
             continue
         statuses = {str(doc.get("status", "")).lower() for doc in result.get("documents", [])}
-        if row["status"] == "failed" and statuses & {
+        # A paper given up on (resume_stranded) keeps LightRAG's stale "processing" mark: that alone must not
+        # put it back in line, or it would hold the queue again. It is still recorded if LightRAG finishes it.
+        gave_up = row["status"] == "failed" and str(row["reason"] or "").startswith(GAVE_UP)
+        if row["status"] == "failed" and not gave_up and statuses & {
             "pending", "parsing", "analyzing", "processing", "preprocessed"
         }:
             record(connection, row["pdf_sha256"], Path(row["pdf_path"]), "reprocessing",
@@ -293,7 +352,10 @@ def poll_submitted(connection: sqlite3.Connection, base: str,
         elif "failed" in statuses:
             status, reason = "failed", "LightRAG reported failed; inspect its document status"
         else:
+            if row["status"] in ("submitted", "reprocessing"):
+                unfinished.append(row)
             continue
+        _RESUME["asked"].pop(row["track_id"], None)
         if status == row["status"]:
             continue
         record(connection, row["pdf_sha256"], Path(row["pdf_path"]), status,
@@ -303,7 +365,32 @@ def poll_submitted(connection: sqlite3.Connection, base: str,
         print(f"{status}: {Path(row['pdf_path']).name}")
         if status == "processed":
             newly_processed += 1
+    if not unfinished:
+        _RESUME["idle"] = 0
+    elif resume:
+        resume_stranded(connection, unfinished, base, api_key)
     return newly_processed
+
+
+def refusal_words(error: Exception) -> str:
+    """What stopped a model call, in a few safe words: the HTTP status and, for the usual ones, what it means
+    (until 2026-12-03 the ledger named only the error type, so an account without credit read as "HTTPError",
+    the same as any other refusal). Never the reply text or a key."""
+    if not isinstance(error, urllib.error.HTTPError):
+        return type(error).__name__
+    try:
+        detail = error.read(2000).decode("utf-8", "replace").lower()
+    except Exception:
+        detail = ""
+    if error.code == 402 or "credit balance" in detail or "usage limits" in detail:
+        return f"HTTP {error.code}: the model account is out of credit or over its spending limit"
+    if error.code in (401, 403):
+        return f"HTTP {error.code}: the model key was rejected"
+    if error.code == 429:
+        return "HTTP 429: the model rate limit was reached"
+    if error.code >= 500:
+        return f"HTTP {error.code}: the model service had an error"
+    return f"HTTP {error.code}"
 
 
 def process_pdf(path: Path, inbox: Path, output: Path, graph: Path,
@@ -402,10 +489,11 @@ def process_pdf(path: Path, inbox: Path, output: Path, graph: Path,
                                    pdf_hash, path.stem)
         print(f"claims: {path.name}; {len(extracted['claims'])} evidence-linked candidates")
     except (OSError, ValueError, KeyError, ET.ParseError) as error:
+        what = refusal_words(error)
         record(connection, pdf_hash, path, "retry_wait", doi=doi,
                body_hash=body_digest, body_path=body_path, source_id=source_id,
-               reason=f"Local claim extraction: {type(error).__name__}; graph not submitted")
-        print(f"waiting for claim extraction: {path.name} ({type(error).__name__})")
+               reason=f"Local claim extraction: {what}; graph not submitted")
+        print(f"waiting for claim extraction: {path.name} ({what})")
         return
     # Save intent BEFORE the network call. A crash or timeout must never cause
     # an automatic second submission with an unknown first outcome.
@@ -460,7 +548,9 @@ def run_once(args: argparse.Namespace, connection: sqlite3.Connection) -> None:
                 _SYNC_PENDING.touch()
             sync_to_neon_if_pending()
         return
-    if poll_submitted(connection, args.lightrag_url, args.api_key):
+    # resume: the hosted intake asks LightRAG to pick up a paper it was cut off from. Not while paused (above), and
+    # not on a local graph, where a person repairs a stopped paper by hand.
+    if poll_submitted(connection, args.lightrag_url, args.api_key, resume=continue_on_failure()):
         _SYNC_PENDING.parent.mkdir(parents=True, exist_ok=True)
         _SYNC_PENDING.touch()
     sync_to_neon_if_pending()

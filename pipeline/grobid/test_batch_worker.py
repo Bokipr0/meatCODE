@@ -1,4 +1,4 @@
-# Last updated: 2026-11-22 11:55 UTC · Claude (Fable 5.2) · continue-on-failure mode + retry cap tests · 2026-11-21 Sonnet 5.5 · hosted-target checks added (28 grobid tests pass)
+# Last updated: 2026-12-03 16:40 UTC · Claude (Fable 5.2, KG cloud session) · a paper cut off by a LightRAG restart is resumed automatically; a refused model call says what it was · prior: 2026-11-22 11:55 UTC · Claude (Fable 5.2) · continue-on-failure mode + retry cap tests · 2026-11-21 Sonnet 5.5 · hosted-target checks added (28 grobid tests pass)
 """Regression checks for paper-level, pre-graph deduplication."""
 
 from pathlib import Path
@@ -294,6 +294,125 @@ class BatchWorkerTests(unittest.TestCase):
         self.assertEqual(self.status(pdf), "processed")
         self.assertEqual(request.call_args.args[2],
                          "/documents/track_status/insert-original")
+
+    def _stranded(self, name="cut-off.pdf", status="submitted"):
+        pdf = self.pdf(name, "bytes " + name)
+        worker.record(self.ledger, worker.hashlib.sha256(pdf.read_bytes()).hexdigest(), pdf, status, doi="10.1234/" + name,
+                      source_id="doi-" + name + ".txt", track_id="insert-" + name)
+        worker._RESUME.update(idle=0, last=0.0, asked={})
+        return pdf
+
+    def _lightrag(self, calls, documents, busy=False, refuse_resume=False):
+        def api(base, method, path, payload=None, api_key=None):
+            calls.append((method, path))
+            if path.startswith("/documents/track_status/"):
+                return {"documents": documents}
+            if path == "/documents/pipeline_status":
+                return {"busy": busy}
+            if path == "/documents/reprocess_failed":
+                if refuse_resume:
+                    raise urllib.error.URLError("down")
+                return {"status": "reprocessing_started"}
+            raise AssertionError(path)
+        return patch.object(worker, "api_json", api)
+
+    def _poll(self, times=1, resume=True):
+        for _ in range(times):
+            found = worker.poll_submitted(self.ledger, "http://localhost:9621", None, resume=resume)
+        return found
+
+    RESUME = ("POST", "/documents/reprocess_failed")
+
+    def test_a_paper_cut_off_by_a_lightrag_restart_is_resumed_automatically(self):
+        """From 2026-12-02 12:17 UTC a deploy restarted LightRAG mid-paper and nothing moved for more than a day."""
+        pdf, calls = self._stranded(), []
+        with self._lightrag(calls, [{"status": "processing"}]):
+            self._poll()                                                                   # idle once: could be between two steps
+            self.assertEqual(self.status(pdf), "submitted"); self.assertNotIn(self.RESUME, calls)
+            self._poll()                                                                   # idle twice in a row: it was cut off
+        self.assertEqual(calls.count(self.RESUME), 1); self.assertEqual(self.status(pdf), "reprocessing")
+        reason = self.ledger.execute("SELECT reason, track_id FROM papers").fetchone()
+        self.assertIn("resumed automatically (request 1 of 3)", reason[0]); self.assertEqual(reason[1], "insert-cut-off.pdf")   # same track ID, nothing uploaded again
+        with self._lightrag(calls, [{"status": "processing"}]):
+            self._poll(5)                                                                  # still idle minutes later: no second request yet
+        self.assertEqual(calls.count(self.RESUME), 1)
+        with self._lightrag(calls, [{"status": "processed"}]):
+            self.assertEqual(self._poll(), 1)
+        self.assertEqual(self.status(pdf), "processed"); self.assertEqual(worker._RESUME["asked"], {})
+
+    def test_a_working_lightrag_a_paused_queue_and_a_local_graph_are_left_alone(self):
+        pdf, calls = self._stranded(), []
+        with self._lightrag(calls, [{"status": "processing"}], busy=True):                 # LightRAG is reading it: just wait
+            self._poll(4)
+        with self._lightrag(calls, [{"status": "processing"}]):                            # paused queue or local graph (no resume asked for): nothing is restarted
+            self._poll(4, resume=False)
+        self.assertNotIn(self.RESUME, calls); self.assertEqual(self.status(pdf), "submitted")
+        with self._lightrag(calls, [{"status": "processing"}], refuse_resume=True):         # LightRAG does not take the request: try again later
+            self._poll(2)
+        self.assertEqual(self.status(pdf), "submitted")
+
+    def test_one_idle_check_before_and_one_after_a_finished_paper_do_not_add_up(self):
+        self._stranded("first.pdf"); calls = []
+        with self._lightrag(calls, [{"status": "processing"}]):
+            self._poll()                                                                   # idle once
+        with self._lightrag(calls, [{"status": "processed"}]):
+            self._poll()                                                                   # it finished after all
+        second = self.pdf("second.pdf", "bytes second")
+        worker.record(self.ledger, worker.hashlib.sha256(second.read_bytes()).hexdigest(), second, "submitted", doi="10.1234/second",
+                      source_id="doi-second.txt", track_id="insert-second")
+        with self._lightrag(calls, [{"status": "pending"}]):
+            self._poll()                                                                   # the next paper, seen idle once: not yet "cut off"
+        self.assertNotIn(self.RESUME, calls); self.assertEqual(self.status(second), "submitted")
+
+    def test_one_request_serves_every_unfinished_paper(self):
+        papers, calls = [self._stranded(name, status) for name, status in (("a.pdf", "submitted"), ("b.pdf", "reprocessing"), ("c.pdf", "reprocessing"))], []
+        with self._lightrag(calls, [{"status": "pending"}]):
+            self._poll(6)
+        self.assertEqual(calls.count(self.RESUME), 1); self.assertEqual([self.status(p) for p in papers], ["reprocessing"] * 3)
+
+    def test_after_three_requests_the_paper_fails_and_the_queue_moves_on(self):
+        pdf, calls = self._stranded(), []
+        with self._lightrag(calls, [{"status": "processing"}]), patch.object(worker, "RESUME_EVERY_SECONDS", 0):   # LightRAG never picks it up
+            self._poll(8)
+            self.assertEqual(calls.count(self.RESUME), 3); self.assertEqual(self.status(pdf), "failed")
+            self.assertIn("did not resume this paper after 3 requests", self.ledger.execute("SELECT reason FROM papers").fetchone()[0])
+            self._poll(6)                                                                  # LightRAG's stale "processing" mark must not put it back in line
+            self.assertEqual(calls.count(self.RESUME), 3); self.assertEqual(self.status(pdf), "failed")
+        with self._lightrag(calls, [{"status": "processed"}]):                             # someone repaired it in LightRAG later: recorded
+            self.assertEqual(self._poll(), 1)
+        self.assertEqual(self.status(pdf), "processed")
+
+    def test_a_paper_lightrag_no_longer_knows_fails_the_same_way(self):
+        pdf, calls = self._stranded(), []
+        with self._lightrag(calls, []), patch.object(worker, "RESUME_EVERY_SECONDS", 0):
+            self._poll(12)
+        self.assertEqual(calls.count(self.RESUME), 3); self.assertEqual(self.status(pdf), "failed")
+
+    def test_only_the_running_hosted_intake_asks_for_a_resume(self):
+        """A paused queue restarts nothing, and a local graph is repaired by hand as before."""
+        args, asked = self._hosted_args(), []
+        def poll(connection, base, api_key, resume=False):
+            asked.append(resume); return 0
+        for cloud, paused in ((True, False), (True, True), (False, False)):
+            (args.output / "pause.json").write_text('{"paused": %s}' % ("true" if paused else "false"))
+            with patch.dict(os.environ, {"INGEST_CONTINUE_ON_FAILURE": "1" if cloud else "0"}), \
+                 patch.object(worker, "poll_submitted", poll), patch.object(worker, "sync_to_neon_if_pending", lambda: None):
+                worker.run_once(args, self.ledger)
+        self.assertEqual(asked, [True, False, False])
+
+    def test_a_refused_model_call_says_what_it_was(self):
+        import io
+        def refused(code, body):
+            return urllib.error.HTTPError("https://api.example/v1/messages", code, "x", {}, io.BytesIO(body.encode()))
+        self.assertEqual(worker.refusal_words(refused(400, '{"error":{"message":"Your credit balance is too low to access the API."},"request_id":"req_1"}')),
+                         "HTTP 400: the model account is out of credit or over its spending limit")
+        self.assertEqual(worker.refusal_words(refused(401, "invalid x-api-key sk-secret")), "HTTP 401: the model key was rejected")
+        self.assertEqual(worker.refusal_words(refused(429, "")), "HTTP 429: the model rate limit was reached")
+        self.assertEqual(worker.refusal_words(refused(529, "")), "HTTP 529: the model service had an error")
+        self.assertEqual(worker.refusal_words(refused(400, "max_tokens: too large")), "HTTP 400")
+        self.assertEqual(worker.refusal_words(TimeoutError("slow")), "TimeoutError")
+        for words in (worker.refusal_words(refused(401, "invalid x-api-key sk-secret")), worker.refusal_words(refused(400, "req_1 secret"))):
+            self.assertNotIn("secret", words); self.assertNotIn("req_", words)
 
 
 if __name__ == "__main__":
