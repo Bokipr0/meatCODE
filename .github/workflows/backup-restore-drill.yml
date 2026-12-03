@@ -18,10 +18,10 @@ jobs:
   drill:
     name: Restore the newest backup and check it
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120   # was 30: the first scheduled drill (3 Dec) was cut off at 30 minutes, mid-restore
     services:
       postgres:
-        image: postgres:17
+        image: pgvector/pgvector:pg17   # Postgres 17 with pgvector: the knowledge-graph tables hold vector columns
         env:
           POSTGRES_PASSWORD: drill-only-local
         ports:
