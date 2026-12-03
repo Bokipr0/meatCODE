@@ -1,4 +1,4 @@
-# Last updated: 2026-12-02 13:00 UTC · Claude (Fable 5.2) · the graph search no longer waits for LightRAG's own keyword model step (the search text is sent as the keywords), and when the search by meaning does not answer the records are found by entity name instead. Prior: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · hosted graph is no longer downloaded whole (staging ran out of memory at 17,700 entities): evidence is what LightRAG's search returns, status reads a light entity list; one graph read at a time; model-service refusals (no credit, rate limit, overload, timeout) are told in plain words. Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · replies carry brief.search and graph_version so the research log can record what was searched and on which graph. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: no more 'what kind of help?' check; the question step works out what the user is interested in (topic), asks at most 2 questions about the SUBJECT (directions the graph has near the user's words; formulation parameters only for an explicit how-do-I-make request) and writes a clean graph search phrase; retrieval drops filler turns and uses that phrase; the answer prompt answers the stated interest, ignores off-topic records, never opens with what is missing and never uses Next step to ask for more; replies carry brief.topic ('Understood as'). Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · (1) the model reply is read tolerantly (text after the JSON no longer fails the request: 'Extra data' on staging), with plain wording for an unusable reply; (2) the graph is the primary evidence, not a closed set: where it is silent the model completes the answer from established knowledge, uncited and flagged (supplemented + supplement_note, source knowledge_graph_plus_model), also when no record matches; KG_ORACLE_SUPPLEMENT=0 restores graph-only. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
+# Last updated: 2026-12-02 13:20 UTC · Claude (Fable 5.2) · on the staging server every question and map correction is also recorded (kg_dev_log, dev database); production is unchanged. Prior: 2026-12-02 13:00 UTC · Claude (Fable 5.2) · the graph search no longer waits for LightRAG's own keyword model step (the search text is sent as the keywords), and when the search by meaning does not answer the records are found by entity name instead. Prior: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · hosted graph is no longer downloaded whole (staging ran out of memory at 17,700 entities): evidence is what LightRAG's search returns, status reads a light entity list; one graph read at a time; model-service refusals (no credit, rate limit, overload, timeout) are told in plain words. Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · replies carry brief.search and graph_version so the research log can record what was searched and on which graph. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: no more 'what kind of help?' check; the question step works out what the user is interested in (topic), asks at most 2 questions about the SUBJECT (directions the graph has near the user's words; formulation parameters only for an explicit how-do-I-make request) and writes a clean graph search phrase; retrieval drops filler turns and uses that phrase; the answer prompt answers the stated interest, ignores off-topic records, never opens with what is missing and never uses Next step to ask for more; replies carry brief.topic ('Understood as'). Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · (1) the model reply is read tolerantly (text after the JSON no longer fails the request: 'Extra data' on staging), with plain wording for an unusable reply; (2) the graph is the primary evidence, not a closed set: where it is silent the model completes the answer from established knowledge, uncited and flagged (supplemented + supplement_note, source knowledge_graph_plus_model), also when no record matches; KG_ORACLE_SUPPLEMENT=0 restores graph-only. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
 """Graph-only Oracle. Feedback augments a provenance-labelled graph overlay.
 
 Two graph sources (read-only):
@@ -24,6 +24,10 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
 import graph_feedback_sync
+try:                                   # staging-only record of questions (dev database); absent or broken: no record
+    import kg_dev_log
+except Exception:
+    kg_dev_log = None
 try:                                   # the classic Oracle's elicitation step (prompt + parsing only)
     import oracle_guided
 except Exception:                      # module missing: the graph Oracle simply answers without asking first
@@ -937,6 +941,7 @@ def dispatch(action, body, session, call_model):
                 state = state_read()
                 revision = state['revision']
             return dict(size, ready=True, feedback_revision=revision,
+                staging_log=bool(kg_dev_log and kg_dev_log.on()),     # staging only: questions asked here are recorded for the team
                 source=source_label(), explorer_url=explorer_url(),
                 retrieval=('lightrag_query' if source_label() == 'hosted_lightrag_graph'
                            and os.environ.get('KG_ORACLE_REMOTE_QUERY', '1') != '0' else 'keyword'),
@@ -1042,7 +1047,19 @@ def model_fault(exc):
     return None
 
 
+def staging_record(handler, action, body, started, result=None, error=None):
+    """Staging server only: note this question or map correction for the team (kg_dev_log). Never affects the reply."""
+    if kg_dev_log is None or action not in ('ask', 'feedback'):
+        return
+    try:
+        kg_dev_log.record(handler.headers.get('X-KG-Session', ''), action, body, result=result, error=error,
+                          duration_ms=int((time.time() - started) * 1000))
+    except Exception:
+        pass
+
+
 def handle(handler, action, client, model):
+    started, body = time.time(), {}
     try:
         if source_label() != 'hosted_lightrag_graph':  # native write-back is loopback-only; hosted = read-only + overlay
             graph_feedback_sync.start_worker(sys.modules[__name__])
@@ -1059,17 +1076,23 @@ def handle(handler, action, client, model):
                 timeout=60,messages=[{'role':'user','content':prompt}])
             return ''.join(b.text for b in response.content if getattr(b,'type',None)=='text')
         result=dispatch(action,body,handler.headers.get('X-KG-Session',''),reason)
+        staging_record(handler, action, body, started, result=result)
         return handler._send_json(result)
     except ValueError as exc:
+        staging_record(handler, action, body, started, error=('invalid', str(exc)))
         return handler._send_json({'error':str(exc)},400)
     except RuntimeError as exc:
+        staging_record(handler, action, body, started, error=('graph_unavailable', str(exc)))
         return handler._send_json({'error':str(exc)},503)
     except Exception as exc:
         if getattr(exc, 'status_code', None) in (401,403):
+            staging_record(handler, action, body, started, error=('model_credential', 'The reasoning-model credential was rejected.'))
             return handler._send_json({'error':'The reasoning-model credential was rejected. Update the local Anthropic API key and restart the demo.'},503)
         # Say WHY in the server log (type + short message, never the prompt or a key); the person sees fixed wording.
         sys.stderr.write('[graph-oracle] %s failed: %s %s\n' % (action, type(exc).__name__, str(exc)[:300]))
         fault = model_fault(exc)
         if fault:                                       # the model service refused or failed: say which, in plain words
+            staging_record(handler, action, body, started, error=fault)
             return handler._send_json({'error': fault[1], 'code': fault[0]}, 503)
+        staging_record(handler, action, body, started, error=('internal', 'Graph Oracle is unavailable.'))
         return handler._send_json({'error':'Graph Oracle is unavailable. Your previous maps are preserved. Retry shortly.','code':'internal'},503)
