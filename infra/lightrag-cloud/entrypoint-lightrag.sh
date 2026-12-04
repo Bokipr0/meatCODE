@@ -1,5 +1,5 @@
 #!/bin/sh
-# Last updated: 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · optional copy to Postgres and a guarded switch to serve from it (off unless set by hand) · prev 2026-11-21 23:20 UTC · Claude (Opus 5.5) · seed URL trim + secret-free 403 diagnostics; URL-shape check no longer contains a literal "Signature=" (tripped check_private.sh) · prev 21:34 Sonnet 5.5
+# Last updated: 2026-12-04 10:25 UTC · Claude (Fable 5.2, graph audit session) · export helper starts only after LightRAG listens on its port (Render was routing the public address to the helper) · prev 2026-12-03 Fable 5.2 copy to Postgres + guarded switch · prev 2026-11-21 23:20 UTC · Claude (Opus 5.5) · seed URL trim + secret-free 403 diagnostics; URL-shape check no longer contains a literal "Signature=" (tripped check_private.sh) · prev 21:34 Sonnet 5.5
 # Refuses to start unauthenticated. Seeds an EMPTY disk from a verified baseline archive.
 set -eu
 [ -n "${LIGHTRAG_API_KEY:-}" ] || { echo "FATAL: LIGHTRAG_API_KEY is required" >&2; exit 1; }
@@ -30,9 +30,8 @@ if [ -z "$(ls -A "$WORKING_DIR" 2>/dev/null)" ]; then
 else
   echo "Workspace already populated: not seeding (disk is authoritative)."
 fi
-# Private export of the workspace for the nightly backup (port 9700, private network only, API key required).
-# Started in the background; if it stops, LightRAG keeps running.
-python3 /app/kg_export.py &
+# The private export helper (port 9700) is started at the END of this script, only once LightRAG answers on its
+# own port: see the note there.
 
 # --- Postgres (Neon) storage, 2026-12-03. Three hand-set variables on this service; none set = files, as before. ---
 # KG_MIGRATE_TO_POSTGRES=check  compare the files with Postgres and print the result (writes no data)
@@ -96,4 +95,18 @@ if [ "${KG_STORAGE:-}" = "postgres" ]; then
     echo "KG_STORAGE=postgres ignored for now: no complete copy of the current files. Serving from files."
   fi
 fi
+# 3. Private export of the workspace for the nightly backup (port 9700, private network only, API key required).
+#    It starts only AFTER LightRAG is listening on its own port. Started first, its port was the only open one for
+#    a moment, Render sent the public address to it, and LightRAG ran unreachable (4 Dec, twice).
+#    If it stops, LightRAG keeps running.
+( python3 -c '
+import os, socket, time
+port = int(os.environ.get("PORT", "9621"))
+while True:
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=2).close(); break
+    except OSError:
+        time.sleep(2)
+time.sleep(20)
+'; exec python3 /app/kg_export.py ) &
 exec lightrag-server
