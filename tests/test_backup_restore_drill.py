@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · restore drill: TOC reading, error triage, pass/fail decision (no database needed)
+# Last updated: 2026-12-04 UTC · Claude (Fable 5.2, graph audit session) · the drill database password survives, real credentials do not · prev: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · restore drill: TOC reading, error triage, pass/fail decision (no database needed)
 import importlib.util, sys, unittest
 from pathlib import Path
 from unittest import mock
@@ -19,6 +19,17 @@ TOC = """;
 
 
 class DrillTests(unittest.TestCase):
+
+    def test_drill_database_password_is_kept_and_real_credentials_are_not(self):
+        source = {"PGPASSWORD": "drill-only-local", "PGHOST": "localhost"}
+        with mock.patch.dict("os.environ", {"PGPASSWORD": "drill-only-local", "AWS_SECRET_ACCESS_KEY": "x",
+                                            "SCIENCE_DATABASE_URL_UNPOOLED": "postgresql://real"}):
+            env = drill.drill_pg_env()
+        self.assertEqual(env.get("PGPASSWORD"), "drill-only-local")
+        self.assertNotIn("AWS_SECRET_ACCESS_KEY", env)
+        self.assertNotIn("SCIENCE_DATABASE_URL_UNPOOLED", env)
+        self.assertEqual(drill.drill_pg_env(source).get("PGPASSWORD"), "drill-only-local")
+
     def test_toc_lists_tables_and_drops_only_the_neon_extension(self):
         tables, with_data, keep = drill.toc_tables(TOC)
         self.assertEqual(tables, {"public.sources", "moldedup.synonyms"}); self.assertEqual(with_data, tables)
