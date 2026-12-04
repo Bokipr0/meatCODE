@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Restore drill: prove the newest nightly backup can really be loaded.
 
-Last updated: 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · creates the vector extension in the drill database when an archive needs it (knowledge-graph embeddings) · prev: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · first version.
+Last updated: 2026-12-04 UTC · Claude (Fable 5.2, graph audit session) · the drill database password reaches dropdb / createdb / psql / pg_restore (drill #2 failed on "dropdb failed" because it was stripped) · prev: 2026-12-03 same session, vector extension in the drill database · prev: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · first version.
 
 Reads `<prefix>/latest/manifest.json` from the backup bucket, downloads every file it lists, checks each
 against its recorded SHA-256, then:
@@ -78,11 +78,24 @@ def fetch(bucket: str, key: str, target: Path, sha256: str) -> None:
         raise backup.BackupError(f"Checksum mismatch after download: {key}")
 
 
+def drill_pg_env(source=None) -> dict[str, str]:
+    """Environment for dropdb / createdb / psql / pg_restore against the job's own throwaway Postgres.
+
+    The shared helper removes every credential, PGPASSWORD included, so on 3 Dec (drill #2) dropdb could not sign
+    in to the throwaway database and every database part failed. That one password is put back here; it belongs
+    to the job's local Postgres only. Real database URLs and AWS keys stay removed."""
+    env = backup._plain_process_env()
+    password = (os.environ if source is None else source).get("PGPASSWORD")
+    if password:
+        env["PGPASSWORD"] = password
+    return env
+
+
 def drill_database(entry: dict, bucket: str, temp: Path) -> dict:
     label = re.sub(r"[^a-z0-9_]", "", str(entry["database"]).lower()) or "db"
     dump, name = temp / f"{label}.dump", f"drill_{label}"
     fetch(bucket, entry["s3_key"], dump, entry["sha256"])
-    pg_env = backup._plain_process_env()
+    pg_env = drill_pg_env()
     listing = run(["pg_restore", "--list", str(dump)], env=pg_env).stdout
     tables, with_data, keep = toc_tables(listing)
     (temp / f"{label}.list").write_text("\n".join(keep) + "\n")
