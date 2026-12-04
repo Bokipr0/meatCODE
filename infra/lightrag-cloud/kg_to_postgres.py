@@ -156,6 +156,8 @@ class Target:
             dim = int(os.environ.get("EMBEDDING_DIM", "1024"))
 
             async def fake(texts, **_):
+                if os.environ.get("KG_TEST_FORBID_EMBEDDING"):
+                    raise RuntimeError("the embedding service was called although every vector should be reused")
                 out = np.zeros((len(texts), dim), dtype=np.float32)
                 for i, t in enumerate(texts):
                     seed = int.from_bytes(hashlib.sha256(t.encode()).digest()[:8], "big")
@@ -167,6 +169,42 @@ class Target:
             tool.embedding_func = tool.build_embedding_func()
             if tool.embedding_func is None:
                 raise SystemExit("the embedding settings could not be loaded; nothing was changed")
+        # Vectors are REUSED from LightRAG's own vector files wherever the text is unchanged; the embedding service
+        # is called only for texts that have no stored vector. Re-embedding all 50,000 texts in one go hit the
+        # service's rate limit (copy 8, 3 Dec: "RateLimitError", 9 failed batches) and is not needed.
+        self.real_embedding = tool.embedding_func
+        self.reuse = {"index": {}, "matrix": None, "reused": 0, "embedded": 0}
+        from lightrag.utils import EmbeddingFunc as _EmbeddingFunc
+        real, reuse = self.real_embedding, self.reuse
+
+        async def reuse_or_embed(texts, **_):
+            import numpy as np
+            out = np.zeros((len(texts), real.embedding_dim), dtype=np.float32)
+            missing = []
+            for i, text in enumerate(texts):
+                row = reuse["index"].get(hashlib.sha1(text.encode("utf-8")).digest())
+                if row is None:
+                    missing.append(i)
+                else:
+                    out[i] = reuse["matrix"][row]
+            for start in range(0, len(missing), 16):                     # small, polite batches with back-off
+                part = missing[start:start + 16]
+                for attempt, pause in enumerate((0, 10, 20, 40, 60, 90)):
+                    if pause:
+                        await asyncio.sleep(pause)
+                    try:
+                        out[part] = await real([texts[i] for i in part])
+                        break
+                    except Exception as error:      # noqa: BLE001 - rate limits and timeouts are retried
+                        if attempt == 5:
+                            raise
+                        log(f"embedding service: {type(error).__name__}; retrying")
+            reuse["reused"] += len(texts) - len(missing)
+            reuse["embedded"] += len(missing)
+            return out
+        tool.embedding_func = _EmbeddingFunc(embedding_dim=real.embedding_dim, func=reuse_or_embed,
+                                             max_token_size=getattr(real, "max_token_size", None),
+                                             model_name=getattr(real, "model_name", None))
         self.config = tool.build_global_config()
         self.embedding = tool.embedding_func
         workspace = os.getenv("WORKSPACE", "")
@@ -325,17 +363,99 @@ async def copy_graph(nodes, edges, graph, apply: bool) -> dict:
     return result
 
 
-async def vectors(target: Target, passages: int, entities: int, relations: int, apply: bool) -> dict:
+def iter_array_after(path: Path, marker: str, block: int = 1 << 20):
+    """Yield the elements of the JSON array that follows `marker` near the start of the file, one at a time."""
+    decoder = json.JSONDecoder()
+    with path.open(encoding="utf-8") as f:
+        buffer = f.read(block)
+        start = buffer.find(marker)
+        if start < 0:
+            raise ValueError(f"{path.name}: no {marker!r} near the start")
+        buffer, pos = buffer[start + len(marker):], 0
+        while True:
+            while pos < len(buffer) and buffer[pos] in " \t\r\n,":
+                pos += 1
+            if pos >= len(buffer):
+                more = f.read(block)
+                if not more:
+                    raise ValueError(f"{path.name} ends inside the array")
+                buffer, pos = more, 0
+                continue
+            if buffer[pos] == "]":
+                return
+            while True:
+                try:
+                    value, end = decoder.raw_decode(buffer, pos)
+                    after = end
+                    while buffer[after] in " \t\r\n":
+                        after += 1
+                    if buffer[after] not in ",]":
+                        raise IndexError
+                    break
+                except (json.JSONDecodeError, IndexError):
+                    more = f.read(block)
+                    if not more:
+                        raise ValueError(f"{path.name} ends in the middle of a record") from None
+                    buffer, pos = buffer[pos:] + more, 0
+            yield value
+            buffer, pos = buffer[end:], 0
+
+
+def stored_vectors(path: Path):
+    """LightRAG's file vector store: {text hash: row}, and the matrix of vectors (rows in the order of its records).
+    Read as a stream: only the hashes and the matrix itself are held, never the whole file."""
+    import base64
+    import mmap
+    import re
+    import numpy as np
+    if not path.exists():
+        return {}, None
+    with path.open("rb") as f:
+        head = f.read(200).decode("utf-8", "replace")
+        found = re.search(r'"embedding_dim":\s*(\d+)', head)
+        if not found:
+            raise ValueError(f"{path.name}: no embedding_dim")
+        dim = int(found.group(1))
+        with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as view:
+            marker = b'], "matrix": "'
+            start = view.rfind(marker)
+            end = view.rfind(b'"')
+            if start < 0 or end <= start:
+                raise ValueError(f"{path.name}: no matrix")
+            start += len(marker)
+            matrix = np.empty(((end - start) // 4 * 3 // 4 // dim, dim), dtype=np.float32)
+            flat, written, step = matrix.reshape(-1).view(np.uint8), 0, 4 * (1 << 20)      # base64 decodes in 4-char units
+            for offset in range(start, end, step):
+                raw = base64.b64decode(view[offset:min(offset + step, end)])
+                usable = min(len(raw), len(flat) - written)
+                flat[written:written + usable] = np.frombuffer(raw, dtype=np.uint8)[:usable]
+                written += usable
+            if written != len(flat):
+                raise ValueError(f"{path.name}: the matrix is shorter than its records")
+    index = {}
+    for row, record in enumerate(iter_array_after(path, '"data": [')):
+        text = record.get("content") if isinstance(record, dict) else None
+        if isinstance(text, str) and row < len(matrix):
+            index[hashlib.sha1(text.encode("utf-8")).digest()] = row
+    return index, matrix
+
+
+async def vectors(target: Target, folder: Path, passages: int, entities: int, relations: int, apply: bool) -> dict:
     from lightrag.tools.rebuild_vdb import (check_vdb_consistency, rebuild_chunks_vdb, rebuild_entities_vdb,
                                             rebuild_relationships_vdb)
     failed = []
     if apply:
-        jobs = (("entity", lambda: rebuild_entities_vdb(target.graph, target.entities, target.config)),
-                ("relation", lambda: rebuild_relationships_vdb(target.graph, target.relations, target.config)),
-                ("passage", lambda: rebuild_chunks_vdb(target.kv["text_chunks"], target.chunks)))
-        for label, job in jobs:
+        jobs = (("entity", "vdb_entities.json", lambda: rebuild_entities_vdb(target.graph, target.entities, target.config)),
+                ("relation", "vdb_relationships.json", lambda: rebuild_relationships_vdb(target.graph, target.relations, target.config)),
+                ("passage", "vdb_chunks.json", lambda: rebuild_chunks_vdb(target.kv["text_chunks"], target.chunks)))
+        for label, file_name, job in jobs:
             started = time.time()
+            target.reuse.update(reused=0, embedded=0)
+            target.reuse["index"], target.reuse["matrix"] = stored_vectors(folder / file_name)
             stats = await job()
+            log(f"{label} vectors: {target.reuse['reused']} reused from LightRAG's files, "
+                f"{target.reuse['embedded']} newly embedded")
+            target.reuse["index"], target.reuse["matrix"] = {}, None
             log(f"{label} vectors rebuilt in {time.time() - started:.0f}s: "
                 f"{json.dumps({k: v for k, v in stats.items() if isinstance(v, (int, str))})}")
             if stats.get("errors") or stats.get("failed_batches"):
@@ -378,7 +498,7 @@ async def run(args) -> bool:
         results.append(await copy_graph(nodes, edges, target.graph, args.apply))
         relations = len({tuple(sorted((u, v))) for u, v, _ in edges})
         if not args.skip_vectors:
-            results.append(await vectors(target, counts["text_chunks"], len(nodes), relations, args.apply))
+            results.append(await vectors(target, folder, counts["text_chunks"], len(nodes), relations, args.apply))
     finally:
         await target.close()
     after = fingerprint(folder)
