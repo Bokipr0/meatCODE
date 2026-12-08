@@ -1,4 +1,4 @@
-# Last updated: 2026-12-08 · Claude (Fable 5.2) · live indicator must never request /graphs; node count from /graph/label/list; back-off · prior: 2026-12-02 · Claude (Fable 5.2) · + pause / resume · prior: 2026-12-01 · Claude (Opus 5.5) · + uploader on recent rows · prior: 2026-12-01 · Claude (Opus 5.5) · + every failed/held paper listed and its PDF/text viewable by signed-in users only · prior: 2026-11-22 04:20 UTC · Claude (Fable 5.2) · intake: username/password sign-in, lockout, optional key, rights gate, PDF check, dedupe, audit, status
+# Last updated: 2026-12-08 22:06 UTC · Claude (Opus 5.5) · + parsed-papers export (machine key only, manifest checks, no inbox PDFs, ledger copied) · prior: 2026-12-08 · Claude (Fable 5.2) · live indicator must never request /graphs; node count from /graph/label/list; back-off · prior: 2026-12-02 · Claude (Fable 5.2) · + pause / resume · prior: 2026-12-01 · Claude (Opus 5.5) · + uploader on recent rows · prior: 2026-12-01 · Claude (Opus 5.5) · + every failed/held paper listed and its PDF/text viewable by signed-in users only · prior: 2026-11-22 04:20 UTC · Claude (Fable 5.2) · intake: username/password sign-in, lockout, optional key, rights gate, PDF check, dedupe, audit, status
 import base64, http.client, json, os, sqlite3, sys, tempfile, threading, unittest, unittest.mock
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -232,4 +232,30 @@ class IntakeTests(unittest.TestCase):
         c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port); c.request("GET", "/api/ledger-export", headers={"X-Intake-Key": "k" * 40})
         r = c.getresponse(); raw = r.read()
         self.assertEqual(r.status, 200); self.assertEqual(raw[:16], b"SQLite format 3\x00"); self.assertEqual(self.audit()[-1]["event"], "ledger_export")
+    def test_parsed_export_holds_grobid_output_ledger_and_records_but_no_pdfs(self):
+        import hashlib, io, tarfile
+        (s.BATCH / "abc.tei.xml").write_text("<TEI/>"); (s.BATCH / "abc.body.txt").write_text("body text")
+        (s.BATCH / "abc.anthropic.claims.json").write_text("{}"); (s.BATCH / "half.tmp").write_text("x")
+        (s.PROV / "abc.json").write_text('{"uploader": "Tester"}'); (s.INBOX / "abc-paper.pdf").write_bytes(PDF)
+        con = sqlite3.connect(s.BATCH / "papers.sqlite"); con.execute("CREATE TABLE IF NOT EXISTS papers (pdf_sha256 TEXT PRIMARY KEY, pdf_path TEXT, status TEXT)")
+        con.execute("INSERT OR REPLACE INTO papers (pdf_sha256, pdf_path, status) VALUES ('abc', 'x.pdf', 'processed')"); con.commit(); con.close()
+        self.assertEqual(self.req("GET", "/api/parsed-export", Authorization=basic())[0], 403)
+        self.assertEqual(self.req("GET", "/api/parsed-export")[0], 401)
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port); c.request("GET", "/api/parsed-export", headers={"X-Intake-Key": "k" * 40})
+        r = c.getresponse(); raw = r.read(); self.assertEqual(r.status, 200)
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
+            members = {m.name: tar.extractfile(m).read() for m in tar if m.isfile()}
+        names = list(members)
+        self.assertEqual(names[-1], "manifest.json")
+        manifest = json.loads(members["manifest.json"])
+        for name in ("batch/abc.tei.xml", "batch/abc.body.txt", "batch/abc.anthropic.claims.json", "provenance/abc.json", "batch/papers.sqlite", "audit.jsonl"):
+            self.assertIn(name, members)
+        self.assertNotIn("batch/half.tmp", members); self.assertFalse(any(n.startswith("inbox/") or n.endswith(".pdf") for n in names))
+        self.assertEqual(len([n for n in names if n == "batch/papers.sqlite"]), 1)      # the copy, never the live file as well
+        self.assertEqual(members["batch/papers.sqlite"][:16], b"SQLite format 3\x00")
+        listed = {f["name"]: f for f in manifest["files"]}
+        self.assertEqual(set(listed), set(names) - {"manifest.json"})
+        for name, f in listed.items():
+            self.assertEqual((f["bytes"], f["sha256"]), (len(members[name]), hashlib.sha256(members[name]).hexdigest()))
+        self.assertEqual(self.audit()[-1]["event"], "parsed_export")
 if __name__ == "__main__": unittest.main()
