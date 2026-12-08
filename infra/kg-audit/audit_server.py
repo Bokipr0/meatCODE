@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · reads the graph from LightRAG's Postgres tables when KG_DATABASE_URL is set (read-only session), file export and endpoint remain as fallbacks · prev 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · first version: nightly audit of the hosted knowledge graph, an editable table of proposed changes, and a guarded Apply that changes LightRAG only for the rows a signed-in person ticked.
+# Last updated: 2026-12-08 UTC · Claude (Fable 5.2) · the whole-graph download from LightRAG's API (GET /graphs label=*) is removed as a fallback: the same request from the intake page took LightRAG down on 8 Dec. The graph is read from LightRAG's Postgres tables (preferred) or the private file export; with neither, the run fails and says so · prev 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · reads the graph from LightRAG's Postgres tables when KG_DATABASE_URL is set (read-only session), file export and endpoint remain as fallbacks · prev 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · first version: nightly audit of the hosted knowledge graph, an editable table of proposed changes, and a guarded Apply that changes LightRAG only for the rows a signed-in person ticked.
 """MeatCODE knowledge-graph audit (Render web service).
 
 Every night (AUDIT_HOUR_UTC) and on request:
-  1. read a private copy of the graph (the LightRAG workspace export on the private network; fallback: LightRAG's API)
+  1. read the graph from LightRAG's own Postgres tables (KG_DATABASE_URL, read-only); fallback: the private workspace
+     export. The graph is never downloaded through LightRAG's API (that request took LightRAG down on 8 Dec 2026)
   2. rule checks (kg_rules.py): duplicate names, non-entities, per-paper quality
   3. agent checks (audit_agent.py, Claude): uncertain merges, relations spot-checked against their source
      passage, links the passage states but the graph lacks
@@ -174,23 +175,11 @@ def read_graphml(path: Path):
     return nodes, edges
 
 
-def read_api_graph():
-    """Fallback when the private export is not configured: LightRAG's own graph endpoint (no source passages)."""
-    status, graph = lightrag("GET", "/graphs", query={"label": "*", "max_depth": 10, "max_nodes": 1000000}, timeout=900)
-    if status != 200 or not isinstance(graph, dict):
-        raise ValueError(f"LightRAG did not return the graph (status {status})")
-    nodes = {}
-    for n in graph.get("nodes", []):
-        p = n.get("properties", {})
-        nodes[n["id"]] = {"entity_type": p.get("entity_type", ""), "description": (p.get("description") or "")[:700],
-                          "file_path": p.get("file_path", ""), "chunks": chunk_ids(p.get("source_id", ""), 8)}
-    edges = []
-    for e in graph.get("edges", []):
-        p = e.get("properties", {})
-        edges.append({"s": e["source"], "t": e["target"], "description": (p.get("description") or "")[:700],
-                      "keywords": (p.get("keywords") or "")[:200], "file_path": p.get("file_path", ""),
-                      "chunks": chunk_ids(p.get("source_id", ""), 4)})
-    return nodes, edges, bool(graph.get("is_truncated"))
+# There is deliberately no reader for LightRAG's graph endpoint (GET /graphs label=*). It makes LightRAG build the
+# whole graph in memory for one reply; on 8 Dec 2026 that request, sent by the intake page, took the service down and
+# kept it down across restarts. Read the Postgres tables or the file export instead.
+NO_SOURCE = ("no graph source could be read: set KG_DATABASE_URL (LightRAG's Postgres tables) on this service; "
+             "the graph is not downloaded through LightRAG's API")
 
 
 def pg_connect():
@@ -410,26 +399,24 @@ def run_audit(trigger: str) -> None:
                              (now(), "running", trigger, "", "{}")).lastrowid
     note, stats, status = [], {}, "finished"
     try:
-        files, truncated, from_db, doc_status = {}, False, False, {}
+        files, from_db, doc_status = {}, False, {}
         if KG_DB:
             try:
                 nodes, edges, doc_status = read_postgres()
                 from_db = True
             except Exception as error:      # noqa: BLE001 - any database fault falls back to the other sources
-                note.append(f"graph database not readable ({type(error).__name__}); used the file export")
+                note.append(f"graph database not readable ({type(error).__name__})")
         if not from_db and EXPORT_URL:
             try:
                 files = fetch_export()
             except (urllib.error.URLError, TimeoutError, OSError, ValueError, tarfile.TarError) as error:
-                note.append(f"private export not available ({type(error).__name__}); used LightRAG's own endpoint")
+                note.append(f"private export not available ({type(error).__name__})")
         if from_db:
             pass
         elif files:
             nodes, edges = read_graphml(files["graph_chunk_entity_relation.graphml"])
         else:
-            nodes, edges, truncated = read_api_graph()
-        if truncated:
-            note.append("LightRAG returned only part of the graph (its export limit): results are incomplete")
+            raise ValueError(NO_SOURCE)
         pairs_list = [(e["s"], e["t"]) for e in edges]
         fresh = rules.proposals(nodes, pairs_list)
         if files.get("kv_store_doc_status.json"):
@@ -449,7 +436,7 @@ def run_audit(trigger: str) -> None:
                  "unlinked": sum(1 for n in nodes if degree[n] == 0),
                  "duplicate_groups": sum(1 for p in fresh if p["kind"] == "merge" and p["confidence"] == "high"),
                  "types": types.most_common(14)}
-        stats["source"] = "graph database" if from_db else "file export" if files else "LightRAG endpoint"
+        stats["source"] = "graph database" if from_db else "file export"
         passages = load_passages_postgres if from_db else (lambda wanted: load_passages(files.get("kv_store_text_chunks.json"), wanted))
         stats["agent"] = agent_stage(run_id, nodes, edges, passages, note)
     except Exception as error:      # noqa: BLE001 - the service must survive any failed run and say why
@@ -614,7 +601,7 @@ def state() -> dict:
                 "trigger": r["trigger"], "note": r["note"], "stats": json.loads(r["stats"] or "{}")} if r else None
     return {"last_run": run(last), "history": [run(r) for r in good], "counts": counts, "ticked": ticked,
             "spotchecks": spot, "job": dict(_job), "agent": agent.available(), "nightly_hour_utc": HOUR,
-            "source": "graph database" if KG_DB else "private export" if EXPORT_URL else "LightRAG endpoint"}
+            "source": "graph database" if KG_DB else "private export" if EXPORT_URL else "not configured"}
 
 
 class Handler(BaseHTTPRequestHandler):

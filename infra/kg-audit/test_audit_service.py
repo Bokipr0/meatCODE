@@ -1,4 +1,4 @@
-# Last updated: 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · rules (isomers, abbreviations, labels), quotation check, carry-over of edits and dismissals between nights, sign-in, cell whitelist, Apply against a stand-in LightRAG
+# Last updated: 2026-12-08 UTC · Claude (Fable 5.2) · + the audit never downloads the whole graph through LightRAG's API · prev 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · rules (isomers, abbreviations, labels), quotation check, carry-over of edits and dismissals between nights, sign-in, cell whitelist, Apply against a stand-in LightRAG
 import base64, http.client, json, os, sys, tempfile, threading, unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -128,6 +128,31 @@ class ServiceTests(unittest.TestCase):
         with s.db() as con:
             run = con.execute("INSERT INTO runs (started, status) VALUES ('x','finished')").lastrowid
             s.store_proposals(con, run, rules.proposals(nodes, list(edges)), nodes, {frozenset(e) for e in edges})
+
+    def test_the_graph_is_never_downloaded_through_lightrags_api(self):
+        # That request (GET /graphs label=*) took LightRAG down on 8 Dec 2026.
+        self.assertNotIn('"/graphs"', Path(s.__file__).read_text())
+        self.assertFalse(hasattr(s, "read_api_graph"))
+        calls = []
+        keep = s.lightrag, s.KG_DB, s.EXPORT_URL, s.read_postgres
+        s.lightrag = lambda *a, **k: calls.append(a) or (200, {})
+        try:
+            s.KG_DB, s.EXPORT_URL = "", ""                       # nothing configured: the run fails and says why
+            s.run_audit("test")
+            with s.db() as con:
+                status, note = con.execute("SELECT status, note FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertEqual(status, "failed"); self.assertIn("KG_DATABASE_URL", note)
+            self.assertEqual(self.req("GET", "/api/state")[1]["source"], "not configured")
+            s.KG_DB = "postgresql://x"                           # database down and no export: also fails, also no API read
+            def broken(): raise OSError("down")
+            s.read_postgres = broken
+            s.run_audit("test")
+            with s.db() as con:
+                status, note = con.execute("SELECT status, note FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertEqual(status, "failed"); self.assertIn("graph database not readable", note)
+        finally:
+            s.lightrag, s.KG_DB, s.EXPORT_URL, s.read_postgres = keep
+        self.assertEqual(calls, [])
 
     def rows(self, status="open"):
         return self.req("GET", f"/api/proposals?status={status}")[1]["rows"]
