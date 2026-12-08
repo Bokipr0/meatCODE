@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-08 UTC · Claude (Fable 5.2) · the whole-graph download from LightRAG's API (GET /graphs label=*) is removed as a fallback: the same request from the intake page took LightRAG down on 8 Dec. The graph is read from LightRAG's Postgres tables (preferred) or the private file export; with neither, the run fails and says so · prev 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · reads the graph from LightRAG's Postgres tables when KG_DATABASE_URL is set (read-only session), file export and endpoint remain as fallbacks · prev 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · first version: nightly audit of the hosted knowledge graph, an editable table of proposed changes, and a guarded Apply that changes LightRAG only for the rows a signed-in person ticked.
+# Last updated: 2026-12-08 22:30 UTC · Claude (Opus 5.5) · audit.sqlite (proposals, edits, change log) is mirrored to Neon (knowledge_graph.service_file, KG_FILES_DATABASE_URL) and an empty disk is rebuilt from Neon before the service opens it; the graph snapshot folder stays a cache · prior: 2026-12-08 UTC · Claude (Fable 5.2) · the whole-graph download from LightRAG's API (GET /graphs label=*) is removed as a fallback: the same request from the intake page took LightRAG down on 8 Dec. The graph is read from LightRAG's Postgres tables (preferred) or the private file export; with neither, the run fails and says so · prev 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · reads the graph from LightRAG's Postgres tables when KG_DATABASE_URL is set (read-only session), file export and endpoint remain as fallbacks · prev 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · first version: nightly audit of the hosted knowledge graph, an editable table of proposed changes, and a guarded Apply that changes LightRAG only for the rows a signed-in person ticked.
 """MeatCODE knowledge-graph audit (Render web service).
 
 Every night (AUDIT_HOUR_UTC) and on request:
@@ -39,6 +39,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import audit_agent as agent  # noqa: E402
 import kg_rules as rules  # noqa: E402
+sys.path.insert(1, str(Path(__file__).resolve().parents[1] / "kg-intake"))   # repo layout; in the image it sits beside this file
+import disk_mirror  # noqa: E402
 
 DATA = Path(os.environ.get("AUDIT_DATA", "/data"))
 SNAP = DATA / "snapshot"
@@ -48,6 +50,7 @@ LIGHTRAG_URL = os.environ.get("LIGHTRAG_URL", "").rstrip("/")
 EXPORT_URL = os.environ.get("KG_EXPORT_UPSTREAM", "")
 KG_DB = os.environ.get("KG_DATABASE_URL", "")              # LightRAG's own Postgres tables (Neon); read-only use
 KG_WORKSPACE = os.environ.get("KG_WORKSPACE", "default")
+FILES_DB = os.environ.get("KG_FILES_DATABASE_URL", "")     # Neon writer (kg-lightrag, neondb): the disk's mirror
 HOUR = int(os.environ.get("AUDIT_HOUR_UTC", "1"))
 N_SPOT = int(os.environ.get("AUDIT_SPOTCHECKS", "30"))
 N_LINK = int(os.environ.get("AUDIT_LINK_PASSAGES", "12"))
@@ -68,6 +71,15 @@ def now() -> str:
 
 
 # ---------------------------------------------------------------- storage
+def _files_connect():
+    import psycopg2
+    return psycopg2.connect(FILES_DB, connect_timeout=20, application_name="meatcode-kg-audit")
+
+
+# audit.sqlite is the only thing here that is not rebuilt by the next audit run; it lives in Neon as well.
+MIRROR = disk_mirror.Mirror("kg-audit", DATA, _files_connect, exclude=("snapshot",), sqlite=("audit.sqlite",))
+
+
 def db() -> sqlite3.Connection:
     con = sqlite3.connect(DB_PATH, timeout=30)
     con.row_factory = sqlite3.Row
@@ -789,6 +801,17 @@ def main() -> None:
             sys.exit(f"FATAL: {name} is required")
     if len(os.environ["AUDIT_PASSWORD"]) < 6 or len(os.environ["LIGHTRAG_API_KEY"]) < 32:
         sys.exit("FATAL: AUDIT_PASSWORD needs 6+ characters and LIGHTRAG_API_KEY 32+")
+    if FILES_DB:
+        # A new or empty disk gets audit.sqlite back from Neon BEFORE anything opens it (a fresh empty database
+        # created first would never be replaced, and would then be copied over the real one).
+        while not MIRROR.ready_event.is_set():
+            MIRROR.step()
+            if not MIRROR.ready_event.is_set():
+                print("[kg-audit] waiting for Neon to rebuild the disk; retrying in 30 s", flush=True)
+                time.sleep(30)
+        threading.Thread(target=MIRROR.run_forever, kwargs={"interval": 60}, name="disk-mirror", daemon=True).start()
+    else:
+        print("[kg-audit] WARNING: KG_FILES_DATABASE_URL is not set: proposals and the change log exist only on this disk", flush=True)
     init_db()
     threading.Thread(target=nightly_loop, daemon=True).start()
     port = int(os.environ.get("PORT", "10000"))

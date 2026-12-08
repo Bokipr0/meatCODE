@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · each row also carries the paper's pipeline status, DOI and reason, copied from the worker ledger · prev Claude (Opus 5.5) · original intake PDFs stored in Neon (kg-lightrag branch) before parsing
+# Last updated: 2026-12-08 22:22 UTC · Claude (Opus 5.5) · restore_inbox(): an empty disk gets its unfinished papers' PDFs back from Neon; fetch_pdf(): one PDF from Neon for a reviewer · prior: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · each row also carries the paper's pipeline status, DOI and reason, copied from the worker ledger · prev Claude (Opus 5.5) · original intake PDFs stored in Neon (kg-lightrag branch) before parsing
 """Store every PDF the intake accepts in Neon: knowledge_graph.pdf_source on the kg-lightrag branch.
 
 * store_now(): called by the upload handler BEFORE the file is moved into the inbox, so a PDF is in Neon before
@@ -9,6 +9,9 @@
 * sync_statuses(): on every sync it copies each paper's state from the worker ledger into its row:
   graph_status = waiting | in_progress | in_graph | duplicate | held_for_review | failed, plus the DOI GROBID
   found and the reason for a hold or failure. Rows that existed before are filled the same way.
+* restore_inbox(): when the disk is rebuilt from Neon (disk_mirror.py), the PDFs of every paper that is not in the
+  graph or a duplicate (waiting, in progress, held for review, failed) go back into the inbox, checked by sha256.
+* fetch_pdf(): one PDF from Neon, for a reviewer, when the disk no longer holds it.
 * Off when KG_PDF_DATABASE_URL is not set. Never logs the URL or credentials.
 """
 from __future__ import annotations
@@ -154,6 +157,53 @@ def sync_loop(prov: Path, inbox: Path, interval: float = 300, ledger: Path | Non
                 _note_error("sync", error)
         _wake.wait(interval if _state["last_error"] is None else min(interval, 120))
         _wake.clear()
+
+
+FINISHED = ("in_graph", "duplicate")    # papers whose PDF the worker never needs again
+
+
+def restore_inbox(con, inbox: Path) -> str:
+    """Put back the PDFs of all unfinished papers that are not in the inbox. Each is checked against its sha256 and
+    written under a temporary name first, so the worker only ever sees complete files (.pdf suffix)."""
+    inbox.mkdir(parents=True, exist_ok=True)
+    with con.cursor() as cur:
+        cur.execute("SELECT sha256, file_name FROM knowledge_graph.pdf_source WHERE graph_status NOT IN %s ORDER BY stored_at",
+                    (FINISHED,))
+        wanted = cur.fetchall()
+    written = 0
+    for sha, name in wanted:
+        target = inbox / Path(name).name
+        if target.exists():
+            continue
+        with con.cursor() as cur:
+            cur.execute("SELECT pdf FROM knowledge_graph.pdf_source WHERE sha256 = %s", (sha,))
+            body = bytes(cur.fetchone()[0])
+        if hashlib.sha256(body).hexdigest() != sha:
+            raise ValueError("a PDF in Neon does not match its sha256")
+        part = target.with_name(target.name + ".part")
+        part.write_bytes(body)
+        os.replace(part, target)
+        written += 1
+    return f"{written} unfinished PDF(s) put back in the inbox ({len(wanted)} unfinished in all)"
+
+
+def fetch_pdf(sha: str) -> bytes | None:
+    """One PDF from Neon, or None (not configured, not there, or Neon unreachable)."""
+    if not configured():
+        return None
+    try:
+        con = _connect()
+        try:
+            with con.cursor() as cur:
+                cur.execute("SELECT pdf FROM knowledge_graph.pdf_source WHERE sha256 = %s", (sha,))
+                row = cur.fetchone()
+        finally:
+            con.close()
+    except Exception as error:  # noqa: BLE001
+        _note_error("fetch", error)
+        return None
+    body = bytes(row[0]) if row else None
+    return body if body and hashlib.sha256(body).hexdigest() == sha else None
 
 
 def wake() -> None:

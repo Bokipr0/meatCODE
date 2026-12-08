@@ -1,4 +1,4 @@
-# Last updated: 2026-12-08 UTC · Claude (Fable 5.2) · + the audit never downloads the whole graph through LightRAG's API · prev 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · rules (isomers, abbreviations, labels), quotation check, carry-over of edits and dismissals between nights, sign-in, cell whitelist, Apply against a stand-in LightRAG
+# Last updated: 2026-12-08 22:32 UTC · Claude (Opus 5.5) · + audit.sqlite is rebuilt from Neon before the service opens it · prev 2026-12-08 UTC · Claude (Fable 5.2) · + the audit never downloads the whole graph through LightRAG's API · prev 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · rules (isomers, abbreviations, labels), quotation check, carry-over of edits and dismissals between nights, sign-in, cell whitelist, Apply against a stand-in LightRAG
 import base64, http.client, json, os, sys, tempfile, threading, unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -262,6 +262,23 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual({r["status"] for r in self.rows("all")}, {"open"})
         self.assertIn("Stopped", s._job["note"])
 
+
+class DiskMirrorStartTests(unittest.TestCase):
+    def test_the_disk_is_rebuilt_from_neon_before_the_database_is_opened(self):
+        from unittest import mock
+        order = []
+        def step():
+            order.append("rebuild"); s.MIRROR.ready_event.set()
+        with mock.patch.object(s, "FILES_DB", "postgresql://set"), mock.patch.object(s.MIRROR, "step", side_effect=step), \
+             mock.patch.object(s.MIRROR.ready_event, "is_set", side_effect=lambda: "rebuild" in order), \
+             mock.patch.object(s.MIRROR, "run_forever"), mock.patch.object(s, "init_db", side_effect=lambda: order.append("open")), \
+             mock.patch.object(s, "nightly_loop"), mock.patch.object(s, "ThreadingHTTPServer", side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                s.main()
+        self.assertEqual(order, ["rebuild", "open"])
+
+    def test_the_mirror_leaves_out_the_graph_snapshot_cache(self):
+        self.assertEqual((s.MIRROR.service, s.MIRROR.exclude, s.MIRROR.sqlite), ("kg-audit", {"snapshot"}, {"audit.sqlite"}))
 
 if __name__ == "__main__":
     unittest.main()

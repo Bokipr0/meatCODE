@@ -1,11 +1,22 @@
 #!/bin/sh
-# Last updated: 2026-12-04 10:25 UTC · Claude (Fable 5.2, graph audit session) · export helper starts only after LightRAG listens on its port (Render was routing the public address to the helper) · prev 2026-12-03 Fable 5.2 copy to Postgres + guarded switch · prev 2026-11-21 23:20 UTC · Claude (Opus 5.5) · seed URL trim + secret-free 403 diagnostics; URL-shape check no longer contains a literal "Signature=" (tripped check_private.sh) · prev 21:34 Sonnet 5.5
+# Last updated: 2026-12-08 22:34 UTC · Claude (Opus 5.5) · serving from Postgres no longer depends on the disk: no seed download, no file copy, no fall-back to the frozen files; a missing confirmation stops the start instead of serving files (an empty disk would otherwise have crash-looped on an expired seed link, or restored the 21 Nov files and copied them over the live graph) · prev 2026-12-04 10:25 UTC · Claude (Fable 5.2, graph audit session) · export helper starts only after LightRAG listens on its port (Render was routing the public address to the helper) · prev 2026-12-03 Fable 5.2 copy to Postgres + guarded switch · prev 2026-11-21 23:20 UTC · Claude (Opus 5.5) · seed URL trim + secret-free 403 diagnostics; URL-shape check no longer contains a literal "Signature=" (tripped check_private.sh) · prev 21:34 Sonnet 5.5
 # Refuses to start unauthenticated. Seeds an EMPTY disk from a verified baseline archive.
 set -eu
 [ -n "${LIGHTRAG_API_KEY:-}" ] || { echo "FATAL: LIGHTRAG_API_KEY is required" >&2; exit 1; }
 [ "${#LIGHTRAG_API_KEY}" -ge 32 ] || { echo "FATAL: LIGHTRAG_API_KEY must be >=32 chars" >&2; exit 1; }
+# 0. Postgres only (2026-12-08). With KG_STORAGE=postgres every store is in Neon (database lightrag) and the disk is
+#    scratch: nothing is seeded onto it, the old file-to-Postgres copy never runs again, and there is no fall-back to
+#    the frozen files. Without the confirmation the start stops: serving the old files would lose every change since.
+PG_ONLY=""
+if [ "${KG_STORAGE:-}" = "postgres" ]; then
+  [ "${KG_STORAGE_SWITCH_ACK:-}" = "readers-updated" ] || {
+    echo "FATAL: KG_STORAGE=postgres needs KG_STORAGE_SWITCH_ACK=readers-updated; not starting on the old files" >&2; exit 1; }
+  PG_ONLY=1
+fi
 mkdir -p "$WORKING_DIR" "$INPUT_DIR"
-if [ -z "$(ls -A "$WORKING_DIR" 2>/dev/null)" ]; then
+if [ -n "$PG_ONLY" ]; then
+  echo "Serving from Postgres: the workspace folder is scratch; nothing is seeded."
+elif [ -z "$(ls -A "$WORKING_DIR" 2>/dev/null)" ]; then
   if [ -n "${SEED_ARCHIVE_URL:-}" ]; then
     [ -n "${SEED_ARCHIVE_SHA256:-}" ] || { echo "FATAL: SEED_ARCHIVE_SHA256 required with SEED_ARCHIVE_URL" >&2; exit 1; }
     echo "Seeding empty workspace from baseline archive..."
@@ -49,7 +60,9 @@ rm -f /app/data/serving-from-postgres
 #    two together went over the instance's 2 GB and Render killed it ("Ran out of memory"). Alone, the copy has the
 #    whole instance. LightRAG is down while it runs (about 10 minutes); Render shows the deploy as in progress.
 #    A value is used once: a restart or a failed copy never repeats it (change the value to run another copy).
-if [ "${KG_MIGRATE_TO_POSTGRES:-}" = "check" ]; then
+if [ -n "$PG_ONLY" ] && [ -n "${KG_MIGRATE_TO_POSTGRES:-}" ]; then
+  echo "KG_MIGRATE_TO_POSTGRES ignored: serving from Postgres, the file copy is retired (it could overwrite the live graph). Remove the variable."
+elif [ "${KG_MIGRATE_TO_POSTGRES:-}" = "check" ]; then
   ( sleep 90; nice -n 10 python3 /app/kg_to_postgres.py 2>&1 | grep -v "^INFO" || true ) &
 elif [ -n "${KG_MIGRATE_TO_POSTGRES:-}" ]; then
   if [ "$(cat /app/data/migration-started 2>/dev/null)" = "$KG_MIGRATE_TO_POSTGRES" ]; then
@@ -83,17 +96,13 @@ ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", "9621"))), H).serve_f
   fi
 fi
 # 2. Which storage to serve from.
-if [ "${KG_STORAGE:-}" = "postgres" ]; then
-  if [ "${KG_STORAGE_SWITCH_ACK:-}" != "readers-updated" ]; then
-    echo "KG_STORAGE=postgres ignored: KG_STORAGE_SWITCH_ACK=readers-updated is not set (file readers not confirmed updated). Serving from files."
-  elif python3 /app/kg_to_postgres.py --ready; then
-    echo "Serving from Postgres (complete, verified copy)."
-    touch /app/data/serving-from-postgres      # kg_export.py then refuses to hand out the frozen files
-    export LIGHTRAG_KV_STORAGE=PGKVStorage LIGHTRAG_VECTOR_STORAGE=PGVectorStorage
-    export LIGHTRAG_GRAPH_STORAGE=PGTableGraphStorage LIGHTRAG_DOC_STATUS_STORAGE=PGDocStatusStorage
-  else
-    echo "KG_STORAGE=postgres ignored for now: no complete copy of the current files. Serving from files."
-  fi
+if [ -n "$PG_ONLY" ]; then
+  # No "is the copy complete" check against the files any more: Postgres has been the only live store since
+  # 3-4 Dec, and that check read a report on the disk, so an empty disk silently fell back to (no) files.
+  echo "Serving from Postgres (Neon, database ${POSTGRES_DATABASE:-lightrag})."
+  touch /app/data/serving-from-postgres      # kg_export.py then refuses to hand out the frozen files
+  export LIGHTRAG_KV_STORAGE=PGKVStorage LIGHTRAG_VECTOR_STORAGE=PGVectorStorage
+  export LIGHTRAG_GRAPH_STORAGE=PGTableGraphStorage LIGHTRAG_DOC_STATUS_STORAGE=PGDocStatusStorage
 fi
 # 3. Private export of the workspace for the nightly backup (port 9700, private network only, API key required).
 #    It starts only AFTER LightRAG is listening on its own port. Started first, its port was the only open one for

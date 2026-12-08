@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 import ingestion_control
 
 NS = {'t': 'http://www.tei-c.org/ns/1.0'}
-MODEL = 'claude-sonnet-4-6'
+MODEL = 'claude-haiku-5-5'   # 2026-12-09 (Lior): was claude-sonnet-4-6; Haiku 5.5 rejects temperature
 VERSION = 'meatcode-claims-v2-anthropic'
 BASE = 'https://api.anthropic.com'
 
@@ -111,7 +111,7 @@ def ask(blocks: list[dict], model: str, base: str) -> dict:
                 'properties': {'claims': {'type': 'array', 'maxItems': 8,
                     'items': {'type': 'object', 'properties': properties,
                               'required': list(properties), 'additionalProperties': False}}}}}
-    payload = {'model': model, 'max_tokens': 5000, 'temperature': 0,
+    payload = {'model': model, 'max_tokens': 5000,
                'system': system, 'messages': [{'role': 'user', 'content': json.dumps(blocks)}],
                'tools': [tool], 'tool_choice': {'type': 'tool',
                     'name': tool['name'], 'disable_parallel_tool_use': True}}

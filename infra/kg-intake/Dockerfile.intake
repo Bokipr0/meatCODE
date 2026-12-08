@@ -1,11 +1,11 @@
-# Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · + psycopg2 and pdf_store.py (original PDFs to Neon) · prior 2026-11-21 23:55 UTC · KG intake image (build context = repo root)
+# Last updated: 2026-12-08 22:22 UTC · Claude (Opus 5.5) · + disk_mirror.py (the disk is mirrored to Neon and rebuilt from it) · prior: 2026-12-01 UTC · Claude (Opus 5.5) · + psycopg2 and pdf_store.py (original PDFs to Neon) · prior 2026-11-21 23:55 UTC · KG intake image (build context = repo root)
 FROM python:3.12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir psycopg2-binary==2.9.12
 WORKDIR /app
 COPY pipeline/grobid/batch_worker.py pipeline/grobid/claims.py pipeline/grobid/ingestion_control.py /app/pipeline/grobid/
 COPY pipeline/grobid/mcp/core.py /app/pipeline/grobid/mcp/core.py
-COPY infra/kg-intake/intake_server.py infra/kg-intake/pdf_store.py infra/kg-intake/upload.html infra/kg-intake/entrypoint-intake.sh /app/intake/
+COPY infra/kg-intake/intake_server.py infra/kg-intake/pdf_store.py infra/kg-intake/disk_mirror.py infra/kg-intake/upload.html infra/kg-intake/entrypoint-intake.sh /app/intake/
 RUN chmod +x /app/intake/entrypoint-intake.sh && mkdir -p /data
 ENV INTAKE_DATA=/data PIPELINE_DIR=/app/pipeline/grobid PYTHONUNBUFFERED=1
 HEALTHCHECK --interval=30s --timeout=5s CMD curl -fs http://localhost:${PORT:-10000}/health || exit 1

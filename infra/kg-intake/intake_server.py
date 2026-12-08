@@ -1,26 +1,25 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-08 22:06 UTC · Claude (Opus 5.5) · GET /api/parsed-export (machine key only): everything the worker made from the PDFs (GROBID TEI XML, body text, claim files, a consistent ledger copy), the upload records and the audit log, as one tar.gz with a per-file sha256 manifest, for the nightly sources backup to S3 · prior: 2026-12-08 · Claude (Fable 5.2) · live indicator no longer downloads the whole graph (GET /graphs label=* took LightRAG down on 8 Dec, most likely by running its 2 GB instance out of memory); node count comes from the list of entity names, connections are no longer counted, failures back off · prior: 2026-12-03 · Claude (Fable 5.2, graph audit session) · /api/kg-export relays LightRAG's 409 (graph served from Postgres, file export retired) instead of reporting it unreachable · prior: 2026-12-02 · Claude (Fable 5.2) · Pause / Resume: POST /api/pause and /api/resume write or remove the worker's pause file (batch/pause.json, on the disk, survives restarts); /api/status reports who paused, when, and whether a paper is still finishing · prior: 2026-12-01 · Claude (Opus 5.5) · every paper row in /api/status carries its uploader (from the upload's provenance record) · prior: 2026-12-01 · Claude (Opus 5.5) · live LightRAG indicator: documents, nodes, connections, last active, building-now (read in the background, cached) · prior: 2026-12-01 UTC · Claude (Opus 5.5) · every accepted PDF is stored in Neon (kg-lightrag: knowledge_graph.pdf_source) before it enters the parsing queue; background sync backfills · prior: 2026-12-01 · Claude (Opus 5.5) · every failed / held-for-review paper listed (no cap) with its reason and uploader; signed-in users can open its PDF and extracted text · prior: 2026-11-30 · Claude (Sonnet 5.5) · uploader name mandatory, Rights choice removed (server accepts none) · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
+# Last updated: 2026-12-08 22:20 UTC · Claude (Opus 5.5) · the disk is scratch: every file here is mirrored to Neon (disk_mirror.py, knowledge_graph.service_file) and an empty disk is rebuilt from Neon before the worker starts (unfinished PDFs from pdf_source); a reviewer can open a PDF from Neon once the disk no longer holds it; GET /api/parsed-export removed (the backup dumps the Neon table instead) · prior: 2026-12-08 22:06 UTC · Claude (Opus 5.5) · GET /api/parsed-export (machine key only): everything the worker made from the PDFs (GROBID TEI XML, body text, claim files, a consistent ledger copy), the upload records and the audit log, as one tar.gz with a per-file sha256 manifest, for the nightly sources backup to S3 · prior: 2026-12-08 · Claude (Fable 5.2) · live indicator no longer downloads the whole graph (GET /graphs label=* took LightRAG down on 8 Dec, most likely by running its 2 GB instance out of memory); node count comes from the list of entity names, connections are no longer counted, failures back off · prior: 2026-12-03 · Claude (Fable 5.2, graph audit session) · /api/kg-export relays LightRAG's 409 (graph served from Postgres, file export retired) instead of reporting it unreachable · prior: 2026-12-02 · Claude (Fable 5.2) · Pause / Resume: POST /api/pause and /api/resume write or remove the worker's pause file (batch/pause.json, on the disk, survives restarts); /api/status reports who paused, when, and whether a paper is still finishing · prior: 2026-12-01 · Claude (Opus 5.5) · every paper row in /api/status carries its uploader (from the upload's provenance record) · prior: 2026-12-01 · Claude (Opus 5.5) · live LightRAG indicator: documents, nodes, connections, last active, building-now (read in the background, cached) · prior: 2026-12-01 UTC · Claude (Opus 5.5) · every accepted PDF is stored in Neon (kg-lightrag: knowledge_graph.pdf_source) before it enters the parsing queue; background sync backfills · prior: 2026-12-01 · Claude (Opus 5.5) · every failed / held-for-review paper listed (no cap) with its reason and uploader; signed-in users can open its PDF and extracted text · prior: 2026-11-30 · Claude (Sonnet 5.5) · uploader name mandatory, Rights choice removed (server accepts none) · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
 """MeatCODE cloud KG intake (Render).
 
 PDF upload (username + password sign-in, uploader name required; rights basis optional) -> Neon copy of the original PDF
 (kg-lightrag branch, knowledge_graph.pdf_source; pdf_store.py) -> disk inbox -> the existing
 guarded worker (pipeline/grobid/batch_worker.py: GROBID parse, DOI/hash/overlap checks, ledger,
-claim extraction, one paper at a time) -> hosted LightRAG. The only Neon write is the original-PDF copy on the
-kg-lightrag branch; nothing here touches scientific tables or promotes canonical knowledge. Never logs or returns secrets.
+claim extraction, one paper at a time) -> hosted LightRAG. Neon writes, all on the kg-lightrag branch: the original-PDF
+copy, each paper's status, and a mirror of every file on this service's disk (disk_mirror.py), so the disk holds
+nothing that is not also in Neon; nothing here touches scientific tables or promotes canonical knowledge. Never logs or returns secrets.
 """
 from __future__ import annotations
 
 import base64
 import hashlib
 import hmac
-import io
 import json
 import os
 import re
 import sqlite3
 import subprocess
 import sys
-import tarfile
 import tempfile
 import urllib.error
 import urllib.request
@@ -33,6 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pdf_store  # noqa: E402
+import disk_mirror  # noqa: E402
 
 DATA = Path(os.environ.get("INTAKE_DATA", "/data"))
 INBOX, BATCH, PROV = DATA / "inbox", DATA / "batch", DATA / "provenance"
@@ -251,7 +251,7 @@ def ledger_status() -> dict:
             "graph_url": os.environ.get("LIGHTRAG_URL", "").rstrip("/") + "/webui/",
             "worker": WORKER_STATE.copy(), "paused": pause_state()["paused"], "pause": pause_state(),
             "in_flight": sum(counts.get(s, 0) for s in IN_FLIGHT),
-            "pdf_store": pdf_store.status(), "graph": dict(GRAPH_LIVE), "received": len(list(PROV.glob("*.json"))) if PROV.exists() else 0}
+            "pdf_store": pdf_store.status(), "disk_mirror": MIRROR.status(), "graph": dict(GRAPH_LIVE), "received": len(list(PROV.glob("*.json"))) if PROV.exists() else 0}
 
 
 # Live view of the hosted LightRAG, read in the background so /api/status never waits on it.
@@ -380,8 +380,6 @@ class Handler(BaseHTTPRequestHandler):
             self._kg_export()
         elif self.path == "/api/ledger-export":
             self._ledger_export()
-        elif self.path == "/api/parsed-export":
-            self._parsed_export()
         elif re.fullmatch(r"/api/papers/[0-9a-f]{64}/(pdf|text)", self.path):
             self._paper_file(self.path.split("/")[3], self.path.split("/")[4])
         else:
@@ -411,61 +409,6 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
         audit(event="ledger_export", bytes=len(body), ip=client_ip(self))
-
-    def _parsed_export(self) -> None:
-        """Everything the worker made from the PDFs, for the nightly sources backup. Machine key only: it holds the
-        papers' text. Streamed as tar.gz: batch/ (GROBID TEI XML and body text, claim files, a consistent copy of the
-        ledger papers.sqlite), provenance/ (upload records) and audit.jsonl. The PDFs themselves are not included:
-        they are in Neon (knowledge_graph.pdf_source) and backed up from there. manifest.json comes last and lists
-        each file with its size and sha256, so the reader can check that nothing was cut off or changed in transit."""
-        if not key_ok(self.headers.get("X-Intake-Key")):
-            return self._json(403, {"error": "The parsed-papers export needs the machine key."})
-        manifest = {"format_version": 1, "created_utc": now(), "files": [], "skipped": []}
-
-        def add(tar, name: str, data: bytes, mtime: float) -> None:
-            info = tarfile.TarInfo(name)
-            info.size, info.mtime, info.mode = len(data), int(mtime), 0o644
-            tar.addfile(info, io.BytesIO(data))
-            manifest["files"].append({"name": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
-
-        self.send_response(200)
-        self.send_header("Content-Type", "application/gzip")
-        self.send_header("Connection", "close")
-        self.end_headers()
-        try:
-            with tarfile.open(fileobj=self.wfile, mode="w|gz") as tar:
-                for name, path in parsed_files():
-                    try:
-                        size = path.stat().st_size
-                        if size > PARSED_MAX_FILE:
-                            manifest["skipped"].append({"name": name, "reason": "larger than %d MB" % (PARSED_MAX_FILE >> 20)})
-                            continue
-                        data, mtime = path.read_bytes(), path.stat().st_mtime
-                    except OSError as exc:          # removed or replaced by the worker meanwhile
-                        manifest["skipped"].append({"name": name, "reason": type(exc).__name__})
-                        continue
-                    add(tar, name, data, mtime)
-                ledger = BATCH / "papers.sqlite"
-                if ledger.exists():                 # the live file may be mid-write: copy it through SQLite
-                    copy = Path(tempfile.mkstemp(suffix=".sqlite")[1])
-                    try:
-                        source = sqlite3.connect(f"file:{ledger}?mode=ro", uri=True); target = sqlite3.connect(copy)
-                        try:
-                            source.backup(target)
-                        finally:
-                            source.close(); target.close()
-                        add(tar, "batch/papers.sqlite", copy.read_bytes(), time.time())
-                    finally:
-                        copy.unlink(missing_ok=True)
-                body = (json.dumps(manifest, indent=1) + "\n").encode()
-                info = tarfile.TarInfo("manifest.json"); info.size, info.mtime, info.mode = len(body), int(time.time()), 0o644
-                tar.addfile(info, io.BytesIO(body))
-        except (OSError, sqlite3.Error) as exc:     # the reader went away, or the ledger copy failed: it sees no manifest and rejects the archive
-            audit(event="parsed_export_failed", reason=type(exc).__name__)
-            self.close_connection = True
-            return
-        self.close_connection = True
-        audit(event="parsed_export", files=len(manifest["files"]), skipped=len(manifest["skipped"]), ip=client_ip(self))
 
     def _kg_export(self) -> None:
         """Whole LightRAG workspace as tar.gz, for the nightly backup. Machine key only: the archive holds
@@ -509,9 +452,12 @@ class Handler(BaseHTTPRequestHandler):
         """A signed-in reviewer opens one paper's PDF or its extracted text (GROBID body), inline in the browser."""
         row = paper_row(sha)
         path = inside_data(row.get("pdf_path" if kind == "pdf" else "body_path")) if row else None
-        if not path:
+        data = path.read_bytes() if path else None
+        if data is None and row and kind == "pdf":
+            data = pdf_store.fetch_pdf(sha)          # not on this disk (rebuilt without finished papers): from Neon
+            path = Path(row.get("pdf_path") or (sha + ".pdf"))
+        if data is None:
             return self._json(404, {"error": "This file is no longer on the intake disk." if row else "Not found"})
-        data = path.read_bytes()
         if kind == "pdf" and not data.startswith(b"%PDF-"):
             return self._json(404, {"error": "Not a PDF file"})
         audit(action="viewed", sha256=sha, kind=kind, file=path.name)
@@ -593,23 +539,10 @@ class Handler(BaseHTTPRequestHandler):
                                 "note": "The worker parses, checks DOI/duplicates/overlap, then submits one paper at a time."})
 
 
-# Parsed-papers export (nightly sources backup): the worker's live ledger is copied through SQLite, never read raw.
-PARSED_SKIP = {"papers.sqlite", "papers.sqlite-wal", "papers.sqlite-shm", "papers.sqlite-journal"}
-PARSED_MAX_FILE = 64 << 20
-
-
-def parsed_files() -> list[tuple[str, Path]]:
-    """(name in the archive, file) for the parsed-papers export: batch/ and provenance/ on the intake disk, and the
-    audit log. Not the inbox: the PDFs are in Neon. Unfinished temporary files and links are left out."""
-    files: list[tuple[str, Path]] = []
-    for root, prefix in ((BATCH, "batch"), (PROV, "provenance")):
-        if root.is_dir():
-            for path in sorted(root.rglob("*")):
-                if path.is_file() and not path.is_symlink() and path.name not in PARSED_SKIP and not path.name.endswith(".tmp"):
-                    files.append((f"{prefix}/{path.relative_to(root).as_posix()}", path))
-    if AUDIT.is_file():
-        files.append(("audit.jsonl", AUDIT))
-    return files
+# Every file on this disk is also in Neon; a new or empty disk is rebuilt from Neon before the worker starts.
+# The inbox is left out: its PDFs are in knowledge_graph.pdf_source, and the unfinished ones come back from there.
+MIRROR = disk_mirror.Mirror("kg-intake", DATA, pdf_store._connect, exclude=("inbox",), sqlite=("batch/papers.sqlite",),
+                            extra_restore=lambda con: pdf_store.restore_inbox(con, INBOX))
 
 
 WORKER_STATE = {"running": False, "restarts": 0, "last_exit": None}
@@ -621,6 +554,9 @@ def supervise_worker() -> None:
            "--watch", "--inbox", str(INBOX), "--output", str(BATCH),
            "--graph", str(DATA / "graph/kv_store_full_docs.json"), "--lightrag-url", lightrag,
            "--interval", os.environ.get("INTAKE_WORKER_INTERVAL", "60")]
+    if pdf_store.configured() and not MIRROR.ready_event.is_set():
+        print("worker waits: the disk is being rebuilt from Neon", flush=True)
+        MIRROR.ready_event.wait()         # it must never run on a half-restored ledger and inbox
     while True:
         WORKER_STATE["running"] = True
         code = subprocess.call(cmd)
@@ -632,6 +568,8 @@ def main() -> None:
     for p in (INBOX, BATCH, PROV):
         p.mkdir(parents=True, exist_ok=True)
     threading.Thread(target=graph_live_loop, name="graph-live", daemon=True).start()
+    if pdf_store.configured():
+        threading.Thread(target=MIRROR.run_forever, kwargs={"interval": 60}, name="disk-mirror", daemon=True).start()
     threading.Thread(target=pdf_store.sync_loop, args=(PROV, INBOX), kwargs={"interval": 120, "ledger": BATCH / "papers.sqlite"}, name="pdf-store", daemon=True).start()   # PDFs + each paper's status to Neon
     if os.environ.get("INTAKE_WORKER", "1") == "1":
         threading.Thread(target=supervise_worker, name="grobid-worker", daemon=True).start()

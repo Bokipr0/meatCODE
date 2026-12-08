@@ -1,9 +1,9 @@
-# Last updated: 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · knowledge-graph audit image (build context = infra/kg-audit)
+# Last updated: 2026-12-08 22:32 UTC · Claude (Opus 5.5) · build context = repo root, + infra/kg-intake/disk_mirror.py (audit.sqlite mirrored to Neon, empty disk rebuilt from it) · prev 2026-12-03 UTC · Claude (Fable 5.2, graph audit session) · knowledge-graph audit image
 FROM python:3.12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir ijson==3.3.0 psycopg2-binary==2.9.12
 WORKDIR /app
-COPY audit_server.py audit_agent.py kg_rules.py audit.html /app/
+COPY infra/kg-audit/audit_server.py infra/kg-audit/audit_agent.py infra/kg-audit/kg_rules.py infra/kg-audit/audit.html infra/kg-intake/disk_mirror.py /app/
 RUN mkdir -p /data
 ENV AUDIT_DATA=/data PYTHONUNBUFFERED=1
 HEALTHCHECK --interval=30s --timeout=5s CMD curl -fs http://localhost:${PORT:-10000}/health || exit 1
