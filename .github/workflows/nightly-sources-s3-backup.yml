@@ -1,11 +1,11 @@
-# Last updated: 2026-12-08 22:50 UTC · Claude (Opus 5.5) · every 4 days, on the same days as the main backup (Lior) · prev: first version: the original PDFs and everything GROBID made from them, to S3.
+# Last updated: 2026-12-08 22:38 UTC · Claude (Opus 5.5) · the parsed papers come from Neon (pg_dump of knowledge_graph.service_file, the mirror of the intake and audit disks) instead of the intake's export · prev: 2026-12-08 22:50 UTC · every 4 days, on the same days as the main backup (Lior) · prev: first version: the original PDFs and everything GROBID made from them, to S3.
 name: Backup to S3 every 4 days (PDFs and parsed papers)
 
-# What the main nightly job does not hold: the original PDFs (Neon, kg-lightrag branch, database neondb, table
-# knowledge_graph.pdf_source) and the intake worker's output on its Render disk (GROBID TEI XML and body text,
-# claim files, the paper ledger, upload records). Chunks, vectors and the graph are in the main job's
-# knowledge_graph database archive. Each PDF is uploaded once to meatcode/pdfs/<sha256>.pdf and kept; the rest goes
-# in that night's folder meatcode/nightly/YYYY-MM-DD/. Details: pipeline/nightly_sources_backup.py and
+# What the main job does not hold, all in Neon (kg-lightrag branch, database neondb): the original PDFs
+# (knowledge_graph.pdf_source) and the mirror of the intake and audit disks (knowledge_graph.service_file: GROBID TEI
+# XML and body text, claim files, the paper ledger, upload records, audit.sqlite). Chunks, vectors and the graph are
+# in the main job's knowledge_graph database archive. Each PDF is uploaded once to meatcode/pdfs/<sha256>.pdf and
+# kept; the rest goes in that day's folder meatcode/nightly/YYYY-MM-DD/. Details: pipeline/nightly_sources_backup.py and
 # platform_docs/NIGHTLY_S3_BACKUPS.md. Same S3 bucket, AWS role and settings as the main job; nothing new to set up.
 
 on:
@@ -57,9 +57,6 @@ jobs:
       KG_LIGHTRAG_DATABASE_URL_UNPOOLED: ${{ secrets.KG_LIGHTRAG_DATABASE_URL_UNPOOLED }}
       # Optional: give the PDF database's direct address instead.
       KG_SOURCES_DATABASE_URL_UNPOOLED: ${{ secrets.KG_SOURCES_DATABASE_URL_UNPOOLED }}
-      # The parsed papers: /api/parsed-export on the intake service (beside /api/kg-export), machine key only.
-      KG_EXPORT_URL: ${{ vars.KG_EXPORT_URL }}
-      KG_EXPORT_KEY: ${{ secrets.KG_EXPORT_KEY }}
       BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
       BACKUP_S3_PREFIX: meatcode
 
@@ -69,8 +66,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install the database driver
+      - name: Install PostgreSQL 18 client and the database driver
+        shell: bash
         run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-common ca-certificates
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install --yes postgresql-client-18
+          pg_dump --version
           python3 -m pip install --quiet --break-system-packages psycopg2-binary==2.9.12
           aws --version
 
@@ -81,5 +85,5 @@ jobs:
           aws-region: ${{ vars.BACKUP_AWS_REGION }}
           role-session-name: meatcode-nightly-sources-backup
 
-      - name: Store new PDFs, the dated PDF list and the parsed papers, each read back after upload
+      - name: Store new PDFs, the dated PDF list and the services' files, each read back after upload
         run: python3 pipeline/nightly_sources_backup.py

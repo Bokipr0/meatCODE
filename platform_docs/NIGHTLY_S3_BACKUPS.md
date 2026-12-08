@@ -1,6 +1,6 @@
 # Nightly backups to S3: databases and code
 
-_Last updated: 2026-12-08 22:55 UTC · Claude (Opus 5.5) · both backup jobs run every 4th day instead of every night (Lior) · earlier the same day: second nightly job for the PDFs and parsed papers; graph now in Postgres (dumped as the knowledge_graph database); hourly graph-to-Neon sync disabled · prev: 2026-12-01 18:25 UTC · Lior with Claude (Fable 5.2) · hourly graph-to-Neon sync (in-place update); whole-graph load verified live · prev: 2026-12-01 14:35 UTC · Claude (Opus 5.5) · one dated folder per night (nightly/YYYY-MM-DD/)._
+_Last updated: 2026-12-08 22:39 UTC · Claude (Opus 5.5) · Render disks hold nothing of their own (intake and audit mirrored to Neon, LightRAG Postgres-only); second job dumps the mirror table · earlier: 2026-12-08 22:55 UTC · both backup jobs run every 4th day instead of every night (Lior) · earlier the same day: second nightly job for the PDFs and parsed papers; graph now in Postgres (dumped as the knowledge_graph database); hourly graph-to-Neon sync disabled · prev: 2026-12-01 18:25 UTC · Lior with Claude (Fable 5.2) · hourly graph-to-Neon sync (in-place update); whole-graph load verified live · prev: 2026-12-01 14:35 UTC · Claude (Opus 5.5) · one dated folder per night (nightly/YYYY-MM-DD/)._
 
 ## What is automated
 
@@ -89,7 +89,7 @@ GitHub OIDC short-lived credentials; no permanent AWS access key is stored in Gi
 > drill of 8 Dec: 13 of 13 tables, 155,079 rows). The file export described below answers 409 and is skipped.
 > The workflow "Knowledge graph to Neon" was **disabled** on 8 Dec (it failed on every run since 6 Dec, and nothing
 > reads its mirror tables in `neondb`.knowledge_graph); the mirror is frozen at its 6 Dec 09:26 UTC state.
-> The PDFs and the intake worker's output are backed up by the second job below.
+> The PDFs and the services' files (mirrored from the Render disks to Neon) are backed up by the second job below.
 
 The graph lives on the LightRAG service's disk on Render, which only that service can read. The nightly
 job fetches the whole workspace (graph file, text chunks, vectors, document status) as one `kg.tar.gz`:
@@ -159,7 +159,39 @@ workflow have not yet run against Neon itself.
 
 To restore: unpack the archive into an empty LightRAG working folder (`/app/data/rag_storage`) and start the service.
 
-## PDFs and parsed papers (second nightly job)
+## Render disks hold nothing of their own (since 2026-12-08)
+
+Lior: "make sure no data is being kept in the Render service storage". Every file the KG services keep on a Render
+disk is also in Neon (branch `kg-lightrag`, database `neondb`), and a service that starts on an empty disk rebuilds
+it from there before it does any work:
+
+| Service | Disk held | Now in Neon |
+| --- | --- | --- |
+| `meatcode-kg-intake` (`/data`) | inbox PDFs; GROBID TEI XML and body text, claim files, paper ledger `papers.sqlite`, pause state (`batch/`); upload records (`provenance/`); `audit.jsonl`; overlap inventory (`graph/`) | PDFs: `knowledge_graph.pdf_source` (since 1 Dec). Everything else: `knowledge_graph.service_file` |
+| `meatcode-kg-audit` (`/data`) | `audit.sqlite` (proposals, edits, change log); `snapshot/` (graph cache, rebuilt by each run) | `audit.sqlite`: `knowledge_graph.service_file`. The cache is not kept |
+| `meatcode-lightrag` (`/app/data`) | the frozen pre-Postgres files only | the live graph is LightRAG's own Postgres storage (database `lightrag`) |
+| `meatcode-grobid` | no disk | stateless |
+
+- **Mirror** (`infra/kg-intake/disk_mirror.py`, table from `infra/kg-intake/neon_service_files.sql`): every minute,
+  new or changed files are stored (SQLite files through SQLite's own backup, so the copy is consistent); a file
+  the service removes is marked deleted (its last content is kept). The intake's `/api/status` shows
+  `disk_mirror` (ready, files, last sync, last error, files over 64 MB).
+- **Rebuild**: a disk without the marker file `.neon-mirror` (new, empty or replaced) is filled from Neon first,
+  never overwriting a file that is there; the intake also puts back the PDFs of every paper not yet in the graph
+  (waiting, in progress, held, failed). The intake worker and the whole audit service wait until this is done.
+  A reviewer can open any PDF; one that is no longer on the disk is read from Neon.
+- **LightRAG** (`entrypoint-lightrag.sh`): with `KG_STORAGE=postgres` it serves from Postgres only: no seed download,
+  no file-to-Postgres copy (`KG_MIGRATE_TO_POSTGRES` is ignored and can be removed), no fall-back to the files; a
+  missing `KG_STORAGE_SWITCH_ACK` stops the start. Before this, an empty disk would have either crash-looped on the
+  expired seed link or restored the 21 Nov files and copied them over the live graph.
+- **Login**: the intake uses `KG_PDF_DATABASE_URL` (role `kg_intake_writer`); the audit service needs
+  `KG_FILES_DATABASE_URL` set to the same value. Without it the audit service warns and keeps `audit.sqlite` on
+  its disk only.
+- **Removing the disks** is a separate, later step: only after `knowledge_graph.service_file` holds each service's
+  files (check the row counts per service), and after a test start on an empty disk. Without a disk every restart
+  rebuilds the intake from Neon (its unfinished PDFs, a few hundred MB, are read from Neon each time).
+
+## PDFs and the services' files (second backup job)
 
 `.github/workflows/nightly-sources-s3-backup.yml` ("Backup to S3 every 4 days (PDFs and parsed papers)", 01:17 UTC
 on the same days as the main job, and on demand; `pipeline/nightly_sources_backup.py`) stores what the main job does not hold:
@@ -168,24 +200,23 @@ on the same days as the main job, and on demand; `pipeline/nightly_sources_backu
 | --- | --- | --- |
 | Original PDFs | Neon `kg-lightrag`, database `neondb`, table `knowledge_graph.pdf_source` | `meatcode/pdfs/<sha256>.pdf`, once per PDF, kept (no expiry rule covers `pdfs/`) |
 | Which PDFs are stored | (this job) | `meatcode/pdfs/index.json` |
-| Every PDF row of the night: name, uploader, DOI, status, size, S3 key | same table, without the bytes | `nightly/YYYY-MM-DD/pdf_index.json` |
-| GROBID TEI XML and body text, claim files, paper ledger (`papers.sqlite`), upload records, intake audit log | intake service's Render disk (`/data/batch`, `/data/provenance`) | `nightly/YYYY-MM-DD/parsed_papers.tar.gz` |
+| Every PDF row: name, uploader, DOI, status, size, S3 key | same table, without the bytes | `nightly/YYYY-MM-DD/pdf_index.json` |
+| GROBID TEI XML and body text, claim files, paper ledger, upload records, intake activity log, `audit.sqlite` | Neon, `knowledge_graph.service_file` (mirror of the Render disks) | `nightly/YYYY-MM-DD/service_files.dump` (pg_dump of that table) |
 | What was stored | (this job) | `nightly/YYYY-MM-DD/sources-manifest.json`, `latest/sources-manifest.json` |
 
 - A PDF never changes, so a run uploads only the PDFs that are new; each is checked against its sha256 before
   upload and read back after. The backup role may not list the bucket, so the stored set is kept in
   `pdfs/index.json`; if that cannot be read, every PDF is uploaded again (slower, never incomplete).
-- The parsed papers come from the intake's `GET /api/parsed-export` (machine key only, like `/api/kg-export`).
-  It ends with a manifest of every file's size and sha256; the job reads the whole archive back, checks it
-  against that manifest and opens the ledger before uploading. The inbox PDFs are left out (they are in Neon).
-- Settings: none new. The PDF database is `neondb` beside LightRAG's database, opened read-only with the login in
+- The services' files: `pg_dump` of the one table, checked with `pg_restore --list`; the manifest gives files and
+  bytes per service.
+- Settings: none new. The database is `neondb` beside LightRAG's database, opened read-only with the login in
   `KG_LIGHTRAG_DATABASE_URL_UNPOOLED` (`KG_SOURCES_DATABASE_URL_UNPOOLED` overrides; `KG_SOURCES_DATABASE` names
-  another database). The export address is derived from `KG_EXPORT_URL` (`KG_PARSED_EXPORT_URL` overrides).
-- Not covered: the audit service's proposals (SQLite on its Render disk). The restore drill does not yet open
-  these files.
+  another database).
+- The restore drill does not yet open these files.
 
 To restore: PDFs are plain files under `pdfs/`, named by sha256 (`pdf_index.json` gives each one's original name,
-uploader and DOI). Unpack `parsed_papers.tar.gz` into the intake's `/data` (it holds `batch/` and `provenance/`).
+uploader and DOI). `pg_restore` `service_files.dump` into an empty database (or into `neondb` after removing the
+table) and the services rebuild their disks from it on their next start on an empty disk.
 
 ## Restore drill
 

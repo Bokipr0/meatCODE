@@ -1,11 +1,10 @@
-# Last updated: 2026-12-08 22:25 UTC · Claude (Opus 5.5) · first version: tests for pipeline/nightly_sources_backup.py
+# Last updated: 2026-12-08 22:37 UTC · Claude (Opus 5.5) · parsed-archive tests replaced by the Neon service-files dump (real pg_dump when SOURCES_BACKUP_TEST_URL is set) · prev: 2026-12-08 22:25 UTC · first version
 import hashlib
 import importlib.util
-import io
 import json
-import sqlite3
+import os
+import shutil
 import sys
-import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,34 +18,6 @@ sys.modules[SPEC.name] = src
 SPEC.loader.exec_module(src)
 
 LIGHTRAG = "postgresql://owner:pw@ep-lucky-base-almg2v17.c-3.eu-central-1.aws.neon.tech/lightrag?sslmode=require&channel_binding=require"
-
-
-def ledger_bytes(rows=(("a", "processed"), ("b", "failed"))) -> bytes:
-    with tempfile.TemporaryDirectory() as temp:
-        path = Path(temp) / "p.sqlite"
-        con = sqlite3.connect(path)
-        con.execute("CREATE TABLE papers (pdf_sha256 TEXT PRIMARY KEY, status TEXT)")
-        con.executemany("INSERT INTO papers VALUES (?, ?)", rows)
-        con.commit(); con.close()
-        return path.read_bytes()
-
-
-def archive(path: Path, files: dict, *, manifest_files=None, with_manifest=True, cut=False) -> None:
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
-        for name, data in files.items():
-            info = tarfile.TarInfo(name); info.size = len(data); tar.addfile(info, io.BytesIO(data))
-        if with_manifest:
-            listed = manifest_files if manifest_files is not None else [
-                {"name": n, "bytes": len(d), "sha256": hashlib.sha256(d).hexdigest()} for n, d in files.items()]
-            body = json.dumps({"format_version": 1, "files": listed, "skipped": []}).encode()
-            info = tarfile.TarInfo("manifest.json"); info.size = len(body); tar.addfile(info, io.BytesIO(body))
-    data = buffer.getvalue()
-    path.write_bytes(data[: len(data) // 2] if cut else data)
-
-
-GOOD = {"batch/x.tei.xml": b"<TEI/>", "batch/x.body.txt": b"text", "batch/x.anthropic.claims.json": b"{}",
-        "provenance/x.json": b"{}", "audit.jsonl": b"{}\n", "batch/papers.sqlite": ledger_bytes()}
 
 
 class FakeCursor:
@@ -106,50 +77,6 @@ class SourcesBackupTests(unittest.TestCase):
         with self.assertRaises(src.BackupError):
             src.sources_database_url({"KG_LIGHTRAG_DATABASE_URL_UNPOOLED": LIGHTRAG, "KG_SOURCES_DATABASE": "x/y"})
 
-    def test_parsed_export_sits_beside_the_graph_export(self):
-        self.assertEqual(src.parsed_export_url({"KG_EXPORT_URL": "https://intake.example/api/kg-export"}),
-                         "https://intake.example/api/parsed-export")
-        self.assertEqual(src.parsed_export_url({"KG_EXPORT_URL": "https://a/api/kg-export",
-                                                "KG_PARSED_EXPORT_URL": "https://b/x"}), "https://b/x")
-        for env in ({"KG_EXPORT_URL": "http://a/api/kg-export"}, {"KG_EXPORT_URL": "https://a/other"}, {}):
-            with self.assertRaises(src.BackupError):
-                src.parsed_export_url(env)
-
-    def test_good_archive_is_counted(self):
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "a.tgz"; archive(path, GOOD)
-            result = src.inspect_parsed_archive(path, Path(temp))
-        self.assertEqual((result["files"], result["tei_xml"], result["body_text"], result["claim_files"],
-                          result["upload_records"], result["ledger_papers"]), (6, 1, 1, 1, 1, 2))
-        self.assertEqual(result["ledger_by_status"], {"processed": 1, "failed": 1})
-
-    def test_cut_off_missing_manifest_changed_file_or_no_ledger_is_refused(self):
-        cases = {
-            "incomplete": dict(cut=True),
-            "no manifest": dict(with_manifest=False),
-        }
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "a.tgz"
-            for words, kwargs in cases.items():
-                archive(path, GOOD, **kwargs)
-                with self.assertRaisesRegex(src.BackupError, words):
-                    src.inspect_parsed_archive(path, Path(temp))
-            listed = [{"name": n, "bytes": len(d), "sha256": hashlib.sha256(d).hexdigest()} for n, d in GOOD.items()]
-            listed[0]["sha256"] = "0" * 64
-            archive(path, GOOD, manifest_files=listed)
-            with self.assertRaisesRegex(src.BackupError, "1 changed"):
-                src.inspect_parsed_archive(path, Path(temp))
-            archive(path, GOOD, manifest_files=listed[1:])
-            with self.assertRaisesRegex(src.BackupError, "1 unlisted"):
-                src.inspect_parsed_archive(path, Path(temp))
-            no_ledger = {k: v for k, v in GOOD.items() if k != "batch/papers.sqlite"}
-            archive(path, no_ledger)
-            with self.assertRaisesRegex(src.BackupError, "no ledger"):
-                src.inspect_parsed_archive(path, Path(temp))
-            archive(path, {**GOOD, "batch/papers.sqlite": b"not a database"})
-            with self.assertRaisesRegex(src.BackupError, "does not open"):
-                src.inspect_parsed_archive(path, Path(temp))
-
     def _run_pdfs(self, bodies, stored, note=None):
         uploads = []
         def fake_upload(path, *, bucket, key, sha256, content_type):
@@ -203,10 +130,40 @@ class SourcesBackupTests(unittest.TestCase):
 
     def test_summary_line_has_counts_only(self):
         line = src.run_summary({"pdfs": {"pdfs": 279, "bytes": 879 << 20, "uploaded_tonight": 3, "already_stored": 276},
-                                "parsed_papers": {"files": 500, "tei_xml": 120, "body_text": 120, "claim_files": 100,
-                                                  "ledger_papers": 119}})
-        self.assertIn("PDFs 279 (879 MB): 3 uploaded tonight", line); self.assertIn("ledger 119 papers", line)
-        self.assertIn("FAILED", src.run_summary({"pdfs": {"error": "x"}, "parsed_papers": {"error": "y"}}))
+                                "service_files": {"services": {"kg-audit": {"files": 1, "bytes": 2 << 20},
+                                                               "kg-intake": {"files": 512, "bytes": 140 << 20}}}})
+        self.assertIn("PDFs 279 (879 MB): 3 uploaded tonight", line); self.assertIn("kg-intake 512 (140 MB)", line)
+        self.assertIn("service files FAILED", src.run_summary({"pdfs": {"error": "x"}, "service_files": {"error": "y"}}))
+
+    def test_service_file_counts_per_service(self):
+        class Cur(FakeCursor):
+            def execute(self, sql, params=None):
+                self.result = [("kg-audit", 1, 0, 2048), ("kg-intake", 500, 3, 9000)]
+        class Con:
+            def cursor(self):
+                return Cur({})
+        self.assertEqual(src.service_file_counts(Con()), {"kg-audit": {"files": 1, "deleted": 0, "bytes": 2048},
+                                                          "kg-intake": {"files": 500, "deleted": 3, "bytes": 9000}})
+
+    def test_dump_refuses_an_archive_without_the_table_data(self):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(src, "_run") as run:
+            out = Path(temp) / "f.dump"
+            def fake(args, env=None):
+                if args[0] == "pg_dump":
+                    out.write_bytes(b"x")
+                return mock.Mock(stdout="; nothing\n")
+            run.side_effect = fake
+            with self.assertRaisesRegex(src.BackupError, "no table data"):
+                src.dump_service_files(LIGHTRAG, out)
+            command = " ".join(run.call_args_list[0].args[0])
+            self.assertNotIn("owner:pw@", command); self.assertNotIn("neon.tech", command)   # the address never on the command line
+
+    @unittest.skipUnless(os.environ.get("SOURCES_BACKUP_TEST_URL") and shutil.which("pg_dump"),
+                         "SOURCES_BACKUP_TEST_URL (a throwaway Postgres with knowledge_graph.service_file) and pg_dump needed")
+    def test_real_dump_of_the_service_files_table(self):
+        with tempfile.TemporaryDirectory() as temp:
+            result = src.dump_service_files(os.environ["SOURCES_BACKUP_TEST_URL"], Path(temp) / "f.dump")
+        self.assertTrue(result["archive_list_verified"]); self.assertGreater(result["bytes"], 0)
 
 
 if __name__ == "__main__":
