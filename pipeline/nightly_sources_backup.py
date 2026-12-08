@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Nightly backup of the papers' sources to S3: the original PDFs and everything GROBID made from them.
 
-Last updated: 2026-12-08 22:20 UTC · Claude (Opus 5.5) · first version (Lior: "add a new action workflow that also
+Last updated: 2026-12-08 22:36 UTC · Claude (Opus 5.5) · the parsed papers now come from Neon: the intake and audit
+disks are mirrored to knowledge_graph.service_file, which this job dumps (pg_dump, read back); the intake's
+/api/parsed-export is removed · prev: 2026-12-08 22:20 UTC · first version (Lior: "add a new action workflow that also
 saves the PDFs" and "make sure all of the parsed, chunked and vectorized data is saved in the S3 backup").
 
 Why a second job: the main nightly job (nightly_s3_backup.py) already stores LightRAG's own database, which holds
@@ -10,10 +12,11 @@ in no backup:
 
   1. The original PDFs. They live in Neon (branch kg-lightrag, database neondb, table knowledge_graph.pdf_source),
      a database the main job does not dump.
-  2. What the intake worker made from them, kept only on the intake service's Render disk: GROBID's TEI XML and
-     extracted body text, the Claude-extracted claim files, the paper ledger (papers.sqlite: status, DOI and reason
-     per paper, including papers held for review, duplicates and failures that never reached LightRAG) and the
-     upload records.
+  2. What the intake worker made from them: GROBID's TEI XML and extracted body text, the Claude-extracted claim
+     files, the paper ledger (papers.sqlite: status, DOI and reason per paper, including papers held for review,
+     duplicates and failures that never reached LightRAG), the upload records; and the audit service's
+     audit.sqlite (proposals, edits, change log). Since 2026-12-08 these are mirrored from the Render disks to
+     Neon, table knowledge_graph.service_file (infra/kg-intake/disk_mirror.py), beside the PDFs.
 
 What this job stores, in the same bucket and prefix as the main job:
 
@@ -23,8 +26,8 @@ What this job stores, in the same bucket and prefix as the main job:
     is uploaded again: slower, never incomplete.
   * meatcode/nightly/YYYY-MM-DD/pdf_index.json: every PDF row of that night (file name, uploader, DOI, status,
     size) without the bytes, with the key of its stored copy.
-  * meatcode/nightly/YYYY-MM-DD/parsed_papers.tar.gz: the intake's /api/parsed-export archive, read back in full
-    before upload (every file's size and sha256 against the archive's own manifest; the ledger must open).
+  * meatcode/nightly/YYYY-MM-DD/service_files.dump: pg_dump of knowledge_graph.service_file (custom format),
+    checked with pg_restore --list; its row and byte counts per service are in the manifest.
   * meatcode/nightly/YYYY-MM-DD/sources-manifest.json and meatcode/latest/sources-manifest.json: what was stored.
 
 Uploads use the main job's checks (bucket versioning, encryption and public-access block; size, sha256 and
@@ -32,23 +35,16 @@ encryption read back after each upload). The database is opened read-only. No ad
 
 Settings (GitHub): KG_LIGHTRAG_DATABASE_URL_UNPOOLED (the same branch; this job opens its database
 KG_SOURCES_DATABASE, default neondb, with the same login) or KG_SOURCES_DATABASE_URL_UNPOOLED to give the address
-directly; KG_EXPORT_URL + KG_EXPORT_KEY (the parsed export sits beside the graph export on the intake service;
-KG_PARSED_EXPORT_URL overrides); BACKUP_S3_BUCKET, BACKUP_S3_PREFIX.
+directly; BACKUP_S3_BUCKET, BACKUP_S3_PREFIX. Needs pg_dump/pg_restore (PostgreSQL client 18) and psycopg2.
 """
 
 from __future__ import annotations
 
-import gzip
 import hashlib
 import json
 import os
-import sqlite3
 import sys
-import tarfile
 import tempfile
-import time
-import urllib.error
-import urllib.request
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Mapping
@@ -56,13 +52,14 @@ from urllib.parse import urlsplit, urlunsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nightly_s3_backup import (  # noqa: E402  (sibling module)
-    BackupError, _aws_process_env, _required, _run, _sha256, postgres_connection, public_summary, upload_verified,
-    verify_bucket,
+    BackupError, _aws_process_env, _database_process_env, _required, _run, _sha256, postgres_connection, public_summary,
+    upload_verified, verify_bucket,
 )
 
 PDF_TABLE = "knowledge_graph.pdf_source"
+FILES_TABLE = "knowledge_graph.service_file"
 INDEX_SAVE_EVERY = 25          # PDFs uploaded between two saves of the index, so a cut-off night keeps its progress
-SECRET_VARIABLES = ("KG_SOURCES_DATABASE_URL_UNPOOLED", "KG_LIGHTRAG_DATABASE_URL_UNPOOLED", "KG_EXPORT_KEY")
+SECRET_VARIABLES = ("KG_SOURCES_DATABASE_URL_UNPOOLED", "KG_LIGHTRAG_DATABASE_URL_UNPOOLED")
 
 
 # ---------------------------------------------------------------- where to read from
@@ -85,20 +82,6 @@ def sources_database_url(env: Mapping[str, str]) -> str:
         postgres_connection(url)
     except BackupError as exc:
         raise BackupError(f"{name}: {exc}") from None
-    return url
-
-
-def parsed_export_url(env: Mapping[str, str]) -> str:
-    explicit = str(env.get("KG_PARSED_EXPORT_URL", "")).strip()
-    if explicit:
-        url = explicit
-    else:
-        graph = _required(env, "KG_EXPORT_URL").rstrip("/")
-        if not graph.endswith("/api/kg-export"):
-            raise BackupError("KG_EXPORT_URL does not end in /api/kg-export; set KG_PARSED_EXPORT_URL instead")
-        url = graph[: -len("/api/kg-export")] + "/api/parsed-export"
-    if not url.startswith("https://"):
-        raise BackupError("The parsed-papers export address must start with https://")
     return url
 
 
@@ -195,90 +178,28 @@ def open_sources_database(url: str):
         raise BackupError(f"Could not open the PDF database ({type(exc).__name__})") from None
 
 
-# ---------------------------------------------------------------- parsed papers
+# ---------------------------------------------------------------- the services' files
 
-def inspect_parsed_archive(path: Path, temp_dir: Path) -> dict[str, object]:
-    """Read the whole archive back. Every file must match the size and sha256 its manifest gives, the manifest must
-    list exactly the files present, and the ledger copy must open as a database with a papers table."""
-    found: dict[str, tuple[int, str]] = {}
-    manifest = None
-    ledger = temp_dir / "parsed-ledger.sqlite"
-    try:
-        with gzip.open(path, "rb") as whole:          # to the very end: a cut-off download fails the gzip check
-            while whole.read(1 << 20):
-                pass
-        with tarfile.open(path, mode="r:gz") as archive:
-            for member in archive:
-                if not member.isfile():
-                    continue
-                data = archive.extractfile(member).read()
-                if member.name == "manifest.json":
-                    manifest = json.loads(data)
-                    continue
-                if member.name in found:
-                    raise BackupError(f"The parsed-papers archive holds {member.name} twice")
-                found[member.name] = (len(data), hashlib.sha256(data).hexdigest())
-                if member.name == "batch/papers.sqlite":
-                    ledger.write_bytes(data)
-    except (OSError, EOFError, ValueError, tarfile.TarError) as exc:
-        raise BackupError(f"The parsed-papers archive is incomplete or unreadable ({type(exc).__name__})") from None
-    if not isinstance(manifest, dict):
-        raise BackupError("The parsed-papers archive has no manifest (the export stopped before the end)")
-    listed = {f["name"]: (int(f["bytes"]), f["sha256"]) for f in manifest.get("files") or []}
-    if listed != found:
-        missing, extra = sorted(set(listed) - set(found)), sorted(set(found) - set(listed))
-        changed = sorted(n for n in set(listed) & set(found) if listed[n] != found[n])
-        raise BackupError(f"The parsed-papers archive does not match its manifest ({len(missing)} missing, "
-                          f"{len(extra)} unlisted, {len(changed)} changed)")
-    if "batch/papers.sqlite" not in found:
-        raise BackupError("The parsed-papers archive holds no ledger (batch/papers.sqlite)")
-    try:
-        con = sqlite3.connect(f"file:{ledger}?mode=ro", uri=True)
-        try:
-            statuses = dict(con.execute("SELECT status, count(*) FROM papers GROUP BY status").fetchall())
-        finally:
-            con.close()
-    except sqlite3.Error as exc:
-        raise BackupError(f"The ledger in the parsed-papers archive does not open ({type(exc).__name__})") from None
-    names = list(found)
-    return {
-        "files": len(found),
-        "tei_xml": sum(n.endswith(".tei.xml") for n in names),
-        "body_text": sum(n.endswith(".body.txt") for n in names),
-        "claim_files": sum(n.endswith(".claims.json") for n in names),
-        "upload_records": sum(n.startswith("provenance/") for n in names),
-        "ledger_papers": sum(statuses.values()),
-        "ledger_by_status": statuses,
-        "skipped_by_export": manifest.get("skipped") or [],
-        "archive_verified": True,
-    }
+def service_file_counts(connection) -> dict[str, dict[str, int]]:
+    """Files per service as Neon holds them (current and deleted), with their size."""
+    with connection.cursor() as cur:
+        cur.execute(f"SELECT service, count(*) FILTER (WHERE deleted_at IS NULL), count(*) FILTER (WHERE deleted_at IS NOT NULL), "
+                    f"coalesce(sum(size_bytes), 0) FROM {FILES_TABLE} GROUP BY service ORDER BY service")
+        return {service: {"files": int(live), "deleted": int(gone), "bytes": int(size)} for service, live, gone, size in cur.fetchall()}
 
 
-def download_parsed_archive(url: str, key: str, output: Path, temp_dir: Path) -> dict[str, object]:
-    """Download and check the export. One retry: the worker can replace a file while the archive is written."""
-    last: BackupError | None = None
-    for attempt in (1, 2):
-        try:
-            request = urllib.request.Request(url, headers={"X-Intake-Key": key, "Accept": "application/gzip"})
-            with urllib.request.urlopen(request, timeout=300) as response, output.open("wb") as target:
-                while True:
-                    block = response.read(1 << 20)
-                    if not block:
-                        break
-                    target.write(block)
-            result = inspect_parsed_archive(output, temp_dir)
-            result.update(bytes=output.stat().st_size, sha256=_sha256(output))
-            return result
-        except urllib.error.HTTPError as exc:
-            last = BackupError(f"The parsed-papers export answered HTTP {exc.code}"
-                               + (" (the intake service does not have /api/parsed-export yet)" if exc.code == 404 else ""))
-        except OSError as exc:
-            last = BackupError(f"The parsed-papers export is unreachable ({type(exc).__name__})")
-        except BackupError as exc:
-            last = exc
-        if attempt == 1:
-            time.sleep(int(os.environ.get("KG_EXPORT_RETRY_SECONDS", "60")))
-    raise last  # type: ignore[misc]
+def dump_service_files(url: str, output: Path) -> dict[str, object]:
+    """pg_dump of the mirror table alone, then pg_restore --list must show its data. The address goes to pg_dump only
+    as libpq settings in its environment, never on its command line."""
+    connection_env, _ = postgres_connection(url)
+    _run(["pg_dump", "--format=custom", "--compress=6", "--no-owner", "--no-privileges", "--no-password",
+          f"--table={FILES_TABLE}", f"--file={output}"], env=_database_process_env(connection_env))
+    if not output.is_file() or output.stat().st_size == 0:
+        raise BackupError("pg_dump created an empty archive of the service files")
+    listing = _run(["pg_restore", "--list", str(output)]).stdout
+    if not any("TABLE DATA knowledge_graph service_file" in line for line in listing.splitlines()):
+        raise BackupError("The service-files archive holds no table data")
+    return {"bytes": output.stat().st_size, "sha256": _sha256(output), "archive_list_verified": True}
 
 
 # ---------------------------------------------------------------- run
@@ -291,12 +212,13 @@ def run_summary(manifest: Mapping[str, object]) -> str:
     elif pdfs:
         parts.append(f"PDFs {pdfs['pdfs']} ({int(pdfs['bytes']) // (1 << 20)} MB): {pdfs['uploaded_tonight']} uploaded tonight, "
                      f"{pdfs['already_stored']} already stored")
-    parsed = manifest.get("parsed_papers") or {}
-    if parsed.get("error"):
-        parts.append("parsed papers FAILED")
-    elif parsed:
-        parts.append(f"parsed papers {parsed['files']} files ({parsed['tei_xml']} TEI, {parsed['body_text']} body texts, "
-                     f"{parsed['claim_files']} claim files), ledger {parsed['ledger_papers']} papers")
+    files = manifest.get("service_files") or {}
+    if files.get("error"):
+        parts.append("service files FAILED")
+    elif files:
+        per = files.get("services") or {}
+        parts.append("service files " + (", ".join(f"{name} {v['files']} ({v['bytes'] // (1 << 20)} MB)" for name, v in per.items())
+                                         or "none yet"))
     return "; ".join(parts)[:900]
 
 
@@ -312,34 +234,48 @@ def main(env: Mapping[str, str] | None = None) -> int:
     base_key = f"{prefix}/nightly/{now:%Y-%m-%d}"
     manifest: dict[str, object] = {
         "format_version": 1, "created_utc": now.isoformat(), "git_commit": source_env.get("GITHUB_SHA", "local"),
-        "github_run_id": source_env.get("GITHUB_RUN_ID"), "pdfs": None, "parsed_papers": None,
+        "github_run_id": source_env.get("GITHUB_RUN_ID"), "pdfs": None, "service_files": None,
     }
     problems = []
     with tempfile.TemporaryDirectory(prefix="meatcode-sources-backup-") as temp:
         temp_dir = Path(temp)
         try:
-            connection = open_sources_database(sources_database_url(source_env))
+            url = sources_database_url(source_env)
+            connection = open_sources_database(url)
+        except BackupError as exc:
+            url, connection = None, None
+            manifest["pdfs"] = manifest["service_files"] = {"error": public_summary(exc)}
+            problems.append(f"database: {public_summary(exc)}")
+        if connection is not None:
             try:
-                manifest["pdfs"] = backup_pdfs(connection, bucket=bucket, prefix=prefix, base_key=base_key, temp_dir=temp_dir)
+                try:
+                    manifest["pdfs"] = backup_pdfs(connection, bucket=bucket, prefix=prefix, base_key=base_key, temp_dir=temp_dir)
+                    print("PDFs: " + json.dumps({k: v for k, v in manifest["pdfs"].items() if k != "by_status"}))
+                except BackupError as exc:
+                    manifest["pdfs"] = {"error": public_summary(exc)}
+                    problems.append(f"PDFs: {public_summary(exc)}")
+                except Exception as exc:  # noqa: BLE001 - a database error names no secret by class
+                    manifest["pdfs"] = {"error": f"database error ({type(exc).__name__})"}
+                    problems.append(f"PDFs: database error ({type(exc).__name__})")
+                connection.rollback()                  # the next step starts on a clean transaction
+                try:
+                    counts = service_file_counts(connection)
+                    archive = temp_dir / "service_files.dump"
+                    result = dump_service_files(url, archive)
+                    key = f"{base_key}/service_files.dump"
+                    upload_verified(archive, bucket=bucket, key=key, sha256=str(result["sha256"]),
+                                    content_type="application/octet-stream")
+                    result.update(s3_key=key, services=counts)
+                    manifest["service_files"] = result
+                    print(f"Service files: {json.dumps(counts)}, archive {result['bytes']} bytes")
+                except BackupError as exc:
+                    manifest["service_files"] = {"error": public_summary(exc)}
+                    problems.append(f"service files: {public_summary(exc)}")
+                except Exception as exc:  # noqa: BLE001 - a database error names no secret by class
+                    manifest["service_files"] = {"error": f"database error ({type(exc).__name__})"}
+                    problems.append(f"service files: database error ({type(exc).__name__})")
             finally:
                 connection.close()
-            print("PDFs: " + json.dumps({k: v for k, v in manifest["pdfs"].items() if k != "by_status"}))
-        except BackupError as exc:
-            manifest["pdfs"] = {"error": public_summary(exc)}
-            problems.append(f"PDFs: {public_summary(exc)}")
-
-        try:
-            archive = temp_dir / "parsed_papers.tar.gz"
-            result = download_parsed_archive(parsed_export_url(source_env), _required(source_env, "KG_EXPORT_KEY"),
-                                             archive, temp_dir)
-            key = f"{base_key}/parsed_papers.tar.gz"
-            upload_verified(archive, bucket=bucket, key=key, sha256=str(result["sha256"]), content_type="application/gzip")
-            result["s3_key"] = key
-            manifest["parsed_papers"] = result
-            print(f"Parsed papers: {result['files']} files, {result['bytes']} bytes, ledger {result['ledger_papers']} papers")
-        except BackupError as exc:
-            manifest["parsed_papers"] = {"error": public_summary(exc)}
-            problems.append(f"parsed papers: {public_summary(exc)}")
 
         path = temp_dir / "sources-manifest.json"
         path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
