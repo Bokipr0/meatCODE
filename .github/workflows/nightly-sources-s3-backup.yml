@@ -1,0 +1,85 @@
+# Last updated: 2026-12-08 22:50 UTC · Claude (Opus 5.5) · every 4 days, on the same days as the main backup (Lior) · prev: first version: the original PDFs and everything GROBID made from them, to S3.
+name: Backup to S3 every 4 days (PDFs and parsed papers)
+
+# What the main nightly job does not hold: the original PDFs (Neon, kg-lightrag branch, database neondb, table
+# knowledge_graph.pdf_source) and the intake worker's output on its Render disk (GROBID TEI XML and body text,
+# claim files, the paper ledger, upload records). Chunks, vectors and the graph are in the main job's
+# knowledge_graph database archive. Each PDF is uploaded once to meatcode/pdfs/<sha256>.pdf and kept; the rest goes
+# in that night's folder meatcode/nightly/YYYY-MM-DD/. Details: pipeline/nightly_sources_backup.py and
+# platform_docs/NIGHTLY_S3_BACKUPS.md. Same S3 bucket, AWS role and settings as the main job; nothing new to set up.
+
+on:
+  schedule:
+    # Fires daily at 01:17 UTC (03:17 Israel in winter, 04:17 in summer), off the hour and after the main job; the
+    # "gate" job lets through every 4th day only (days since 1 Jan 1970, UTC, divisible by 4: 9, 13, 17 Dec...),
+    # the same days as the main backup (Lior, 2026-12-08). The other days show as "skipped".
+    - cron: "17 1 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-sources-s3-backup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  gate:
+    name: Is today a backup day?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - id: decide
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          # Every 4th day, counted from 1 Jan 1970 (UTC): same rule as the main backup. A manual start always runs.
+          day="${GATE_DAY:-$(( $(date -u +%s) / 86400 ))}"
+          run=false
+          if [ "$EVENT" != "schedule" ] || [ $(( day % 4 )) -eq 0 ]; then run=true; fi
+          echo "event=$EVENT day=$day backup_day=$(( day % 4 == 0 )) run=$run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  backup:
+    name: Back up the PDFs and the parsed papers
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # The PDFs: the database neondb beside LightRAG's database, opened with the same login (read-only session).
+      KG_LIGHTRAG_DATABASE_URL_UNPOOLED: ${{ secrets.KG_LIGHTRAG_DATABASE_URL_UNPOOLED }}
+      # Optional: give the PDF database's direct address instead.
+      KG_SOURCES_DATABASE_URL_UNPOOLED: ${{ secrets.KG_SOURCES_DATABASE_URL_UNPOOLED }}
+      # The parsed papers: /api/parsed-export on the intake service (beside /api/kg-export), machine key only.
+      KG_EXPORT_URL: ${{ vars.KG_EXPORT_URL }}
+      KG_EXPORT_KEY: ${{ secrets.KG_EXPORT_KEY }}
+      BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
+      BACKUP_S3_PREFIX: meatcode
+
+    steps:
+      - name: Check out the reviewed backup code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install the database driver
+        run: |
+          python3 -m pip install --quiet --break-system-packages psycopg2-binary==2.9.12
+          aws --version
+
+      - name: Obtain short-lived AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: ${{ vars.BACKUP_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.BACKUP_AWS_REGION }}
+          role-session-name: meatcode-nightly-sources-backup
+
+      - name: Store new PDFs, the dated PDF list and the parsed papers, each read back after upload
+        run: python3 pipeline/nightly_sources_backup.py

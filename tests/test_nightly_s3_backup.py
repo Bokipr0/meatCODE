@@ -1,3 +1,4 @@
+# Last updated: 2026-12-08 22:55 UTC · Claude (Opus 5.5) · + both backup workflows run every 4th day (gate scripts executed)
 import importlib.util
 from pathlib import Path
 import shutil
@@ -348,6 +349,33 @@ class NightlyS3BackupTests(unittest.TestCase):
         self.assertIn("needs.gate.outputs.run == 'true'", workflow)
         self.assertIn("fetch-depth: 0", workflow)
         self.assertIn("BACKUP_CODE_DIR", workflow)
+
+    def test_both_backup_workflows_run_every_fourth_day_and_on_the_same_days(self):
+        """Runs each workflow's real gate script (2026-12-08, Lior: every 4 days instead of every night)."""
+        import os, re
+        folder = MODULE_PATH.parents[1] / ".github" / "workflows"
+
+        def gate(name, event, day, cron="", offset="+0200"):
+            text = (folder / name).read_text()
+            script = re.search(r"run: \|\n((?:          .*\n|\n)+?)          echo \"run=", text).group(1)
+            with tempfile.NamedTemporaryFile("r") as out:
+                env = dict(os.environ, EVENT=event, CRON=cron, GATE_DAY=str(day), GATE_OFFSET=offset, GITHUB_OUTPUT=out.name)
+                result = subprocess.run(["bash", "-c", script + 'echo "run=$run" >> "$GITHUB_OUTPUT"'], env=env,
+                                        capture_output=True, text=True, check=True)
+                return out.read().strip() == "run=true", result.stdout
+
+        main, sources = "nightly-neon-s3-backup.yml", "nightly-sources-s3-backup.yml"
+        backup_days = [d for d in range(20794, 20814) if gate(sources, "schedule", d)[0]]
+        self.assertEqual(backup_days, [d for d in range(20794, 20814) if d % 4 == 0])
+        self.assertEqual(backup_days[0], 20796)                                   # 2026-12-09 UTC
+        for day in range(20794, 20814):
+            self.assertEqual(gate(main, "schedule", day, "0 1 * * *", "+0200")[0], day % 4 == 0)   # winter entry
+            self.assertFalse(gate(main, "schedule", day, "0 0 * * *", "+0200")[0])                # summer entry in winter
+            self.assertEqual(gate(main, "schedule", day, "0 0 * * *", "+0300")[0], day % 4 == 0)   # summer
+            self.assertTrue(gate(main, "workflow_dispatch", day)[0])              # a manual start always runs
+            self.assertTrue(gate(sources, "workflow_dispatch", day)[0])
+        for name in (main, sources):
+            self.assertIn("needs.gate.outputs.run == 'true'", (folder / name).read_text())
 
 
 if __name__ == "__main__":
