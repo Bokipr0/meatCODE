@@ -1,10 +1,12 @@
-# Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · runs at 03:00 Israel time all year; also backs up the code (all branches, full history).
-name: Nightly backups to S3 (databases, code, knowledge graph)
+# Last updated: 2026-12-08 22:50 UTC · Claude (Opus 5.5) · every 4 days instead of every night (Lior), still at 03:00 Israel time · prev: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · runs at 03:00 Israel time all year; also backs up the code (all branches, full history).
+name: Backups to S3 every 4 days (databases, code, knowledge graph)
 
 on:
   schedule:
-    # 03:00 in Israel, every night. GitHub cron only knows UTC, so there is one entry per season;
-    # the "gate" job lets through only the one that is 03:00 Israel time on that date.
+    # 03:00 in Israel, every 4th day (Lior, 2026-12-08; was every night). GitHub cron only knows UTC and can't count
+    # "every 4 days" across month ends, so it fires daily, one entry per season, and the "gate" job lets through only
+    # the entry that is 03:00 Israel time, on days whose number since 1 Jan 1970 (UTC) divides by 4: 9, 13, 17 Dec...
+    # The backup job of the other days shows as "skipped". The PDFs-and-parsed-papers job uses the same days.
     - cron: "0 0 * * *"   # 03:00 Israel summer time (UTC+3)
     - cron: "0 1 * * *"   # 03:00 Israel winter time (UTC+2)
   workflow_dispatch:
@@ -19,7 +21,7 @@ permissions:
 
 jobs:
   gate:
-    name: Is this the 03:00 Israel run?
+    name: Is this the 03:00 Israel run, on a backup day?
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -34,13 +36,17 @@ jobs:
         run: |
           set -euo pipefail
           # Decided by Israel's UTC offset on this date, not by the clock, so a late start still runs.
-          offset="$(TZ=Asia/Jerusalem date +%z)"
+          offset="${GATE_OFFSET:-$(TZ=Asia/Jerusalem date +%z)}"
+          # Every 4th day, counted from 1 Jan 1970 (UTC), so it runs evenly across month ends. Same rule as the
+          # PDFs-and-parsed-papers job. A manual start always runs.
+          day="${GATE_DAY:-$(( $(date -u +%s) / 86400 ))}"
           run=false
           if [ "$EVENT" != "schedule" ]; then run=true
+          elif [ $(( day % 4 )) -ne 0 ]; then run=false
           elif [ "$CRON" = "0 0 * * *" ] && [ "$offset" = "+0300" ]; then run=true
           elif [ "$CRON" = "0 1 * * *" ] && [ "$offset" = "+0200" ]; then run=true
           fi
-          echo "event=$EVENT cron=$CRON israel_offset=$offset run=$run"
+          echo "event=$EVENT cron=$CRON israel_offset=$offset day=$day backup_day=$(( day % 4 == 0 )) run=$run"
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
   backup:

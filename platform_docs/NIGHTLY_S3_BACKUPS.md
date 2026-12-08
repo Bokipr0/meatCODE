@@ -1,10 +1,17 @@
 # Nightly backups to S3: databases and code
 
-_Last updated: 2026-12-01 18:25 UTC · Lior with Claude (Fable 5.2) · hourly graph-to-Neon sync (in-place update); whole-graph load verified live · prev: 2026-12-01 14:35 UTC · Claude (Opus 5.5) · one dated folder per night (nightly/YYYY-MM-DD/)._
+_Last updated: 2026-12-08 22:55 UTC · Claude (Opus 5.5) · both backup jobs run every 4th day instead of every night (Lior) · earlier the same day: second nightly job for the PDFs and parsed papers; graph now in Postgres (dumped as the knowledge_graph database); hourly graph-to-Neon sync disabled · prev: 2026-12-01 18:25 UTC · Lior with Claude (Fable 5.2) · hourly graph-to-Neon sync (in-place update); whole-graph load verified live · prev: 2026-12-01 14:35 UTC · Claude (Opus 5.5) · one dated folder per night (nightly/YYYY-MM-DD/)._
 
 ## What is automated
 
-GitHub Actions runs `.github/workflows/nightly-neon-s3-backup.yml` every night at
+**Every 4 days since 2026-12-08 (Lior; it was every night).** Both backup workflows still fire daily but their
+"gate" job lets the backup through only on days whose number since 1 Jan 1970 (UTC) divides by 4: 9, 13, 17, 21,
+25, 29 Dec 2026, 2 Jan 2027, and so on, evenly across month ends. Other days show the backup job as "skipped". A
+manual start (Run workflow) always runs. With the 31-day lifecycle about 8 backups are kept at any time; anything
+made on the intake disk between two backup days is in no backup until the next one. The file and folder names
+still say "nightly" (the S3 lifecycle rule is tied to the `nightly/` prefix).
+
+GitHub Actions runs `.github/workflows/nightly-neon-s3-backup.yml` on those days at
 **03:00 Israel time**, summer and winter. GitHub schedules only in UTC, so the workflow has two
 entries (00:00 UTC for summer time, 01:00 UTC for winter time) and a first job, "gate", that lets
 through only the one matching Israel's UTC offset on that date. GitHub may start a scheduled run
@@ -76,6 +83,14 @@ GitHub OIDC short-lived credentials; no permanent AWS access key is stored in Gi
 
 ## Knowledge graph (LightRAG)
 
+> **Status 2026-12-08.** Since 3–4 Dec LightRAG keeps everything in Postgres (Neon branch `kg-lightrag`,
+> database `lightrag`): graph, text chunks, vectors, full paper text, document status and the model-answer cache.
+> The main job dumps that database as `knowledge_graph.dump` (secret `KG_LIGHTRAG_DATABASE_URL_UNPOOLED`; restore
+> drill of 8 Dec: 13 of 13 tables, 155,079 rows). The file export described below answers 409 and is skipped.
+> The workflow "Knowledge graph to Neon" was **disabled** on 8 Dec (it failed on every run since 6 Dec, and nothing
+> reads its mirror tables in `neondb`.knowledge_graph); the mirror is frozen at its 6 Dec 09:26 UTC state.
+> The PDFs and the intake worker's output are backed up by the second job below.
+
 The graph lives on the LightRAG service's disk on Render, which only that service can read. The nightly
 job fetches the whole workspace (graph file, text chunks, vectors, document status) as one `kg.tar.gz`:
 
@@ -143,6 +158,34 @@ load of the same archive; "no change" is detected without a download. The in-pla
 workflow have not yet run against Neon itself.
 
 To restore: unpack the archive into an empty LightRAG working folder (`/app/data/rag_storage`) and start the service.
+
+## PDFs and parsed papers (second nightly job)
+
+`.github/workflows/nightly-sources-s3-backup.yml` ("Backup to S3 every 4 days (PDFs and parsed papers)", 01:17 UTC
+on the same days as the main job, and on demand; `pipeline/nightly_sources_backup.py`) stores what the main job does not hold:
+
+| What | Where it lives | Where it goes in S3 |
+| --- | --- | --- |
+| Original PDFs | Neon `kg-lightrag`, database `neondb`, table `knowledge_graph.pdf_source` | `meatcode/pdfs/<sha256>.pdf`, once per PDF, kept (no expiry rule covers `pdfs/`) |
+| Which PDFs are stored | (this job) | `meatcode/pdfs/index.json` |
+| Every PDF row of the night: name, uploader, DOI, status, size, S3 key | same table, without the bytes | `nightly/YYYY-MM-DD/pdf_index.json` |
+| GROBID TEI XML and body text, claim files, paper ledger (`papers.sqlite`), upload records, intake audit log | intake service's Render disk (`/data/batch`, `/data/provenance`) | `nightly/YYYY-MM-DD/parsed_papers.tar.gz` |
+| What was stored | (this job) | `nightly/YYYY-MM-DD/sources-manifest.json`, `latest/sources-manifest.json` |
+
+- A PDF never changes, so a run uploads only the PDFs that are new; each is checked against its sha256 before
+  upload and read back after. The backup role may not list the bucket, so the stored set is kept in
+  `pdfs/index.json`; if that cannot be read, every PDF is uploaded again (slower, never incomplete).
+- The parsed papers come from the intake's `GET /api/parsed-export` (machine key only, like `/api/kg-export`).
+  It ends with a manifest of every file's size and sha256; the job reads the whole archive back, checks it
+  against that manifest and opens the ledger before uploading. The inbox PDFs are left out (they are in Neon).
+- Settings: none new. The PDF database is `neondb` beside LightRAG's database, opened read-only with the login in
+  `KG_LIGHTRAG_DATABASE_URL_UNPOOLED` (`KG_SOURCES_DATABASE_URL_UNPOOLED` overrides; `KG_SOURCES_DATABASE` names
+  another database). The export address is derived from `KG_EXPORT_URL` (`KG_PARSED_EXPORT_URL` overrides).
+- Not covered: the audit service's proposals (SQLite on its Render disk). The restore drill does not yet open
+  these files.
+
+To restore: PDFs are plain files under `pdfs/`, named by sha256 (`pdf_index.json` gives each one's original name,
+uploader and DOI). Unpack `parsed_papers.tar.gz` into the intake's `/data` (it holds `batch/` and `provenance/`).
 
 ## Restore drill
 
