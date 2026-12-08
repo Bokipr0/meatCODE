@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-03 · Claude (Fable 5.2, graph audit session) · /api/kg-export relays LightRAG's 409 (graph served from Postgres, file export retired) instead of reporting it unreachable · prior: 2026-12-02 · Claude (Fable 5.2) · Pause / Resume: POST /api/pause and /api/resume write or remove the worker's pause file (batch/pause.json, on the disk, survives restarts); /api/status reports who paused, when, and whether a paper is still finishing · prior: 2026-12-01 · Claude (Opus 5.5) · every paper row in /api/status carries its uploader (from the upload's provenance record) · prior: 2026-12-01 · Claude (Opus 5.5) · live LightRAG indicator: documents, nodes, connections, last active, building-now (read in the background, cached) · prior: 2026-12-01 UTC · Claude (Opus 5.5) · every accepted PDF is stored in Neon (kg-lightrag: knowledge_graph.pdf_source) before it enters the parsing queue; background sync backfills · prior: 2026-12-01 · Claude (Opus 5.5) · every failed / held-for-review paper listed (no cap) with its reason and uploader; signed-in users can open its PDF and extracted text · prior: 2026-11-30 · Claude (Sonnet 5.5) · uploader name mandatory, Rights choice removed (server accepts none) · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
+# Last updated: 2026-12-08 · Claude (Fable 5.2) · live indicator no longer downloads the whole graph (GET /graphs label=* took LightRAG down on 8 Dec, most likely by running its 2 GB instance out of memory); node count comes from the list of entity names, connections are no longer counted, failures back off · prior: 2026-12-03 · Claude (Fable 5.2, graph audit session) · /api/kg-export relays LightRAG's 409 (graph served from Postgres, file export retired) instead of reporting it unreachable · prior: 2026-12-02 · Claude (Fable 5.2) · Pause / Resume: POST /api/pause and /api/resume write or remove the worker's pause file (batch/pause.json, on the disk, survives restarts); /api/status reports who paused, when, and whether a paper is still finishing · prior: 2026-12-01 · Claude (Opus 5.5) · every paper row in /api/status carries its uploader (from the upload's provenance record) · prior: 2026-12-01 · Claude (Opus 5.5) · live LightRAG indicator: documents, nodes, connections, last active, building-now (read in the background, cached) · prior: 2026-12-01 UTC · Claude (Opus 5.5) · every accepted PDF is stored in Neon (kg-lightrag: knowledge_graph.pdf_source) before it enters the parsing queue; background sync backfills · prior: 2026-12-01 · Claude (Opus 5.5) · every failed / held-for-review paper listed (no cap) with its reason and uploader; signed-in users can open its PDF and extracted text · prior: 2026-11-30 · Claude (Sonnet 5.5) · uploader name mandatory, Rights choice removed (server accepts none) · prior: 2026-11-22 17:40 UTC · Claude (Fable 5.2) · POST /api/retry-failed re-queues papers that failed before reaching the graph · 05:45 · status lists received files as 'waiting' before their first ledger row · 05:05 · licence/permission note made optional (field removed from the page) · 04:10 · people sign in with a username + password (HTTP Basic, same pair as the MeatCODE site); the key is an optional machine credential; status lists recent papers · prev 2026-11-21 Opus 5.5 · keyed upload page + rights gate + supervised worker
 """MeatCODE cloud KG intake (Render).
 
 PDF upload (username + password sign-in, uploader name required; rights basis optional) -> Neon copy of the original PDF
@@ -253,8 +253,11 @@ def ledger_status() -> dict:
 
 
 # Live view of the hosted LightRAG, read in the background so /api/status never waits on it.
+# NEVER read the whole graph here (GET /graphs label=*): from 1 to 8 Dec 2026 this loop did, every 5 minutes and every
+# 30 seconds after a failure. Once LightRAG served from Postgres that request took the service down on 8 Dec and kept
+# it down across restarts. Only small requests are allowed: counts, pipeline state, and the list of entity names.
 GRAPH_LIVE: dict = {"ok": None}
-DOCS_EVERY, GRAPH_EVERY = 30, 300          # seconds: document counts + pipeline often, the (heavier) graph count less often
+DOCS_EVERY, NODES_EVERY, BACKOFF_MAX = 30, 900, 600   # seconds: counts + pipeline; entity-name count; longest wait after failures
 
 
 def lightrag_call(method: str, path: str, body: dict | None = None, query: dict | None = None):
@@ -270,10 +273,11 @@ def lightrag_call(method: str, path: str, body: dict | None = None, query: dict 
         return json.load(r)
 
 
-def refresh_graph_live(with_graph: bool) -> dict:
-    """One read of LightRAG: document counts, newest document activity, pipeline state and (optionally) graph size.
-    Keeps the previous node/edge counts when the graph is not re-read. Never stores error text (could carry secrets)."""
+def refresh_graph_live(with_nodes: bool) -> dict:
+    """One read of LightRAG: document counts, newest document activity, pipeline state and (optionally) how many
+    entities the graph holds. Keeps the previous node count when it is not re-read. Never stores error text."""
     state = dict(GRAPH_LIVE)
+    state.pop("edges", None); state.pop("truncated", None)
     try:
         page = lightrag_call("POST", "/documents/paginated",
                              {"page": 1, "page_size": 10, "sort_field": "updated_at", "sort_direction": "desc"})
@@ -285,24 +289,32 @@ def refresh_graph_live(with_graph: bool) -> dict:
                      in_progress=sum(counts.get(k, 0) for k in ("pending", "processing", "preprocessed")),
                      last_document_update=newest, busy=bool(pipe.get("busy")),
                      job_start=pipe.get("job_start") if pipe.get("busy") else None)
-        if with_graph:
-            g = lightrag_call("GET", "/graphs", query={"label": "*", "max_depth": 10, "max_nodes": 100000})
-            state.update(nodes=len(g.get("nodes") or []), edges=len(g.get("edges") or []),
-                         truncated=bool(g.get("is_truncated")), graph_checked_at=now())
+        if with_nodes and not pipe.get("busy"):          # one SELECT of ids on LightRAG's side; skipped while it is building
+            names = lightrag_call("GET", "/graph/label/list")
+            if isinstance(names, list):
+                state.update(nodes=len(names), graph_checked_at=now())
     except Exception as error:                 # network, auth, JSON: report the kind only
         state.update(ok=False, error=type(error).__name__)
     state["checked_at"] = now()
+    GRAPH_LIVE.pop("edges", None); GRAPH_LIVE.pop("truncated", None)
     GRAPH_LIVE.update(state)                   # update in place: readers never see a half-empty dict
     return state
 
 
+def next_wait(failures: int) -> int:
+    """Seconds until the next read: 30 while LightRAG answers; 60, 120, ... up to 10 minutes while it does not, so a
+    service that is starting or struggling is not hit again straight away."""
+    return DOCS_EVERY if failures <= 0 else min(BACKOFF_MAX, DOCS_EVERY * 2 ** min(failures, 10))
+
+
 def graph_live_loop() -> None:
-    last_graph = 0.0
+    last_nodes, failures = 0.0, 0
     while True:
-        want_graph = time.time() - last_graph >= GRAPH_EVERY or not GRAPH_LIVE.get("nodes")
-        if refresh_graph_live(want_graph).get("ok") and want_graph:
-            last_graph = time.time()
-        time.sleep(DOCS_EVERY)
+        want_nodes = time.time() - last_nodes >= NODES_EVERY
+        if want_nodes:
+            last_nodes = time.time()           # counted as tried whether or not it works: never retried in a tight loop
+        failures = 0 if refresh_graph_live(want_nodes).get("ok") else failures + 1
+        time.sleep(next_wait(failures))
 
 
 def requeue_failed_parses() -> int:

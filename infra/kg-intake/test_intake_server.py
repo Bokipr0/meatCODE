@@ -1,4 +1,4 @@
-# Last updated: 2026-12-02 · Claude (Fable 5.2) · + pause / resume · prior: 2026-12-01 · Claude (Opus 5.5) · + uploader on recent rows · prior: 2026-12-01 · Claude (Opus 5.5) · + every failed/held paper listed and its PDF/text viewable by signed-in users only · prior: 2026-11-22 04:20 UTC · Claude (Fable 5.2) · intake: username/password sign-in, lockout, optional key, rights gate, PDF check, dedupe, audit, status
+# Last updated: 2026-12-08 · Claude (Fable 5.2) · live indicator must never request /graphs; node count from /graph/label/list; back-off · prior: 2026-12-02 · Claude (Fable 5.2) · + pause / resume · prior: 2026-12-01 · Claude (Opus 5.5) · + uploader on recent rows · prior: 2026-12-01 · Claude (Opus 5.5) · + every failed/held paper listed and its PDF/text viewable by signed-in users only · prior: 2026-11-22 04:20 UTC · Claude (Fable 5.2) · intake: username/password sign-in, lockout, optional key, rights gate, PDF check, dedupe, audit, status
 import base64, http.client, json, os, sqlite3, sys, tempfile, threading, unittest, unittest.mock
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -180,7 +180,7 @@ class IntakeTests(unittest.TestCase):
             upstream.shutdown()
     def test_live_lightrag_indicator(self):
         from http.server import BaseHTTPRequestHandler
-        seen = []
+        seen, busy = [], [False]
         class Fake(BaseHTTPRequestHandler):
             def log_message(self, *a): pass
             def reply(self, body):
@@ -192,9 +192,9 @@ class IntakeTests(unittest.TestCase):
                             "status_counts": {"PROCESSED": 70, "FAILED": 2, "PENDING": 1, "all": 73}})
             def do_GET(self):
                 seen.append((self.path, self.headers.get("X-API-Key"), None))
-                if self.path.startswith("/graphs"):
-                    return self.reply({"nodes": [{}] * 5, "edges": [{}] * 7, "is_truncated": False})
-                self.reply({"busy": True, "job_start": "2026-12-01T12:05:00"})
+                if self.path.startswith("/graph/label/list"):
+                    return self.reply(["A", "B", "C", "D", "E"])
+                self.reply({"busy": busy[0], "job_start": "2026-12-01T12:05:00"})
         fake = ThreadingHTTPServer(("127.0.0.1", 0), Fake); threading.Thread(target=fake.serve_forever, daemon=True).start()
         self.addCleanup(fake.shutdown)
         old = {k: os.environ.get(k) for k in ("LIGHTRAG_URL", "LIGHTRAG_API_KEY")}
@@ -206,16 +206,23 @@ class IntakeTests(unittest.TestCase):
         self.addCleanup(restore)
         os.environ.update(LIGHTRAG_URL=f"http://127.0.0.1:{fake.server_port}", LIGHTRAG_API_KEY="secret-key-" + "x" * 30)
         g = s.refresh_graph_live(True)
-        self.assertEqual((g["ok"], g["documents"], g["processed"], g["failed"], g["in_progress"], g["nodes"], g["edges"], g["busy"]),
-                         (True, 73, 70, 2, 1, 5, 7, True))
+        self.assertEqual((g["ok"], g["documents"], g["processed"], g["failed"], g["in_progress"], g.get("nodes"), g["busy"]),
+                         (True, 73, 70, 2, 1, 5, False))
+        self.assertNotIn("edges", g)
         self.assertEqual(g["last_document_update"], "2026-12-01T12:00:00+00:00")
         self.assertTrue(all(k == os.environ["LIGHTRAG_API_KEY"] for _, k, _ in seen))
         self.assertEqual(seen[0][2]["sort_field"], "updated_at")
         _, j, _ = self.req("GET", "/api/status", Authorization=basic())
         self.assertEqual((j["graph"]["nodes"], j["graph"]["documents"]), (5, 73))
         n = len(seen); s.refresh_graph_live(False)
-        self.assertFalse(any(p.startswith("/graphs") for p, _, _ in seen[n:]))   # graph not re-read; counts kept
+        self.assertFalse(any(p.startswith("/graph/") for p, _, _ in seen[n:]))   # names not re-read; count kept
         self.assertEqual(s.GRAPH_LIVE["nodes"], 5)
+        busy[0] = True; n = len(seen); g = s.refresh_graph_live(True)
+        self.assertTrue(g["busy"]); self.assertFalse(any(p.startswith("/graph/") for p, _, _ in seen[n:]))   # not while LightRAG is building
+        # The whole-graph download took LightRAG down on 8 Dec 2026: it must never be requested from here.
+        self.assertFalse(any(p.startswith("/graphs") for p, _, _ in seen))
+        self.assertNotIn('"/graphs"', Path(s.__file__).read_text())
+        self.assertEqual([s.next_wait(f) for f in (0, 1, 2, 3, 5, 50)], [30, 60, 120, 240, 600, 600])
         fake.shutdown(); fake.server_close()
         g = s.refresh_graph_live(False)
         self.assertEqual((g["ok"], g["nodes"]), (False, 5)); self.assertNotIn("secret", json.dumps(g))
