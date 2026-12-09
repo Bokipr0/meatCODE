@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: subject questions (no type check), topic + search phrase, filler-free retrieval, focused answer rules. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · + tolerant reading of the model reply; + supplementary knowledge beyond the graph (flagged), incl. no-record answers. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · + the classic 'what are you looking for?' check (type options kept, also with no records); ask replies carry action/asked/max. Prior: 2026-12-01 UTC · graph-aware question funnel + short answers in the Graph Oracle
+# Last updated: 2026-12-09 23:30 UTC · Claude (Fable 5.2) · per-subject question budget, one reading + directions for a broad request, word limit with the answer last, cut-off replies repaired or asked again. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: subject questions (no type check), topic + search phrase, filler-free retrieval, focused answer rules. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · + tolerant reading of the model reply; + supplementary knowledge beyond the graph (flagged), incl. no-record answers. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · + the classic 'what are you looking for?' check (type options kept, also with no records); ask replies carry action/asked/max. Prior: 2026-12-01 UTC · graph-aware question funnel + short answers in the Graph Oracle
 """The Graph Oracle searches the graph BEFORE deciding whether to ask; it asks at most 2 questions, only about branches
 the retrieved records contain (options named from the graph), and answers in the classic Oracle's short style with the
 supporting detail split off. KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour (test_graph_oracle_guided.py)."""
@@ -257,11 +257,128 @@ class GraphFunnelTests(unittest.TestCase):
         self.assertEqual(out["answer"], "Plain words. Next step: ask again.")
         self.assertIsNone(out["map"])
 
-    def test_a_cut_off_reply_is_refused_in_plain_words(self):
+    def test_a_reply_cut_off_twice_is_refused_in_plain_words(self):
+        with self.assertRaises(ValueError) as ctx:
+            self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True},
+                     '{"answer": "Combine cys', '{"answer": "Combine')
+        self.assertIn("incomplete reply", str(ctx.exception))
+        self.assertIn("narrower question", str(ctx.exception))
+        self.assertNotIn("char", str(ctx.exception))
+
+    def test_a_cut_off_reply_with_a_usable_answer_is_kept_not_failed(self):
+        whole = ("Combine [cysteine] with [ribose] under dry heat for a roasted, meaty note. Keep the pH near 5.5. "
+                 "Next step: run a small GC-MS check.\n[[MEATCODE_DETAILS]]\nThe graph links cysteine and ribose. "
+                 "A second point that the reply never finishes because the lim")
+        cut = ('{"ingredient_question": true, "focus": "Precursors", "stages": {"Precursors": ["cysteine", "ribose"]}, '
+               '"relation_ids": ["e1"], "title": "T", "answer": ' + json.dumps(whole)[:-1])
+        out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, cut)
+        self.assertEqual(len(self.prompts), 1)                                    # no second model call was needed
+        self.assertTrue(out["shortened"])
+        self.assertTrue(out["answer"].endswith("GC-MS check."))
+        self.assertEqual(out["answer_detail"], "The graph links cysteine and ribose.")   # the unfinished sentence is dropped
+        self.assertEqual(out["map"]["stages"]["Precursors"], ["cysteine", "ribose"])    # the map fields arrived first
+
+    def test_a_reply_cut_off_before_a_usable_answer_is_asked_again_once(self):
+        out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, '{"answer": "Combine cys', MAP)
+        self.assertEqual(len(self.prompts), 2)
+        self.assertIn("CUT OFF", self.prompts[1])
+        self.assertIn("at most 120 words", self.prompts[1])
+        self.assertEqual(out["answer"], SHORT)
+        self.assertTrue(out["shortened"])
+
+    def test_a_complete_reply_is_not_marked_shortened(self):
+        out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, MAP)
+        self.assertFalse(out["shortened"])
+
+    def test_off_switch_still_refuses_a_cut_off_reply(self):
+        os.environ["KG_ORACLE_GRAPH_FUNNEL"] = "0"
         with self.assertRaises(ValueError) as ctx:
             self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, '{"answer": "Combine cys')
         self.assertIn("incomplete reply", str(ctx.exception))
-        self.assertNotIn("char", str(ctx.exception))
+
+    def test_repair_keeps_the_fields_that_arrived(self):
+        self.assertIsNone(g.repair_model('{"answer": "whole"}'))                  # complete: nothing to repair
+        self.assertIsNone(g.repair_model("no json here"))
+        got = g.repair_model('{"title": "T", "stages": {"Precursors": ["cysteine", "rib')
+        self.assertEqual(got["title"], "T")
+        got = g.repair_model('{"title": "T", "answer": "A line.\\nSecond \\u00e')    # cut inside an escape
+        self.assertEqual(got["title"], "T")
+        self.assertTrue(got["answer"].startswith("A line."))
+        got = g.repair_model('{"title": "T", "same_process": tr')                 # cut inside a bare value
+        self.assertEqual(got, {"title": "T"})
+
+    def test_answer_prompt_sets_a_word_limit_and_puts_the_answer_last(self):
+        self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, MAP)
+        self.assertIn("at most %d words" % g.ANSWER_MAX_WORDS, self.prompts[0])
+        self.assertIn("The answer comes LAST", self.prompts[0])
+
+    def test_the_stored_detail_never_stops_in_mid_sentence(self):
+        long = dict(MAP, answer=SHORT + "\n[[MEATCODE_DETAILS]]\n" + "A full sentence about the reaction. " * 200)
+        out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, long)
+        self.assertLessEqual(len(out["answer"]) + len(out["answer_detail"]), g.ANSWER_MAX_CHARS)
+        self.assertTrue(out["answer_detail"].endswith("reaction."))
+
+    def test_the_model_call_reports_a_reply_that_hit_the_token_limit(self):
+        client = SimpleNamespace(messages=SimpleNamespace(create=lambda **kw: SimpleNamespace(
+            stop_reason="max_tokens", content=[SimpleNamespace(type="text", text="x")])))
+        seen = []
+
+        class H:
+            headers = {"Content-Length": "2", "X-KG-Session": "s" * 40}
+            def _read_json_body(self): return {}
+            def _send_json(self, obj, code=200): pass
+        with patch.object(g, "source_label", lambda: "hosted_lightrag_graph"), \
+             patch.object(g, "dispatch", lambda a, b, s, reason: (seen.append(reason("P")), {"answer": "ok"})[1]):
+            g.handle(H(), "ask", client, "m")
+        self.assertEqual(seen[0], "x")
+        self.assertTrue(seen[0].cut)
+
+    # --- narrowing a broad request ------------------------------------------------------------------------------
+    def test_the_question_budget_restarts_after_an_answer(self):
+        history = self.asks(2) + [{"role": "user", "content": "Cysteine"},
+                                  {"role": "assistant", "kind": "answer", "content": "Combine cysteine with ribose."}]
+        out = self.ask({"question": "can you help me make my burger tastier?", "guided": True, "history": history}, TOPIC)
+        self.assertIn("ask", out)                                                 # a new subject may be narrowed again
+        self.assertEqual(out["ask"]["asked"], 1)
+        self.assertIn("0 of 2", self.prompts[0])
+
+    def test_two_questions_on_the_same_subject_are_still_the_limit(self):
+        history = [{"role": "user", "content": "roasting"}, {"role": "assistant", "kind": "answer", "content": "Done."}] + self.asks(2)
+        out = self.ask({"question": "burger", "guided": True, "history": history}, TOPIC, MAP)
+        self.assertNotIn("ask", out)
+        self.assertIn("2 of 2", self.prompts[0])
+
+    def test_out_of_questions_the_unasked_options_become_directions_under_the_answer(self):
+        out = self.ask({"question": "burger flavour", "guided": True, "history": self.asks(2)}, TOPIC, MAP)
+        self.assertNotIn("ask", out)
+        self.assertEqual(out["directions"], TOPIC["options"])
+
+    def test_a_broad_answer_takes_one_reading_and_offers_the_other_directions(self):
+        decided = dict(ANSWER_NOW, topic="a tastier burger", reading="more roasted, grilled notes",
+                       directions=["Meatier, savoury notes", "Juicier, fattier bite", "x" * 60, "", "Fifth", "Sixth"])
+        out = self.ask({"question": "make my burger tastier", "guided": True, "history": self.asks(2)}, decided, MAP)
+        self.assertEqual(out["brief"]["reading"], "more roasted, grilled notes")
+        self.assertIn('"reading": "more roasted, grilled notes"', self.prompts[1])
+        self.assertIn("ONE READING", self.prompts[1])
+        self.assertEqual(len(out["directions"]), 4)
+        self.assertEqual(len(out["directions"][2]), 40)
+
+    def test_a_specific_answer_carries_no_directions(self):
+        out = self.ask({"question": "cysteine", "guided": True, "history": []}, ANSWER_NOW, MAP)
+        self.assertNotIn("directions", out)
+        self.assertNotIn("reading", out["brief"])
+
+    def test_a_question_card_carries_no_reading_or_directions(self):
+        out = self.ask({"question": "burger flavour", "guided": True, "history": []},
+                       dict(TOPIC, reading="roasted notes", directions=["A b", "C d"]))
+        self.assertIn("ask", out)
+        self.assertNotIn("directions", out)
+
+    def test_question_step_is_told_how_to_narrow_a_practical_request(self):
+        self.ask({"question": "make my burger tastier", "guided": True, "history": []}, TOPIC)
+        self.assertIn("make my burger tastier", self.prompts[0])
+        self.assertIn("The goal: which flavour note", self.prompts[0])
+        self.assertIn('"directions"', self.prompts[0])
 
     # --- beyond the graph ----------------------------------------------------------------------------------------
     def test_prompt_makes_the_graph_primary_not_closed(self):
