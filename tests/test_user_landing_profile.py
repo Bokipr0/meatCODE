@@ -273,6 +273,32 @@ class RegistrationFieldsAndAuditTests(LandingProfileTests):
                          (1, "shared", "/probe", 7, 12))
         self.assertEqual(row["kind"], "helper")                                   # a plain model call: tokens, no text
 
+    def test_signed_in_without_the_site_password_still_uses_the_team_key_while_billing_is_off(self):
+        # A browser that kept the session cookie but no longer sends Basic credentials (2026-12-09: the staging
+        # Graph Oracle answered 402 connect_claude). With user_accounts off nobody is asked to connect Claude.
+        cookie_only = {"Cookie": self.session()["Cookie"]}
+        usage, seen = MemoryUsageStore(self.users, self.links), {}
+
+        class Probe(server.Handler):
+            def do_GET(inner):
+                if inner.path == "/probe":
+                    seen["llm"] = inner._resolve_llm()
+                    if seen["llm"] is None:
+                        return None
+                    return inner._send_json({"ok": True})
+                return server.Handler.do_GET(inner)
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Probe)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        with patch.object(server, "_usage_store", lambda: usage):
+            conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
+            conn.request("GET", "/probe", headers=cookie_only)
+            status = conn.getresponse().status
+            conn.close()
+        self.assertEqual(status, 200)
+        self.assertIsNotNone(seen["llm"])                                          # shared key, wrapped for the log
+
     def test_a_graph_oracle_question_is_logged_with_its_text(self):
         cookie, usage = self.session(), MemoryUsageStore(self.users, self.links)
 

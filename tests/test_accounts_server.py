@@ -337,7 +337,7 @@ class AccountsServerTests(unittest.TestCase):
 
     def test_ecosystem_and_consensus_routes_also_refuse_unlinked_individuals(self):
         cookie = self.sign_up()
-        with patch.object(server, "_flag_on", lambda key: key == "ecosystem_module"), patch.object(server, "ecosystem", object()):
+        with patch.object(server, "_flag_on", lambda key: key in ("ecosystem_module", "user_accounts")), patch.object(server, "ecosystem", object()):   # billing layer stays on
             self.assertEqual(self.call("POST", "/api/ecosystem/intent", {"q": "x"}, cookie)[0], 402)
         with patch.object(server, "DATABASE_URL", "postgres://never-contacted"):    # route checks this first; 402 comes before any query
             self.assertEqual(self.call("GET", "/api/consensus-demo?q=umami", headers=cookie)[0], 402)
