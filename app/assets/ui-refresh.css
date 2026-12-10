@@ -291,3 +291,7 @@ body.ff-ui_refresh[data-ur-page="ecosystem"] .composer textarea:focus-visible { 
 @media (prefers-reduced-motion: reduce) {
   body.ff-ui_refresh .domain, body.ff-ui_refresh[data-ur-page="science"] .card { transition: none; }
 }
+
+/* ── 8. Brand labels ─────────────────────────────────────────────────────────────────────────────────── */
+/* 2026-12-10 · Lior: the DEV label is not shown beside the name in the new look (the old look keeps it). */
+body.ff-ui_refresh .mc-dev-label { display: none !important; }
