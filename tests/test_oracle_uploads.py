@@ -1,4 +1,4 @@
-# Last updated: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · first version: files attached to an Oracle question are validated by content, stored whole with session + identity, and given to the model
+# Last updated: 2026-12-10 16:40 UTC · Claude (Fable 5.2) · each file is stored in the column of its own format. Prior: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · first version: files attached to an Oracle question are validated by content, stored whole with session + identity, and given to the model
 """Oracle file uploads (server/oracle_uploads.py + the Graph Oracle wiring). No network, no database."""
 import io
 import json
@@ -193,7 +193,48 @@ class UploadTests(unittest.TestCase):
         stored = repr({k: v for k, v in row.items() if k != "content"})
         for secret in ("secret-token", "c2VjcmV0", "never-stored", SESSION):          # no cookie, password, hash or raw session
             self.assertNotIn(secret, stored)
-        self.assertEqual(set(row), set(u.COLUMNS))
+        self.assertEqual(set(row), (set(u.COLUMNS) - set(u.FILE_COLUMNS)) | {"content"})
+
+    def test_each_file_is_written_to_the_column_of_its_own_format_and_no_other(self):
+        executed = []
+
+        class Cursor:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def execute(self, sql, params=None): executed.append((sql, params))
+
+        class Connection:
+            def cursor(self): return Cursor()
+            def commit(self): pass
+            def close(self): pass
+        fake = SimpleNamespace(Binary=lambda data: ("binary", bytes(data)), connect=lambda *a, **k: Connection())
+        with patch.dict(sys.modules, {"psycopg2": fake}):
+            for data, kind in ((PDF, "pdf"), (DOCX, "docx"), (XLSX, "xlsx"), (PNG, "png"), (JPG, "jpg")):
+                (_, _), saved = self.upload(Handler(body=data))
+                u.PgStore("postgres://x/dev").save(saved[0])
+                sql, params = executed[-1]
+                stored = dict(zip(u.COLUMNS, params))
+                self.assertEqual(stored[kind + "_file"], ("binary", data))            # byte for byte, in its own column
+                self.assertEqual([c for c in u.FILE_COLUMNS if stored[c] is not None], [kind + "_file"])
+                self.assertNotIn("content", sql.split("VALUES")[0])
+                self.assertEqual(sql.count("%s"), len(u.COLUMNS))
+
+    def test_files_are_read_back_from_their_format_column_and_older_rows_from_content(self):
+        executed = []
+
+        class Cursor:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def execute(self, sql, params=None): executed.append(sql)
+            def fetchall(self): return [("id-1", "a.pdf", "pdf", 5, memoryview(PDF), None)]
+
+        class Connection:
+            def cursor(self): return Cursor()
+            def close(self): pass
+        with patch.dict(sys.modules, {"psycopg2": SimpleNamespace(connect=lambda *a, **k: Connection())}):
+            files = u.PgStore("postgres://x/dev").load(["id-1"], "dev", "hash", None)
+        self.assertEqual(files[0]["content"], PDF)
+        self.assertIn("COALESCE(pdf_file, docx_file, xlsx_file, png_file, jpg_file, content)", executed[0])
 
     def test_a_graph_upload_has_the_same_session_id_as_the_staging_question_log(self):
         (_, _), saved = self.upload(Handler(body=PDF))
@@ -346,6 +387,7 @@ class GraphOracleFilesTests(unittest.TestCase):
 class WiringTests(unittest.TestCase):
     def test_the_migration_creates_every_column_the_server_writes(self):
         sql = (ROOT / "db/migrations/0043_uploaded_files.sql").read_text()
+        sql += (ROOT / "db/migrations/0044_uploaded_files_format_columns.sql").read_text()
         for column in u.COLUMNS + ("question", "first_used_at", "last_used_at", "use_count", "created_at"):
             self.assertRegex(sql, r"\n %s " % column)
         self.assertIn("user_research.uploaded_files", sql)

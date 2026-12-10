@@ -1,7 +1,8 @@
-# Last updated: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · first version: files a person attaches in the Oracle or the Graph Oracle are stored whole (research logs, table user_research.uploaded_files) with who, which session and which question, and are read by the model with the question
+# Last updated: 2026-12-10 16:40 UTC · Claude (Fable 5.2) · the whole file is stored in the column of its own format (pdf_file, docx_file, xlsx_file, png_file, jpg_file; migration 0044). Prior: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · first version: files a person attaches in the Oracle or the Graph Oracle are stored whole (research logs, table user_research.uploaded_files) with who, which session and which question, and are read by the model with the question
 """Files attached to an Oracle question (xlsx, pdf, docx, png, jpg).
 
-  * The whole file is stored, byte for byte, in the research-logs database (migration 0043), with the person
+  * The whole file is stored, byte for byte, in the research-logs database (migrations 0043 + 0044), in the column
+    of its own format (a PDF in pdf_file, a workbook in xlsx_file, and so on), with the person
     (account id, email, name, login-session reference - never a password or a token), the browser session, the
     conversation and the question it was asked with.
   * The model reads it with the question: a PDF and an image are sent as they are; the text of a Word document and
@@ -333,8 +334,9 @@ def _clip(value, limit):
 
 
 # ---- storage -----------------------------------------------------------------------------------------------------------
+FILE_COLUMNS = tuple(kind + '_file' for kind in ('pdf', 'docx', 'xlsx', 'png', 'jpg'))   # one per format; exactly one is filled
 COLUMNS = ('file_id', 'environment', 'oracle', 'file_name', 'file_format', 'media_type', 'size_bytes', 'sha256',
-           'content', 'extracted_text', 'session_id', 'session_key_hash', 'conversation_id', 'research_session_id',
+           *FILE_COLUMNS, 'extracted_text', 'session_id', 'session_key_hash', 'conversation_id', 'research_session_id',
            'auth_kind', 'user_id', 'user_email', 'user_display_name', 'login_session_ref', 'user_agent', 'site_commit')
 
 
@@ -348,7 +350,8 @@ class PgStore:
 
     def save(self, row):
         import psycopg2
-        values = [psycopg2.Binary(row[c]) if c == 'content' else row.get(c) for c in COLUMNS]
+        own = row['file_format'] + '_file'              # the whole file goes in the column of its own format
+        values = [(psycopg2.Binary(row['content']) if c == own else None) if c in FILE_COLUMNS else row.get(c) for c in COLUMNS]
         conn = self._connect()
         try:
             with conn.cursor() as cur:
@@ -363,7 +366,9 @@ class PgStore:
         conn = self._connect()
         try:
             with conn.cursor() as cur:
-                cur.execute('SELECT file_id::text, file_name, file_format, size_bytes, content, extracted_text '
+                # `content` is the single column the first version used; rows stored then are still read from it
+                cur.execute('SELECT file_id::text, file_name, file_format, size_bytes, '
+                            'COALESCE(pdf_file, docx_file, xlsx_file, png_file, jpg_file, content), extracted_text '
                             'FROM user_research.uploaded_files WHERE file_id = ANY(%s::uuid[]) AND environment = %s '
                             'AND (session_key_hash = %s OR (%s::bigint IS NOT NULL AND user_id = %s::bigint))',
                             (list(file_ids), environment, session_key_hash, user_id, user_id))
