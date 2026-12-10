@@ -1,4 +1,4 @@
-# Last updated: 2026-12-04 UTC · Claude (Fable 5.2, graph audit session) · the drill database password survives, real credentials do not · prev: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · restore drill: TOC reading, error triage, pass/fail decision (no database needed)
+# Last updated: 2026-12-10 UTC · Claude (Opus 5.5) · PDFs and services' files drill · prev: 2026-12-04 UTC · Claude (Fable 5.2, graph audit session) · the drill database password survives, real credentials do not · prev: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · restore drill: TOC reading, error triage, pass/fail decision (no database needed)
 import importlib.util, sys, unittest
 from pathlib import Path
 from unittest import mock
@@ -46,6 +46,7 @@ class DrillTests(unittest.TestCase):
     def _database(self, restored_tables, stderr=""):
         def fake_run(args, env=None, check=True):
             out = ""
+            if "--section=pre-data" in args: Path(args[args.index("--file") + 1]).write_text("CREATE TABLE x ();\n")
             if args[:2] == ["pg_restore", "--list"]: out = TOC
             elif args[0] == "psql" and "pg_tables" in args[-1]: out = "\n".join(restored_tables)
             elif args[0] == "psql": out = "7\n"
@@ -62,6 +63,69 @@ class DrillTests(unittest.TestCase):
 
     def test_database_fails_when_a_table_is_missing(self):
         self.assertEqual(self._database(["public.sources"])["problems"], ["missing table moldedup.synonyms"])
+
+
+    def test_neon_column_option_is_removed_and_nothing_else(self):
+        sql = ("CREATE TABLE public.lightrag_graph_nodes (\n    id text NOT NULL\n);\n"
+               "ALTER TABLE ONLY public.lightrag_graph_nodes ALTER COLUMN id SET (pg_attver=5486085016);\n"
+               "ALTER TABLE ONLY public.t ALTER COLUMN c SET (n_distinct=5, pg_attver=7);\n"
+               "ALTER TABLE ONLY public.t ALTER COLUMN c SET STATISTICS 100;\n")
+        cleaned = drill.NEON_ATTVER_OPTION.sub("", drill.NEON_ATTVER.sub("", sql))
+        self.assertNotIn("pg_attver", cleaned)
+        self.assertIn("CREATE TABLE public.lightrag_graph_nodes", cleaned)
+        self.assertIn("SET (n_distinct=5);", cleaned)
+        self.assertIn("SET STATISTICS 100;", cleaned)
+
+    # ── PDFs and the services' files (the PDFs-and-parsed-papers backup) ─────────────
+    def _pdfs(self, bodies, listed=None):
+        import hashlib, json, tempfile
+        rows = [{"sha256": hashlib.sha256(b).hexdigest(), "size_bytes": len(b), "s3_key": f"meatcode/pdfs/{i}.pdf",
+                 "graph_status": "in_graph"} for i, b in enumerate(bodies)]
+        store = {r["s3_key"]: b for r, b in zip(rows, bodies)}
+        if listed is not None:
+            store = {r["s3_key"]: listed.get(i, store[r["s3_key"]]) for i, r in enumerate(rows)}
+        def fake_run(args, env=None, check=True):
+            src, dst = args[3], Path(args[4])
+            if src.endswith("pdf_index.json"):
+                dst.write_text(json.dumps({"pdfs": rows}))
+            else:
+                dst.write_bytes(store[src.split("/", 3)[3]])
+            return mock.Mock(stdout="", stderr="", returncode=0)
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(drill, "run", side_effect=fake_run):
+            return drill.drill_pdfs({"list_key": "meatcode/nightly/2026-12-09/pdf_index.json", "pdfs": len(rows)}, "b", Path(temp))
+
+    def test_every_listed_pdf_is_downloaded_and_checked(self):
+        result = self._pdfs([b"%PDF-1.7 one", b"%PDF-1.4 two"])
+        self.assertEqual((result["pdfs_listed"], result["pdfs_checked"], result["problems"]), (2, 2, []))
+        self.assertEqual(result["by_status"], {"in_graph": 2})
+
+    def test_a_changed_or_non_pdf_file_is_a_problem(self):
+        result = self._pdfs([b"%PDF-1.7 one", b"%PDF-1.4 two"], listed={1: b"%PDF-1.4 tw0"})
+        self.assertEqual(result["pdfs_checked"], 1)
+        self.assertEqual(len(result["problems"]), 1)
+        self.assertIn("does not match", result["problems"][0])
+
+    def _files(self, psql_rows, expected, stderr=""):
+        import tempfile
+        def fake_run(args, env=None, check=True):
+            if "--section=pre-data" in args: Path(args[args.index("--file") + 1]).write_text("CREATE TABLE x ();\n")
+            out = psql_rows if args[0] == "psql" and "GROUP BY service" in args[-1] else ""
+            return mock.Mock(stdout=out, stderr=stderr if args[0] == "pg_restore" else "", returncode=0)
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(drill, "run", side_effect=fake_run), \
+                mock.patch.object(drill, "fetch"):
+            return drill.drill_service_files({"s3_key": "k", "sha256": "s", "services": expected}, "b", Path(temp))
+
+    def test_service_files_pass_when_counts_match_and_every_hash_holds(self):
+        expected = {"kg-intake": {"files": 1558, "deleted": 0, "bytes": 65785586}}
+        result = self._files("kg-intake|1558|0|65785586|0\n", expected)
+        self.assertEqual((result["services"], result["problems"]), (expected, []))
+
+    def test_service_files_fail_on_a_bad_hash_or_a_missing_file(self):
+        expected = {"kg-intake": {"files": 1558, "deleted": 0, "bytes": 65785586}}
+        bad_hash = self._files("kg-intake|1558|0|65785586|2\n", expected)["problems"]
+        self.assertEqual(bad_hash, ["kg-intake: 2 files whose content does not match their sha256"])
+        missing = self._files("kg-intake|1557|0|65785000|0\n", expected)["problems"]
+        self.assertTrue(missing and "differ" in missing[0])
 
 
 if __name__ == "__main__":
