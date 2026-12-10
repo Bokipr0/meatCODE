@@ -1,4 +1,4 @@
-# Last updated: 2026-10-29 10:49 UTC · Full-Stack · public config allowlist and prior request/privacy boundary regression checks.
+# Last updated: 2026-12-10 11:15 UTC · Claude (Opus 5.5) · the isolated static-boundary check names send_head's new FIRST_PAINT_PAGES · prev 2026-10-29 10:49 UTC · Full-Stack · public config allowlist and prior request/privacy boundary regression checks.
 import ast
 import datetime
 from email.message import Message
@@ -312,7 +312,8 @@ class ResearchHTTPTests(unittest.TestCase):
             (root / "data/user_research").mkdir(parents=True)
             (root / "data/user_research/export.jsonl").write_text("private")
             (root / "public-alias").symlink_to(root / "data/user_research", target_is_directory=True)
-            ns = {"os": os, "SERVE_DIR": directory, "urlparse": urlparse, "APP_ENV": "prod", "StaticBase": StaticBase}
+            ns = {"os": os, "SERVE_DIR": directory, "urlparse": urlparse, "APP_ENV": "prod", "StaticBase": StaticBase,
+                  "FIRST_PAINT_PAGES": {}}   # send_head's interface-page branch (tests/test_first_paint.py) is not this test's subject
             exec(compile(ast.fix_missing_locations(module), "<isolated-static-boundary>", "exec"), ns)
             h = ns["StaticGate"]()
             h.directory = directory

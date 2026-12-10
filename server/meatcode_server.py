@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-09 UTC · Claude (Opus 5.5) · signed-in person without the site password in the request uses the shared key while user_accounts (per-person billing) is off (was 402 connect_claude on the staging Graph Oracle). Prior: 2026-12-03 UTC · Claude (Fable 5.2) · per-person audit: GET /api/admin/audit/users|user (AUDIT_ADMIN_EMAILS only), signed-in people's questions logged on the team key too (billed_to shared) and Graph Oracle questions with their text; sign-up needs organisation and role when user_landing is on. Prior: 2026-12-03 UTC · Claude (Fable 5.2) · accounts can live in their own database (ACCOUNTS_DATABASE_URL, Neon branch user-accounts); two new switches: user_landing (sign-up / sign-in pop-up; the platform API answers 401 sign_in_required without a personal session; staging sign-up is open to people past the site password) and user_profile (personal card + profile: POST /api/account/profile with organisation and role, POST /api/account/password); /api/account/me reports features, open_signup, min_password. Prior: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
+# Last updated: 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
+# Prev 2026-12-09 UTC · Claude (Opus 5.5) · signed-in person without the site password in the request uses the shared key while user_accounts (per-person billing) is off (was 402 connect_claude on the staging Graph Oracle). Prior: 2026-12-03 UTC · Claude (Fable 5.2) · per-person audit: GET /api/admin/audit/users|user (AUDIT_ADMIN_EMAILS only), signed-in people's questions logged on the team key too (billed_to shared) and Graph Oracle questions with their text; sign-up needs organisation and role when user_landing is on. Prior: 2026-12-03 UTC · Claude (Fable 5.2) · accounts can live in their own database (ACCOUNTS_DATABASE_URL, Neon branch user-accounts); two new switches: user_landing (sign-up / sign-in pop-up; the platform API answers 401 sign_in_required without a personal session; staging sign-up is open to people past the site password) and user_profile (personal card + profile: POST /api/account/profile with organisation and role, POST /api/account/password); /api/account/me reports features, open_signup, min_password. Prior: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
 #   `crosslinks` = flag `ecosystem_crosslinks` for this environment.
 # Prev 2026-11-17 20:26 UTC · Codex · Explicit paper access lookup and complete per-source stance accounting.
 #   `ecosystem_module`): the Ecosystem's people + papers LIVE from Neon via ecosystem.live_people(pg_rows)
@@ -258,7 +259,7 @@ ANTHROPIC_API_KEY=sk-ant-...  on its own line. The script reads it automatically
 """
 
 import os, sys, json, re, threading, base64, hmac, datetime, subprocess, glob, time, uuid
-import shutil, gzip, io, zipfile, tempfile
+import shutil, gzip, io, zipfile, tempfile, hashlib
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 from urllib.request import Request, urlopen
@@ -656,6 +657,75 @@ _maillard_slots = threading.BoundedSemaphore(max(1, MAILLARD_MAX_CONCURRENCY))
 # job_id → Event, so the submitting request can wait inline for a fast run instead of polling.
 _maillard_events = {}
 _maillard_events_lock = threading.Lock()
+
+
+# ─── First paint = final look (2026-12-10, Lior: "the new UI must not be an overlay on the original UI") ───
+# These pages used to be sent in the old look; the switches (GET /api/flags) were applied only after the whole page
+# had loaded, so every visitor first saw the previous UI and then watched it change (new look, nav items, Denver).
+# The server now writes the switch state into the page it sends. The pages' own scripts still read /api/flags and
+# only ever ADD the same classes, so nothing changes after the first paint.
+FIRST_PAINT_PAGES = {"/app/meatcode_mockup.html": "platform", "/app/modules/science.html": "science",
+                     "/app/modules/ecosystem.html": "ecosystem", "/app/modules/graph-oracle.html": "graph"}
+UI_REFRESH_FONTS = "/app/assets/fonts/ibm-plex/ibm-plex.css"         # served by this server (was Google Fonts: ~350 ms late)
+UI_REFRESH_FONT_PRELOAD = ("/app/assets/fonts/ibm-plex/ibm-plex-sans-latin.woff2",    # the text on the first screen
+                           "/app/assets/fonts/ibm-plex/ibm-plex-mono-400-latin.woff2", # labels (DEV, CURATED, ...)
+                           "/app/assets/fonts/ibm-plex/ibm-plex-mono-500-latin.woff2")
+OLD_LOOK_FONT_LINES = (b'<link rel="preconnect" href="https://fonts.googleapis.com">',
+                       b'<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
+                       b'<link href="https://fonts.googleapis.com/css2?family=Varela+Round&display=swap" rel="stylesheet">')
+_first_paint_cache = {}
+_TAG_RE = {name: re.compile(rb"<" + name.encode() + rb"(\s[^>]*)?>", re.I) for name in ("html", "head", "body")}
+
+
+def _add_classes(tag, classes, extra=b""):
+    """<tag ...> with `classes` merged into its class attribute (kept once each) and `extra` attributes appended."""
+    m = re.search(rb'\sclass\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+))', tag)
+    have = (m.group(1) or m.group(2) or m.group(3) or b"").split() if m else []
+    merged = have + [c.encode() for c in classes if c.encode() not in have]
+    if merged != have:
+        attr = b' class="' + b" ".join(merged) + b'"'
+        tag = (tag[:m.start()] + attr + tag[m.end():]) if m else (tag[:-1] + attr + b">")
+    return tag[:-1] + extra + b">" if extra else tag
+
+
+def first_paint_html(raw, flags, page):
+    """The page with the switch state it will end up in, applied before the browser paints anything.
+    `flags` = {key: on} for this environment (what GET /api/flags answers). Mirrors the platform's own flag pass
+    (ff-<key> per ON switch; mc-denver-off when Denver is switched off; legacy analytics_module) and ui-refresh.js
+    (html.mc-ui-refresh, body.ff-ui_refresh, data-ur-page, IBM Plex fonts). data-mc-flags="server" tells the
+    scripts the state is already there. A page without <html>/<body> is returned unchanged."""
+    # The real <body> follows the real </head>: a "<body ...>" inside a script or comment in the head never matches.
+    m_head_end = re.search(rb"</head\s*>", raw, re.I)
+    m_html = _TAG_RE["html"].search(raw)
+    m_body = _TAG_RE["body"].search(raw, m_head_end.end()) if m_head_end else None
+    if not m_html or not m_body or m_html.start() > m_head_end.start():
+        return raw
+    on = sorted(k for k, v in flags.items() if v and re.fullmatch(r"[A-Za-z0-9_-]+", k))
+    body_classes = ["ff-" + k for k in on]
+    if "analytics" not in flags and flags.get("analytics_module"):
+        body_classes.append("ff-analytics")
+    if flags.get("denver") is False:
+        body_classes.append("mc-denver-off")
+    ui = bool(flags.get("ui_refresh"))
+    body_tag = _add_classes(m_body.group(0), body_classes, (b' data-ur-page="' + page.encode() + b'"') if ui else b"")
+    html_tag = _add_classes(m_html.group(0), ["mc-ui-refresh"] if ui else [], b' data-mc-flags="server"')
+    out = raw[:m_body.start()] + body_tag + raw[m_body.end():]
+    out = out[:m_html.start()] + html_tag + out[m_html.end():]
+    if ui:
+        m_head = _TAG_RE["head"].search(out)
+        if m_head:
+            fonts = b"".join(b'\n<link rel="preload" as="font" type="font/woff2" crossorigin href="' + f.encode() + b'">'
+                             for f in UI_REFRESH_FONT_PRELOAD)
+            fonts += b'\n<link id="mcUiRefreshFonts" rel="stylesheet" href="' + UI_REFRESH_FONTS.encode() + b'">'
+            out = out[:m_head.end()] + fonts + out[m_head.end():]
+    if ui and page == "platform":                  # the old look's font: unused under the new look, and render-blocking
+        for line in OLD_LOOK_FONT_LINES:
+            out = out.replace(line + b"\n", b"", 1)
+    if page == "platform" and flags.get("meatcode_avatar"):
+        m_head = _TAG_RE["head"].search(out)       # the landing icon (see the mockup's first-paint avatar rule)
+        if m_head:
+            out = out[:m_head.end()] + b'\n<link rel="preload" as="image" href="/app/assets/meatcode-avatar.jpg">' + out[m_head.end():]
+    return out
 
 
 def _flag_on(key):
@@ -1327,7 +1397,43 @@ class Handler(SimpleHTTPRequestHandler):
         if self._private_research_path(self.path):
             self.send_error(404, "Not found")
             return None
+        if urlparse(self.path).path in FIRST_PAINT_PAGES:
+            return self._send_first_paint_page(urlparse(self.path).path)
         return super().send_head()
+
+    def _send_first_paint_page(self, path):
+        """One of the four interface pages, already in the look the switches give (see first_paint_html)."""
+        try:
+            source = os.path.join(SERVE_DIR, path.lstrip("/"))
+            st = os.stat(source)
+            flags = {k: bool(v.get(APP_ENV, False)) for k, v in load_flags().items()}
+            key = (path, st.st_mtime_ns, st.st_size, tuple(sorted(flags.items())))
+            cached = _first_paint_cache.get(path)
+            if not cached or cached[0] != key:
+                with open(source, "rb") as fh:
+                    body = first_paint_html(fh.read(), flags, FIRST_PAINT_PAGES[path])
+                cached = (key, body, gzip.compress(body, 6), '"fp-' + hashlib.sha256(body).hexdigest()[:32] + '"')
+                _first_paint_cache[path] = cached
+        except OSError:
+            self.send_error(404, "Not found")
+            return None
+        _, body, zipped, etag = cached
+        if etag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.end_headers()
+            return None
+        gz = "gzip" in (self.headers.get("Accept-Encoding") or "")
+        data = zipped if gz else body
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("ETag", etag)                      # changes with the switches, so a cached copy never shows an old look
+        self.send_header("Vary", "Accept-Encoding")
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+        self.end_headers()
+        return io.BytesIO(data)
 
     # ─── Individual accounts + Claude link (flag `user_accounts`; see server/user_accounts.py, claude_link.py) ───
     def _redirect(self, location):

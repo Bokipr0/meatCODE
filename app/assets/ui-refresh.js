@@ -1,16 +1,20 @@
-/* Last updated: 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · NEW: switches the refreshed look (app/assets/ui-refresh.css) on or off from the Release Center flag `ui_refresh`. Presentation only: it never changes what a control does. */
+/* Last updated: 2026-12-10 10:25 UTC · Claude (Opus 5.5) · a page the server already sent in its final look (html[data-mc-flags="server"]) is followed as sent: no second request, and a failed request can no longer switch the new look off · prev 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · NEW: switches the refreshed look (app/assets/ui-refresh.css) on or off from the Release Center flag `ui_refresh`. Presentation only: it never changes what a control does. */
 /* How it decides:
+   - Page sent by the MeatCODE server (html[data-mc-flags="server"], 2026-12-10): the server already wrote the
+     switch state into the page (classes, fonts), so the first paint is the final look. This script only adds
+     what cannot be in the HTML (aria-current on the active navigation item) and asks nothing.
+   - Otherwise (a copy served some other way), as before:
    - Platform page (app/meatcode_mockup.html) and module pages opened on their own: ask GET /api/flags and set
      body.ff-ui_refresh (the same class the platform's own flag pass adds) plus html.mc-ui-refresh.
    - Module pages embedded in the platform (Science, Ecosystem, Graph Oracle iframes; they do not read flags
      themselves): start from the platform page's state (same origin), then confirm with GET /api/flags.
-   When on, it also loads the IBM Plex fonts and marks the current navigation item with aria-current.
+   When on, it also loads the IBM Plex fonts (app/assets/fonts/ibm-plex/) and marks the current navigation item with aria-current.
    Flag off, request failed or flags unknown: nothing is added and the page looks exactly as before (the rollback).
    The last known state is remembered per browser tab only to avoid a flash of the old look on the next module load. */
 (function () {
   'use strict';
   var FLAG = 'ui_refresh', BODY = 'ff-' + FLAG, ROOT = 'mc-ui-refresh', KEY = 'mc_ui_refresh_v1';
-  var FONTS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap';
+  var FONTS = '/app/assets/fonts/ibm-plex/ibm-plex.css';            // served by MeatCODE (2026-12-10; was Google Fonts)
   var doc = document, root = doc.documentElement;
   var platform = !!doc.querySelector('section.scene');          // the platform page (top bar + scenes)
   var path = location.pathname;                                 // which sheet section applies (modules reuse class names)
@@ -73,7 +77,13 @@
     } catch (e) { apply(false); }
   }
 
-  /* Every page: start from the best guess (no flash), then follow the real flag. */
+  /* Sent by the server in its final look: follow it as sent. */
+  if (root.getAttribute('data-mc-flags') === 'server') {
+    apply(!!(doc.body && doc.body.classList.contains(BODY)));
+    return;
+  }
+
+  /* Every other page: start from the best guess, then follow the real flag. */
   var guess = remembered();
   try {                                                              // embedded module: the platform page already knows
     if (window.parent !== window && window.parent.document.body.classList.contains('mc-flags-ready'))

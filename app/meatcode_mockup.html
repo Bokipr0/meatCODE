@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
+<!-- Last updated: 2026-12-10 10:40 UTC · Claude (Opus 5.5) · the landing icon shows the MeatCODE avatar from the first frame when its switch is on (no "M" first) -->
 <!-- Last updated: 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · loads the UI refresh stylesheet and its switch script (new look only when the ui_refresh switch is on; off = previous UI). -->
 <!-- Last updated: 2026-11-22 UTC · Claude (Sonnet 5.5) · handles the credits_required event (guided Add-credits card via account-menu.js). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · loads app/assets/account-menu.js: the sidebar profile card becomes the signed-in user's profile pop-out (Claude connection, usage, log out). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · /api/ask 402 (individual not yet connected to Claude) now shows a clear message pointing to /account; nothing else touched. Prior 2026-11-18 09:04 UTC · Codex · Two-source preview, whole-card links and shared answer expansion. -->
 <meta charset="utf-8" />
@@ -1116,6 +1117,14 @@ body:not(.ff-sidebar_profile_card) .user-card:not(.mc-acct) { display: none; }
   font-size: 24px; font-weight: 700; font-family: var(--mono);
   color: #fff; background: var(--wine); opacity: 1;
   box-shadow: 0 6px 18px color-mix(in srgb, var(--wine) 28%, transparent);
+}
+/* 2026-12-10 · first paint: with the MeatCODE avatar switch on, the landing icon is the avatar, at its final size,
+   from the very first frame (the server sends the page with body.ff-meatcode_avatar already set). Before this the
+   "M" showed until /api/flags answered and oracle-appearance.js swapped it. That script still puts the same image
+   in a button (and a person's own chosen icon, if any) the moment it runs; :not(:has()) then lets go. */
+body.ff-meatcode_avatar #oracle .oracle-empty-state .icon:not(:has(.mc-avatar-change)) {
+  width: 96px; height: 96px; font-size: 0; color: transparent;
+  background: var(--wine) url(/app/assets/meatcode-avatar.jpg) center / cover no-repeat;
 }
 .oracle-answer.empty .title {
   font-size: 26px; font-weight: 700; letter-spacing: -0.01em;
