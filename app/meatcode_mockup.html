@@ -3,7 +3,7 @@
 <head>
 <!-- Last updated: 2026-12-10 10:40 UTC · Claude (Opus 5.5) · the landing icon shows the MeatCODE avatar from the first frame when its switch is on (no "M" first) -->
 <!-- Last updated: 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · loads the UI refresh stylesheet and its switch script (new look only when the ui_refresh switch is on; off = previous UI). -->
-<!-- Last updated: 2026-11-22 UTC · Claude (Sonnet 5.5) · handles the credits_required event (guided Add-credits card via account-menu.js). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · loads app/assets/account-menu.js: the sidebar profile card becomes the signed-in user's profile pop-out (Claude connection, usage, log out). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · /api/ask 402 (individual not yet connected to Claude) now shows a clear message pointing to /account; nothing else touched. Prior 2026-11-18 09:04 UTC · Codex · Two-source preview, whole-card links and shared answer expansion. -->
+<!-- Last updated: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · Oracle paperclip uploads the file where the server allows it (staging) and the question carries it. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · handles the credits_required event (guided Add-credits card via account-menu.js). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · loads app/assets/account-menu.js: the sidebar profile card becomes the signed-in user's profile pop-out (Claude connection, usage, log out). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · /api/ask 402 (individual not yet connected to Claude) now shows a clear message pointing to /account; nothing else touched. Prior 2026-11-18 09:04 UTC · Codex · Two-source preview, whole-card links and shared answer expansion. -->
 <meta charset="utf-8" />
 <!-- Last updated: 2026-10-28 · Codex UI/UX · optional masked research integration and content-free Oracle lifecycle hooks; no question/answer payloads. -->
 <!-- Prior update: 2026-10-27 11:37 UTC · Codex UI/UX · removed Simulate sidebar recents, SLR families and presets; Analytics zone switch now exposes the Analytics nav chip (legacy alias supported). -->
@@ -6061,6 +6061,8 @@ function askOracle() {
   if (!oracleTextarea) return;
   var q = oracleTextarea.value.trim();
   if (!q) { oracleTextarea.focus(); return; }
+  if (window.mcOracleFiles && window.mcOracleFiles.busy()) { mcSetMicStatus('Wait for the file to finish uploading, then ask.'); return; }
+  window.mcOracleFilesNow = window.mcOracleFiles ? window.mcOracleFiles.take() : { ids: [], names: [] };   // files attached to THIS question
   mcOracleActiveQuestion = q;     // remember it for the Related-molecules lookup on completion
   stopOracleDictation();          // asking ends any in-progress dictation
   mcSetMicStatus('');
@@ -6071,6 +6073,12 @@ function askOracle() {
   if (window.mcAutoGrowOracle) window.mcAutoGrowOracle();   // shrink back to one line
   // The thread APPENDS — a follow-up never wipes the previous answer.
   var userTurnEl = mcAppendUserTurn(q);
+  if (userTurnEl && window.mcOracleFilesNow && window.mcOracleFilesNow.names.length) {
+    var filesLine = document.createElement('div');
+    filesLine.style.cssText = 'font-size:12.5px;opacity:.75;margin-top:4px';
+    filesLine.textContent = 'Attached: ' + window.mcOracleFilesNow.names.join(', ');
+    userTurnEl.appendChild(filesLine);
+  }
   oracleSlot = mcOpenAnswerTurn();
   setOracleLoading();
   mcScrollThread(userTurnEl);
@@ -6085,7 +6093,7 @@ function askOracle() {
     signal: requestController.signal,
     method: 'POST',
     credentials: 'same-origin',   // send the site password (Basic Auth) along with the request
-    headers: { 'Content-Type': 'application/json' },
+    headers: Object.assign({ 'Content-Type': 'application/json' }, window.mcOracleFiles ? window.mcOracleFiles.headers() : {}),
     /* 2026-10-25 · guided Oracle (flag oracle_guided) adds {guided, history, skip}; flag off → {question} as before */
     body: JSON.stringify(typeof mcOracleRequestBody === 'function' ? mcOracleRequestBody(q) : { question: q })
   }).then(function (res) {
@@ -7500,49 +7508,98 @@ window.rebuildExpertList = function () {};
   };
 })();
 
-/* ═══ 2026-08-15 · Oracle attach (preview) ═══
-   Paperclip next to the mic in the ask box. CLIENT-SIDE ONLY: picking a file just shows
-   a removable filename chip above the ask controls — there is NO backend upload yet, so
-   we never show a success/processing message (the tooltip says processing is coming). */
+/* ═══ Oracle attach ═══
+   2026-12-10 · Claude (Fable 5.2): where the server allows it (dev/staging: GET /api/oracle/uploads/config), a picked
+   file is UPLOADED at once (POST /api/oracle/uploads, the file as the request body), stored whole in the research
+   logs with the session and the person, and read by the Oracle with the next question (file_ids in /api/ask).
+   Elsewhere (production today) the 2026-08-15 preview is unchanged: a filename chip, nothing sent. */
 (function initOracleAttach() {
   var btn   = document.getElementById('oracleAttachBtn');
   var input = document.getElementById('oracleFileInput');
   var row   = document.getElementById('oracleAttachRow');
   if (!btn || !input || !row) return;
-  function clearAttach() {
-    try { input.value = ''; } catch (e) {}
+  var live = false, limits = { max_files: 3 }, items = [], carry = [], keepNext = false, key = '';
+  try {
+    key = sessionStorage.getItem('mc_upload_session') || '';
+    if (!key) {
+      key = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('upload-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '-session');
+      sessionStorage.setItem('mc_upload_session', key);
+    }
+  } catch (e) { key = 'upload-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '-session'; }
+  function render() {
     row.innerHTML = '';
-    row.hidden = true;
-    btn.classList.remove('on');
+    items.forEach(function (it) {
+      var chip = document.createElement('span');
+      chip.className = 'oracle-attach-chip';
+      chip.title = live ? (it.error || it.name) : (it.name + ' — attached as a preview only; processing coming soon');
+      var name = document.createElement('span');
+      name.className = 'oracle-attach-name';
+      name.textContent = it.name;                   // textContent → no HTML-injection risk
+      var tag = document.createElement('span');
+      tag.className = 'oracle-attach-tag';
+      tag.textContent = !live ? 'preview' : it.pending ? 'uploading…' : it.error ? 'not attached' : 'attached';
+      var x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'oracle-attach-x';
+      x.setAttribute('aria-label', 'Remove attachment');
+      x.title = 'Remove attachment';
+      x.textContent = '×';
+      x.addEventListener('click', function () { items = items.filter(function (v) { return v !== it; }); render(); });
+      chip.appendChild(name); chip.appendChild(tag); chip.appendChild(x);
+      row.appendChild(chip);
+    });
+    row.hidden = !items.length;
+    btn.classList.toggle('on', !!items.length);
   }
-  function renderChip(file) {
-    row.innerHTML = '';
-    var chip = document.createElement('span');
-    chip.className = 'oracle-attach-chip';
-    chip.title = file.name + ' — attached as a preview only; processing coming soon';
-    var name = document.createElement('span');
-    name.className = 'oracle-attach-name';
-    name.textContent = file.name;                 // textContent → no HTML-injection risk
-    var tag = document.createElement('span');
-    tag.className = 'oracle-attach-tag';
-    tag.textContent = 'preview';
-    var x = document.createElement('button');
-    x.type = 'button';
-    x.className = 'oracle-attach-x';
-    x.setAttribute('aria-label', 'Remove attachment');
-    x.title = 'Remove attachment';
-    x.textContent = '×';
-    x.addEventListener('click', clearAttach);
-    chip.appendChild(name); chip.appendChild(tag); chip.appendChild(x);
-    row.appendChild(chip);
-    row.hidden = false;
-    btn.classList.add('on');
+  function clearAttach() { items = []; try { input.value = ''; } catch (e) {} render(); }
+  function upload(file) {
+    var it = { name: file.name, pending: true };
+    items.push(it); render();
+    var base = (typeof API_BASE !== 'undefined') ? API_BASE : '';
+    fetch(base + '/api/oracle/uploads', {
+      method: 'POST', credentials: 'same-origin', body: file,
+      headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), 'X-Oracle': 'classic',
+                 'X-Upload-Session': key, 'X-Conversation-Id': encodeURIComponent(String(window.oracleActiveId || '')) }
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (d) {
+        if (!res.ok) throw new Error(d.error || ('The file could not be uploaded (' + res.status + ').'));
+        it.pending = false; it.file_id = d.file_id; render();
+      });
+    }).catch(function (e) { it.pending = false; it.error = (e && e.message) || 'The file could not be uploaded.'; render(); });
   }
   btn.addEventListener('click', function () { input.click(); });
   input.addEventListener('change', function () {
-    var f = input.files && input.files[0];
-    if (f) renderChip(f); else clearAttach();
+    var picked = Array.prototype.slice.call(input.files || []);
+    if (!live) { items = picked[0] ? [{ name: picked[0].name }] : []; render(); return; }
+    picked.slice(0, Math.max(0, (limits.max_files || 3) - items.length)).forEach(upload);
+    try { input.value = ''; } catch (e) {}
   });
+  window.mcOracleFiles = {
+    headers: function () { return live ? { 'X-Upload-Session': key } : {}; },
+    busy: function () { return live && items.some(function (it) { return it.pending; }); },
+    /* The files for the question being asked now. After a question the Oracle asked back, the same files go again. */
+    take: function () {
+      if (!live) return { ids: [], names: [] };
+      var ready = items.filter(function (it) { return it.file_id; });
+      var ids = (keepNext ? carry : []).concat(ready.map(function (it) { return it.file_id; }));
+      ids = ids.filter(function (id, i) { return ids.indexOf(id) === i; }).slice(0, limits.max_files || 3);
+      keepNext = false; carry = ids;
+      items = items.filter(function (it) { return it.pending; });
+      render();
+      return { ids: ids, names: ready.map(function (it) { return it.name; }) };
+    },
+    onAsk: function () { keepNext = true; },
+    clear: clearAttach
+  };
+  fetch(((typeof API_BASE !== 'undefined') ? API_BASE : '') + '/api/oracle/uploads/config', { credentials: 'same-origin' })
+    .then(function (res) { return res.ok ? res.json() : {}; })
+    .then(function (c) {
+      if (!c || !c.enabled) return;
+      live = true; limits = c; items = []; render();
+      input.setAttribute('accept', '.pdf,.docx,.xlsx,.png,.jpg,.jpeg'); input.multiple = true;
+      var label = 'Attach a PDF, Word, Excel, PNG or JPG file (up to 10 MB each)';
+      btn.title = label; btn.setAttribute('aria-label', label);
+    }).catch(function () {});
 })();
 
 </script>
@@ -9353,8 +9410,9 @@ function mcOracleHistory() {
   } catch (e) { return []; }
 }
 function mcOracleRequestBody(q) {
-  if (!mcOracleGuidedOn()) return { question: q };
-  var body = { question: q, guided: true, history: mcOracleHistory(), skip: mcOracleSkipNext };
+  var now = window.mcOracleFilesNow, extra = (now && now.ids.length) ? { file_ids: now.ids, conversation_id: String(oracleActiveId || '') } : {};
+  if (!mcOracleGuidedOn()) return Object.assign({ question: q }, extra);
+  var body = Object.assign({ question: q, guided: true, history: mcOracleHistory(), skip: mcOracleSkipNext }, extra);
   mcOracleSkipNext = false;
   return body;
 }
@@ -9391,6 +9449,7 @@ function mcRenderOracleAsk(raw, turnRec) {
     askOracle();
   });
   if (turnRec) turnRec.kind = 'ask';
+  if (window.mcOracleFiles) window.mcOracleFiles.onAsk();   // the attached files go again with the reply to this question
   mcStoreTurnAnswer(d.question, turnRec);
   mcThreadFollow();
 }

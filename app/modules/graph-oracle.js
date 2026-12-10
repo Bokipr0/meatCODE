@@ -1,4 +1,4 @@
-/* Last updated: 2026-12-09 23:30 UTC · Claude (Fable 5.2) · an answer to a broad request shows the narrower directions to tap, and says when the reply was shortened. Prior: 2026-12-02 13:20 UTC · Claude (Fable 5.2) · status line says when questions are recorded (staging only). Prior: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · status line shows whichever counts the server reports (hosted graph: entities and papers; it no longer downloads the whole graph, so there is no connection count). Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · research logs: each question, clarification, answer, failure and map feedback is reported to the platform's research module (parent MCResearch.startGraph / finishGraph / graphFeedback), which applies consent and the production-only gate. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · direction question labelled 'Pick a direction'; answers show 'Understood as: <topic>' so a misread interest is visible and can be corrected by typing. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · kitchen-style working animation (spinning glyph + rotating verb: Marinating, Searing, Flipping… + seconds + the real phase); 'Beyond the graph' note when an answer includes knowledge outside the graph. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
+/* Last updated: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · files can be attached to a question (stored by the server, read with the answer; staging only). Prior: 2026-12-09 23:30 UTC · Claude (Fable 5.2) · an answer to a broad request shows the narrower directions to tap, and says when the reply was shortened. Prior: 2026-12-02 13:20 UTC · Claude (Fable 5.2) · status line says when questions are recorded (staging only). Prior: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · status line shows whichever counts the server reports (hosted graph: entities and papers; it no longer downloads the whole graph, so there is no connection count). Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · research logs: each question, clarification, answer, failure and map feedback is reported to the platform's research module (parent MCResearch.startGraph / finishGraph / graphFeedback), which applies consent and the production-only gate. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · direction question labelled 'Pick a direction'; answers show 'Understood as: <topic>' so a misread interest is visible and can be corrected by typing. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · kitchen-style working animation (spinning glyph + rotating verb: Marinating, Searing, Flipping… + seconds + the real phase); 'Beyond the graph' note when an answer includes knowledge outside the graph. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -75,6 +75,7 @@
       if (entry.kind === 'diagram') { displayExploration(entry, $('messages')); return; }
       const box = card(entry.kind === 'user' ? 'You' : 'Graph Oracle');
       if (entry.kind === 'user') box.classList.add('user');
+      if (entry.kind === 'user' && entry.files?.length) box.append(text('p', 'Attached: ' + entry.files.join(', '), 'files-note'));
       box.append(text('p', entry.text));
       if (entry.kind === 'ask') {                      // guided question, drawn like the classic Oracle's card
         box.classList.add('ask'); box.replaceChildren();
@@ -98,6 +99,7 @@
         entry.detail.split(/\n\s*\n/).forEach(part => part.trim() && more.append(text('p', part.trim())));
         box.append(more);
       }
+      if (entry.fileNote) box.append(text('p', entry.fileNote, 'files-note'));
       if (entry.shortened) box.append(text('p', 'This answer was shortened: the full reply ran over its length limit. Ask about one part of it for more detail.', 'beyond-note'));
       if (entry.directions?.length) {                  // a broad request: the other directions, one tap away
         const row = document.createElement('div'); row.className = 'ask-options';
@@ -198,11 +200,12 @@
     const turn = log ? logged(() => log.startGraph(userText, chatKey, { skip: body.skip === true })) : null;
     busy=true; $('ask').disabled=true; $('revise').disabled=true; $('newChat').disabled=true;
     const chat=current();
-    chat.messages.push({kind:'user',text:userText}); if(chat.title==='New exploration')chat.title=userText.slice(0,55);
+    chat.messages.push({kind:'user',text:userText,files:body.file_names||[]}); delete body.file_names; if(chat.title==='New exploration')chat.title=userText.slice(0,55);
     render(); $('requestStatus').textContent='';
     try {
       const result=await request(action,body);
       if(result.ask){
+        chat.carryFiles = body.file_ids || [];           // the files stay with the question until it is answered
         chat.messages.push({kind:'ask',text:result.ask.question,options:result.ask.options,why:result.ask.why,question:body.question,
                             action:result.ask.action,asked:result.ask.asked,max:result.ask.max});
         $('requestStatus').textContent='One short question first, so the graph is searched for the right thing.';
@@ -213,7 +216,10 @@
       }
       chat.messages.push({kind:'answer',text:result.answer,detail:result.answer_detail||'',evidence:result.evidence,map:result.map,
                           supplemented:result.supplemented===true,note:result.supplement_note||'',topic:(result.brief&&result.brief.topic)||'',
-                          shortened:result.shortened===true,directions:Array.isArray(result.directions)?result.directions.slice(0,4):[]});
+                          shortened:result.shortened===true,directions:Array.isArray(result.directions)?result.directions.slice(0,4):[],
+                          fileNote:(body.file_ids||[]).length ? ((result.files||[]).length ? 'Read with this answer: ' + result.files.map(f => f.name).join(', ')
+                                    : 'The attached file could not be read for this answer.') : ''});
+      chat.carryFiles = [];
       if(result.map){chat.maps.push(result.map);viewing=null;}
       if (turn) logged(() => log.finishGraph(turn, { status:'complete', answer:result.answer, answer_detail:result.answer_detail,
         entity_ids:(result.evidence||[]).map(n => n.id), evidence_count:(result.evidence||[]).length, retrieval:result.retrieval,
@@ -240,8 +246,47 @@
   function ask(q, skip) {
     if (!q || busy) return;
     const map = currentMap(), past = history();          // history BEFORE this turn is added by run()
-    run('ask', {question:q, map_id:map?.id, guided:true, history:past, skip:!!skip}, skip ? 'Just answer' : q);
+    if (attached.some(a => a.pending)) { $('requestStatus').textContent = 'Wait for the file to finish uploading.'; return; }
+    const ready = attached.filter(a => a.file_id), chat = current();
+    const ids = [...new Set([...(chat?.carryFiles || []), ...ready.map(a => a.file_id)])].slice(0, uploadLimits.max_files || 3);
+    attached = []; renderAttached();
+    const body = {question:q, map_id:map?.id, guided:true, history:past, skip:!!skip};
+    if (ids.length) { body.file_ids = ids; body.conversation_id = chat?.id || ''; body.file_names = ready.map(a => a.name); }
+    run('ask', body, skip ? 'Just answer' : q);
   }
+  // ---- attached files: sent to the server as soon as they are picked; the question then names them ----
+  let attached = [], uploadLimits = {max_files: 3};
+  function renderAttached() {
+    const row = $('attachRow'); row.replaceChildren();
+    attached.forEach(a => {
+      const chip = document.createElement('span'); chip.className = 'attach-chip';
+      chip.append(text('span', a.name, 'name'), text('span', a.pending ? 'uploading…' : 'attached', 'state'));
+      const x = button('×', () => { attached = attached.filter(v => v !== a); renderAttached(); }); x.setAttribute('aria-label', 'Remove ' + a.name);
+      chip.append(x); row.append(chip);
+    });
+    row.hidden = !attached.length;
+  }
+  async function uploadFile(file) {
+    const entry = {name: file.name, pending: true}; attached.push(entry); renderAttached();
+    try {
+      const response = await fetch('/api/oracle/uploads', { method: 'POST', credentials: 'same-origin', body: file,
+        headers: {'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), 'X-Oracle': 'graph',
+                  'X-KG-Session': session, 'X-Conversation-Id': encodeURIComponent(current()?.id || '')} });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw Error(data.error || 'The file could not be uploaded (' + response.status + ').');
+      entry.pending = false; entry.file_id = data.file_id; $('requestStatus').textContent = '';
+    } catch (e) { attached = attached.filter(v => v !== entry); $('requestStatus').textContent = e.message; }
+    renderAttached();
+  }
+  $('attach').addEventListener('click', () => { if (!busy) $('fileInput').click(); });
+  $('fileInput').addEventListener('change', e => {
+    const room = (uploadLimits.max_files || 3) - attached.length, picked = [...(e.target.files || [])];
+    if (picked.length > room) $('requestStatus').textContent = 'Up to ' + (uploadLimits.max_files || 3) + ' files per question.';
+    picked.slice(0, Math.max(0, room)).forEach(uploadFile); e.target.value = '';
+  });
+  fetch('/api/oracle/uploads/config', {credentials: 'same-origin'}).then(r => r.ok ? r.json() : {}).then(c => {
+    if (c && c.enabled) { uploadLimits = c; $('attach').hidden = false; }
+  }).catch(() => {});
   $('questionForm').addEventListener('submit',e=>{e.preventDefault();const q=$('question').value.trim();if(!q||busy)return;$('question').value='';ask(q);});
   $('newChat').addEventListener('click',()=>newChat());
   function setMapOpen(open) {

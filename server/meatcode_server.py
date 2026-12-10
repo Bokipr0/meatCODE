@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
+# Last updated: 2026-12-10 15:20 UTC · Claude (Fable 5.2) · files attached to an Oracle question: POST /api/oracle/uploads stores the file (oracle_uploads.py), /api/ask reads the named files with the answer.
+# Prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
 # Prev 2026-12-09 UTC · Claude (Opus 5.5) · signed-in person without the site password in the request uses the shared key while user_accounts (per-person billing) is off (was 402 connect_claude on the staging Graph Oracle). Prior: 2026-12-03 UTC · Claude (Fable 5.2) · per-person audit: GET /api/admin/audit/users|user (AUDIT_ADMIN_EMAILS only), signed-in people's questions logged on the team key too (billed_to shared) and Graph Oracle questions with their text; sign-up needs organisation and role when user_landing is on. Prior: 2026-12-03 UTC · Claude (Fable 5.2) · accounts can live in their own database (ACCOUNTS_DATABASE_URL, Neon branch user-accounts); two new switches: user_landing (sign-up / sign-in pop-up; the platform API answers 401 sign_in_required without a personal session; staging sign-up is open to people past the site password) and user_profile (personal card + profile: POST /api/account/profile with organisation and role, POST /api/account/password); /api/account/me reports features, open_signup, min_password. Prior: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
 #   `crosslinks` = flag `ecosystem_crosslinks` for this environment.
 # Prev 2026-11-17 20:26 UTC · Codex · Explicit paper access lookup and complete per-source stance accounting.
@@ -642,6 +643,13 @@ try:
 except Exception as _e:
     oracle_guided = None
     sys.stderr.write("[oracle-guided] module unavailable: %s\n" % str(_e)[:200])
+# Files attached to an Oracle question (2026-12-10): stored whole in the research logs and read by the model.
+# On by default on the dev/staging site only (ORACLE_UPLOADS overrides); module missing -> both Oracles as before.
+try:
+    import oracle_uploads
+except Exception as _e:
+    oracle_uploads = None
+    sys.stderr.write("[oracle-uploads] module unavailable: %s\n" % str(_e)[:200])
 
 MAILLARD_SYNC_WAIT      = float(os.environ.get("MAILLARD_SYNC_WAIT", "8"))    # s waited inline before 202
 MAILLARD_JOB_TTL        = float(os.environ.get("MAILLARD_JOB_TTL", "3600"))   # s a finished job is kept
@@ -1706,6 +1714,8 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/graph-oracle/status":
             import graph_oracle
             return graph_oracle.handle(self, "status", client, MODEL)
+        if path == "/api/oracle/uploads/config":       # whether a file can be attached here, and the limits
+            return self._send_json(oracle_uploads.config() if oracle_uploads else {"enabled": False})
         if path in ("/api/research/dashboard","/api/research/transcript","/api/research/journey"):
             if research_dashboard is None:
                 return self._send_json({"error": "Research dashboard unavailable."}, 503)
@@ -2398,6 +2408,7 @@ class Handler(SimpleHTTPRequestHandler):
         failed decision call answers straight away, a failed answer sends the usual vendor-neutral error."""
         history = oracle_guided.clean_history(body.get("history"))
         skip = bool(body.get("skip"))
+        files = getattr(self, "_ask_files", None) or []
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
@@ -2416,7 +2427,10 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             resp = self._llm_client().messages.create(
                 model=MODEL, max_tokens=500,
-                messages=[{"role": "user", "content": oracle_guided.decision_prompt(history, question, skip)}])
+                messages=[{"role": "user", "content": oracle_guided.decision_prompt(history, question, skip) + (
+                    "\n\nThe user attached file(s) to this message: %s. You cannot see them in this step; the answer step "
+                    "reads them. A question about an attached file needs no clarifying question: answer now."
+                    % ", ".join(f["file_name"] for f in files) if files else "")}])
             raw = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
             decision = oracle_guided.parse_decision(raw, history, skip)
         except Exception as e:
@@ -2443,6 +2457,9 @@ class Handler(SimpleHTTPRequestHandler):
         send_event("sources", json.dumps(_attach_claims(_public_source_fields(sources_rows)), default=str))
         system_prompt = ((_grounding_system_prompt(sources_rows, used_fallback) if grounded else SYSTEM_PROMPT)
                          + oracle_guided.guided_answer_rules(decision))
+        if files:                                       # attached files: read with the question, named to the page
+            system_prompt += oracle_uploads.note_for(files)
+            send_event("files", json.dumps(oracle_uploads.public(files)))
         send_event("status", "answering")
         try:
             answer_parts = []
@@ -2451,7 +2468,8 @@ class Handler(SimpleHTTPRequestHandler):
                 model=MODEL,
                 max_tokens=MAX_TOKENS,
                 system=system_prompt,
-                messages=oracle_guided.answer_messages(history, question),
+                messages=(oracle_uploads.with_files(oracle_guided.answer_messages(history, question), files)
+                          if files else oracle_guided.answer_messages(history, question)),
             ) as stream:
                 for text in stream.text_stream:
                     if text:
@@ -2997,6 +3015,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self._handle_admin_post(path)
         if not self._authorized():
             return self._deny()
+        if path == "/api/oracle/uploads":              # the request body is one attached file (see oracle_uploads.py)
+            if oracle_uploads is None:
+                return self._send_json({"error": "File upload is not available here."}, 404)
+            return oracle_uploads.handle_upload(self)
         if path in ("/api/graph-oracle/ask", "/api/graph-oracle/feedback"):
             import graph_oracle
             llm = self._resolve_llm() if path.endswith("/ask") else client   # who pays: see _resolve_llm
@@ -3047,6 +3069,8 @@ class Handler(SimpleHTTPRequestHandler):
         self._llm = self._resolve_llm()
         if self._llm is None:
             return
+        # Files the person attached to this question (already stored by /api/oracle/uploads): read with the answer.
+        self._ask_files = oracle_uploads.files_for(self, body, "classic", question) if oracle_uploads else []
 
         # ── Guided Oracle (flag oracle_guided): the elicitation step may ASK one short question before
         #    answering. Flag off, or a client that doesn't send guided:true -> the single-turn path below,
@@ -3110,6 +3134,10 @@ class Handler(SimpleHTTPRequestHandler):
         #    when retrieval worked; the untouched original SYSTEM_PROMPT otherwise
         #    (graceful fallback). Model/config/messages shape unchanged.
         system_prompt = _grounding_system_prompt(sources_rows, used_fallback) if grounded else SYSTEM_PROMPT
+        files = getattr(self, "_ask_files", None) or []
+        if files:                                       # attached files: read with the question, named to the page
+            system_prompt += oracle_uploads.note_for(files)
+            send_event("files", json.dumps(oracle_uploads.public(files)))
         send_event("status", "answering")
         try:
             answer_parts = []
@@ -3118,7 +3146,8 @@ class Handler(SimpleHTTPRequestHandler):
                 model=MODEL,
                 max_tokens=MAX_TOKENS,
                 system=system_prompt,
-                messages=[{"role": "user", "content": question}],
+                messages=(oracle_uploads.with_files([{"role": "user", "content": question}], files)
+                          if files else [{"role": "user", "content": question}]),
             ) as stream:
                 for text in stream.text_stream:
                     if text:
