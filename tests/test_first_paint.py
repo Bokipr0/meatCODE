@@ -1,4 +1,4 @@
-# Last updated: 2026-12-10 11:05 UTC · Claude (Opus 5.5) · first version: the interface pages are sent in their final look (Lior: "the new UI must not be an overlay on the original UI; when entering the site the previous UI is noticeable")
+# Last updated: 2026-12-10 14:50 UTC · Claude (Opus 5.5) · + DEV / DEMO labels sent with the page; DEMO in the new style; top bar never lets the brand slide under the navigation · prev 2026-12-10 11:05 UTC · Claude (Opus 5.5) · first version: the interface pages are sent in their final look (Lior: "the new UI must not be an overlay on the original UI; when entering the site the previous UI is noticeable")
 """The platform page and the Science, Ecosystem and Graph Oracle pages are sent with the switch state already in them,
 so the browser's first paint is the final look. Before this, the old look showed until GET /api/flags answered
 (measured locally: 368 ms on the platform page on an 80 ms / 20 Mbps link, longer on staging)."""
@@ -83,6 +83,45 @@ class FirstPaintHtml(unittest.TestCase):
             self.assertEqual(out.count(b'data-mc-flags="server"'), 1, path)
             self.assertIn(b"/app/assets/ui-refresh.js", out, path)
             self.assertIn(b"ibm-plex.css", out.split(b"</head>")[0], path)
+
+
+class BrandLabels(unittest.TestCase):
+    NAME = b'<a class="brand-name mc-home-newchat" href="#oracle" title="Oracle home">MeatCODE</a>'
+    PAGE2 = PAGE.replace(b"<p>x</p>", NAME + NAME)
+
+    def test_dev_and_demo_labels_are_in_every_brand_name_on_staging(self):
+        out = server.first_paint_html(self.PAGE2, {"ui_refresh": True, "demo_badge": True}, "platform", dev=True)
+        self.assertEqual(out.count(b'>MeatCODE<span class="mc-dev-label"'), 2)
+        self.assertEqual(out.count(b'class="mc-demo-label"'), 2)
+        self.assertLess(out.index(b"mc-dev-label"), out.index(b"mc-demo-label"))        # DEV, then DEMO
+        self.assertIn("mc-development-site", tag(out, "body"))
+        self.assertIn("Development site \u00b7 developer".encode("utf-8"), out)
+        again = server.first_paint_html(out, {"demo_badge": True}, "platform", dev=True)
+        self.assertEqual(again.count(b'class="mc-dev-label"'), 2)                       # never doubled
+
+    def test_production_and_other_pages_get_no_dev_label(self):
+        prod = server.first_paint_html(self.PAGE2, {"demo_badge": False}, "platform", dev=False)
+        self.assertNotIn(b"mc-dev-label", prod); self.assertNotIn(b"mc-demo-label", prod)
+        self.assertNotIn("mc-development-site", tag(prod, "body"))
+        self.assertNotIn(b"mc-dev-label", server.first_paint_html(self.PAGE2, {}, "science", dev=True))
+
+    def test_the_real_platform_page_has_one_label_pair_per_top_bar(self):
+        raw = (ROOT / "app" / "meatcode_mockup.html").read_bytes()
+        bars = raw.count(b'<a class="brand-name')
+        out = server.first_paint_html(raw, {"ui_refresh": True, "demo_badge": True}, "platform", dev=True)
+        self.assertGreater(bars, 0)
+        self.assertEqual(out.count(b'class="mc-dev-label"'), bars)
+        self.assertEqual(out.count(b'class="mc-demo-label"'), bars)
+
+    def test_scripts_and_styles_follow_the_server_sent_labels(self):
+        js = (ROOT / "app" / "assets" / "oracle-appearance.js").read_text()
+        branch = js[js.index("getAttribute('data-mc-flags')==='server'"):]
+        self.assertLess(branch.index("apply();"), branch.index("fetch('/api/flags'"))  # no wait for the request
+        self.assertIn("if(brand.querySelector('.mc-dev-label'))return;", (ROOT / "app" / "assets" / "environment-badge.js").read_text())
+        css = (ROOT / "app" / "assets" / "ui-refresh.css").read_text()
+        self.assertIn("body.ff-ui_refresh .mc-demo-label", css)                              # DEMO in the new style
+        self.assertIn("body.ff-ui_refresh .topbar .brand { justify-self: start; margin-right: 0; width: auto;", css)
+        self.assertIn("grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr)", css)
 
 
 class FirstPaintHttp(unittest.TestCase):

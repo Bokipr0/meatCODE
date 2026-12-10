@@ -1,4 +1,4 @@
-/* Last updated: 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · NEW: the refreshed MeatCODE look (white page, GFI Seaweed / Ocean / Oat / Soil / Sun / Sky, IBM Plex Sans + Plex Mono labels, pill navigation, outline and primary buttons, soft chips, flat Oat cards) for the platform page and the Science, Ecosystem and Graph Oracle modules. */
+/* Last updated: 2026-12-10 14:45 UTC · Claude (Opus 5.5) · DEMO label in the new style (.mc-demo-label); top bar: brand and tools keep their width, navigation never slides under the brand · prev 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · NEW: the refreshed MeatCODE look (white page, GFI Seaweed / Ocean / Oat / Soil / Sun / Sky, IBM Plex Sans + Plex Mono labels, pill navigation, outline and primary buttons, soft chips, flat Oat cards) for the platform page and the Science, Ecosystem and Graph Oracle modules. */
 /* ROLLBACK RULE: every rule in this file is scoped under body.ff-ui_refresh (the class the Release Center flag
    `ui_refresh` puts on <body>) or html.mc-ui-refresh (set only together with it by ui-refresh.js). Flag off = no
    rule matches = the previous look, untouched. tests/test_ui_refresh.py enforces the scoping. Presentation only:
@@ -38,17 +38,23 @@ body.ff-ui_refresh button, body.ff-ui_refresh input, body.ff-ui_refresh textarea
 
 /* ── 2. Top bar: brand left, pill navigation centred, tools and avatar right ─────────────────────────── */
 body.ff-ui_refresh .topbar {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px 20px;
+  display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: center; gap: 12px 20px;
   background: var(--bg); border-bottom: 1px solid var(--line); box-shadow: none;
 }
-body.ff-ui_refresh .topbar .brand { justify-self: start; margin-right: 0; }
+body.ff-ui_refresh .topbar .brand { justify-self: start; margin-right: 0; width: auto; flex: none; }   /* the old look fixed it at 220px: its labels spilled under the navigation */
 body.ff-ui_refresh .topbar .domains { justify-self: center; }
+/* 2026-12-10: the brand (logo, MeatCODE, DEV / DEMO / NEW labels) and the tools on the right always keep their own
+   width; the navigation stays centred while there is room, moves aside when the brand is wide, and scrolls sideways
+   inside its pill on a very narrow window instead of sliding under the brand. */
+body.ff-ui_refresh .topbar .domains { min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+body.ff-ui_refresh .topbar .domains::-webkit-scrollbar { display: none; }
+body.ff-ui_refresh .topbar .domains .domain { flex: none; }
 body.ff-ui_refresh .topbar .topbar-right { justify-self: end; width: auto; flex: none; gap: 10px; }
 body.ff-ui_refresh .brand-name {
   font-family: var(--round); font-weight: 600; font-size: 20px; letter-spacing: -0.2px; color: var(--ink) !important;
 }
 body.ff-ui_refresh .gfi-cobrand { border-right-color: var(--line) !important; }
-body.ff-ui_refresh .mc-dev-label, body.ff-ui_refresh .brand-name::after, body.ff-ui_refresh .mc-demo-badge {
+body.ff-ui_refresh .mc-dev-label, body.ff-ui_refresh .brand-name::after, body.ff-ui_refresh .mc-demo-badge, body.ff-ui_refresh .mc-demo-label {
   font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.04em;
   padding: 3px 7px; border-radius: 4px; border: 0; background: var(--ur-fresh); color: var(--ur-ocean);
 }

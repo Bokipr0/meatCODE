@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-10 15:20 UTC · Claude (Fable 5.2) · files attached to an Oracle question: POST /api/oracle/uploads stores the file (oracle_uploads.py), /api/ask reads the named files with the answer.
+# Last updated: 2026-12-10 15:35 UTC · Claude (Opus 5.5) · the platform page is also sent with its DEV label (staging) and DEMO label (demo_badge) in every brand name, so they no longer pop in after load · prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
+# Prev 2026-12-10 15:20 UTC · Claude (Fable 5.2) · files attached to an Oracle question: POST /api/oracle/uploads stores the file (oracle_uploads.py), /api/ask reads the named files with the answer.
 # Prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
 # Prev 2026-12-09 UTC · Claude (Opus 5.5) · signed-in person without the site password in the request uses the shared key while user_accounts (per-person billing) is off (was 402 connect_claude on the staging Graph Oracle). Prior: 2026-12-03 UTC · Claude (Fable 5.2) · per-person audit: GET /api/admin/audit/users|user (AUDIT_ADMIN_EMAILS only), signed-in people's questions logged on the team key too (billed_to shared) and Graph Oracle questions with their text; sign-up needs organisation and role when user_landing is on. Prior: 2026-12-03 UTC · Claude (Fable 5.2) · accounts can live in their own database (ACCOUNTS_DATABASE_URL, Neon branch user-accounts); two new switches: user_landing (sign-up / sign-in pop-up; the platform API answers 401 sign_in_required without a personal session; staging sign-up is open to people past the site password) and user_profile (personal card + profile: POST /api/account/profile with organisation and role, POST /api/account/password); /api/account/me reports features, open_signup, min_password. Prior: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
 #   `crosslinks` = flag `ecosystem_crosslinks` for this environment.
@@ -682,6 +683,12 @@ OLD_LOOK_FONT_LINES = (b'<link rel="preconnect" href="https://fonts.googleapis.c
                        b'<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
                        b'<link href="https://fonts.googleapis.com/css2?family=Varela+Round&display=swap" rel="stylesheet">')
 _first_paint_cache = {}
+# The labels environment-badge.js (DEV: /api/version says env "dev") and oracle-appearance.js (DEMO: switch demo_badge)
+# add beside every "MeatCODE" brand name; both scripts leave a label that is already there alone.
+DEV_LABEL = ('<span class="mc-dev-label" title="Development site \u00b7 developer settings and testing" '
+             'aria-label="Development site">DEV</span>').encode("utf-8")
+DEMO_LABEL = b'<span class="mc-demo-label" title="MeatCODE demonstration platform">DEMO</span>'
+_BRAND_NAME_RE = re.compile(rb'(<a class="brand-name[^"]*"[^>]*>MeatCODE)(?!<span)')
 _TAG_RE = {name: re.compile(rb"<" + name.encode() + rb"(\s[^>]*)?>", re.I) for name in ("html", "head", "body")}
 
 
@@ -696,7 +703,7 @@ def _add_classes(tag, classes, extra=b""):
     return tag[:-1] + extra + b">" if extra else tag
 
 
-def first_paint_html(raw, flags, page):
+def first_paint_html(raw, flags, page, dev=False):
     """The page with the switch state it will end up in, applied before the browser paints anything.
     `flags` = {key: on} for this environment (what GET /api/flags answers). Mirrors the platform's own flag pass
     (ff-<key> per ON switch; mc-denver-off when Denver is switched off; legacy analytics_module) and ui-refresh.js
@@ -714,6 +721,8 @@ def first_paint_html(raw, flags, page):
         body_classes.append("ff-analytics")
     if flags.get("denver") is False:
         body_classes.append("mc-denver-off")
+    if dev and page == "platform":
+        body_classes.append("mc-development-site")      # what environment-badge.js adds on the development site
     ui = bool(flags.get("ui_refresh"))
     body_tag = _add_classes(m_body.group(0), body_classes, (b' data-ur-page="' + page.encode() + b'"') if ui else b"")
     html_tag = _add_classes(m_html.group(0), ["mc-ui-refresh"] if ui else [], b' data-mc-flags="server"')
@@ -729,6 +738,9 @@ def first_paint_html(raw, flags, page):
     if ui and page == "platform":                  # the old look's font: unused under the new look, and render-blocking
         for line in OLD_LOOK_FONT_LINES:
             out = out.replace(line + b"\n", b"", 1)
+    if page == "platform" and (dev or flags.get("demo_badge")):
+        labels = (DEV_LABEL if dev else b"") + (DEMO_LABEL if flags.get("demo_badge") else b"")
+        out = _BRAND_NAME_RE.sub(lambda m: m.group(1) + labels, out)
     if page == "platform" and flags.get("meatcode_avatar"):
         m_head = _TAG_RE["head"].search(out)       # the landing icon (see the mockup's first-paint avatar rule)
         if m_head:
@@ -1419,7 +1431,7 @@ class Handler(SimpleHTTPRequestHandler):
             cached = _first_paint_cache.get(path)
             if not cached or cached[0] != key:
                 with open(source, "rb") as fh:
-                    body = first_paint_html(fh.read(), flags, FIRST_PAINT_PAGES[path])
+                    body = first_paint_html(fh.read(), flags, FIRST_PAINT_PAGES[path], dev=(APP_ENV == "dev"))
                 cached = (key, body, gzip.compress(body, 6), '"fp-' + hashlib.sha256(body).hexdigest()[:32] + '"')
                 _first_paint_cache[path] = cached
         except OSError:
