@@ -414,7 +414,7 @@
     event(code ? 'oracle.failed' : 'oracle.completed', properties);
   }
   function noteContext(chatKey){
-    if(!permitted() || !journey || !journey.tester_label)return null;
+    if(!permitted() || !journey)return null;   // 2026-12-10 · Lior: a note needs consent, not a name
     var conversation=conversations[String(chatKey||'active')];
     return {id:uuid(),session:session,generation:generation,opened_elapsed_ms:elapsed(),
       turn_id:conversation&&validUUID(conversation.last_turn_id)?conversation.last_turn_id:null,
@@ -422,8 +422,8 @@
       anchor_event_id:validUUID(journey.last_event_id)?journey.last_event_id:null};
   }
   function submitNote(text,context){
-    if(!permitted() || !journey || !journey.tester_label || !context || context.session!==session || context.generation!==generation)
-      return Promise.reject(new Error('Notes can be saved in an active, named production demo session.'));
+    if(!permitted() || !journey || !context || context.session!==session || context.generation!==generation)
+      return Promise.reject(new Error('Notes can be saved in an active production demo session.'));
     text=String(text||'').trim();if(!text || text.length>2000)return Promise.reject(new Error('Write a note of up to 2,000 characters.'));
     if(context.submittedText && context.submittedText!==text)context.id=uuid();
     context.submittedText=text;

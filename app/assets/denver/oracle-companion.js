@@ -483,7 +483,22 @@ customElements.define('denver-companion',DenverCompanion);
  pet.addEventListener('denver:note',function(e){
   if(pending)return;
   if(!context)context=newContext();
-  if(!window.MCResearch || !context){pet.setSubmission('error','Notes can be saved after entering your name in the production demo. Your text is still here.');return;}
+  if(!window.MCResearch || !context){
+   // No research session here (staging, or production before a name was given). A signed-in person's note is saved
+   // with their account instead; the server offers this on staging only and answers 401/404 everywhere else.
+   pending=true;pet.setSubmission('pending','Saving your note…');
+   fetch('/api/account/denver-note',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({text:e.detail.text,chat_id:typeof window.oracleActiveId==='string'?window.oracleActiveId:null})})
+    .then(function(res){return res.json().catch(function(){return {};}).then(function(j){return {status:res.status,ok:res.ok&&j&&j.ok===true};});})
+    .then(function(r){
+      if(r.ok){pet.input.value='';pet.setSubmission('success','Thank you. Your note was saved to your account.');}
+      else if(r.status===401)pet.setSubmission('error','Sign in to save a note. Your text is still here.');
+      else if(r.status===404)pet.setSubmission('error','Notes cannot be saved on this site right now. Your text is still here.');
+      else pet.setSubmission('error','Your note could not be saved. Your text is still here—please try again.');
+    }).catch(function(){pet.setSubmission('error','Your note could not be saved. Your text is still here—please try again.');})
+    .finally(function(){pending=false;});
+   return;
+  }
   pending=true;pet.setSubmission('pending','Saving your note…');
   MCResearch.submitNote(e.detail.text,context).then(function(){pet.input.value='';context=null;pet.setSubmission('success','Thank you. Your note was saved to this session.');}).catch(function(){pet.setSubmission('error','Your note could not be saved. Your text is still here—please try again.');}).finally(function(){pending=false;});
  });

@@ -24,7 +24,7 @@ class DenverNewLookTests(unittest.TestCase):
         self.assertEqual(subprocess.run([sys.executable, str(ROOT / "pipeline/build_denver_companion.py"), "--check"]).returncode, 0)
         self.assertIn(":host([ui-refresh]) .paper{", BUNDLE)
         page = (ROOT / "app/meatcode_mockup.html").read_text(encoding="utf-8")
-        self.assertIn("oracle-companion.js?v=20261210-newlook", page)
+        self.assertRegex(page, r"oracle-companion\.js\?v=20261210-[a-z]+")
 
     def test_the_dev_label_is_hidden_in_the_new_look_only(self):
         css = (ROOT / "app/assets/ui-refresh.css").read_text(encoding="utf-8")

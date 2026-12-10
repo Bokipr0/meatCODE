@@ -189,6 +189,24 @@ def audit(store, user_id, event, ref="", headers=None, detail=None):
         pass
 
 
+NOTE_MAX = 2000
+
+
+def op_denver_note(store, user, body, headers):
+    """A signed-in person's note from Denver's box (staging only; the server decides where this route exists).
+    Stored with their account id. Returns (status, payload)."""
+    text = body.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return 400, {"error": "Write a note first."}
+    text = text.strip()
+    if len(text) > NOTE_MAX or any(ord(c) < 32 and c not in "\n\r\t" for c in text):
+        return 400, {"error": "A note can hold up to %d characters." % NOTE_MAX}
+    chat = body.get("chat_id")
+    chat = chat.strip()[:80] if isinstance(chat, str) and chat.strip() else None
+    store.add_note(user["id"], text, session_ref(headers) or None, chat, ((headers.get("User-Agent") or "")[:200] or None))
+    return 200, {"ok": True}
+
+
 def op_signup(store, body, env, ip, headers, allow_open=False, require_profile=False):
     """require_profile: organisation and role are mandatory (the sign-up pop-up asks for them).
     allow_open: the caller has already decided this request may register without an invitation (the staging
@@ -428,6 +446,11 @@ class PgStore:
     def add_audit(self, user_id, event, ref, user_agent, detail=None):
         self._run("INSERT INTO app_audit_log (user_id, event, session_ref, user_agent, detail) VALUES (%s,%s,%s,%s,%s)",
                   (user_id, event[:40], ref, user_agent, (detail or None) and str(detail)[:300]))
+
+    def add_note(self, user_id, text, ref, chat_id, user_agent):
+        # app_denver_notes (migration 0044): one row per note a signed-in person sends from Denver's box on staging.
+        self._run("INSERT INTO app_denver_notes (user_id, note, session_ref, chat_id, user_agent) VALUES (%s,%s,%s,%s,%s)",
+                  (user_id, text, ref, chat_id, user_agent))
 
     # ── audit views (admin only; see AUDIT_ADMIN_EMAILS) ──
     def audit_users(self):

@@ -1646,6 +1646,15 @@ class Handler(SimpleHTTPRequestHandler):
                 if code == 200:
                     user_accounts.audit(users, user["id"], "profile_updated" if path.endswith("/profile") else "credentials_set",
                                         user_accounts.session_ref(self.headers), self.headers)
+            elif path == "/api/account/denver-note":
+                # Denver's note box for signed-in people. Staging only (Lior, 10 Dec 2026): on production notes keep
+                # going to the research log of a named, consenting demo session and this address does not exist.
+                if APP_ENV != "dev":
+                    return self._send_json({"error": "not found"}, 404)
+                user = self._session_user()
+                if not user:
+                    return self._send_json({"error": "sign in required"}, 401)
+                code, obj = user_accounts.op_denver_note(users, user, body, self.headers)
             elif path == "/api/account/password":
                 user = self._session_user()
                 if not user:

@@ -4799,7 +4799,7 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
 </div>
 
 
-<!-- dev-only scene-nav. Click × or press H to hide for screenshots. -->
+<!-- dev-only scene-nav. Click × to hide for screenshots. -->
 <nav class="dev-nav" id="devNav">
   <a href="#onboarding">1 · Onboarding</a>
   <a href="#onboarding-refine">1b · Refine</a>
@@ -4812,7 +4812,7 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
   <a href="#toolbench">8 · Toolbench</a>
   <a href="#toolbench-tools">8b · Tools</a>
   <a href="#simulate">9 · Simulate</a>
-  <span class="dev-close" id="devClose" title="Hide flow bar (or press H)">×</span>
+  <span class="dev-close" id="devClose" title="Hide flow bar">×</span>
 </nav>
 <span class="dev-show-tab" id="devShowTab">show flow bar (H)</span>
 
@@ -4871,11 +4871,7 @@ function setNavVisible(visible) {
 }
 document.getElementById('devClose').addEventListener('click', function(){ setNavVisible(false); });
 devShow.addEventListener('click', function(){ setNavVisible(true); });
-document.addEventListener('keydown', function(e){
-  if (e.key === 'h' || e.key === 'H') {
-    setNavVisible(devNav.style.display === 'none');
-  }
-});
+// 2026-12-10 · Lior: pressing H no longer hides or shows the flow bar. Use its × and the "show" control.
 // restore previous choice or honor ?clean=1
 var hidden = false;
 try { hidden = localStorage.getItem('reaktzia_nav_hidden') === '1'; } catch(e){}
@@ -9568,15 +9564,15 @@ document.addEventListener('keydown', function(e){
   #rcBar button{ border:none; background:#f0e9ea; border-radius:8px; padding:6px 11px; cursor:pointer; font-size:13px; color:#5c2130; }
   #rcFrame{ flex:1; border:none; width:100%; }
 </style>
-<!-- 2026-12-03 · the "Press H · Release Center" pill was removed (Lior). The H shortcut still opens the panel on dev. -->
+<!-- 2026-12-10 · the H shortcut was removed too (Lior). 2026-12-03 · the "Press H · Release Center" pill was removed (Lior). -->
 <div id="rcOverlay" aria-hidden="true">
   <div id="rcPanel" role="dialog" aria-label="Release Center">
-    <div id="rcBar"><span>MeatCODE · Release Center</span><button type="button" id="rcClose">Close (H / Esc)</button></div>
+    <div id="rcBar"><span>MeatCODE · Release Center</span><button type="button" id="rcClose">Close (Esc)</button></div>
     <iframe id="rcFrame" title="Release Center"></iframe>
   </div>
 </div>
 <script>
-/* In-app Release Center: press H (on dev only) to open/close the control panel as an overlay. */
+/* In-app Release Center overlay (dev only). No keyboard shortcut opens it since 2026-12-10. */
 (function(){
   function enable(){
     document.body.classList.add('rc-dev');
@@ -9590,7 +9586,8 @@ document.addEventListener('keydown', function(e){
       if(e.key==='Escape'){ close(); return; }
       var t=e.target, tag=(t&&t.tagName||'').toLowerCase();
       var typing = tag==='input'||tag==='textarea'||(t&&t.isContentEditable);
-      if((e.key==='h'||e.key==='H') && !typing && !e.metaKey && !e.ctrlKey && !e.altKey){ e.preventDefault(); toggle(); }
+      // 2026-12-10 · Lior: pressing H no longer opens or closes the Release Center. It is opened on the Mac with
+      // release-center.command; Esc and the Close button still close this panel if something else opened it.
     });
   }
   try{
@@ -10360,7 +10357,7 @@ document.addEventListener('keydown', function(e){
 </script>
 <script src="/app/assets/oracle-evidence.js?v=20261117-sources" defer></script>
 <script src="/app/assets/oracle-answer.js?v=20261118-compact" defer></script>
-<script src="/app/assets/denver/oracle-companion.js?v=20261210-newlook" defer></script>
+<script src="/app/assets/denver/oracle-companion.js?v=20261210-notesnoname" defer></script>
 <script src="/app/assets/user-research.js?v=20261201-kg-logs" defer></script>
 <style>
 /* 2026-10-29: release switches govern navigation, starters and deep links. */

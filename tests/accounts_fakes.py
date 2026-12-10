@@ -34,6 +34,11 @@ class MemoryStore:
     def set_profile(self, user_id, organization, job_title):
         self.by_id[user_id].update(organization=organization, job_title=job_title)
 
+    def add_note(self, user_id, text, ref, chat_id, user_agent):
+        if not hasattr(self, "notes"):
+            self.notes = []
+        self.notes.append({"user_id": user_id, "note": text, "session_ref": ref, "chat_id": chat_id, "user_agent": user_agent})
+
     def add_audit(self, user_id, event, ref, user_agent, detail=None):
         if not hasattr(self, "audit_rows"):
             self.audit_rows = []

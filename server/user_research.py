@@ -291,8 +291,8 @@ def validate_note(payload):
 
 def _write_note(cur,environment,sid,note,identity,version):
     _session(cur,environment,sid,identity,version)
-    cur.execute('SELECT tester_label FROM user_research.sessions WHERE session_id=%s AND environment=%s',(sid,environment))
-    if not cur.fetchone()[0]:raise InputError('Name this session first.')
+    # 2026-12-10 · Lior: a note no longer needs a name. The session's consent (checked by _session above) is enough;
+    # a session that did give a name keeps it, so its notes still read as that person's.
     cur.execute('SELECT session_id,comment,source FROM user_research.feedback WHERE event_id=%s AND environment=%s',(note['event_id'],environment))
     previous=cur.fetchone()
     if previous:
