@@ -279,6 +279,7 @@ CONSENSUS_MAX_TOKENS = 600
 ORACLE_TOP_K          = 6    # sources retrieved + handed to Claude per question
 ORACLE_MIN_RELEVANCE  = 60   # relevance_llm gate; sources scored below this are off-topic (PROJECT_STATE.md)
 from oracle_presentation import ANSWER_STYLE, AnswerSections
+import retrieval_gate   # relevance gate for the keyword retrieval (12 Dec 2026): 0..ORACLE_TOP_K sources, not always 6
 SYSTEM_PROMPT = (
     "You are MeatCODE Oracle — a flavor & aroma research assistant for "
     "GFI Israel. Focus on "
@@ -925,7 +926,9 @@ _RETRIEVAL_SQL = """
 def _retrieve_sources(question, limit=ORACLE_TOP_K):
     """Rank the corpus by full-text relevance to `question`. Tries a strict
     AND-match first (precise); if that returns nothing, retries once with the
-    same words OR'd together (recall fallback — see the comment block above).
+    same words OR'd together (recall fallback — see the comment block above) THROUGH THE RELEVANCE GATE
+    (server/retrieval_gate.py): a paper stays only if it contains enough of the question's specific terms, so the
+    fallback gives 0..`limit` sources instead of always `limit` (the defect found on 12 Dec 2026).
     Returns (rows, used_fallback). `rows` may legitimately be [] — that IS the
     "corpus doesn't cover this" signal, not an error. Raises on DB/connection
     failure; the caller (do_POST) treats a raised exception as "retrieval
@@ -937,7 +940,10 @@ def _retrieve_sources(question, limit=ORACLE_TOP_K):
     or_query = " OR ".join(question.split())
     if not or_query:
         return [], False
-    return _with_full_text(pg_rows(_RETRIEVAL_SQL, (or_query, ORACLE_MIN_RELEVANCE, limit)), question), True
+    rows = retrieval_gate.select(
+        pg_rows, question, or_query, ORACLE_MIN_RELEVANCE, limit,
+        ungated=lambda: pg_rows(_RETRIEVAL_SQL, (or_query, ORACLE_MIN_RELEVANCE, limit)))
+    return _with_full_text(rows, question), True
 
 
 def _with_full_text(rows, question):

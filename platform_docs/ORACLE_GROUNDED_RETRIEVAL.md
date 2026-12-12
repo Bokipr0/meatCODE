@@ -1,6 +1,6 @@
 # Oracle grounded retrieval — implementation notes
 
-_Last updated: 2026-07-08 10:20 UTC · Algorithm Expert · initial version, shipped this session_
+_Last updated: 2026-12-12 UTC · Claude (Sonnet 5.5) · added "Update 2026-12-12: the always-six-sources defect and the relevance gate" · 2026-07-08 10:20 UTC · Algorithm Expert · initial version, shipped this session_
 
 Technical companion to `docs/DECISION_Oracle_Answer_Engine.docx` (the plain-English design
 decision for Daniel/Lior). That doc picked the shape: one retrieval step, one Claude call,
@@ -170,3 +170,47 @@ plus a short human relevance read at the top.
    shows the right paper). Verified up through the SSE payload shape and the retrieval SQL live;
    the mockup-side click path was verified by code-reading (`app/meatcode_mockup.html`'s
    `streamSSE`/`attachCiteHandlers`/`openPaperModal`), not by driving a browser.
+
+---
+
+## Update 2026-12-12: the always-six-sources defect and the relevance gate
+
+**Symptom.** The 1 Nov tester session (team deck, 22 Nov): 39 of 41 answers carried exactly 6 sources, even for questions
+the corpus does not cover.
+
+**Cause (reproduced on dev, 341 citable sources).** `_retrieve_sources()` tries the strict AND query, which matches nothing
+for a natural question, then the OR fallback. An OR query matches any paper with ONE of the question's words, and in a
+meat-flavour corpus "meat", "flavor", "aroma", "compound", "food" are in most papers. With only `rank > 0` and `LIMIT 6`,
+8 of 9 probe questions returned six papers: pizza-dough hydration (all six on one generic word, identical rank 0.4), a made-up
+compound (zorbylene-7), the plant-based market in Brazil, the patents question. Only "capital of France" returned none.
+
+**Fix.** `server/retrieval_gate.py`: in the fallback path only, a paper is kept if it contains at least 40% of the
+question's weighted terms (weight = idf over the citable corpus; the 8 most specific terms; hyphenated compounds skipped; a term
+no paper contains gets the highest weight). Papers that pass keep the old ranking. Result: 0 to 6 sources. The strict path and
+`_RETRIEVAL_SQL` are unchanged. `ORACLE_MIN_COVERAGE=0` switches the gate off; a gate error falls back to the old query.
+
+**Calibration** (48 questions, `analysis/oracle_eval/gate_audit.py`: 32 on-topic, 12 off-topic/off-corpus, 4 mixed; paraphrases of
+the benchmark labels plus off-topic probes, labels provisional until Daniel's keys exist). Old behaviour measured on the same
+questions, new behaviour at the 0.40 threshold (counts are papers returned, maximum 6):
+
+| | questions | before (always-6 fallback) | after (gate 0.40) |
+|---|---|---|---|
+| off-topic / off-corpus, with at least one source | 12 | 11, all exactly six (avg 5.5) | 6 (avg 1.2); the other 6 get none |
+| on-topic, with at least one source | 32 | 32 (25 exactly six, avg 5.1) | 31 (avg 4.7); 1 loses all |
+| mixed (patents, open data, least-studied, cultivated cells) | 4 | 4, all six | 3 |
+
+The one on-topic loss is "a juicier TVP burger" ("juicier" is not "juiciness" to the stemmer). The six off-topic questions that
+still keep sources are N07 (EU limits on process flavours, 1), N10 (research groups, 6: the question is really for the Ecosystem),
+N11 (the made-up compound, 1), P05 (Brazil market, 3), P08 (a made-up compound again, 2) and Q25 (who makes muscle exudate, 1).
+
+**Audit.** The server's own `GATED_SQL` was run on the dev corpus for six calibration questions and returned exactly the
+counts the calibration predicted (made-up compound 1, Brazil market 3, thiamine levels 1, pH and thiamine 2, fat and aroma 6,
+pizza dough 0). An earlier draft judged only the top 60 papers by the old rank (dominated by generic words) and disagreed with
+the calibration for the Brazil question: caught by this audit and replaced by whole-corpus coverage.
+
+**Known limits.** Keyword matching cannot tell a made-up compound from a spelling variant, so a question made of generic words
+plus one invented name can keep a source, and a rare variant can lose all of them. Next step: a short model relevance check
+over the candidates. The idf values depend on corpus size: re-run `gate_audit.py calibration` after large ingestions.
+Separately, the grounding prompt (2026-07-20 product decision) tells the model never to refuse and never to flag that it answered
+from its own knowledge, so even with 0 sources the answer is generated and uncited. The benchmark's "refuses correctly" and
+"general knowledge flagged as background" checks need a product decision first.
