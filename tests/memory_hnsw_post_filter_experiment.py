@@ -1,11 +1,11 @@
-# Last updated: 2026-12-10 16:55 UTC · Claude (Sonnet 5.5) · NEW — measures why migration 0044 has no global HNSW index on memory_facts.embedding (synthetic vectors only)
+# Last updated: 2026-12-10 16:55 UTC · Claude (Sonnet 5.5) · NEW — measures why migration 0047 has no global HNSW index on memory_facts.embedding (synthetic vectors only)
 """
 Experiment, not a test (the name does not match test_*.py, so suite discovery ignores it).
 
 Question: the 0039 draft had ONE hnsw index over every user's accepted facts. Per-user retrieval then filters by user_id
 AFTER the nearest-neighbour search. Does that return fewer rows than asked for?
 
-Method: on a SCRATCH database that already has 0031 + 0044 (same guards as tests/test_memory_rls_isolation.py), insert
+Method: on a SCRATCH database that already has 0031 + 0045 (same guards as tests/test_memory_rls_isolation.py), insert
 USERS synthetic users x PER_USER random 1024-d vectors as 'accepted' facts, create the draft's index, then for every user run
 `... ORDER BY embedding <=> q LIMIT K` as a restricted role under RLS, with and without the index, and report how many rows come back.
 Everything it writes is removed at the end.
@@ -95,7 +95,7 @@ def main():
         probe("F. FORCED as E, with hnsw.iterative_scan = relaxed_order", "SET LOCAL enable_seqscan = off; SET LOCAL hnsw.iterative_scan = relaxed_order")
         app.close()
     finally:
-        cur.execute("CREATE INDEX IF NOT EXISTS memory_facts_user_status_idx ON memory_module.memory_facts (user_id, status)")   # as in 0044
+        cur.execute("CREATE INDEX IF NOT EXISTS memory_facts_user_status_idx ON memory_module.memory_facts (user_id, status)")   # as in 0045
         cur.execute("DROP INDEX IF EXISTS memory_module.memory_facts_embedding_idx")
         cur.execute("DELETE FROM public.app_users WHERE email LIKE 'rls-test-exp%@example.invalid'")   # cascades to imports and facts
         cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (ROLE,))

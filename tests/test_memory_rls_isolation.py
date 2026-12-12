@@ -1,6 +1,6 @@
-# Last updated: 2026-12-10 16:30 UTC · Claude (Sonnet 5.5) · NEW — row-level-security isolation test for migration 0044 (per-user memory service), synthetic users only
+# Last updated: 2026-12-10 16:30 UTC · Claude (Sonnet 5.5) · NEW — row-level-security isolation test for migration 0047 (per-user memory service), synthetic users only
 """
-Proves that, with the 0044 schema, one user cannot read, change, delete or create another user's memory rows,
+Proves that, with the 0047 schema, one user cannot read, change, delete or create another user's memory rows,
 when the connection uses a role WITHOUT BYPASSRLS (the way the memory service must connect).
 
 Needs a SCRATCH Postgres database, normally a Neon branch (never production, never a database holding real accounts):
@@ -8,7 +8,7 @@ Needs a SCRATCH Postgres database, normally a Neon branch (never production, nev
     MEMORY_RLS_TEST_DATABASE_URL='postgresql://<admin>:<pw>@<host>/<db_with_test_in_its_name>?sslmode=require' \
         python3 -m unittest discover -s tests -p test_memory_rls_isolation.py -v
 
-The URL must be an ADMIN of that database (it creates the 0031 + 0044 schema if missing, creates one throw-away
+The URL must be an ADMIN of that database (it creates the 0031 + 0047 schema if missing, creates one throw-away
 LOGIN role and three synthetic users). Skipped when the variable is unset, so the normal suite stays green.
 
 Safety guards (the test refuses to run, and writes nothing, when any of them fails):
@@ -77,7 +77,7 @@ class MemoryRlsIsolation(unittest.TestCase):
         if cur.fetchone()[0] != 0:
             raise RuntimeError("refusing to run: public.app_users already has rows (this must be a scratch database with no real accounts)")
         cls._guards_ok = True
-        cls._apply("0044_memory_service.sql")
+        cls._apply("0047_memory_service.sql")
 
         # The service-like role: LOGIN, explicitly no BYPASSRLS / superuser. Created fresh for each run.
         cls._drop_role(cur)
@@ -234,8 +234,8 @@ class MemoryRlsIsolation(unittest.TestCase):
 
     def test_02_migration_is_idempotent(self):
         before = self.admin_rows("SELECT tablename, policyname, cmd FROM pg_policies WHERE schemaname = 'memory_module' ORDER BY 1, 2")
-        self._apply("0044_memory_service.sql")
-        self._apply("0044_memory_service.sql")
+        self._apply("0047_memory_service.sql")
+        self._apply("0047_memory_service.sql")
         self.assertEqual(self.admin_rows("SELECT tablename, policyname, cmd FROM pg_policies WHERE schemaname = 'memory_module' ORDER BY 1, 2"), before)
         self.assertEqual(self.admin_rows("SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgname IN ('memory_imports_guard', 'memory_facts_guard')"), [(2,)])
 

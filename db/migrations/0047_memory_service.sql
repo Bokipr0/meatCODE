@@ -1,5 +1,5 @@
--- Last updated: 2026-12-10 17:05 UTC · Claude (Sonnet 5.5) · 0044 finalised from the 0039 draft (renumbered; composite tenant FKs; consent guards; no global vector index). Applied ONLY to a scratch Neon branch; NOT applied to dev or production.
--- 0044 · 2026-12-10 · Claude (Sonnet 5.5) for Lior · per-user memory service tables (flag: user_memory, off in dev and prod until released).
+-- Last updated: 2026-12-12 15:00 UTC · Claude (Sonnet 5.5) · header comment only: documents the column-level SELECT on app_users(id) that the per-user maintenance loop needs (executable SQL unchanged since 2026-12-10). 0047 = the 0039 draft finalised (renumbered; composite tenant FKs; consent guards; no global vector index). Applied ONLY to scratch databases (a Neon branch and a local throw-away cluster); NOT applied to dev or production.
+-- 0047 · 2026-12-10 · Claude (Sonnet 5.5) for Lior · per-user memory service tables (flag: user_memory, off in dev and prod until released).
 --
 -- Principles (AGENT_BRIEF.md): every import is explicit and has its own consent record; distilled facts are stored, not
 -- transcripts; raw uploads are short-lived; everything is scoped to one app_users row; nothing here is ever written to,
@@ -43,8 +43,11 @@
 -- The service sets the user per TRANSACTION with   SELECT set_config('app.user_id', '<id>', true)   (parameterised, local to
 -- the transaction; never a plain SET, which would leak across pooled connections).
 -- KNOWN LIMIT: with no app.user_id the policy matches nothing, so cross-user maintenance jobs (expire drafts and raw uploads,
--- decay weights, 90-day log purge) run as that role would silently affect 0 rows. They need a per-user loop or a separate
--- maintenance path; this is a decision for Lior (see the report), not settled here.
+-- decay weights, 90-day log purge) run as that role would silently affect 0 rows. server/memory/service.py therefore runs
+-- them as a PER-USER LOOP (one transaction per user, app.user_id set each time). To list the users that loop needs ONE more
+-- grant, column-level so the service role can never read emails or password hashes:
+--   GRANT SELECT (id) ON public.app_users TO <service_role>;                               -- maintenance loop only
+-- Whether maintenance should instead run through a separate path is a decision for Lior (see the report), not settled here.
 
 BEGIN;
 SET LOCAL lock_timeout = '3s';
