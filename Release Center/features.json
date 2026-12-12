@@ -509,9 +509,10 @@
         "spot": "Branch codex/private-mcp-pilot. /healthz on that service reports graph_engine (graph_oracle or lexical_demo) and graph_passages.",
         "file": "server/mcp_pilot/backend.py · server/mcp_pilot/main.py · server/mcp_pilot/hosted.py (MCP branch) · platform_docs/MCP_HOSTED_ACCESS.md"
       },
-      "note": "Not gated by these switches: it is set on the MCP service itself (KG_ORACLE_REMOTE_URL + key = on; MCP_GRAPH_ENGINE=0 = the earlier demo). The two columns here only record the state: on for the invited pilot, no production counterpart. Source passages (paper text) are withheld from MCP results unless MCP_GRAPH_PASSAGES=1 is set there; that is Lior's decision. Validated 2026-12-12 against the engine on ten queries: same relations, 99.6-99.8 % same entities.",
+      "note": "Not gated by these switches: it is set on the MCP service itself (KG_ORACLE_REMOTE_URL + key = on; MCP_GRAPH_ENGINE=0 = the earlier demo). The two columns here only record the state: on for the invited pilot, no production counterpart. Source passages (paper text) come with MCP results since 2026-12-12 (Lior's decision, for the invited collaborators); MCP_GRAPH_PASSAGES=0 on that service withholds them. Validated 2026-12-12 against the engine on ten queries: same relations, 99.6-99.8 % same entities.",
       "dev": true,
-      "prod": false
+      "prod": false,
+      "updated": "2026-12-12"
     },
     "denver": {
       "label": "Denver (Oracle companion)",
