@@ -1,4 +1,4 @@
-# Last updated: 2026-10-31 · Self-reported name linked immutably to one research session.
+# Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · + /api/research/kg-chat and /api/research/kg-feedback (Graph Oracle research logs). Prior: 2026-10-31 · Self-reported name linked immutably to one research session.
 """HTTP glue only. The caller MUST apply its existing site-password gate first.
 
 Storage and consent validation live in user_research. No model client, database
@@ -53,6 +53,8 @@ _POST_ROUTES = {
     "/api/research/name": "name_session",
     "/api/research/events": "write_events",
     "/api/research/chat": "write_chat",
+    "/api/research/kg-chat": "write_kg_chat",
+    "/api/research/kg-feedback": "write_kg_feedback",
     "/api/research/feedback": "write_feedback",
     "/api/research/withdraw": "withdraw",
 }
@@ -229,7 +231,7 @@ def handle(handler, method, path, module, database_url, app_env, environ, flag_e
         return _error(handler, 503, "research_unavailable", "Research settings are temporarily unavailable.", close=True)
     if path != "/api/research/withdraw" and not enabled:
         return _error(handler, 404, "research_disabled", "Research capture is disabled.", close=True)
-    payload, error = _read_payload(handler, withdrawal=path == "/api/research/withdraw", max_bytes=393216 if path=="/api/research/chat" else MAX_BODY_BYTES)
+    payload, error = _read_payload(handler, withdrawal=path == "/api/research/withdraw", max_bytes=393216 if path in ("/api/research/chat", "/api/research/kg-chat") else MAX_BODY_BYTES)
     if error:
         return _error(handler, *error, close=True)
     try:

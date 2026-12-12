@@ -1,9 +1,13 @@
+# Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · people requests: the organisations a request means
+#   ("GFI", "good food", a misspelling) are chosen from the directory's organisation names — rules + the same small
+#   model call — and returned as "orgs" (server/ecosystem_people_orgs.py).
 """Database-backed organization discovery with one small-model semantic matching call."""
 import json
 import re
 from urllib.parse import urlparse
 
 import ecosystem
+import ecosystem_people_orgs as people_orgs
 
 SQL = "SELECT id,name,org_type::text AS org_type,country,website,description FROM public.organizations WHERE org_type::text IN ('company','ngo_gov') ORDER BY id"
 COUNTRIES = {'United Kingdom':'GB','United States':'US','Germany':'DE','France':'FR','Switzerland':'CH','Netherlands':'NL','Italy':'IT','Spain':'ES','Sweden':'SE','Denmark':'DK','Finland':'FI','Ireland':'IE','Austria':'AT','Belgium':'BE','Poland':'PL','Estonia':'EE','Romania':'RO','Lithuania':'LT','Czechia':'CZ','Türkiye':'TR','Turkey':'TR','Israel':'IL','India':'IN','China':'CN','Mainland China':'CN','Hong Kong':'HK','Singapore':'SG','Japan':'JP','South Korea':'KR','Australia':'AU','New Zealand':'NZ','Indonesia':'ID','Canada':'CA','Brazil':'BR','Argentina':'AR','Mexico':'MX','Egypt':'EG','Chile':'CL'}
@@ -62,11 +66,43 @@ def _settings(body):
 def read_request(body, pg_rows, call_model):
     if not isinstance(body,dict):raise ValueError('body must be a JSON object')
     text,prev,forced,entity,sector,limit = _settings(body)
+    # People at an organisation: which organisation names in the database could this request mean? Best effort — with
+    # no directory table (or a database error) the request is read exactly as before.
+    ix, sure, shown = None, [], []
+    asks_for_a_list = bool(re.search(r'\b(companies|organi[sz]ations|ngos|non-?profits|suppliers|flavou?r houses)\b', text, re.I))
+    if forced.get('entity') != 'organizations' and not (entity == 'organizations' and asks_for_a_list):
+        try:
+            ix = people_orgs.index(pg_rows)
+            if not ix.topic_words:
+                ix.topic_words = {w for t in ecosystem.taxonomy() for w in people_orgs.fold(t['n']).split() if len(w) >= 4}
+            sure = people_orgs.confident(text, ix)
+            # "New Food Company GmbH" or "Robin Food NGO" is an organisation's own name, not a request for a list of
+            # companies or NGOs — and naming an organisation ends an organisation-search thread.
+            if sure and entity == 'organizations':
+                entity, sector = 'people', forced.get('sector')
+            shown = people_orgs.shortlist(text, ix) if entity != 'organizations' else []
+        except Exception:
+            ix, sure, shown = None, [], []
+        if entity == 'organizations':
+            ix, sure, shown = None, [], []
     records = directory(pg_rows) if entity=='organizations' else []
     region = forced.get('region') or ('europe' if re.search(r'\beurope(?:an)?\b|\beu\b',text,re.I) else None)
     records = [row for row in records if (sector not in ('industry','ngo') or row['sector']==sector) and (region not in ecosystem.REGIONS or region=='any' or REGIONS.get(row['country'])==region)]
     captured = {}
+    def people_at(reading):
+        if ix is None:
+            return reading
+        ids = captured.get('org_ids') if isinstance(captured.get('org_ids'), list) else []
+        picked = people_orgs.choose(ids, sure, shown, ix)
+        reading['orgs'] = picked['orgs']
+        if picked['orgs']:
+            reading['org'] = picked['org']
+            if reading.get('intent') in ('collaborate', 'partner', 'person'):
+                reading['intent'] = 'explore'
+        return reading
     def interpret(prompt):
+        if shown:
+            prompt += people_orgs.prompt_block(shown, ix)
         if entity=='organizations':
             prompt += ('\nThis request searches ORGANIZATIONS, not individual experts. Return additional fields '
                        '"matches": [{"id": database id}], '
@@ -82,7 +118,14 @@ def read_request(body, pg_rows, call_model):
         match = re.search(r'\{.*\}', raw or '', re.S)
         if match:captured.update(json.loads(match.group()))
         return raw
-    reading = ecosystem.read_intent(body,interpret)
+    try:
+        reading = ecosystem.read_intent(body,interpret)
+    except Exception:
+        # The model is unavailable or answered with something unusable. When the rules alone know which organisations
+        # are meant, still answer; otherwise fail as before (the page then reads the request by keywords).
+        if not sure or not text:
+            raise
+        reading = {'intent':'explore','topics':[],'sector':'all','region':'any','since':None,'person':'','org':'','engine':'rules'}
     reading.update(entity=entity,limit=limit,query=text)
     if sector in ecosystem.SECTORS:reading['sector']=sector
     for field,allowed in [('sector',ecosystem.SECTORS),('region',ecosystem.REGIONS)]:
@@ -99,7 +142,7 @@ def read_request(body, pg_rows, call_model):
     if 'country' in forced:country=forced['country']
     reading['country']=country if isinstance(country,str) and re.fullmatch('[A-Z]{2}',country) else None
     if not records and entity=='organizations':reading.update(organizations=[],search_mode='semantic');return reading
-    if entity!='organizations':return reading
+    if entity!='organizations':return people_at(reading)
     by_id={row['id']:row for row in records}
     matches=[];seen=set()
     for match in captured.get('matches',[]) if isinstance(captured.get('matches'),list) else []:

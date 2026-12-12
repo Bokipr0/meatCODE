@@ -1,0 +1,30 @@
+/* Last updated: 2026-11-18 09:04 UTC · Codex · Compact source expansion and visible next steps. */
+const assert = require('node:assert/strict');
+const api = require('../app/assets/oracle-answer.js');
+let text = 'Recommendation first [880].\n\nWorking from: pea protein.\n\nMechanism and evidence [144].';
+let boundary = text.indexOf('Working from:');
+assert.equal(api.split(text, boundary).brief, 'Recommendation first [880].');
+assert(api.split(text, boundary).detail.includes('Working from:'));
+assert.equal(api.split('A complete short answer.').detail, '');
+assert.equal(api.split('Lead sentence.\n\nEssential qualification still arriving.', null, true).detail, '');
+assert.equal(api.split('Legacy lead.\n\nLegacy supporting detail.').brief, 'Legacy lead.');
+text = Array.from({length:240},(_,i)=>'word'+i).join(' ');
+let parts = api.split(text);
+assert(parts.brief.split(/\s+/).length <= 120);
+assert.equal((parts.brief+' '+parts.detail).trim(), text);
+assert(api.split(text, 999999).detail);
+assert(api.split(text, -1).detail);
+assert.equal(api.split('First sentence. '+text).brief, 'First sentence.');
+assert(api.split('条件を確認してください。\n\n追加の説明。').detail);
+console.log('PASS: marked boundaries, short and legacy answers, 120-word fallback, intact full content, invalid boundaries and Unicode.');
+const legacy = 'Key answer [1].\n\nMechanism and evidence [2].\n\nNext step: compare one controlled trial [3].';
+parts=api.split(legacy,legacy.indexOf('Mechanism'));
+assert(parts.brief.includes('Next step: compare one controlled trial [3].'));
+assert.equal(parts.detail,'Mechanism and evidence [2].');
+assert.equal((parts.brief+' '+parts.detail).match(/Next step:/g).length,1);
+assert.equal(api.split('Recommendation. Next step: open the paper.\n\nFurther evidence.').brief,'Recommendation. Next step: open the paper.');
+assert(!api.split('Key fact.\n\nNo action is recorded here.').brief.includes('Next step:'),'do not invent a recommendation for old answers');
+console.log('PASS: explicit next-step promotion, no duplication, no invented legacy recommendations.');
+
+const cappedAction=Array(110).fill('context').join(' ')+' Next step: '+Array(25).fill('necessary').join(' ')+' final-condition.';
+assert(api.split(cappedAction).brief.endsWith('final-condition.'),'an explicit action crossing the legacy cap stays whole');

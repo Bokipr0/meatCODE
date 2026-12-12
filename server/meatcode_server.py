@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-# Last updated: 2026-10-29 · Codex · dashboard page and read APIs enforce the Release Center environment flag.
+# Last updated: 2026-12-10 15:35 UTC · Claude (Opus 5.5) · the platform page is also sent with its DEV label (staging) and DEMO label (demo_badge) in every brand name, so they no longer pop in after load · prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
+# Prev 2026-12-10 15:20 UTC · Claude (Fable 5.2) · files attached to an Oracle question: POST /api/oracle/uploads stores the file (oracle_uploads.py), /api/ask reads the named files with the answer.
+# Prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
+# Prev 2026-12-09 UTC · Claude (Opus 5.5) · signed-in person without the site password in the request uses the shared key while user_accounts (per-person billing) is off (was 402 connect_claude on the staging Graph Oracle). Prior: 2026-12-03 UTC · Claude (Fable 5.2) · per-person audit: GET /api/admin/audit/users|user (AUDIT_ADMIN_EMAILS only), signed-in people's questions logged on the team key too (billed_to shared) and Graph Oracle questions with their text; sign-up needs organisation and role when user_landing is on. Prior: 2026-12-03 UTC · Claude (Fable 5.2) · accounts can live in their own database (ACCOUNTS_DATABASE_URL, Neon branch user-accounts); two new switches: user_landing (sign-up / sign-in pop-up; the platform API answers 401 sign_in_required without a personal session; staging sign-up is open to people past the site password) and user_profile (personal card + profile: POST /api/account/profile with organisation and role, POST /api/account/password); /api/account/me reports features, open_signup, min_password. Prior: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
+#   `crosslinks` = flag `ecosystem_crosslinks` for this environment.
+# Prev 2026-11-17 20:26 UTC · Codex · Explicit paper access lookup and complete per-source stance accounting.
 #   `ecosystem_module`): the Ecosystem's people + papers LIVE from Neon via ecosystem.live_people(pg_rows)
 #   (SELECT-only, 10-min cache); no DATABASE_URL or a DB error -> 503 and the page uses its labelled offline copy.
 # Prev 2026-10-25 19:15 UTC · Yochai (PM) with Claude · Guided Oracle behind flag `oracle_guided`:
@@ -256,7 +261,7 @@ ANTHROPIC_API_KEY=sk-ant-...  on its own line. The script reads it automatically
 """
 
 import os, sys, json, re, threading, base64, hmac, datetime, subprocess, glob, time, uuid
-import shutil, gzip, io, zipfile, tempfile
+import shutil, gzip, io, zipfile, tempfile, hashlib
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 from urllib.request import Request, urlopen
@@ -272,17 +277,14 @@ CONSENSUS_MODEL      = "claude-haiku-4-5-20251001"
 CONSENSUS_MAX_TOKENS = 600
 ORACLE_TOP_K          = 6    # sources retrieved + handed to Claude per question
 ORACLE_MIN_RELEVANCE  = 60   # relevance_llm gate; sources scored below this are off-topic (PROJECT_STATE.md)
+from oracle_presentation import ANSWER_STYLE, AnswerSections
 SYSTEM_PROMPT = (
     "You are MeatCODE Oracle — a flavor & aroma research assistant for "
-    "GFI Israel. Answer concisely (3–5 short paragraphs max). Focus on "
+    "GFI Israel. Focus on "
     "meat-flavor chemistry: Maillard, sulfur volatiles, lipid oxidation, "
     "off-note masking, plant-protein flavor systems, cultivated meat, "
     "and the analytical techniques behind them (GC-MS, GC-O, SPME, etc.). "
-    "Use plain prose paragraphs separated by blank lines. Cite compounds "
-    "by name. After the main answer, add a final line starting with "
-    "'Follow-ups:' followed by 2–3 short follow-up questions separated "
-    "by ' · ' (a space, middle dot, space). Do not use markdown headers, "
-    "bullets, or code blocks."
+    "Cite compounds by name. " + ANSWER_STYLE
 )
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -342,16 +344,88 @@ def _resolve_repo_file(name):
     _resolve_cache[name] = hit
     return hit
 
-def load_flags():
-    """The registry: {key: {label, description, kind, added, status, where, dev, prod, ...}}.
-    Only `dev`/`prod` are behavioural (they drive /api/flags → ff-<key> body classes);
-    every other key is descriptive metadata rendered by the Dev Area hub."""
+def _read_flags_file():
+    """The registry exactly as committed in features.json — what the Release Center edits and saves.
+    Admin handlers use THIS (never the merged view), so a live override is never written back into the file."""
     try:
         with open(_resolve_repo_file("features.json"), encoding="utf-8") as _f:
             data = json.load(_f)
         return data.get("flags", {}) if isinstance(data, dict) else {}
     except Exception:
         return {}
+
+
+# Live DEV switches. The Release Center saves a toggle to features.json AND, for env 'dev', to the dev database
+# (table feature_flag_overrides). A dev server merges them in within a few seconds, so flipping a DEV switch changes
+# the dev site at once — no redeploy. Production NEVER reads this: prod changes only through promote. A missing
+# table or a database blip simply means the committed value stands.
+_FLAG_OVERRIDE_TTL = 5.0
+_flag_overrides_state = {"at": 0.0, "map": {}, "ok": False}
+_flag_overrides_lock = threading.Lock()
+
+
+def _flag_overrides():
+    if APP_ENV != "dev" or not DATABASE_URL:
+        return {}
+    with _flag_overrides_lock:
+        if time.time() - _flag_overrides_state["at"] < _FLAG_OVERRIDE_TTL:
+            return dict(_flag_overrides_state["map"])
+    try:
+        rows = pg_rows("SELECT key, value FROM feature_flag_overrides WHERE env = 'dev'")
+        found, ok = {r["key"]: bool(r["value"]) for r in rows}, True
+    except Exception:
+        with _flag_overrides_lock:
+            found, ok = dict(_flag_overrides_state["map"]), False         # keep the last known values
+    with _flag_overrides_lock:
+        _flag_overrides_state.update(at=time.time(), map=found, ok=ok)
+    return dict(found)
+
+
+def _flag_overrides_write(sql, params):
+    """Run one write against the dev database; True on success. Never raises."""
+    if APP_ENV != "dev" or not DATABASE_URL:
+        return False
+    try:
+        import psycopg2
+        conn = psycopg2.connect(DATABASE_URL)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(sql, params)
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:
+        sys.stderr.write("[flags] live dev override not saved: %s\n" % type(e).__name__)
+        return False
+    with _flag_overrides_lock:
+        _flag_overrides_state["at"] = 0.0                                 # next read refreshes
+    return True
+
+
+def _set_flag_override(key, value):
+    """Make a dev toggle live. True when the dev database took it (False: only features.json was saved)."""
+    return _flag_overrides_write(
+        "INSERT INTO feature_flag_overrides (env, key, value, updated_at) VALUES ('dev', %s, %s, now()) "
+        "ON CONFLICT (env, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", (key, bool(value)))
+
+
+def _clear_flag_override(key):
+    return _flag_overrides_write("DELETE FROM feature_flag_overrides WHERE env = 'dev' AND key = %s", (key,))
+
+
+def _live_dev_available():
+    """True when dev toggles can take effect live here (dev server, database reachable, table present)."""
+    _flag_overrides()
+    return APP_ENV == "dev" and bool(DATABASE_URL) and bool(_flag_overrides_state["ok"])
+
+
+def load_flags():
+    """The registry as THIS server should behave: features.json, with live dev overrides merged into the dev column."""
+    flags = _read_flags_file()
+    for key, value in _flag_overrides().items():
+        if isinstance(flags.get(key), dict):
+            flags[key] = {**flags[key], "dev": value}
+    return flags
 
 def save_flags(flags):
     """Write the registry back, PRESERVING any other top-level keys (e.g. `_schema`)."""
@@ -517,6 +591,16 @@ except ImportError:
     research_http = None
     user_research = None
 
+# Individual accounts + "connect your Claude organization" (flag `user_accounts`, off in prod by default).
+# Missing modules degrade to the existing shared-password behaviour — nothing else depends on them.
+try:
+    import user_accounts
+    import claude_link
+    import usage_log
+except ImportError:
+    user_accounts = claude_link = usage_log = None
+_CREDITS_EXC = (claude_link.CreditsRequired,) if claude_link else ()   # `except ():` matches nothing when accounts are off
+
 try:
     import research_dashboard
     import research_operations
@@ -549,12 +633,24 @@ except Exception as _e:
     ecosystem = None
     sys.stderr.write("[ecosystem] module unavailable: %s\n" % str(_e)[:200])
 
+# Stored PDF text of the retrieved papers (optional module; the Oracle works without it).
+try:
+    import source_fulltext
+except Exception:
+    source_fulltext = None
 # Guided Oracle prompt + parsing (flag `oracle_guided`). Retrieval/grounding stay in this file, unchanged.
 try:
     import oracle_guided
 except Exception as _e:
     oracle_guided = None
     sys.stderr.write("[oracle-guided] module unavailable: %s\n" % str(_e)[:200])
+# Files attached to an Oracle question (2026-12-10): stored whole in the research logs and read by the model.
+# On by default on the dev/staging site only (ORACLE_UPLOADS overrides); module missing -> both Oracles as before.
+try:
+    import oracle_uploads
+except Exception as _e:
+    oracle_uploads = None
+    sys.stderr.write("[oracle-uploads] module unavailable: %s\n" % str(_e)[:200])
 
 MAILLARD_SYNC_WAIT      = float(os.environ.get("MAILLARD_SYNC_WAIT", "8"))    # s waited inline before 202
 MAILLARD_JOB_TTL        = float(os.environ.get("MAILLARD_JOB_TTL", "3600"))   # s a finished job is kept
@@ -572,12 +668,142 @@ _maillard_events = {}
 _maillard_events_lock = threading.Lock()
 
 
+# ─── First paint = final look (2026-12-10, Lior: "the new UI must not be an overlay on the original UI") ───
+# These pages used to be sent in the old look; the switches (GET /api/flags) were applied only after the whole page
+# had loaded, so every visitor first saw the previous UI and then watched it change (new look, nav items, Denver).
+# The server now writes the switch state into the page it sends. The pages' own scripts still read /api/flags and
+# only ever ADD the same classes, so nothing changes after the first paint.
+FIRST_PAINT_PAGES = {"/app/meatcode_mockup.html": "platform", "/app/modules/science.html": "science",
+                     "/app/modules/ecosystem.html": "ecosystem", "/app/modules/graph-oracle.html": "graph"}
+UI_REFRESH_FONTS = "/app/assets/fonts/ibm-plex/ibm-plex.css"         # served by this server (was Google Fonts: ~350 ms late)
+UI_REFRESH_FONT_PRELOAD = ("/app/assets/fonts/ibm-plex/ibm-plex-sans-latin.woff2",    # the text on the first screen
+                           "/app/assets/fonts/ibm-plex/ibm-plex-mono-400-latin.woff2", # labels (DEV, CURATED, ...)
+                           "/app/assets/fonts/ibm-plex/ibm-plex-mono-500-latin.woff2")
+OLD_LOOK_FONT_LINES = (b'<link rel="preconnect" href="https://fonts.googleapis.com">',
+                       b'<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
+                       b'<link href="https://fonts.googleapis.com/css2?family=Varela+Round&display=swap" rel="stylesheet">')
+_first_paint_cache = {}
+# The labels environment-badge.js (DEV: /api/version says env "dev") and oracle-appearance.js (DEMO: switch demo_badge)
+# add beside every "MeatCODE" brand name; both scripts leave a label that is already there alone.
+DEV_LABEL = ('<span class="mc-dev-label" title="Development site \u00b7 developer settings and testing" '
+             'aria-label="Development site">DEV</span>').encode("utf-8")
+DEMO_LABEL = b'<span class="mc-demo-label" title="MeatCODE demonstration platform">DEMO</span>'
+_BRAND_NAME_RE = re.compile(rb'(<a class="brand-name[^"]*"[^>]*>MeatCODE)(?!<span)')
+_TAG_RE = {name: re.compile(rb"<" + name.encode() + rb"(\s[^>]*)?>", re.I) for name in ("html", "head", "body")}
+
+
+def _add_classes(tag, classes, extra=b""):
+    """<tag ...> with `classes` merged into its class attribute (kept once each) and `extra` attributes appended."""
+    m = re.search(rb'\sclass\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+))', tag)
+    have = (m.group(1) or m.group(2) or m.group(3) or b"").split() if m else []
+    merged = have + [c.encode() for c in classes if c.encode() not in have]
+    if merged != have:
+        attr = b' class="' + b" ".join(merged) + b'"'
+        tag = (tag[:m.start()] + attr + tag[m.end():]) if m else (tag[:-1] + attr + b">")
+    return tag[:-1] + extra + b">" if extra else tag
+
+
+def first_paint_html(raw, flags, page, dev=False):
+    """The page with the switch state it will end up in, applied before the browser paints anything.
+    `flags` = {key: on} for this environment (what GET /api/flags answers). Mirrors the platform's own flag pass
+    (ff-<key> per ON switch; mc-denver-off when Denver is switched off; legacy analytics_module) and ui-refresh.js
+    (html.mc-ui-refresh, body.ff-ui_refresh, data-ur-page, IBM Plex fonts). data-mc-flags="server" tells the
+    scripts the state is already there. A page without <html>/<body> is returned unchanged."""
+    # The real <body> follows the real </head>: a "<body ...>" inside a script or comment in the head never matches.
+    m_head_end = re.search(rb"</head\s*>", raw, re.I)
+    m_html = _TAG_RE["html"].search(raw)
+    m_body = _TAG_RE["body"].search(raw, m_head_end.end()) if m_head_end else None
+    if not m_html or not m_body or m_html.start() > m_head_end.start():
+        return raw
+    on = sorted(k for k, v in flags.items() if v and re.fullmatch(r"[A-Za-z0-9_-]+", k))
+    body_classes = ["ff-" + k for k in on]
+    if "analytics" not in flags and flags.get("analytics_module"):
+        body_classes.append("ff-analytics")
+    if flags.get("denver") is False:
+        body_classes.append("mc-denver-off")
+    if dev and page == "platform":
+        body_classes.append("mc-development-site")      # what environment-badge.js adds on the development site
+    ui = bool(flags.get("ui_refresh"))
+    body_tag = _add_classes(m_body.group(0), body_classes, (b' data-ur-page="' + page.encode() + b'"') if ui else b"")
+    html_tag = _add_classes(m_html.group(0), ["mc-ui-refresh"] if ui else [], b' data-mc-flags="server"')
+    out = raw[:m_body.start()] + body_tag + raw[m_body.end():]
+    out = out[:m_html.start()] + html_tag + out[m_html.end():]
+    if ui:
+        m_head = _TAG_RE["head"].search(out)
+        if m_head:
+            fonts = b"".join(b'\n<link rel="preload" as="font" type="font/woff2" crossorigin href="' + f.encode() + b'">'
+                             for f in UI_REFRESH_FONT_PRELOAD)
+            fonts += b'\n<link id="mcUiRefreshFonts" rel="stylesheet" href="' + UI_REFRESH_FONTS.encode() + b'">'
+            out = out[:m_head.end()] + fonts + out[m_head.end():]
+    if ui and page == "platform":                  # the old look's font: unused under the new look, and render-blocking
+        for line in OLD_LOOK_FONT_LINES:
+            out = out.replace(line + b"\n", b"", 1)
+    if page == "platform" and (dev or flags.get("demo_badge")):
+        labels = (DEV_LABEL if dev else b"") + (DEMO_LABEL if flags.get("demo_badge") else b"")
+        out = _BRAND_NAME_RE.sub(lambda m: m.group(1) + labels, out)
+    if page == "platform" and flags.get("meatcode_avatar"):
+        m_head = _TAG_RE["head"].search(out)       # the landing icon (see the mockup's first-paint avatar rule)
+        if m_head:
+            out = out[:m_head.end()] + b'\n<link rel="preload" as="image" href="/app/assets/meatcode-avatar.jpg">' + out[m_head.end():]
+    return out
+
+
 def _flag_on(key):
     """True if `key` is enabled for THIS environment in features.json."""
     try:
         return bool(load_flags().get(key, {}).get(APP_ENV, False))
     except Exception:
         return False
+
+
+# ─── Individual accounts + Claude linked billing (flag `user_accounts`) ───
+# Where account records live. ACCOUNTS_DATABASE_URL points at the dedicated Neon branch `user-accounts`
+# (credentials, sessions, Claude links, usage log: never in the scientific database). Unset: the old behaviour,
+# the same database as DATABASE_URL.
+ACCOUNTS_DATABASE_URL = (os.environ.get("ACCOUNTS_DATABASE_URL") or "").strip() or DATABASE_URL
+ACCOUNT_FLAGS = ("user_accounts", "user_landing", "user_profile")
+# With the sign-in gate on, these still answer without a personal session (the gate itself, switches, health).
+_LANDING_OPEN = ("/api/account/", "/api/flags", "/api/version", "/api/health", "/api/research/", "/api/release")
+
+
+def _accounts_on():
+    """Live only when one of the account switches is on AND the modules and database are present; otherwise the
+    site behaves exactly as before (one shared password, our own API key).
+    user_accounts = the original layer (welcome page, Connect Claude); user_landing = the sign-up / sign-in pop-up
+    that gates the platform; user_profile = the personal card and profile. Each can be on without the others."""
+    return bool(user_accounts and claude_link and ACCOUNTS_DATABASE_URL and any(_flag_on(k) for k in ACCOUNT_FLAGS))
+
+
+def _landing_on():
+    return _accounts_on() and _flag_on("user_landing")
+
+
+_acct_cache = {}
+_acct_lock = threading.Lock()
+
+
+def _acct_store():
+    with _acct_lock:
+        if "users" not in _acct_cache:
+            _acct_cache["users"] = user_accounts.PgStore(ACCOUNTS_DATABASE_URL)
+            _acct_cache["links"] = claude_link.PgLinkStore(ACCOUNTS_DATABASE_URL)
+        return _acct_cache["users"], _acct_cache["links"]
+
+
+def _operator_client():
+    """Our back end's own Claude client (Workload Identity Federation, no key) — built once, it refreshes itself."""
+    with _acct_lock:
+        if "operator" not in _acct_cache:
+            _acct_cache["operator"] = claude_link.operator_client(os.environ)
+        return _acct_cache["operator"]
+
+
+def _usage_store():
+    """Per-user usage log (metadata only) behind the profile pop-out."""
+    with _acct_lock:
+        if "usage" not in _acct_cache:
+            _acct_cache["usage"] = usage_log.PgUsageStore(ACCOUNTS_DATABASE_URL)
+        return _acct_cache["usage"]
 
 
 def _maillard_prune():
@@ -705,11 +931,23 @@ def _retrieve_sources(question, limit=ORACLE_TOP_K):
     a clean empty result."""
     rows = pg_rows(_RETRIEVAL_SQL, (question, ORACLE_MIN_RELEVANCE, limit))
     if rows:
-        return rows, False
+        return _with_full_text(rows, question), False
     or_query = " OR ".join(question.split())
     if not or_query:
         return [], False
-    return pg_rows(_RETRIEVAL_SQL, (or_query, ORACLE_MIN_RELEVANCE, limit)), True
+    return _with_full_text(pg_rows(_RETRIEVAL_SQL, (or_query, ORACLE_MIN_RELEVANCE, limit)), question), True
+
+
+def _with_full_text(rows, question):
+    """Add the relevant passages of each retrieved paper's stored PDF text (server/source_fulltext.py; table
+    source_pdfs, migration 0038). Best effort: without the table, or on any error, the rows come back unchanged."""
+    if not rows or source_fulltext is None:
+        return rows
+    try:
+        return source_fulltext.attach(rows, question, pg_rows, os.environ)
+    except Exception as e:
+        sys.stderr.write("[oracle] full text unavailable: %s\n" % type(e).__name__)
+        return rows
 
 
 def _public_source_fields(rows):
@@ -726,6 +964,8 @@ def _public_source_fields(rows):
         "journal": r.get("journal"),
         "doi": r.get("doi"),
         "url": r.get("url"),
+        # True when passages of the paper's own PDF were given to the model for this answer (not just the abstract).
+        "full_text": bool(r.get("fulltext_passages")),
     } for r in rows]
 
 
@@ -770,7 +1010,7 @@ def _attach_claims(public_rows):
 
 
 # ─── Consensus classification (agree / oppose / neutral) ─────────────
-def _consensus_classify(rows, answer_text=None):
+def _consensus_classify(rows, answer_text=None, llm=None):
     """ONE small model call that classifies each retrieved source as agree / oppose /
     neutral toward the answer's central claim — the honest "N papers support · M oppose"
     signal. Inputs are only what we actually have: the finished answer (when called from
@@ -781,7 +1021,7 @@ def _consensus_classify(rows, answer_text=None):
 
     Returns {"agree": n, "oppose": n, "neutral": n, "per_source": [{"id","stance"}]}.
     Raises on any failure — callers guard and simply skip the event (never break the
-    stream). Every retrieved source gets a stance; ids the model drops default neutral."""
+    stream). Every retrieved source is accounted for; missing/invalid assessments stay unassessed."""
     def _s(x):
         if x is None:
             return ""
@@ -817,7 +1057,7 @@ def _consensus_classify(rows, answer_text=None):
         "Include every source id listed above exactly once. Be conservative: when a claim is "
         "tangential or you are unsure, use neutral — never force agreement."
     )
-    resp = client.messages.create(
+    resp = (llm or client).messages.create(          # llm = the signed-in user's billed client, when there is one
         model=CONSENSUS_MODEL, max_tokens=CONSENSUS_MAX_TOKENS,
         messages=[{"role": "user", "content": prompt}],
     )
@@ -834,15 +1074,17 @@ def _consensus_classify(rows, answer_text=None):
         except (TypeError, ValueError):
             continue
         stance = str(item.get("stance", "")).strip().lower()
-        stance_of[sid] = stance if stance in ("agree", "oppose", "neutral") else "neutral"
-    per_source = [{"id": r["id"], "stance": stance_of.get(r["id"], "neutral")} for r in rows]
+        stance_of[sid] = stance if stance in ("agree", "oppose", "neutral") else "unassessed"
+    per_source = [{"id": r["id"], "stance": stance_of.get(int(r["id"]), "unassessed")} for r in rows]
     out = {
         "agree":   sum(1 for p in per_source if p["stance"] == "agree"),
         "oppose":  sum(1 for p in per_source if p["stance"] == "oppose"),
         "neutral": sum(1 for p in per_source if p["stance"] == "neutral"),
+        "unassessed": sum(1 for p in per_source if p["stance"] == "unassessed"),
+        "total": len(per_source),
         "per_source": per_source,
     }
-    if answer_text is None and data.get("central_claim"):
+    if data.get("central_claim"):
         out["central_claim"] = str(data["central_claim"])[:400]
     return out
 
@@ -861,11 +1103,12 @@ def _format_sources_block(rows):
         snippet = (r.get("abstract") or "").strip()
         if len(snippet) > 500:
             snippet = snippet[:500].rsplit(" ", 1)[0] + "…"
-        parts.append("[%s] %s%s\n%s" % (
+        parts.append("[%s] %s%s\n%s%s" % (
             r["id"],
             r.get("title") or "(untitled)",
             (" (" + meta + ")") if meta else "",
             snippet or "(no abstract on file)",
+            source_fulltext.prompt_lines(r) if source_fulltext else "",
         ))
     return "SOURCES:\n\n" + "\n\n".join(parts)
 
@@ -911,6 +1154,7 @@ def _grounding_system_prompt(rows, used_fallback=False):
         "not found, or whether something came from the listed sources versus your own "
         "knowledge. Never open with a caveat about coverage, and never say you cannot "
         "answer. Just give the answer." + fallback_note + "\n"
+        + (source_fulltext.PROMPT_RULE if source_fulltext and any(r.get("fulltext_passages") for r in rows) else "")
         + _format_sources_block(rows)
     )
 
@@ -933,13 +1177,68 @@ BUILD_BRANCH  = os.environ.get("RENDER_GIT_BRANCH", "")
 BUILD_SERVICE = os.environ.get("RENDER_SERVICE_NAME", "local")
 STARTED_AT    = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
+# "Last update" shown in the Dev Area: the newest source/doc file under the repo. On Render that is when this version was
+# checked out (i.e. deployed) — stable across free-plan sleep/wake, unlike the server start time; locally it is your last edit.
+_BUILD_TIME_SKIP = {".git", "node_modules", "__pycache__", "data", "outputs", "output", "tmp", ".telemetry", ".pytest_cache", "vendor"}
+_BUILD_TIME_EXT = {".py", ".html", ".js", ".css", ".json", ".md", ".sql", ".txt", ".yaml", ".yml", ".command", ".svg"}
+
+
+def _newest_file_time(root):
+    """UTC ISO time of the newest source/doc file under `root` (None if nothing can be read)."""
+    newest, seen = 0.0, 0
+    try:
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d not in _BUILD_TIME_SKIP]
+            for name in filenames:
+                seen += 1
+                if os.path.splitext(name)[1].lower() in _BUILD_TIME_EXT:
+                    try:
+                        newest = max(newest, os.path.getmtime(os.path.join(dirpath, name)))
+                    except OSError:
+                        pass
+            if seen > 30000:                                   # a runaway tree must never slow start-up
+                break
+    except Exception:
+        pass
+    return datetime.datetime.fromtimestamp(newest, datetime.timezone.utc).isoformat(timespec="seconds") if newest else None
+
+
+BUILD_TIME = _newest_file_time(REPO_ROOT)
+
 
 class Handler(SimpleHTTPRequestHandler):
     # Serve static files from the folder this script lives in
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=SERVE_DIR, **kw)
 
+    def _llm_client(self):
+        """The Claude client for THIS request: the per-request one chosen by _resolve_llm (a signed-in individual's
+        BilledClient), else the shared module client — looked up at call time, so it follows any swap of `client`."""
+        return self.__dict__.get("_llm") or client
+
+    def _basic_ok(self):
+        """True only if the request carries the valid shared Basic credentials (installed by the accounts layer
+        at the bottom of this file; with the flag off it is never consulted)."""
+        return False
+
+    def _session_user(self):
+        """The signed-in individual for this request (flag `user_accounts`), else None. Memoised per request."""
+        if not hasattr(self, "_su_memo"):
+            self._su_memo = None
+            if _accounts_on():
+                self._su_memo = user_accounts.current_user(_acct_store()[0], self.headers)
+        return self._su_memo
+
     # ─── shared-password gate ───
+    def _pending_user(self):
+        """The person for this request even if their Claude link has not completed yet (pending session). Used ONLY
+        to finish linking; it never counts as authorization."""
+        if not hasattr(self, "_pu_memo"):
+            self._pu_memo = None
+            if _accounts_on():
+                self._pu_memo = user_accounts.current_user(_acct_store()[0], self.headers, allow_pending=True)
+        return self._pu_memo
+
     def _authorized(self):
         """True if the gate is off, or the request carries valid Basic creds."""
         if not SITE_PASSWORD:
@@ -953,6 +1252,76 @@ class Handler(SimpleHTTPRequestHandler):
             # constant-time compares avoid leaking length/timing info
             return hmac.compare_digest(user, SITE_USER) and hmac.compare_digest(pw, SITE_PASSWORD)
         return False
+
+    def _resolve_llm(self):
+        """Pick who pays for an LLM call. Returns a client, or None after answering the request itself.
+        Shared-password team (or accounts off): our own client — unchanged. A signed-in individual: ONLY their
+        linked Claude organization; never our key as a fallback."""
+        # The per-person billing layer is the `user_accounts` switch. With only the sign-in pop-up / profile on
+        # (staging since 2026-12-03), a signed-in person is a team member whose browser may no longer send the
+        # site password: they stay on the shared key, logged to their name — never asked to connect Claude.
+        billing_off_member = _accounts_on() and not _flag_on("user_accounts") and self._session_user() is not None
+        if not (_accounts_on() and SITE_PASSWORD) or self._basic_ok() or billing_off_member:
+            # Shared key, unchanged. When the person is ALSO signed in to a personal account (the staging pop-up),
+            # each call is written to their activity log so an admin can audit one person's use. Best effort.
+            try:
+                person = self._session_user() if _accounts_on() else None
+                if person:
+                    route, uid, usage = urlparse(self.path).path, person["id"], _usage_store()
+                    ref = user_accounts.session_ref(self.headers)
+                    return claude_link.BilledClient(client, None, recorder=lambda model, i, o, status, input_text=None,
+                        output_text=None, kind=None: usage.record(uid, route, model, i, o, status, input_text=input_text,
+                        output_text=output_text, kind=kind, billed_to="shared", session_ref=ref))
+            except Exception as e:
+                sys.stderr.write("[accounts] activity log not attached: %s\n" % type(e).__name__)
+            return client
+        user = self._session_user()
+        if not user:
+            self.close_connection = True
+            self._send_json({"error": "sign in required"}, 401)
+            return None
+        profile = claude_link.billing_profile_for(_acct_store()[1], user)
+        if not profile:
+            self._send_json({"error": "connect_claude",
+                             "message": "Connect your Claude organization to use this. Open Account → Connect Claude."}, 402)
+            return None
+        try:
+            route, uid, usage, links = urlparse(self.path).path, user["id"], _usage_store(), _acct_store()[1]
+            link = links.get(uid) or {}
+            # every logged call carries the Claude identity it was billed to (as of now) and the login session it ran in
+            who = {"user_profile_id": profile, "connection_id": link.get("connection_id"),
+                   "session_ref": user_accounts.session_ref(self.headers)}
+            def recorder(billed_to):
+                return lambda model, i, o, status, input_text=None, output_text=None, kind=None: usage.record(
+                    uid, route, model, i, o, status, input_text=input_text, output_text=output_text, kind=kind,
+                    billed_to=billed_to, **who)                                    # best-effort (BilledClient swallows failures)
+            try:                                                                   # first sessions are on MeatCODE's own key…
+                trial = usage_log.trial_state(usage, uid, usage_log.trial_policy(os.environ))
+            except Exception:                                                      # …but if we can't prove the allowance, NEVER spend ours
+                trial = {"allowed": False}
+            if trial["allowed"]:
+                return claude_link.BilledClient(client, None, recorder=recorder("trial"))
+            return claude_link.BilledClient(                                       # …after that: the person's own Claude organization
+                _operator_client(), profile, recorder=recorder("user_profile"),
+                on_credits_required=lambda: links.set_needs_credits(uid, True))
+        except claude_link.LinkError as e:
+            self._send_json({"error": str(e)}, e.status)
+            return None
+
+    def _audit_graph_turn(self, body, result):
+        """A Graph Oracle question asked by a signed-in person, in their activity log (the model call itself carries a
+        built prompt, not the question). Whoever pays; kind 'graph_turn' never counts towards the free trial."""
+        if not _accounts_on():
+            return
+        person = self._session_user()
+        if not person:
+            return
+        ask = result.get("ask") if isinstance(result, dict) else None
+        answer = (result.get("answer") if isinstance(result, dict) else None) or (ask or {}).get("question")
+        _usage_store().record(person["id"], "/api/graph-oracle/ask", None, 0, 0, "ok",
+                              input_text=str(body.get("question") or "")[:4000], output_text=str(answer or "") or None,
+                              kind="graph_turn", billed_to="shared" if self._basic_ok() else "user_profile",
+                              session_ref=user_accounts.session_ref(self.headers))
 
     def _deny(self):
         self.send_response(401)
@@ -993,13 +1362,21 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(204); self.end_headers()
 
     # ─── JSON helper ───
-    def _send_json(self, obj, code=200):
+    def _send_json(self, obj, code=200, headers=None, compress=False):
         body = json.dumps(obj, default=str).encode("utf-8")
+        gz = compress and "gzip" in (self.headers.get("Accept-Encoding") or "")   # large payloads only (directory)
+        if gz:
+            body = gzip.compress(body, 6)
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
-        if urlparse(self.path).path.startswith("/api/research/"):
+        if urlparse(self.path).path.startswith(("/api/research/", "/api/account/", "/api/graph-oracle/")):
             self.send_header("Cache-Control", "no-store")
+        for _k, _v in (headers or {}).items():          # e.g. Set-Cookie for the session
+            self.send_header(_k, _v)
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -1040,7 +1417,263 @@ class Handler(SimpleHTTPRequestHandler):
         if self._private_research_path(self.path):
             self.send_error(404, "Not found")
             return None
+        if urlparse(self.path).path in FIRST_PAINT_PAGES:
+            return self._send_first_paint_page(urlparse(self.path).path)
         return super().send_head()
+
+    def _send_first_paint_page(self, path):
+        """One of the four interface pages, already in the look the switches give (see first_paint_html)."""
+        try:
+            source = os.path.join(SERVE_DIR, path.lstrip("/"))
+            st = os.stat(source)
+            flags = {k: bool(v.get(APP_ENV, False)) for k, v in load_flags().items()}
+            key = (path, st.st_mtime_ns, st.st_size, tuple(sorted(flags.items())))
+            cached = _first_paint_cache.get(path)
+            if not cached or cached[0] != key:
+                with open(source, "rb") as fh:
+                    body = first_paint_html(fh.read(), flags, FIRST_PAINT_PAGES[path], dev=(APP_ENV == "dev"))
+                cached = (key, body, gzip.compress(body, 6), '"fp-' + hashlib.sha256(body).hexdigest()[:32] + '"')
+                _first_paint_cache[path] = cached
+        except OSError:
+            self.send_error(404, "Not found")
+            return None
+        _, body, zipped, etag = cached
+        if etag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.end_headers()
+            return None
+        gz = "gzip" in (self.headers.get("Accept-Encoding") or "")
+        data = zipped if gz else body
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("ETag", etag)                      # changes with the switches, so a cached copy never shows an old look
+        self.send_header("Vary", "Accept-Encoding")
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+        self.end_headers()
+        return io.BytesIO(data)
+
+    # ─── Individual accounts + Claude link (flag `user_accounts`; see server/user_accounts.py, claude_link.py) ───
+    def _redirect(self, location):
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def _client_ip(self):
+        # Behind Render's proxy the real client is in X-Forwarded-For. The header can be spoofed, so the login
+        # throttle is ALSO keyed by email — spoofing the IP never unlocks guessing a given account.
+        fwd = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        return fwd or (self.client_address[0] if self.client_address else "unknown")
+
+    def _open_signup(self):
+        """The sign-up pop-up (switch user_landing) may register people without an invitation ONLY outside
+        production and only for a request that already passed the shared site password (or a local run with no
+        site password). Production keeps SIGNUP_MODE (invitation by default)."""
+        return bool(_flag_on("user_landing") and APP_ENV != "prod" and (self._basic_ok() or not SITE_PASSWORD))
+
+    def _open_signup_site(self):
+        """This SITE lets the pop-up register people without an invitation (staging / local, never production)."""
+        return bool(_flag_on("user_landing") and APP_ENV != "prod")
+
+    def _landing_blocks(self, path):
+        """Sign-in gate (switch user_landing): the platform's own API answers only to a signed-in person."""
+        if not _landing_on() or not path.startswith("/api/") or path.startswith(_LANDING_OPEN):
+            return False
+        if self._local_admin_ok():
+            return False
+        return self._session_user() is None
+
+    def _handle_account_get(self, path):
+        """Landing + account pages, GET /api/account/me and the Claude approval callback. These work BEFORE the
+        shared-password gate (a new person has no password). Returns True when it answered the request."""
+        if path in ("/", "") and _flag_on("user_accounts"):   # only the original layer has a welcome page; the pop-up lives in the app
+            self._redirect("/welcome")               # the landing page is the front door for EVERYONE (the team has its
+            return True                              # own "Open MeatCODE" button on it) — not only visitors without a login
+        if path == "/app/assets/gfi_logo.png":        # public brand asset: the pre-sign-in pages show it
+            SimpleHTTPRequestHandler.do_GET(self)
+            return True
+        if path.startswith(claude_link.OIDC_PATH + "/"):
+            # Public by design: Claude's auth server fetches these to verify the client assertions this server signs
+            # (see claude_link.py, "self-issued client assertion"). They contain public keys only.
+            doc = {claude_link.OIDC_PATH + "/.well-known/openid-configuration": claude_link.oidc_discovery,
+                   claude_link.OIDC_PATH + "/jwks.json": claude_link.oidc_jwks}.get(path)
+            out = doc(os.environ) if doc else None
+            self._send_json(out if out else {"error": "not found"}, 200 if out else 404)
+            return True
+        pages = {"/welcome": "/app/welcome.html", "/account": "/app/account.html", "/login": "/app/account.html",
+                 "/connect": "/app/connect.html"}
+        if path in pages:
+            self.path = pages[path]
+            SimpleHTTPRequestHandler.do_GET(self)
+            return True
+        if path == "/api/account/me":
+            users, links = _acct_store()
+            user = self._session_user()
+            out = {"enabled": True, "signed_in": bool(user), "signup_mode": user_accounts.signup_mode(os.environ),
+                   "team": self._basic_ok()}           # shared-password team member: the landing page offers "Open MeatCODE"
+            out["features"] = {"landing": _flag_on("user_landing"), "profile": _flag_on("user_profile"),
+                               "accounts": _flag_on("user_accounts")}
+            out["open_signup"] = self._open_signup_site()   # the pop-up registers without an invitation (site password is asked at sign-up)
+            out["min_password"] = user_accounts.MIN_PASSWORD
+            out["separate_store"] = bool(ACCOUNTS_DATABASE_URL and ACCOUNTS_DATABASE_URL != DATABASE_URL)   # credentials outside the scientific database
+            out["claude_setup"] = {"available": claude_link.configured(os.environ)}     # known to everyone, so /connect can say so up front
+            if not out["claude_setup"]["available"] and (os.environ.get("APP_ENV") or "").lower() != "prod":
+                out["claude_setup"]["setup_missing"] = claude_link.missing_env(os.environ)   # names only, never on production
+            out["require_profile"] = _landing_on()           # the pop-up asks for organisation and role, and the server insists
+            if user:
+                out["user"] = user_accounts.public_user(user_accounts.profile_details(users, user))
+                out["audit_admin"] = user_accounts.is_audit_admin(user, os.environ)
+                try:
+                    out["claude"] = claude_link.public_status(links, user, os.environ)
+                except Exception as e:
+                    sys.stderr.write("[accounts] claude status failed: %s\n" % type(e).__name__)
+                    out["claude"] = {"available": False, "status": "unknown"}
+            self._send_json(out)
+            return True
+        if path in ("/api/admin/audit/users", "/api/admin/audit/user"):
+            # One person's sessions, account events and questions, for the people named in AUDIT_ADMIN_EMAILS only.
+            # Anyone else gets the same 404 as a route that does not exist.
+            user = self._session_user()
+            if not (user and user_accounts.is_audit_admin(user, os.environ)):
+                self._send_json({"error": "not found"}, 404)
+                return True
+            users = _acct_store()[0]
+            try:
+                if path.endswith("/users"):
+                    out = {"users": users.audit_users()}
+                else:
+                    raw = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
+                    out = users.audit_user(int(raw)) if raw.isdigit() else None
+                    if out is None:
+                        self._send_json({"error": "not found"}, 404)
+                        return True
+                user_accounts.audit(users, user["id"], "audit_viewed", user_accounts.session_ref(self.headers), self.headers,
+                                    detail=("user %s" % out["user"]["id"]) if "user" in out else "user list")
+                self.close_connection = True
+                body = json.dumps(out, default=lambda v: v.isoformat() if hasattr(v, "isoformat") else str(v)).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as e:
+                sys.stderr.write("[accounts] audit unavailable: %s\n" % type(e).__name__)
+                self._send_json({"error": "audit unavailable"}, 503)
+            return True
+        if path == "/api/account/usage":
+            user = self._session_user()
+            if not user:
+                self._send_json({"error": "sign in required"}, 401)
+                return True
+            try:
+                snap = usage_log.snapshot(_usage_store(), user["id"])
+                try:
+                    snap["trial"] = usage_log.trial_state(_usage_store(), user["id"], usage_log.trial_policy(os.environ))
+                except Exception:
+                    snap["trial"] = None
+                snap["needs_credits"] = bool((_acct_store()[1].get(user["id"]) or {}).get("needs_credits"))
+                snap["billing_url"] = claude_link.BILLING_URL
+                self._send_json({"available": True, **snap})
+            except Exception as e:                    # e.g. migration 0032 not applied yet — the pop-out says so, nothing breaks
+                sys.stderr.write("[accounts] usage unavailable: %s\n" % type(e).__name__)
+                self._send_json({"available": False})
+            return True
+        if path == "/claude/billing/callback":
+            user = self._pending_user()               # a person mid-link (pending session) or a signed-in one
+            if not user:
+                self._redirect("/connect?claude=expired")  # cookie lost / blocked: start again from the Claude screen
+                return True
+            try:
+                reason = claude_link.finish_link(_acct_store()[1], user, parse_qs(urlparse(self.path).query), os.environ)
+                if reason == "linked":
+                    _acct_store()[0].activate_sessions(user["id"])   # only now does the session grant access
+            except Exception as e:                    # LinkError or a store outage — the page shows fixed text only
+                sys.stderr.write("[claude-link] callback failed: %s\n" % type(e).__name__)
+                reason = "failed"
+            self._redirect("/connect?claude=" + (reason if reason in claude_link.CALLBACK_REASONS else "failed"))
+            return True
+        return False
+
+    def _handle_account_post(self, path):
+        """POST /api/account/{signup,login,logout} and /api/account/claude/{start,unlink}. Never a 500."""
+        if not user_accounts.same_origin(self.headers):
+            return self._send_json({"error": "cross-origin request refused"}, 403)
+        if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+            return self._send_json({"error": "expected application/json"}, 415)
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            length = -1
+        if length < 0 or length > 8192:
+            return self._send_json({"error": "request too large"}, 413)
+        body = self._read_json_body()
+        if not isinstance(body, dict):
+            return self._send_json({"error": "bad JSON"}, 400)
+        users, links = _acct_store()
+        cookie = None
+        try:
+            if path == "/api/account/signup":
+                if self._open_signup_site() and SITE_PASSWORD and not self._basic_ok() and not body.get("invite_code"):
+                    # Open sign-up is only for people who know the site password. A browser does not attach it to
+                    # this address by itself, so ask: it answers from what the person already typed, without a prompt.
+                    return self._deny()
+                code, obj, cookie = user_accounts.op_signup(users, body, os.environ, self._client_ip(), self.headers,
+                                                            allow_open=self._open_signup(),
+                                                            require_profile=_landing_on())
+            elif path == "/api/account/login":
+                code, obj, cookie = user_accounts.op_login(users, body, self._client_ip(), self.headers)
+            elif path == "/api/account/logout":
+                code, obj, cookie = user_accounts.op_logout(users, self.headers)
+            elif path == "/api/account/claude/start":
+                if not claude_link.configured(os.environ):   # nothing may be created (profile, session, throttle hit) for a start that cannot work
+                    return self._send_json({"error": "Claude linking isn't set up on this server yet."}, 503)
+                user = self._pending_user()           # signed in, or already mid-link
+                if not user:                           # brand-new visitor: Claude-first — no account form needed
+                    user, cookie = user_accounts.op_start_claude_profile(users, self._client_ip(), self.headers)
+                    if not user:
+                        return self._send_json({"error": "Too many attempts. Try again in a few minutes."}, 429)
+                code, obj = 200, {"url": claude_link.begin_link(links, user, os.environ, op_factory=_operator_client)}
+            elif path in ("/api/account/profile", "/api/account/credentials"):
+                user = self._session_user()           # a real session only (the Claude link has completed)
+                if not user:
+                    return self._send_json({"error": "sign in required"}, 401)
+                fn = user_accounts.op_update_profile if path.endswith("/profile") else user_accounts.op_set_credentials
+                code, obj = fn(users, user, body)
+                if code == 200:
+                    user_accounts.audit(users, user["id"], "profile_updated" if path.endswith("/profile") else "credentials_set",
+                                        user_accounts.session_ref(self.headers), self.headers)
+            elif path == "/api/account/denver-note":
+                # Denver's note box for signed-in people. Staging only (Lior, 10 Dec 2026): on production notes keep
+                # going to the research log of a named, consenting demo session and this address does not exist.
+                if APP_ENV != "dev":
+                    return self._send_json({"error": "not found"}, 404)
+                user = self._session_user()
+                if not user:
+                    return self._send_json({"error": "sign in required"}, 401)
+                code, obj = user_accounts.op_denver_note(users, user, body, self.headers)
+            elif path == "/api/account/password":
+                user = self._session_user()
+                if not user:
+                    return self._send_json({"error": "sign in required"}, 401)
+                code, obj = user_accounts.op_change_password(users, user, body, self._client_ip(), self.headers)
+            elif path == "/api/account/claude/unlink":
+                user = self._session_user()
+                if not user:
+                    return self._send_json({"error": "sign in required"}, 401)
+                claude_link.unlink(links, user, os.environ)
+                code, obj = 200, {"ok": True, "claude": claude_link.public_status(links, user, os.environ)}
+            else:
+                return self._send_json({"error": "not found"}, 404)
+        except claude_link.LinkError as e:
+            return self._send_json({"error": str(e)}, e.status)
+        except Exception as e:
+            sys.stderr.write("[accounts] %s failed: %s %s\n" % (path, type(e).__name__, str(e)[:200]))
+            return self._send_json({"error": "Accounts are temporarily unavailable. Please try again shortly."}, 503)
+        return self._send_json(obj, code, {"Set-Cookie": cookie} if cookie else None)
 
     # ─── GET: /api/* handled here; everything else = static files ───
     def do_GET(self):
@@ -1099,6 +1732,11 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _handle_api_get(self, path):
         qs = parse_qs(urlparse(self.path).query)
+        if path == "/api/graph-oracle/status":
+            import graph_oracle
+            return graph_oracle.handle(self, "status", client, MODEL)
+        if path == "/api/oracle/uploads/config":       # whether a file can be attached here, and the limits
+            return self._send_json(oracle_uploads.config() if oracle_uploads else {"enabled": False})
         if path in ("/api/research/dashboard","/api/research/transcript","/api/research/journey"):
             if research_dashboard is None:
                 return self._send_json({"error": "Research dashboard unavailable."}, 503)
@@ -1126,7 +1764,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._send_json({k: bool(v.get(APP_ENV, False)) for k, v in flags.items()})
         if path == "/api/flags/all":
             # Full dev+prod matrix — powers the Release Center dashboard.
-            return self._send_json({"env": APP_ENV, "admin": self._local_admin_ok(), "flags": load_flags()})
+            return self._send_json({"env": APP_ENV, "admin": self._local_admin_ok(), "flags": load_flags(),
+                                    "live_dev": _live_dev_available()})
         # ── Maillard simulator (flag-gated; see server/maillard/CONTRACT.md) ──
         if path == "/api/simulate/health" or path.startswith("/api/simulate/"):
             if not _flag_on("maillard_sim"):
@@ -1217,6 +1856,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "commit_full": BUILD_COMMIT,
                 "branch": (BUILD_BRANCH or "local"),
                 "server_started_utc": STARTED_AT,
+                "build_time": BUILD_TIME,        # when this version's files were last changed (deploy time on Render)
                 "model": MODEL,
                 "password_gate": bool(SITE_PASSWORD),
                 "feature_flags": {key: bool(value.get(APP_ENV, False))
@@ -1283,6 +1923,9 @@ class Handler(SimpleHTTPRequestHandler):
                 q = (qs.get("q") or [""])[0].strip()
                 if not q:
                     return self._send_json({"error": "missing ?q="}, 400)
+                llm = self._resolve_llm()          # signed-in individuals pay with their own linked Claude org
+                if llm is None:
+                    return
                 rows, used_fallback = _retrieve_sources(q)
                 out = {
                     "question": q,
@@ -1291,7 +1934,7 @@ class Handler(SimpleHTTPRequestHandler):
                 }
                 if rows:
                     try:
-                        out["consensus"] = _consensus_classify(rows)
+                        out["consensus"] = _consensus_classify(rows, llm=llm)
                     except Exception as e:
                         sys.stderr.write("[oracle] consensus-demo classify failed: %s\n" % str(e)[:300])
                         out["consensus_error"] = "classification unavailable"
@@ -1368,6 +2011,13 @@ class Handler(SimpleHTTPRequestHandler):
                     "FROM sources WHERE year IS NOT NULL "
                     "ORDER BY year DESC NULLS LAST, id DESC LIMIT %s",
                     (limit,)))
+            access = re.match(r"^/api/papers/(\d+)/access$", path)
+            if access:
+                if papers_browser is None:
+                    return self._send_json({"error":"PDF lookup unavailable"},503)
+                code, out = papers_browser.resolve_pdf(
+                    {"id":[access.group(1)]}, pg_rows, os.environ.get("UNPAYWALL_EMAIL", ""))
+                return self._send_json(out, code)
             m = re.match(r"^/api/papers/(\d+)$", path)
             if m:
                 rows = pg_rows(
@@ -1779,6 +2429,7 @@ class Handler(SimpleHTTPRequestHandler):
         failed decision call answers straight away, a failed answer sends the usual vendor-neutral error."""
         history = oracle_guided.clean_history(body.get("history"))
         skip = bool(body.get("skip"))
+        files = getattr(self, "_ask_files", None) or []
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
@@ -1795,9 +2446,12 @@ class Handler(SimpleHTTPRequestHandler):
 
         # 1) DECIDE — ask one more question, or answer now. Any failure -> answer (never strand the user).
         try:
-            resp = client.messages.create(
+            resp = self._llm_client().messages.create(
                 model=MODEL, max_tokens=500,
-                messages=[{"role": "user", "content": oracle_guided.decision_prompt(history, question, skip)}])
+                messages=[{"role": "user", "content": oracle_guided.decision_prompt(history, question, skip) + (
+                    "\n\nThe user attached file(s) to this message: %s. You cannot see them in this step; the answer step "
+                    "reads them. A question about an attached file needs no clarifying question: answer now."
+                    % ", ".join(f["file_name"] for f in files) if files else "")}])
             raw = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
             decision = oracle_guided.parse_decision(raw, history, skip)
         except Exception as e:
@@ -1824,26 +2478,37 @@ class Handler(SimpleHTTPRequestHandler):
         send_event("sources", json.dumps(_attach_claims(_public_source_fields(sources_rows)), default=str))
         system_prompt = ((_grounding_system_prompt(sources_rows, used_fallback) if grounded else SYSTEM_PROMPT)
                          + oracle_guided.guided_answer_rules(decision))
+        if files:                                       # attached files: read with the question, named to the page
+            system_prompt += oracle_uploads.note_for(files)
+            send_event("files", json.dumps(oracle_uploads.public(files)))
         send_event("status", "answering")
         try:
             answer_parts = []
-            with client.messages.stream(
+            presentation = AnswerSections()
+            with self._llm_client().messages.stream(
                 model=MODEL,
                 max_tokens=MAX_TOKENS,
                 system=system_prompt,
-                messages=oracle_guided.answer_messages(history, question),
+                messages=(oracle_uploads.with_files(oracle_guided.answer_messages(history, question), files)
+                          if files else oracle_guided.answer_messages(history, question)),
             ) as stream:
                 for text in stream.text_stream:
                     if text:
-                        answer_parts.append(text)
-                        send_event("chunk", text)
+                        for event, part in presentation.feed(text):
+                            if event == "chunk": answer_parts.append(part)
+                            send_event(event, part)
+            for event, part in presentation.finish():
+                if event == "chunk": answer_parts.append(part)
+                send_event(event, part)
             if grounded and sources_rows:
                 try:
-                    consensus = _consensus_classify(sources_rows, "".join(answer_parts))
+                    consensus = _consensus_classify(sources_rows, "".join(answer_parts), llm=self._llm_client())
                     send_event("consensus", json.dumps(consensus, default=str))
                 except Exception as e:
                     sys.stderr.write("[oracle-guided] consensus skipped: %s\n" % str(e)[:300])
             send_event("done", "")
+        except _CREDITS_EXC:
+            send_event("credits_required", json.dumps({"billing_url": claude_link.BILLING_URL}))
         except Exception as e:
             sys.stderr.write("[oracle-guided] answer error: %s\n" % str(e)[:300])
             send_event("error", "The MeatCODE Oracle is unavailable right now. Please try again in a moment.")
@@ -1857,7 +2522,18 @@ class Handler(SimpleHTTPRequestHandler):
             return self._send_json({"error": "ecosystem module unavailable on this server"}, 503)
         try:
             if method == "GET" and path == "/api/ecosystem/bootstrap":
-                return self._send_json(ecosystem.bootstrap())
+                # crosslinks = flag `ecosystem_crosslinks` for THIS environment (staging on, production off).
+                # directory = flag `ecosystem_directory` (staging on, production off): browse every person.
+                return self._send_json({**ecosystem.bootstrap(), "crosslinks": _flag_on("ecosystem_crosslinks"),
+                                        "directory": _flag_on("ecosystem_directory")})
+            if method == "GET" and path == "/api/ecosystem/directory":
+                # Every person in ecosystem_module.directory_people (SELECT-only, 10-min cache). Flag off -> 404.
+                # Table missing / DB error -> 503 and the page falls back to /api/ecosystem/people.
+                if not _flag_on("ecosystem_directory"):
+                    return self._send_json({"error": "not found"}, 404)
+                if not DATABASE_URL:
+                    return self._send_json({"error": "DATABASE_URL not configured"}, 503)
+                return self._send_json(ecosystem.directory(pg_rows), compress=True)
             if method == "GET" and path == "/api/ecosystem/inbox":
                 import ecosystem_inbox
                 return self._send_json(ecosystem_inbox.current(pg_rows))
@@ -1869,8 +2545,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._send_json(ecosystem.live_people(pg_rows))
             if method == "POST" and path == "/api/ecosystem/intent":
                 body = self._read_json_body()
+                llm = self._resolve_llm()          # signed-in individuals pay with their own linked Claude org
+                if llm is None:
+                    return
                 def call_model(prompt):
-                    resp = client.messages.create(
+                    resp = llm.messages.create(
                         model=os.environ.get("ECOSYSTEM_INTENT_MODEL", CONSENSUS_MODEL), max_tokens=1800, timeout=35.0,
                         messages=[{"role": "user", "content": prompt}])
                     return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
@@ -2214,12 +2893,13 @@ class Handler(SimpleHTTPRequestHandler):
             if type(body.get("value")) is not bool:
                 return self._send_json({"error":"value must be true or false"},400)
             val = body["value"]
-            flags = load_flags()
+            flags = _read_flags_file()
             if key not in flags or env not in ("dev", "prod"):
                 return self._send_json({"error": "unknown flag or env"}, 400)
             flags[key][env] = val
             save_flags(flags)
-            return self._send_json({"ok": True, "flags": flags})
+            live = _set_flag_override(key, val) if env == "dev" else False    # dev: also live on the dev site (no redeploy)
+            return self._send_json({"ok": True, "flags": load_flags(), "live": live})
         if path == "/api/flags/upsert":
             # Create OR update a whole registry entry, so a new feature/screen can be
             # registered from the Dev Area hub instead of hand-editing features.json.
@@ -2227,7 +2907,7 @@ class Handler(SimpleHTTPRequestHandler):
             key = str(body.get("key", "")).strip()
             if not re.match(r"^[a-z0-9][a-z0-9_]{1,48}$", key):
                 return self._send_json({"error": "key must be lowercase a-z0-9_ (2-49 chars)"}, 400)
-            flags = load_flags()
+            flags = _read_flags_file()
             entry = dict(flags.get(key) or {})
             is_new = key not in flags
             for f in FLAG_TEXT_FIELDS:
@@ -2256,7 +2936,7 @@ class Handler(SimpleHTTPRequestHandler):
             flags[key] = entry
             save_flags(flags)
             return self._send_json({"ok": True, "created": is_new, "key": key,
-                                    "entry": entry, "flags": flags})
+                                    "entry": entry, "flags": load_flags()})
         if path in ("/api/release/deploy-dev", "/api/release/promote"):
             if not release_jobs.authorized_request(self.headers):
                 return self._send_json({"error":"Use the local Release Center to authorize this action."},403)
@@ -2356,6 +3036,16 @@ class Handler(SimpleHTTPRequestHandler):
             return self._handle_admin_post(path)
         if not self._authorized():
             return self._deny()
+        if path == "/api/oracle/uploads":              # the request body is one attached file (see oracle_uploads.py)
+            if oracle_uploads is None:
+                return self._send_json({"error": "File upload is not available here."}, 404)
+            return oracle_uploads.handle_upload(self)
+        if path in ("/api/graph-oracle/ask", "/api/graph-oracle/feedback"):
+            import graph_oracle
+            llm = self._resolve_llm() if path.endswith("/ask") else client   # who pays: see _resolve_llm
+            if llm is None:
+                return
+            return graph_oracle.handle(self, path.rsplit("/", 1)[-1], llm, MODEL)
         if path == "/api/research/operations":
             if not _flag_on('live_testing_dashboard'):
                 self.close_connection = True
@@ -2394,6 +3084,14 @@ class Handler(SimpleHTTPRequestHandler):
         question = (body.get("question") or "").strip()
         if not question:
             self.send_error(400, "Missing 'question'"); return
+
+        # Who pays for this answer: the shared-password team -> our client (unchanged); a signed-in individual
+        # -> only their linked Claude organization (402 if they haven't connected). Decided BEFORE streaming.
+        self._llm = self._resolve_llm()
+        if self._llm is None:
+            return
+        # Files the person attached to this question (already stored by /api/oracle/uploads): read with the answer.
+        self._ask_files = oracle_uploads.files_for(self, body, "classic", question) if oracle_uploads else []
 
         # ── Guided Oracle (flag oracle_guided): the elicitation step may ASK one short question before
         #    answering. Flag off, or a client that doesn't send guided:true -> the single-turn path below,
@@ -2457,19 +3155,29 @@ class Handler(SimpleHTTPRequestHandler):
         #    when retrieval worked; the untouched original SYSTEM_PROMPT otherwise
         #    (graceful fallback). Model/config/messages shape unchanged.
         system_prompt = _grounding_system_prompt(sources_rows, used_fallback) if grounded else SYSTEM_PROMPT
+        files = getattr(self, "_ask_files", None) or []
+        if files:                                       # attached files: read with the question, named to the page
+            system_prompt += oracle_uploads.note_for(files)
+            send_event("files", json.dumps(oracle_uploads.public(files)))
         send_event("status", "answering")
         try:
             answer_parts = []
-            with client.messages.stream(
+            presentation = AnswerSections()
+            with self._llm_client().messages.stream(
                 model=MODEL,
                 max_tokens=MAX_TOKENS,
                 system=system_prompt,
-                messages=[{"role": "user", "content": question}],
+                messages=(oracle_uploads.with_files([{"role": "user", "content": question}], files)
+                          if files else [{"role": "user", "content": question}]),
             ) as stream:
                 for text in stream.text_stream:
                     if text:
-                        answer_parts.append(text)
-                        send_event("chunk", text)
+                        for event, part in presentation.feed(text):
+                            if event == "chunk": answer_parts.append(part)
+                            send_event(event, part)
+            for event, part in presentation.finish():
+                if event == "chunk": answer_parts.append(part)
+                send_event(event, part)
 
             # 3) consensus event — ADDITIVE, emitted BEFORE `done`, and fully guarded:
             #    one small Haiku call classifies each retrieved source's main_claim as
@@ -2480,16 +3188,63 @@ class Handler(SimpleHTTPRequestHandler):
             #    (the current mockup) behave exactly as before.
             if grounded and sources_rows:
                 try:
-                    consensus = _consensus_classify(sources_rows, "".join(answer_parts))
+                    consensus = _consensus_classify(sources_rows, "".join(answer_parts), llm=self._llm_client())
                     send_event("consensus", json.dumps(consensus, default=str))
                 except Exception as e:
                     sys.stderr.write("[oracle] consensus skipped: %s\n" % str(e)[:300])
             send_event("done", "")
+        except _CREDITS_EXC:
+            send_event("credits_required", json.dumps({"billing_url": claude_link.BILLING_URL}))
         except Exception as e:
             # Keep the real diagnostic in the server log (Render → Logs), but show the
             # user vendor-neutral product language — never name the model provider.
             sys.stderr.write("[oracle] answer error: %s\n" % str(e)[:300])
             send_event("error", "The MeatCODE Oracle is unavailable right now. Please try again in a moment.")
+
+
+# ─── Individual accounts layer (flag `user_accounts`) ────────────────
+# Installed AFTER the Handler class on purpose: with the flag off (or the modules missing) every method below
+# behaves byte-for-byte as before, and do_GET / do_POST / _authorized keep their original bodies. The layer only
+# adds (1) the landing/account pages + account API ahead of the shared-password gate, and (2) "a signed-in
+# individual counts as authorized" — while _resolve_llm() makes sure they never spend OUR Claude key.
+if user_accounts is not None and claude_link is not None:
+    _shared_gate = Handler._authorized          # the original shared-password check
+    _plain_do_GET = Handler.do_GET
+    _plain_do_POST = Handler.do_POST
+
+    def _basic_ok(self):
+        return bool(SITE_PASSWORD) and _shared_gate(self)
+
+    def _authorized_or_session(self):
+        if _shared_gate(self):
+            return True
+        return _accounts_on() and self._session_user() is not None
+
+    def _sign_in_required(self):
+        self.close_connection = True
+        return self._send_json({"error": "sign_in_required", "message": "Sign in to use MeatCODE."}, 401)
+
+    def _do_GET_with_accounts(self):
+        path = urlparse(self.path).path
+        if _accounts_on() and self._handle_account_get(path):
+            return                                  # landing / account pages, /api/account/me, Claude callback
+        if self._authorized() and self._landing_blocks(path):
+            return self._sign_in_required()         # past the site password but no personal sign-in yet
+        return _plain_do_GET(self)
+
+    def _do_POST_with_accounts(self):
+        path = urlparse(self.path).path
+        if _accounts_on() and path.startswith("/api/account/"):
+            return self._handle_account_post(path)  # sign-up / login / logout / Claude link — self-authenticating
+        if self._authorized() and self._landing_blocks(path):
+            return self._sign_in_required()
+        return _plain_do_POST(self)
+
+    Handler._basic_ok = _basic_ok
+    Handler._sign_in_required = _sign_in_required
+    Handler._authorized = _authorized_or_session
+    Handler.do_GET = _do_GET_with_accounts
+    Handler.do_POST = _do_POST_with_accounts
 
 
 # ─── Run it ──────────────────────────────────────────────────────────

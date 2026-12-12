@@ -1,3 +1,36 @@
+## 2026-11-21 21:20 UTC · Claude (Sonnet 5.5) · Individual accounts + Connect Claude built; `/connect` screen added; flag `user_accounts` ON in dev, OFF in prod
+Landing (`/welcome`), account page (`/account`) and per-person Claude billing (Claude Platform OAuth "Linked billing", Beta) are in the repo but **dark**: migration `0031` applied to dev Neon only (21 Nov; prod not applied), no Render/Claude config yet, flag off in dev and prod. When on: team (shared password) still uses our key; a signed-in individual is billed to their own linked Claude org or gets `402 connect_claude` — never our key. Tested against fakes (53 new tests incl. an end-to-end local-server run); **nothing verified against real Anthropic/Render**. Blockers/decisions are in `platform_docs/CLAUDE_LINKED_BILLING_SETUP.md`: Render Pro workspace (managed OIDC), the OAuth app's client-assertion audience vs Render's token, `ANTHROPIC_API_KEY` alongside federation, custom domain for publishing the app, sign-up policy (default invitation-only), privacy wording (linked requests run under our org's retention terms).
+
+## 2026-11-19 10:58 UTC · Yochai (PM) with Claude · Ecosystem cross-links on staging behind flag `ecosystem_crosslinks` (dev ON / prod OFF)
+
+**In flight:** waiting on Yochai's staging check and a demo to Daniel. Production stays off until Yochai flips
+`ecosystem_crosslinks.prod`, so Lior's routine promotions publish the code without showing it.
+
+## 2026-11-19 10:47 UTC · Yochai (PM) with Claude · Ecosystem cross-links built, on branch yochai/entity-links (not deployed)
+
+**In flight:** people ↔ Radar links in `app/modules/ecosystem.html` (Hila's ask, 16 Nov).
+- Article authors link to profiles.
+- Event and course sheets show their speakers and instructors from the new Agent Inbox column "Speakers / instructors", plus people from the organiser's or provider's institution.
+- Profiles show "Speaking and teaching".
+
+`server/ecosystem_inbox.py` publishes that column as optional. Tests pass, and the page was browser-checked against a local stand-in server. Waiting on merge to `dev` → staging → promote.
+
+**Decision (19 Nov, Yochai):** links are computed in the page from public fields only. "Database people involved" (Master contacts) is never published. There is no links table until reviewers need to confirm or override matches.
+
+**Data gap:** no speakers are filled yet; the agent's first fill run is 25 Nov. Today no approved event or course is hosted by an institution that has People. Details in AGENT_UPDATE_LOG.
+
+## 2026-11-18 09:10 UTC · Codex · Compact Oracle sources and visible next steps live
+
+Implemented Lior’s accepted specification in source38c1cda4f7eb916ea72c829e343c3157f4511792 on codex/oracle-compact-sources. Two source cards initially (existing retrieval order), remaining cards controlled by the same Expand answer / Show less disclosure; each complete card is a native publisher link or one metadata fallback button, without underlining or separate Details/PDF button. Existing consensus colors/counts retained. Normal and guided instructions now require Next step in the visible brief before the detail marker; removed the contradictory guided last-paragraph/Follow-ups instruction. Older explicit Next step paragraphs move into the brief without changing stored text or inventing a recommendation; actions crossing the legacy word cap stay whole. JS tests, six offline Python tests, compilation,19 inline-script parses and real local browser checks passed:2→6→2 sources, independent turns, prose-free detail, replay, full-card padding hit targets and no underlines/PDF controls. Screenshot data/verification/oracle-compact-sources-20261118/collapsed-local-fixture.jpg uses sample data. Dev dep-dbumlfgu01pc73f6ae10 and prod dep-dbumm2ivcj2c738v7k4g terminal live, exact source/health200 confirmed, release-window error-level logs empty. Scoped canonical merge preserved unrelated local graph/chat-state work. No schema, retrieval, Denver, capture, flags, credentials or MCP changes; live model/PDF checks remain skipped. Details platform_docs/ORACLE_COMPACT_SOURCES.md.
+
+## 2026-11-17 20:32 UTC · Codex · Oracle evidence access, complete consensus and Denver placement live
+
+Released cc9abdaf82bec147b424697648b347cafb6ef541 on isolated codex/oracle-evidence-access. Native publisher/DOI links on full source titles and known citations; modal Details/PDF with explicit open-PDF check, safe URLs, cached metadata fallback and higher stacking. Fixed agree/support mismatch; counts derive from per-source rows for all displayed sources, with Supports/ Opposes/Neutral colors and explicit Not assessed for missing/invalid results. Saved bibliography/assessment metadata retains links/colors on new-history replay. Removed Try next, related-molecule requests and answer cross-links; kept Expand answer and source controls. Denver note/rating/idle panels below character, reserved desktop space and compact-screen flow. Six Python tests, JS checks, two existing SSE regressions,19 inline scripts, bundle consistency and local browser checks passed, including PDF fixture download and zero automatic PDF lookups. Neon read confirmed source315 DOI10.1016/j.foodres.2025.118315; exact publisher link in platform_docs/ORACLE_EVIDENCE_ACCESS.md. Lior skipped live Unpaywall test after review rejection; no live PDF or Claude quality claim. Dev dep-dbubhprbc2fs73a425u0 and prod dep-dbubibou01pc73enpeh0 terminal live, exact version and health200 on both; release-window error-level logs empty. Canonical scoped merge preserves unrelated local code. No schema, capture, flags, retrieval or hosted MCP changes.
+
+## 2026-11-17 15:35 UTC · Codex · Oracle short answers and expansion live
+
+Implemented Lior’s explicit request in website source7081ab48021eb3dbd053824bcc535f4c897d36e0. Shared style asks for a practical 2–4-sentence opening (≤100 words), essential qualifications visible, optional supporting detail behind Expand answer / Show less. Standard and guided SSE paths strip the internal separator and emit an additive boundary; guided parameter recap follows the short answer. Native disclosure preserves keyboard focus/open state during streaming; plain answer and optional boundary survive local history replay (12k per-turn cap). No extra model call on expansion. Four Python tests, JS cases, two existing SSE regressions, 19 inline-script parsing, and local browser checks passed, including citations, short/legacy responses, slow streams and 5,443-character replay. Lior explicitly skipped the live Claude style test; no measured answer-quality improvement claimed. Dev dep-dbu76hajnfac73e69c5g and prod dep-dbu77q5bedkc73f6b4ig are terminal live; public version confirmed exact source and health200 on both (configuration checks only). Scoped source also merged into canonical, preserving unrelated local turn-state/sync edits. Retrieval, model selection, schema, flags, production research data and separately hosted MCP unchanged. Details platform_docs/ORACLE_SHORT_ANSWER.md; labeled fixture images under data/verification/oracle-short-answer-20261117/.
+
 # PROJECT_STATE — MeatCODE
 
 ## 2026-10-29 · Project Coordinator · Production-only log cache and internal/browser controls — live

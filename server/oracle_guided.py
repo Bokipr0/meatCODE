@@ -1,4 +1,4 @@
-# Last updated: 2026-10-25 19:12 UTC · Yochai (PM) with Claude · NEW guided-Oracle (elicitation) helpers behind flag
+# Last updated: 2026-11-18 09:04 UTC · Codex · Compact source expansion and visible next steps.
 #   `oracle_guided`. Prompt text only + parsing — no HTTP, no SQL, no retrieval (meatcode_server.py owns those and
 #   reuses the existing _retrieve_sources / _grounding_system_prompt unchanged). Flag OFF -> nothing here runs.
 """Guided Oracle — the elicitation step from the Oracle spec (section 5, closed 11 Oct; tested in the Oracle Sandbox).
@@ -7,9 +7,9 @@ Before answering, one small model call reads the whole conversation and decides:
 METHOD / LANDSCAPE / GAP / FIND / OUT OF SCOPE question, which parameters are already given or implied, and whether
 to ASK for the single most important missing one (max 3 questions per conversation, one per turn, with typical
 values to tap) or ANSWER now. When it answers, guided_answer_rules() is appended to the existing grounding prompt so
-the answer opens with a "Working from:" playback line and never fills a gap with a fixed default.
+the answer opens with a practical short reply, with a "Working from:" recap in expandable detail and never fills a gap with a fixed default.
 
-Output format stays the production Oracle's: plain prose paragraphs + a final "Follow-ups:" line, real source ids
+Output format stays the production Oracle's: plain prose paragraphs, real source ids
 in [brackets]. The "never narrate retrieval" product rule (2026-07-20) is kept: no [general] markers.
 """
 from __future__ import annotations
@@ -163,8 +163,10 @@ def guided_answer_rules(decision):
         "\n\nGUIDED ANSWER RULES (the user went through MeatCODE's guided questions; these refine, never override, "
         "the rules above):\n"
         "Question type: %s.\nParameters gathered:\n%s\n"
-        "- When parameters were gathered (FORMULATION, METHOD, GAP), make the FIRST paragraph one line in exactly "
-        "this shape: \"Working from: <the given and implied parameters>. Open: <parameters left open, or none>. "
+        "- Give the useful short answer FIRST, following the short-answer and details format above. "
+        "When parameters were gathered (FORMULATION, METHOD, GAP), put the parameter recap in the supporting "
+        "detail AFTER [[MEATCODE_DETAILS]], in this shape: "
+        "\"Working from: <the given and implied parameters>. Open: <parameters left open, or none>. "
         "Change any of these and I'll redo it.\"\n"
         "- Never fill an open or missing parameter with a fixed default. Where an open parameter changes the "
         "chemistry, show how the answer differs across the two cases that matter (for example pH below about 5.5 "
@@ -172,11 +174,11 @@ def guided_answer_rules(decision):
         "- FORMULATION: give the precursors, then the reaction and conditions, then the key volatiles for the target "
         "note, adjusted for the protein base, process, pH and matrix.\n"
         "- Say plainly what is unknown or untested for this system.\n"
-        "- Make the last paragraph before the Follow-ups line one suggested next step, starting \"Next step:\" (an "
-        "analytical check, the kind of expert to talk to, or a source to open).\n"
+        "- Put one recommended next step in the visible short answer BEFORE [[MEATCODE_DETAILS]], starting \"Next step:\" "
+        "(an analytical check, the kind of expert to talk to, or a source to open).\n"
         "- Keep the parameters for the rest of the conversation; if the user changes one, change only that one.\n"
         "- Never quote more than 150 consecutive characters from a source. Reply in the user's language.\n"
-        "- Keep the production format: plain prose paragraphs, no bullets or headers, final 'Follow-ups:' line.\n"
+        "- Keep the production format: plain prose paragraphs, no bullets or headers, no suggested follow-up questions or Follow-ups line.\n"
         % (decision.get("intent") or "UNCLEAR", params))
 
 

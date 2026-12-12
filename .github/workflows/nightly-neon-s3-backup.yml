@@ -1,0 +1,107 @@
+# Last updated: 2026-12-08 22:50 UTC · Claude (Opus 5.5) · every 4 days instead of every night (Lior), still at 03:00 Israel time · prev: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · runs at 03:00 Israel time all year; also backs up the code (all branches, full history).
+name: Backups to S3 every 4 days (databases, code, knowledge graph)
+
+on:
+  schedule:
+    # 03:00 in Israel, every 4th day (Lior, 2026-12-08; was every night). GitHub cron only knows UTC and can't count
+    # "every 4 days" across month ends, so it fires daily, one entry per season, and the "gate" job lets through only
+    # the entry that is 03:00 Israel time, on days whose number since 1 Jan 1970 (UTC) divides by 4: 9, 13, 17 Dec...
+    # The backup job of the other days shows as "skipped". The PDFs-and-parsed-papers job uses the same days.
+    - cron: "0 0 * * *"   # 03:00 Israel summer time (UTC+3)
+    - cron: "0 1 * * *"   # 03:00 Israel winter time (UTC+2)
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-neon-s3-backup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  gate:
+    name: Is this the 03:00 Israel run, on a backup day?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - id: decide
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          CRON: ${{ github.event.schedule }}
+        run: |
+          set -euo pipefail
+          # Decided by Israel's UTC offset on this date, not by the clock, so a late start still runs.
+          offset="${GATE_OFFSET:-$(TZ=Asia/Jerusalem date +%z)}"
+          # Every 4th day, counted from 1 Jan 1970 (UTC), so it runs evenly across month ends. Same rule as the
+          # PDFs-and-parsed-papers job. A manual start always runs.
+          day="${GATE_DAY:-$(( $(date -u +%s) / 86400 ))}"
+          run=false
+          if [ "$EVENT" != "schedule" ]; then run=true
+          elif [ $(( day % 4 )) -ne 0 ]; then run=false
+          elif [ "$CRON" = "0 0 * * *" ] && [ "$offset" = "+0300" ]; then run=true
+          elif [ "$CRON" = "0 1 * * *" ] && [ "$offset" = "+0200" ]; then run=true
+          fi
+          echo "event=$EVENT cron=$CRON israel_offset=$offset day=$day backup_day=$(( day % 4 == 0 )) run=$run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  backup:
+    name: Back up science and research databases, and the code
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      BACKUP_CODE_DIR: ${{ github.workspace }}
+      # Knowledge graph (LightRAG workspace), fetched through the intake service. Skipped while KG_EXPORT_URL is unset.
+      KG_EXPORT_URL: ${{ vars.KG_EXPORT_URL }}
+      KG_EXPORT_KEY: ${{ secrets.KG_EXPORT_KEY }}
+      # Optional second copy of the graph in Neon object storage. Skipped while these are unset.
+      NEON_KG_S3_ENDPOINT: ${{ vars.NEON_KG_S3_ENDPOINT }}
+      NEON_KG_BUCKET: ${{ vars.NEON_KG_BUCKET }}
+      NEON_KG_ACCESS_KEY_ID: ${{ secrets.NEON_KG_ACCESS_KEY_ID }}
+      NEON_KG_SECRET_ACCESS_KEY: ${{ secrets.NEON_KG_SECRET_ACCESS_KEY }}
+      # Optional: load the whole graph into the Neon tables (schema knowledge_graph) of the kg-lightrag branch. Direct address of that branch only.
+      KG_NEON_DATABASE_URL: ${{ secrets.KG_NEON_DATABASE_URL }}
+      # Normally unset. Set to 1 for one run after a deliberate clean-up that removes over half of the graph.
+      KG_NEON_ALLOW_SHRINK: ${{ vars.KG_NEON_ALLOW_SHRINK }}
+      SCIENCE_DATABASE_URL_UNPOOLED: ${{ secrets.SCIENCE_DATABASE_URL_UNPOOLED }}
+      RESEARCH_DATABASE_URL_UNPOOLED: ${{ secrets.RESEARCH_DATABASE_URL_UNPOOLED }}
+      # Optional: LightRAG's own Postgres storage (Neon branch kg-lightrag, database lightrag, direct host). Dumped when set.
+      KG_LIGHTRAG_DATABASE_URL_UNPOOLED: ${{ secrets.KG_LIGHTRAG_DATABASE_URL_UNPOOLED }}
+      BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
+      BACKUP_S3_PREFIX: meatcode
+
+    steps:
+      - name: Check out the reviewed backup code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0          # full history of every branch and tag: the code backup needs all of it
+
+      - name: Install PostgreSQL 18 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-common ca-certificates
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install --yes postgresql-client-18
+          pg_dump --version
+          pg_restore --version
+          aws --version
+          python3 -m pip install --quiet --break-system-packages psycopg2-binary==2.9.12   # only used by the optional Neon table load
+
+      - name: Obtain short-lived AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: ${{ vars.BACKUP_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.BACKUP_AWS_REGION }}
+          role-session-name: meatcode-nightly-backup
+
+      - name: Create, verify, and upload the database archives, the code bundle and the knowledge graph
+        run: python3 pipeline/nightly_s3_backup.py

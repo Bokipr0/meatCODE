@@ -38,3 +38,7 @@ Thumbs.db
 *.sqlite
 *.db
 layer_e*.sqlite
+
+# Full-text PDFs fetched by pipeline/fetch_source_pdfs.py (some are licensed to one person): never commit.
+data/source_pdfs/
+pipeline/out/source_pdfs_*.csv

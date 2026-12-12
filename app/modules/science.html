@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- Last updated: 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · loads the UI refresh stylesheet and its switch script (new look only when the ui_refresh switch is on; off = previous UI). -->
 <!-- Last updated: 2026-10-25 · Yochai (PM) with Claude · NEW product module: MeatCODE Science (Foundations tour +
      Precursors), ported from the "MeatCODE Science Mockup" Chat artifact (v0.2, 18 Oct). Re-skinned onto the live
      platform tokens (mc-brand.css: GFI seaweed teal #00736E instead of the mockup's #0B5962; Varela Round). The mock
@@ -253,6 +254,7 @@ a{color:var(--green)} a:hover{color:var(--green-d)}
 }
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
+<link rel="stylesheet" href="/app/assets/ui-refresh.css">
 </head>
 <body>
 
@@ -917,5 +919,6 @@ a{color:var(--green)} a:hover{color:var(--green-d)}
 })();
 </script>
 
+<script src="/app/assets/ui-refresh.js" defer></script>
 </body>
 </html>

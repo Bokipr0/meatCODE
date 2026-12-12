@@ -1,7 +1,7 @@
 {
   "_schema": {
     "version": 2,
-    "updated": "2026-10-29",
+    "updated": "2026-11-21",
     "doc": "platform_docs/DEV_AREA.md",
     "about": "Registry of every flagged FEATURE and every dev SCREEN. Backward compatible: the server still reads flags.<key>.dev / .prod, and the app still turns each ON flag into a body class ff-<key>. Everything else here is descriptive metadata rendered by the Dev Area hub.",
     "fields": {
@@ -18,7 +18,7 @@
       "dev": "boolean — ON in the dev environment.",
       "prod": "boolean — ON in production."
     },
-    "last_updated": "2026-10-28 UTC · Full-Stack · add opt-in user testing flag; preserve every existing switch."
+    "last_updated": "2026-12-03 UTC · Claude (Fable 5.2) · sidebar_profile_card (the demo person card; dev off); user_landing asks for organisation and role. Prev: 2026-12-03 UTC · Claude (Fable 5.2) · add user_landing, user_profile and ui_refresh (all off in dev and prod until Lior switches them on); preserve every existing switch."
   },
   "flags": {
     "new_logo": {
@@ -106,7 +106,7 @@
         "file": "app/meatcode_mockup.html + server/meatcode_server.py"
       },
       "note": "Set dev:true / prod:false deliberately, same as Dev Area — Lior asked for this to be reachable on staging only for now. To ship it to prod: flip this flag's prod to true here (or in the Release Center admin page), then run promote-to-prod.command. The two download endpoints stay behind the normal site password either way — the flag only controls whether the BUTTON is visible, not whether the endpoints respond.",
-      "dev": true,
+      "dev": false,
       "prod": false
     },
     "papers_browser": {
@@ -417,6 +417,145 @@
         "file": "app/assets/oracle-appearance.js"
       },
       "dev": true,
+      "prod": true
+    },
+    "ecosystem_crosslinks": {
+      "label": "Ecosystem cross-links",
+      "description": "People linked to Radar items: article authors open profiles; event and course sheets show speakers / instructors and people from the host institution; profiles show 'Speaking and teaching'.",
+      "kind": "feature",
+      "added": "2026-11-19",
+      "status": "preview",
+      "where": {
+        "screen": "Ecosystem",
+        "spot": "Radar item sheet (authors, Speakers / Taught by, From <institution>) and the person profile (Speaking and teaching).",
+        "file": "app/modules/ecosystem.html"
+      },
+      "note": "Hila's ask (16 Nov demo). Yochai, 19 Nov: on in staging for a demo to Daniel, off in production until he switches it on. Needs ecosystem_module on.",
+      "dev": true,
+      "prod": false
+    },
+    "ecosystem_directory": {
+      "label": "Ecosystem directory",
+      "description": "Browse every person in MeatCODE: type a name, institution or topic and the list narrows as you type; filters for country, sector, topic, institution and papers in the corpus; a profile per person with papers, talks, courses and links (OpenAlex, ORCID, LinkedIn, websites).",
+      "kind": "feature",
+      "added": "2026-11-24",
+      "status": "preview",
+      "where": {
+        "screen": "Ecosystem",
+        "spot": "Top bar 'Directory' section (the landing when on); GET /api/ecosystem/directory reads ecosystem_module.directory_people.",
+        "file": "app/modules/ecosystem.html + server/ecosystem.py + pipeline/ecosystem/build_directory.py"
+      },
+      "note": "Daniel's ask (23 Nov): browsing, not chat. Needs the table built on that environment's Neon branch (build_directory.py) and ecosystem_module on. Yochai, 24 Nov: staging only until Daniel approves listing his contacts.",
+      "dev": true,
+      "prod": false
+    },
+    "user_accounts": {
+      "label": "Individual accounts + Connect Claude",
+      "description": "Landing page, individual sign-in and a Connect-your-Claude-organization step, so signed-in people's Oracle questions are billed to their own Claude organization.",
+      "kind": "feature",
+      "added": "2026-11-21",
+      "status": "preview",
+      "where": {
+        "screen": "Landing (/welcome), Connect Claude (/connect) and Account (/account)",
+        "spot": "Root redirect for visitors, /api/account/*, /claude/billing/callback; Oracle billing choice in the ask routes.",
+        "file": "server/user_accounts.py + server/claude_link.py + app/welcome.html + app/account.html"
+      },
+      "note": "Ships dark. Needs migration db/migrations/0031 applied, Render managed OIDC (Pro workspace) and a Claude OAuth app — see platform_docs/CLAUDE_LINKED_BILLING_SETUP.md. Sign-up is invitation-only by default (SIGNUP_MODE / SIGNUP_INVITE_CODE). Signed-in individuals never fall back to the shared Anthropic key.",
+      "dev": true,
+      "prod": false
+    },
+    "graph_oracle": {
+      "label": "Knowledge Graph Oracle",
+      "description": "Separate graph-only Oracle: ask the connected LightRAG graph, explore five process stages (precursors, reactions, volatiles, descriptors, methods) with evidence by entity ID, refine maps and continue from an earlier map in a new chat.",
+      "kind": "screen",
+      "added": "2026-11-17",
+      "updated": "2026-11-22",
+      "status": "preview",
+      "where": {
+        "screen": "Graph Oracle module — 'Graph Oracle' button in the top nav (in-app #graphoracle scene, iframing /app/modules/graph-oracle.html) and the standalone page with the same banner and GFI logo",
+        "spot": "Nav button after Science/Ecosystem, added by app/assets/graph-oracle-nav.js only when /api/graph-oracle/status reports ready; routes /api/graph-oracle/status|ask|feedback.",
+        "file": "app/meatcode_mockup.html + app/modules/graph-oracle.html + app/modules/graph-oracle.js + app/modules/graph-oracle.css + app/assets/graph-oracle-nav.js + server/graph_oracle.py"
+      },
+      "destination": "Local demo for now. Needs expert scoring of answer quality and a decision on promoting the LightRAG graph into Neon before any staging/production use (platform_docs/GRAPH_ORACLE_DEMO.md).",
+      "url": "/app/modules/graph-oracle.html",
+      "note": "Not gated by these switches: availability depends on KG_ORACLE_GRAPH_PATH (a local LightRAG GraphML export, no Neon retrieval), which is configured locally only; staging and production report not ready. Run locally via Release Center/demo-graph-oracle.command. Feedback is stored as unverified, provenance-labelled graph overlay nodes.",
+      "dev": true,
+      "prod": false
+    },
+    "denver": {
+      "label": "Denver (Oracle companion)",
+      "description": "The pixel companion at the right edge of the Oracle screen and his note box. Switch OFF to hide Denver and the fallback note tab; the notes people already left are untouched.",
+      "kind": "feature",
+      "added": "2026-11-22",
+      "status": "live",
+      "where": {
+        "screen": "Oracle",
+        "spot": "Right edge of the Oracle screen — <denver-companion id=\"mcDenver\"> and the #oracleDenverPeek note tab.",
+        "file": "app/meatcode_mockup.html + app/assets/denver/oracle-companion.js"
+      },
+      "note": "Only an explicit OFF hides Denver (a registry without this entry keeps him visible). Reload the page after switching.",
+      "dev": true,
+      "prod": true
+    },
+    "user_landing": {
+      "label": "Sign-up / sign-in pop-up (gate)",
+      "description": "On entering MeatCODE a pop-up asks the person to register (email, password, password again, organisation, role) or sign in. Until then the platform's API refuses them. Works with or without the Profile switch.",
+      "kind": "feature",
+      "added": "2026-12-03",
+      "status": "preview",
+      "where": {
+        "screen": "All screens",
+        "spot": "Blocking pop-up over the platform until signed in.",
+        "file": "app/assets/user-landing.js · server/meatcode_server.py"
+      },
+      "note": "Switch ON locks everyone on that site until they register, the team included. Set ACCOUNTS_DATABASE_URL first so credentials go to the user-accounts Neon branch. On staging anyone past the site password may register; production keeps invitation-only sign-up. No email verification yet. See platform_docs/USER_LANDING_AND_PROFILE.md.",
+      "dev": false,
+      "prod": false,
+      "updated": "2026-12-03"
+    },
+    "user_profile": {
+      "label": "Personal card + profile",
+      "description": "An initials button at the right of the top bar opens a personal card (name, email, sign out). Profile lets the person edit name, organisation and role and change the password.",
+      "kind": "feature",
+      "added": "2026-12-03",
+      "status": "preview",
+      "where": {
+        "screen": "All screens",
+        "spot": "Top bar, far right; pop-out card and Profile dialog.",
+        "file": "app/assets/user-profile.js"
+      },
+      "note": "Independent of the pop-up: with the pop-up off, people who are not signed in see a Sign in button instead. Organisation and role need migration 0041 on the accounts database.",
+      "dev": false,
+      "prod": false
+    },
+    "ui_refresh": {
+      "label": "New UI (refresh)",
+      "description": "The new look from the design prototype: white background, GFI seaweed buttons, IBM Plex type, new top bar and navigation, chips and cards. Same features and data.",
+      "kind": "feature",
+      "added": "2026-12-03",
+      "status": "preview",
+      "where": {
+        "screen": "All screens and the Science, Ecosystem and Graph Oracle modules",
+        "spot": "Whole interface.",
+        "file": "app/assets/ui-refresh.css · app/assets/ui-refresh.js"
+      },
+      "note": "ROLLBACK: switch this OFF to return to the previous UI at once. Nothing is deleted; the old styles stay in place underneath.",
+      "dev": false,
+      "prod": false
+    },
+    "sidebar_profile_card": {
+      "label": "Demo profile card (sidebar)",
+      "description": "The sample person card at the bottom of the left sidebar (a hard-coded demo name, role and university). Switch OFF to hide it.",
+      "kind": "feature",
+      "added": "2026-12-03",
+      "status": "placeholder",
+      "where": {
+        "screen": "All screens",
+        "spot": "Bottom of the left sidebar: .user-card.",
+        "file": "app/meatcode_mockup.html"
+      },
+      "note": "Illustrative only: it is not the signed-in person. The real personal card is the Personal card + profile switch. Stays visible when Individual accounts turns it into the account menu.",
+      "dev": false,
       "prod": true
     }
   }

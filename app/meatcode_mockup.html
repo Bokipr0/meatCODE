@@ -1,7 +1,9 @@
 <!doctype html>
 <html lang="en">
 <head>
-<!-- Last updated: 2026-10-29 · Codex · DEV brand badge and visible Oracle chat deletion. -->
+<!-- Last updated: 2026-12-10 10:40 UTC · Claude (Opus 5.5) · the landing icon shows the MeatCODE avatar from the first frame when its switch is on (no "M" first) -->
+<!-- Last updated: 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · loads the UI refresh stylesheet and its switch script (new look only when the ui_refresh switch is on; off = previous UI). -->
+<!-- Last updated: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · Oracle paperclip uploads the file where the server allows it (staging) and the question carries it. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · handles the credits_required event (guided Add-credits card via account-menu.js). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · loads app/assets/account-menu.js: the sidebar profile card becomes the signed-in user's profile pop-out (Claude connection, usage, log out). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · /api/ask 402 (individual not yet connected to Claude) now shows a clear message pointing to /account; nothing else touched. Prior 2026-11-18 09:04 UTC · Codex · Two-source preview, whole-card links and shared answer expansion. -->
 <meta charset="utf-8" />
 <!-- Last updated: 2026-10-28 · Codex UI/UX · optional masked research integration and content-free Oracle lifecycle hooks; no question/answer payloads. -->
 <!-- Prior update: 2026-10-27 11:37 UTC · Codex UI/UX · removed Simulate sidebar recents, SLR families and presets; Analytics zone switch now exposes the Analytics nav chip (legacy alias supported). -->
@@ -69,6 +71,11 @@ body:not(.ff-inventory) .mc-toolbench-btn { display:none !important; }
 .mc-dashboard-btn{text-decoration:none;order:20;}
 /* Release Center is authoritative; hidden until its current-environment flag loads. */
 body:not(.ff-live_testing_dashboard) .mc-dashboard-btn{display:none!important;}
+/* 2026-11-22 · Lior: no Dashboard button on the DEV site (body class set by environment-badge.js from /api/version).
+   The dashboard itself is unchanged there and still opens at /research-dashboard; other environments keep the button rule above. */
+body.mc-development-site .mc-dashboard-btn{display:none!important;}
+/* Flag `denver`: an explicit OFF in the Release Center hides the companion and his note tab. */
+body.mc-denver-off #mcDenver,body.mc-denver-off #oracleDenverPeek{display:none!important;}
 /* ── Feature flag: highlight_inventory — draw attention to the Inventory button ── */
 body.ff-highlight_inventory .mc-toolbench-btn{ box-shadow:0 0 0 2px var(--brass,#b5651d); background:rgba(181,101,29,.12); }
 /* GFI co-brand: lift the logo before everything and make it the visual anchor */
@@ -300,6 +307,9 @@ body.ff-backup_center .mc-backup-wrap { display: inline-flex; }
 }
 .user-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .user-name { font-size: 13px; font-weight: 700; color: var(--ink); }
+/* 2026-12-03 · the demo profile card (hard-coded sample person) shows only when its Release Center switch is on,
+   or when the accounts layer has turned it into a real account menu (.mc-acct). No flash while the page loads. */
+body:not(.ff-sidebar_profile_card) .user-card:not(.mc-acct) { display: none; }
 .user-role { font-size: 11.5px; color: var(--ink-dim); }
 .user-org  { font-size: 11px;  color: var(--wine); font-weight: 700; }
 
@@ -332,8 +342,8 @@ body.ff-backup_center .mc-backup-wrap { display: inline-flex; }
 
 /* 2026-10-25 · #science / #ecosystem (flags science_module / ecosystem_module) embed the product modules in
    app/modules/ full-width, same pattern as #papers: no left context panel, the module owns the canvas. */
-#science .context, #ecosystem .context { display: none; }
-#science .canvas, #ecosystem .canvas { grid-column: 1 / -1; }
+#science .context, #ecosystem .context, #graphoracle .context { display: none; }
+#science .canvas, #ecosystem .canvas, #graphoracle .canvas { grid-column: 1 / -1; }
 /* 2026-10-26 · Science replaces Research in the top nav (flag research_nav_hidden, only while Science shows): the
    Research chip is HIDDEN, not removed — the #research scene and every in-content link into it still work. */
 .domains .domain.mc-nav-hidden { display: none !important; }
@@ -559,6 +569,22 @@ body.ff-backup_center .mc-backup-wrap { display: inline-flex; }
 }
 .oracle-answer::-webkit-scrollbar-thumb:hover { background: var(--wine-soft); }
 .oracle-answer.empty { max-height: none; overflow: visible; }
+/* 2026-11-17 · The recommendation stays visible; supporting explanation opens on request. */
+.oracle-answer-detail { margin-top: 16px; }
+.oracle-answer-detail > summary {
+  display: inline-flex; align-items: center; gap: 9px; list-style: none; cursor: pointer;
+  padding: 9px 15px; border: 1px solid var(--line-strong); border-radius: 100px;
+  color: var(--wine); background: var(--surface); font: inherit; font-size: 13px; font-weight: 600;
+}
+.oracle-answer-detail > summary::-webkit-details-marker { display: none; }
+.oracle-answer-detail > summary::after { content: '+'; font-size: 17px; line-height: 1; }
+.oracle-answer-detail[open] > summary::after { content: '−'; }
+.oracle-answer-detail > summary:hover { background: var(--wine-mist); }
+.oracle-answer-detail > summary:focus-visible { outline: 2px solid var(--wine); outline-offset: 3px; }
+.oracle-answer-detail .oracle-collapse-label { display: none; }
+.oracle-answer-detail[open] .oracle-expand-label { display: none; }
+.oracle-answer-detail[open] .oracle-collapse-label { display: inline; }
+.oracle-answer-support { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .oracle-answer h3 { font-size: 11px; font-weight: 700; color: var(--wine); letter-spacing: 0.18em; text-transform: uppercase; margin: 0 0 12px; }
 .oracle-answer p { font-size: 15.5px; line-height: 1.7; color: var(--ink); margin: 0 0 12px; }
 .oracle-answer p:last-of-type { margin-bottom: 18px; }
@@ -1092,6 +1118,14 @@ body.ff-backup_center .mc-backup-wrap { display: inline-flex; }
   color: #fff; background: var(--wine); opacity: 1;
   box-shadow: 0 6px 18px color-mix(in srgb, var(--wine) 28%, transparent);
 }
+/* 2026-12-10 · first paint: with the MeatCODE avatar switch on, the landing icon is the avatar, at its final size,
+   from the very first frame (the server sends the page with body.ff-meatcode_avatar already set). Before this the
+   "M" showed until /api/flags answered and oracle-appearance.js swapped it. That script still puts the same image
+   in a button (and a person's own chosen icon, if any) the moment it runs; :not(:has()) then lets go. */
+body.ff-meatcode_avatar #oracle .oracle-empty-state .icon:not(:has(.mc-avatar-change)) {
+  width: 96px; height: 96px; font-size: 0; color: transparent;
+  background: var(--wine) url(/app/assets/meatcode-avatar.jpg) center / cover no-repeat;
+}
 .oracle-answer.empty .title {
   font-size: 26px; font-weight: 700; letter-spacing: -0.01em;
   color: var(--ink); margin-bottom: 10px;
@@ -1200,7 +1234,7 @@ body.ff-backup_center .mc-backup-wrap { display: inline-flex; }
   background: rgba(42, 31, 31, 0.45);
   backdrop-filter: blur(4px);
   display: none; align-items: center; justify-content: center;
-  z-index: 200; padding: 40px;
+  z-index: 5000; padding: 40px;
 }
 .modal-backdrop.open { display: flex; }
 .modal {
@@ -2303,12 +2337,13 @@ body.ff-backup_center .mc-backup-wrap { display: inline-flex; }
 #oracleDenverPeek summary { display:block; cursor:pointer; line-height:0; list-style:none; }
 #oracleDenverPeek summary::-webkit-details-marker { display:none; }
 #oracleDenverPeek summary svg { display:block; image-rendering:pixelated; }
-#oracleDenverPeek .denver-paper { position:absolute; right:100%; top:50%; transform:translateY(-50%); width:min(228px,calc(100vw - 78px)); padding:14px; border:1px solid #cbbd9f; border-radius:14px; background:#fff9e9; color:#362225; }
+#oracleDenverPeek .denver-paper { position:absolute; right:8px; top:100%; width:min(228px,calc(100vw - 78px)); padding:14px; border:1px solid #cbbd9f; border-radius:14px; background:#fff9e9; color:#362225; }
 #oracleDenverPeek textarea { display:block; width:100%; min-height:72px; margin:8px 0; padding:6px; font:inherit; }
 #oracleDenverPeek button { background:#165e58; color:white; border:0; border-radius:6px; padding:7px 10px; cursor:pointer; }
 #oracleDenverPeek small { display:block; }
 @media (max-width:600px), (max-height:550px) { #oracleDenverPeek summary svg { width:47px; height:147px; } }
 
+@media(min-width:1000px){body.mc-denver-panel-open #oracle .oracle-wrap{max-width:calc(100% - 248px);margin-right:248px;}}
 #oracle .canvas { overflow: hidden; display: flex; flex-direction: column; }
 #oracle .oracle-wrap { display: flex; flex-direction: column; height: 100%; min-height: 0; width: 100%; max-width: 1080px; }
 #oracle .oracle-heading, #oracle .oracle-composer { flex: 0 0 auto; }
@@ -2357,6 +2392,24 @@ body.ff-backup_center .mc-backup-wrap { display: inline-flex; }
   background: var(--surface); border: 1.5px dashed var(--line-strong); border-radius: 16px;
   padding: 14px 18px; font-size: 13px; line-height: 1.55; color: var(--ink-faint);
 }
+
+
+.oracle-sources-list .oracle-paper { display:flex; flex-wrap:wrap; gap:8px; align-items:center; width:100%; padding:10px 12px; border:1px solid var(--line); border-left:4px solid var(--ink-faint); border-radius:12px; background:var(--surface); }
+.oracle-paper-title { flex:1 1 65%; color:inherit; text-decoration:none; font:inherit; font-size:13px; text-align:left; }
+.oracle-stance { font-size:11px; font-weight:700; }
+/* 2026-11-30 · this source's own PDF text was read for the answer (server/source_fulltext.py) */
+.oracle-fulltext { font-size:10px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; white-space:nowrap; padding:2px 7px; border-radius:999px; border:1px solid var(--wine-tint); background:var(--wine-mist); color:var(--wine-deep); }
+a.oracle-paper,button.oracle-paper { text-decoration:none; color:inherit; cursor:pointer; font:inherit; text-align:left; }
+.oracle-paper [class] { text-decoration:none; }
+.oracle-paper[hidden] { display:none!important; }
+.oracle-paper:focus-visible { outline:2px solid var(--wine); outline-offset:3px; }
+.oracle-paper[data-stance="agree"],.oracle-cite-chip[data-stance="agree"] { color:#14604b; border-color:#14604b; background:#edf7f1; }
+.oracle-paper[data-stance="oppose"],.oracle-cite-chip[data-stance="oppose"] { color:#963f29; border-color:#963f29; background:#fff1eb; }
+.oracle-paper[data-stance="neutral"],.oracle-cite-chip[data-stance="neutral"] { color:#365e88; border-color:#365e88; background:#edf3fa; }
+.oracle-paper[data-stance="unassessed"] { color:var(--ink-dim); }
+.oracle-consensus-claim { font-size:12px!important; color:var(--ink-dim); }
+button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
+.oracle-cite-chip:focus-visible,.oracle-paper-title:focus-visible { outline:2px solid var(--wine); outline-offset:3px; }
 
 /* consensus chip — rendered ONLY when the server sends an `event: consensus` */
 .oracle-consensus {
@@ -2608,6 +2661,7 @@ body.ff-backup_center .mc-backup-wrap { display: inline-flex; }
   .dock { display: none !important; }
   .dev-show-tab, .dev-nav { display: none !important; }
 </style>
+<link rel="stylesheet" href="/app/assets/ui-refresh.css">
 </head>
 <body data-clarity-mask="true">
 
@@ -3803,6 +3857,43 @@ body.ff-backup_center .mc-backup-wrap { display: inline-flex; }
 
 
 
+<!-- ==================== SCENE 6f :: Knowledge Graph Oracle (module chip appears when /api/graph-oracle/status is ready) ====================
+     2026-11-21 · the graph-only Oracle demo as its own module page: same top banner (GFI logo, module chips, Dev Area,
+     backup, dashboard) as every other scene, iframing /app/modules/graph-oracle.html?embed=1. Chip added by
+     app/assets/graph-oracle-nav.js; reached via #graphoracle. -->
+<section class="scene" id="graphoracle">
+  <div class="app">
+    <header class="topbar">
+      <div class="brand"><div class="brand-logo">M</div><a class="brand-name mc-home-newchat" href="#oracle" title="Oracle home · start a new chat">MeatCODE</a></div>
+      <div class="domains">
+        <div class="domain"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 4h10v7H8l-3 2v-2H3z"/></svg>Oracle</div>
+        <div class="domain"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7c0-2 2-4 4-4s4 2 4 4-2 4-4 4-4-2-4-4z"/><line x1="10" y1="10" x2="13" y2="13"/></svg>Research</div>
+        <div class="domain"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><ellipse cx="8" cy="3.4" rx="5" ry="2"/><path d="M3 3.4v9.2c0 1.1 2.2 2 5 2s5-.9 5-2V3.4"/><path d="M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/></svg>Database</div>
+        <div class="domain"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="2"/><ellipse cx="8" cy="8" rx="6" ry="2.5"/><ellipse cx="8" cy="8" rx="6" ry="2.5" transform="rotate(60 8 8)"/></svg>Simulate</div>
+        <div class="domain"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2.5"/></svg>Map</div>
+      </div>
+      <div class="topbar-right">
+        <a class="mc-devarea-btn" href="/app/dev/index.html" aria-label="Dev Area — experimental modules" title="Dev Area — experimental modules"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v6.5L4.5 17.7A2 2 0 0 0 6.2 21h11.6a2 2 0 0 0 1.7-3.3L14 8.5V2"/><path d="M8.5 2h7"/><path d="M7.2 14.5h9.6"/></svg><span>Dev Area</span></a>
+        <div class="mc-backup-wrap">
+          <button type="button" class="mc-backup-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Download a backup" title="Download a backup" onclick="mcToggleBackupMenu(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg><span>Backups</span></button>
+          <div class="mc-backup-menu" role="menu">
+            <a role="menuitem" href="/api/backup"><span>⬇ Repo backup <small>(.zip)</small></span></a>
+            <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
+          </div>
+        </div>
+        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
+      </div>
+    </header>
+
+    <main class="canvas mc-embed-canvas">
+      <iframe class="mc-embed-frame" src="/app/modules/graph-oracle.html?embed=1" title="MeatCODE Knowledge Graph Oracle" loading="lazy"></iframe>
+    </main>
+  </div>
+</section>
+
+
+
+
 <!-- ==================== SCENE 7 :: Database ==================== -->
 <section class="scene" id="database">
   <div class="app">
@@ -4708,7 +4799,7 @@ body.ff-backup_center .mc-backup-wrap { display: inline-flex; }
 </div>
 
 
-<!-- dev-only scene-nav. Click × or press H to hide for screenshots. -->
+<!-- dev-only scene-nav. Click × to hide for screenshots. -->
 <nav class="dev-nav" id="devNav">
   <a href="#onboarding">1 · Onboarding</a>
   <a href="#onboarding-refine">1b · Refine</a>
@@ -4721,7 +4812,7 @@ body.ff-backup_center .mc-backup-wrap { display: inline-flex; }
   <a href="#toolbench">8 · Toolbench</a>
   <a href="#toolbench-tools">8b · Tools</a>
   <a href="#simulate">9 · Simulate</a>
-  <span class="dev-close" id="devClose" title="Hide flow bar (or press H)">×</span>
+  <span class="dev-close" id="devClose" title="Hide flow bar">×</span>
 </nav>
 <span class="dev-show-tab" id="devShowTab">show flow bar (H)</span>
 
@@ -4746,6 +4837,7 @@ function setScene() {
     analytics: 'analytics',   /* own nav category → lights the flag-gated Analytics chip (2026-09-01) */
     papers: 'papers',         /* own nav category → lights the flag-gated Papers chip (2026-10-05) */
     science: 'science', ecosystem: 'ecosystem',   /* flag-gated product module chips (2026-10-25) */
+    graphoracle: 'graphoracle',   /* Knowledge Graph Oracle module chip (2026-11-21) */
     simulate: 'simulate'
     /* database / molecule-detail / protocol-detail / map → no active chip (Data is not a top-nav button) */
   };
@@ -4759,6 +4851,7 @@ function setScene() {
                 : (lbl === 'papers') ? 'papers'
                 : (lbl === 'science') ? 'science'
                 : (lbl === 'ecosystem') ? 'ecosystem'
+                : (lbl === 'graph oracle') ? 'graphoracle'
                 : (lbl === 'simulate') ? 'simulate'
                 : '';
     d.classList.toggle('active', !!navCat && chipCat === navCat);
@@ -4778,11 +4871,7 @@ function setNavVisible(visible) {
 }
 document.getElementById('devClose').addEventListener('click', function(){ setNavVisible(false); });
 devShow.addEventListener('click', function(){ setNavVisible(true); });
-document.addEventListener('keydown', function(e){
-  if (e.key === 'h' || e.key === 'H') {
-    setNavVisible(devNav.style.display === 'none');
-  }
-});
+// 2026-12-10 · Lior: pressing H no longer hides or shows the flow bar. Use its × and the "show" control.
 // restore previous choice or honor ?clean=1
 var hidden = false;
 try { hidden = localStorage.getItem('reaktzia_nav_hidden') === '1'; } catch(e){}
@@ -5414,8 +5503,16 @@ function mcRenderConversation(chat) {
       anyAnswer = true;
       host.innerHTML = '<div class="oracle-answer"><h3>Answer</h3><div class="oracle-answer-body"></div></div>';
       var body = host.querySelector('.oracle-answer-body');
-      body.innerHTML = renderAnswerHTML(t.a, {});
-      attachCiteHandlers(body);
+      var savedSources = Array.isArray(t.sources) ? t.sources : [], savedMap = {};
+      savedSources.forEach(function(p){savedMap[p.id]=p;});
+      mcRenderAnswerContent(body, t.a, savedMap, t.brief_chars);
+      mcPaintCitations(body,t.consensus);
+      if(savedSources.length){
+        var evidence=document.createElement('div');evidence.className='oracle-evidence';
+        evidence.innerHTML='<div class="oracle-evidence-label">Sources</div><div class="saved-consensus"></div><div class="oracle-sources-list"></div>';
+        host.querySelector('.oracle-answer').appendChild(evidence);
+        mcRenderEvidence(evidence.querySelector('.oracle-sources-list'),evidence.querySelector('.saved-consensus'),savedSources,t.consensus);
+      }
     } else {
       host.innerHTML = '<div class="oracle-turn-note">This question was saved before answers were kept in your history — ' +
                        'ask it again to get a fresh grounded answer.</div>';
@@ -5481,7 +5578,7 @@ var MC_ORACLE_MAX = 25;          // per list, so the store can't grow unbounded
    title?, turns:[{q, a}]}. Older records (no `turns`) still load — they just replay as a
    single question with no stored answer. Caps keep localStorage from ballooning. */
 var MC_ORACLE_TURN_MAX = 12;     // turns kept per conversation
-var MC_ORACLE_ANS_MAX  = 4000;   // chars of answer text kept per turn
+var MC_ORACLE_ANS_MAX  = 12000;  // keep short answer plus supporting detail, including older long responses
 var mcActiveTurnRec    = null;   // the turn record currently being streamed into
 
 /* Shown on a first visit / empty store so the rail is never blank. */
@@ -5498,11 +5595,32 @@ var oracleActiveId = null;
 function mcOracleId() {
   return 'oq-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
 }
-function mcSeedOracleChats() {
-  return MC_ORACLE_SEED.map(function (c) {
-    return { id: c.id, q: c.q, pinned: c.pinned, ts: c.ts };
-  });
+/* 2026-12-03 · every person starts blank and keeps their own chats in their own browser.
+   - No sample chats: an empty store is an empty rail (the lists show their own "nothing yet" lines).
+   - The store is per signed-in person: mc_oracle_history_v1:u<id>. The id comes from mc_account_uid, which
+     user-landing.js writes after /api/account/me, so two people sharing one browser never see each other's chats.
+     Without an account (shared-password access) the store is the plain key, as before.
+   - A browser that already holds chats under the plain key hands them, once, to the first person who signs in
+     there (the plain key is then removed), so nobody loses their own history and nobody else inherits it. */
+function mcSeedOracleChats() { return []; }
+function mcOracleOwner() { try { return localStorage.getItem('mc_account_uid') || ''; } catch (e) { return ''; } }
+function mcOracleKey() { var o = mcOracleOwner(); return o ? MC_ORACLE_KEY + ':u' + o : MC_ORACLE_KEY; }
+function mcClaimLegacyOracleChats() {
+  try {
+    if (!mcOracleOwner() || localStorage.getItem(mcOracleKey()) !== null) return;
+    var legacy = localStorage.getItem(MC_ORACLE_KEY);
+    if (legacy === null) return;
+    localStorage.setItem(mcOracleKey(), legacy);
+    localStorage.removeItem(MC_ORACLE_KEY);
+  } catch (e) {}
 }
+window.mcSetOracleOwner = function (uid) {
+  uid = uid ? String(uid) : '';
+  if (uid === mcOracleOwner()) return;
+  try { if (uid) localStorage.setItem('mc_account_uid', uid); else localStorage.removeItem('mc_account_uid'); } catch (e) { return; }
+  oracleChats = mcLoadOracleChats(); oracleActiveId = null;
+  try { renderOracleSidebar(); } catch (e) {}
+};
 function mcOracleRecent(a, b) { return (b.ts || 0) - (a.ts || 0); }
 function mcCapOracleChats(list) {
   var pinned = list.filter(function (c) { return c.pinned; }).sort(mcOracleRecent).slice(0, MC_ORACLE_MAX);
@@ -5511,7 +5629,8 @@ function mcCapOracleChats(list) {
 }
 function mcLoadOracleChats() {
   var raw = null;
-  try { raw = localStorage.getItem(MC_ORACLE_KEY); } catch (e) { raw = null; }
+  mcClaimLegacyOracleChats();
+  try { raw = localStorage.getItem(mcOracleKey()); } catch (e) { raw = null; }
   if (!raw) return mcSeedOracleChats();
   try {
     var parsed = JSON.parse(raw);
@@ -5519,6 +5638,7 @@ function mcLoadOracleChats() {
     var clean = [];
     parsed.forEach(function (c) {
       if (!c || typeof c.q !== 'string' || !c.q.trim()) return;
+      if (/^seed-/.test(String(c.id || '')) && !Array.isArray(c.turns)) return;   // old sample chats that were never opened
       var row = {
         id:     String(c.id || mcOracleId()),
         q:      c.q.trim().slice(0, 300),
@@ -5535,7 +5655,10 @@ function mcLoadOracleChats() {
           if (!t || typeof t.q !== 'string' || !t.q.trim()) return;
           turns.push({
             q: t.q.trim().slice(0, 300),
-            a: (typeof t.a === 'string') ? t.a.slice(0, MC_ORACLE_ANS_MAX) : ''
+            a: (typeof t.a === 'string') ? t.a.slice(0, MC_ORACLE_ANS_MAX) : '',
+            sources: mcCleanOracleSources(t.sources),
+            consensus: t.consensus && typeof t.consensus === 'object' ? t.consensus : null,
+            brief_chars: Number.isInteger(t.brief_chars) && t.brief_chars > 0 && t.brief_chars <= String(t.a || '').length ? t.brief_chars : null
           });
         });
         if (turns.length) row.turns = turns.slice(-MC_ORACLE_TURN_MAX);
@@ -5548,7 +5671,7 @@ function mcLoadOracleChats() {
   }
 }
 function mcSaveOracleChats() {
-  try { localStorage.setItem(MC_ORACLE_KEY, JSON.stringify(oracleChats)); }
+  try { localStorage.setItem(mcOracleKey(), JSON.stringify(oracleChats)); }
   catch (e) { /* private mode: the rail still works for this session, just won't persist */ }
 }
 function mcFindOracleChat(id) {
@@ -5738,11 +5861,12 @@ function mcRecordOracleQuestion(q) {
 }
 /* File the finished prose into the open turn. Idempotent — finalizeAnswer can fire twice
    (SSE `done` + stream close) and a re-run just rewrites the same field. */
-function mcStoreTurnAnswer(text, turnRec) {
+function mcStoreTurnAnswer(text, turnRec, briefEnd) {
   try {
     var rec = turnRec || mcActiveTurnRec;
     if (!rec) return;
     rec.a = String(text || '').trim().slice(0, MC_ORACLE_ANS_MAX);
+    rec.brief_chars = Number.isInteger(briefEnd) && briefEnd > 0 && briefEnd <= rec.a.length ? briefEnd : null;
     mcSaveOracleChats();
   } catch (e) { /* never break the answer over persistence */ }
 }
@@ -5933,6 +6057,8 @@ function askOracle() {
   if (!oracleTextarea) return;
   var q = oracleTextarea.value.trim();
   if (!q) { oracleTextarea.focus(); return; }
+  if (window.mcOracleFiles && window.mcOracleFiles.busy()) { mcSetMicStatus('Wait for the file to finish uploading, then ask.'); return; }
+  window.mcOracleFilesNow = window.mcOracleFiles ? window.mcOracleFiles.take() : { ids: [], names: [] };   // files attached to THIS question
   mcOracleActiveQuestion = q;     // remember it for the Related-molecules lookup on completion
   stopOracleDictation();          // asking ends any in-progress dictation
   mcSetMicStatus('');
@@ -5943,6 +6069,12 @@ function askOracle() {
   if (window.mcAutoGrowOracle) window.mcAutoGrowOracle();   // shrink back to one line
   // The thread APPENDS — a follow-up never wipes the previous answer.
   var userTurnEl = mcAppendUserTurn(q);
+  if (userTurnEl && window.mcOracleFilesNow && window.mcOracleFilesNow.names.length) {
+    var filesLine = document.createElement('div');
+    filesLine.style.cssText = 'font-size:12.5px;opacity:.75;margin-top:4px';
+    filesLine.textContent = 'Attached: ' + window.mcOracleFilesNow.names.join(', ');
+    userTurnEl.appendChild(filesLine);
+  }
   oracleSlot = mcOpenAnswerTurn();
   setOracleLoading();
   mcScrollThread(userTurnEl);
@@ -5957,7 +6089,7 @@ function askOracle() {
     signal: requestController.signal,
     method: 'POST',
     credentials: 'same-origin',   // send the site password (Basic Auth) along with the request
-    headers: { 'Content-Type': 'application/json' },
+    headers: Object.assign({ 'Content-Type': 'application/json' }, window.mcOracleFiles ? window.mcOracleFiles.headers() : {}),
     /* 2026-10-25 · guided Oracle (flag oracle_guided) adds {guided, history, skip}; flag off → {question} as before */
     body: JSON.stringify(typeof mcOracleRequestBody === 'function' ? mcOracleRequestBody(q) : { question: q })
   }).then(function (res) {
@@ -5965,6 +6097,8 @@ function askOracle() {
     // 401 = the shared site password wasn't accepted. That's almost always an expired
     // browser sign-in, not a broken Oracle — say so plainly instead of a raw HTTP error.
     if (res.status === 401) { throw new Error('SESSION_EXPIRED'); }
+    // 2026-11-21 · flag user_accounts: a signed-in individual who hasn't connected their own Claude organization gets a 402.
+    if (res.status === 402) { throw new Error('To ask the Oracle, link your own Claude organization first: open /connect and choose "Link your Claude organization".'); }
     if (!res.ok) { return res.text().then(function (t) { throw new Error(t || ('HTTP ' + res.status)); }); }
     return streamSSE(res, researchTurn);
   }).catch(function (e) {
@@ -6016,8 +6150,32 @@ function streamSSE(res, researchTurn) {
   var relatedEl   = oracleSlot.querySelector('#oracleRelated');
   var turnRec     = mcActiveTurnRec;   // pinned to THIS turn, so a slow stream can't
   var fullText    = '';                // file its answer against a later question
+  var briefEnd    = null;              // optional server boundary; legacy streams use paragraph/word fallback
   var askedTurn   = false;             // guided Oracle: this turn was a question back, not an answer
+  var sourceRows  = [];
   var citedIds    = {};   // id -> source object, for modal lookup
+
+  // Tell the process-map side panel (app/assets/oracle-process-map.js) that THIS turn's answer is complete — once.
+  // The question is captured here: askOracle's local `q` is not in scope in this function (that mistake shipped in
+  // 3b396cc and silently disabled the panel), and mcOracleActiveQuestion may already belong to a later turn.
+  var askedQuestion = (typeof mcOracleActiveQuestion === 'string') ? mcOracleActiveQuestion : '';
+  // With the guided Oracle the last message is often just a parameter ("Pea", "Not sure"). The map needs the whole
+  // request, so prepend the user turns of this exchange: everything since the previous answer.
+  try {
+    var hist = (typeof mcOracleHistory === 'function') ? mcOracleHistory() : [], lead = [];
+    for (var hi = hist.length - 1; hi >= 0; hi--) {
+      if (hist[hi].role === 'assistant' && hist[hi].kind !== 'ask') break;
+      if (hist[hi].role === 'user') lead.unshift(hist[hi].content);
+    }
+    if (askedQuestion && lead.length) askedQuestion = lead.concat([askedQuestion]).join(' — ').slice(0, 2000);
+  } catch (e) {}
+  var answerNotified = false;
+  function mcNotifyAnswerDone() {
+    if (answerNotified || !askedQuestion || !fullText) return;
+    answerNotified = true;
+    try { document.dispatchEvent(new CustomEvent('mc:oracle-answer-done', { detail: { question: askedQuestion } })); }
+    catch (e) { if (window.console) console.warn('[process-map] answer event failed', e); }
+  }
 
   var reader  = res.body.getReader();
   var decoder = new TextDecoder();
@@ -6026,7 +6184,8 @@ function streamSSE(res, researchTurn) {
   return reader.read().then(function pump(chunk) {
     if (chunk.done) {
       if (window.MCResearch) window.MCResearch.interruptOracle(researchTurn); // no-op after an explicit done/error
-      if (!askedTurn) finalizeAnswer(fullText, bodyEl, followsEl, citedIds, relatedEl, turnRec);
+      if (!askedTurn) finalizeAnswer(fullText, bodyEl, followsEl, citedIds, relatedEl, turnRec, briefEnd);
+      if (!askedTurn) mcNotifyAnswerDone();          // stream closed without an explicit `done` block
       return;
     }
     buffer += decoder.decode(chunk.value, { stream: true });
@@ -6046,8 +6205,10 @@ function streamSSE(res, researchTurn) {
         if (!fullText) hideOraclePhase();
         fullText += data;
         if(window.MCResearch)window.MCResearch.appendOracle(researchTurn,data);
-        bodyEl.innerHTML = renderAnswerHTML(fullText, citedIds);
+        mcRenderAnswerContent(bodyEl, fullText, citedIds, briefEnd, true);
         mcThreadFollow();          // keep the growing answer in view if we're at the bottom
+      } else if (event === 'answer_section') {
+        try { if (JSON.parse(data).section === 'detail' && briefEnd === null) briefEnd = fullText.length; } catch (e) {}
       } else if (event === 'status') {
         // Additive server event (older server builds simply never send it — the
         // local fallbacks below cover that case).
@@ -6061,86 +6222,27 @@ function streamSSE(res, researchTurn) {
           if (window.MCResearch && Array.isArray(arr)) window.MCResearch.sourceCount(researchTurn, arr.length, arr.map(function(s){return s.id;}));
           window.__REAKTZIA_SOURCES = {};
           arr.forEach(function (s) { window.__REAKTZIA_SOURCES[s.id] = s; });
-          var citeHTML = function (s) {
-            return '<div class="oracle-cite">' +
-                     '<span class="oracle-cite-chip" data-paper-id="' + s.id + '">[' + s.id + ']</span>' +
-                     '<span class="oracle-cite-text">' + escapeHtml(s.title) + ' — ' + (s.year || '') +
-                     (s.journal ? (' · ' + escapeHtml(s.journal)) : '') + '</span>' +
-                   '</div>';
-          };
-          // Show the first 2 sources; the rest hide behind a "+N more" toggle.
-          var __extra = arr.length - 2;
-          sourcesEl.innerHTML = arr.slice(0, 2).map(citeHTML).join('') +
-            (__extra > 0
-              ? '<div class="oracle-cite-more" id="oracleCiteMore" style="display:none">' + arr.slice(2).map(citeHTML).join('') + '</div>' +
-                '<button type="button" class="oracle-cite-expand" id="oracleCiteExpand">+ ' + __extra + ' more source' + (__extra === 1 ? '' : 's') + '</button>'
-              : '');
-          // ADDITIVE `claims` key: when a source carries extracted claims, list them under
-          // the pills tagged with the same real [id]. Absent on older servers → nothing shows.
-          var __claims = [];
-          arr.forEach(function (s) {
-            if (!s || !s.claims) return;
-            var list = Array.isArray(s.claims) ? s.claims : [s.claims];
-            list.forEach(function (c) {
-              var txt = (c && typeof c === 'object') ? (c.text || c.claim || c.statement || '') : c;
-              txt = String(txt == null ? '' : txt).trim();
-              if (txt) __claims.push({ id: s.id, text: txt });
-            });
-          });
-          if (__claims.length) {
-            sourcesEl.innerHTML +=
-              '<div class="oracle-claims">' +
-                '<div class="oracle-claims-label">Claims from these sources</div>' +
-                __claims.slice(0, 6).map(function (c) {
-                  return '<div class="oracle-claim">' +
-                           '<span class="oracle-cite-chip" data-paper-id="' + escapeHtml(String(c.id)) + '">[' + escapeHtml(String(c.id)) + ']</span>' +
-                           '<span>' + escapeHtml(c.text) + '</span>' +
-                         '</div>';
-                }).join('') +
-              '</div>';
-          }
-          var __exp = sourcesEl.querySelector('#oracleCiteExpand');
-          if (__exp) __exp.addEventListener('click', function () {
-            var m = sourcesEl.querySelector('#oracleCiteMore');
-            if (m) m.style.display = 'flex';
-            __exp.style.display = 'none';
-          });
-          if (arr.length === 0) {
-            // "No matches" note is DEV-ONLY (visit with ?dev=1 to see it); hidden from normal users.
-            if (/[?&]dev=1(?:&|$)/.test(location.search)) {
-              sourcesEl.innerHTML = '<div class="oracle-cite"><span class="oracle-cite-text">No matches in the database — answering from the question alone.</span></div>';
-            } else {
-              var __srcBlock = document.getElementById('oracleSources');
-              if (__srcBlock) __srcBlock.style.display = 'none';
-            }
-          }
-          attachCiteHandlers(sourcesEl);
+          arr = mcCleanOracleSources(arr);
+          sourceRows = arr;
+          arr.forEach(function(s){ citedIds[s.id] = s; });
+          if (turnRec) { turnRec.sources = arr; mcSaveOracleChats(); }
+          mcRenderEvidence(sourcesEl, consensusEl, arr, null);
+
         } catch (e) { /* ignore malformed */ }
       } else if (event === 'consensus') {
-        // ADDITIVE server event. Rendered ONLY when it actually arrives, and only with the
-        // counts the server sent — nothing is inferred or invented.
         try {
-          var cs  = JSON.parse(data) || {};
-          var num = function (a, b) {
-            var v = (cs[a] !== undefined) ? cs[a] : cs[b];
-            v = Number(v);
-            return isFinite(v) && v > 0 ? Math.round(v) : 0;
-          };
-          var sup = num('support', 'support_count');
-          var opp = num('oppose',  'oppose_count');
-          var neu = num('neutral', 'neutral_count');
-          if (consensusEl && (sup || opp || neu)) {
-            consensusEl.innerHTML =
-              '<div class="oracle-consensus" title="How the retrieved sources line up on this question">' +
-                '<span class="cs-lbl">Consensus</span>' +
-                '<span class="cs support"><b>' + sup + '</b> support</span>' +
-                '<span class="cs-sep">·</span>' +
-                '<span class="cs oppose"><b>' + opp + '</b> oppose</span>' +
-                '<span class="cs-sep">·</span>' +
-                '<span class="cs neutral"><b>' + neu + '</b> neutral</span>' +
-              '</div>';
-          }
-        } catch (e) { /* malformed / absent → no chip, never a fabricated one */ }
+          var cs = JSON.parse(data) || {};
+          if (turnRec) { turnRec.consensus = cs; mcSaveOracleChats(); }
+          mcRenderEvidence(sourcesEl, consensusEl, sourceRows, cs);
+          mcPaintCitations(bodyEl, cs);
+        } catch (e) { /* unavailable classifications stay explicitly not assessed */ }
+      } else if (event === 'credits_required') {
+        // flag user_accounts: the free sessions are used and the person's own Claude account has no credit —
+        // account-menu.js draws the guided "Add credits" card in place of the answer.
+        if (window.MCResearch) window.MCResearch.failOracle(researchTurn, 'model_unavailable');
+        hideOraclePhase();
+        if (typeof window.mcShowCreditsGate === 'function') window.mcShowCreditsGate(data, bodyEl, window.mcOracleActiveQuestion || '');
+        else setOracleError('Add credits to your Claude account to keep asking.');
       } else if (event === 'ask') {
         // Guided Oracle (flag oracle_guided): one short question back instead of an answer.
         askedTurn = true;
@@ -6148,7 +6250,8 @@ function streamSSE(res, researchTurn) {
         if (typeof mcRenderOracleAsk === 'function') mcRenderOracleAsk(data, turnRec);
       } else if (event === 'done') {
         if (window.MCResearch) window.MCResearch.completeOracle(researchTurn);
-        if (!askedTurn) finalizeAnswer(fullText, bodyEl, followsEl, citedIds, relatedEl, turnRec);
+        if (!askedTurn) finalizeAnswer(fullText, bodyEl, followsEl, citedIds, relatedEl, turnRec, briefEnd);
+        if (!askedTurn) mcNotifyAnswerDone();
       } else if (event === 'error') {
         if (window.MCResearch) window.MCResearch.failOracle(researchTurn, 'model_unavailable');
         setOracleError(data);
@@ -6168,7 +6271,7 @@ function mcThreadFollow() {
   } catch (e) {}
 }
 
-function finalizeAnswer(fullText, bodyEl, followsEl, citedIds, relatedEl, turnRec) {
+function finalizeAnswer(fullText, bodyEl, followsEl, citedIds, relatedEl, turnRec, briefEnd) {
   hideOraclePhase(bodyEl);
   // Split off "Follow-ups:" line if present
   var match = fullText.match(/\n+\s*Follow-?ups?:\s*([\s\S]+)$/i);
@@ -6178,29 +6281,15 @@ function finalizeAnswer(fullText, bodyEl, followsEl, citedIds, relatedEl, turnRe
     mainText = fullText.slice(0, match.index);
     followsText = match[1].trim();
   }
-  bodyEl.innerHTML = renderAnswerHTML(mainText, citedIds);
-  if (followsText) {
-    var followups = followsText.split(/\s+·\s+|·|^\d\.\s|\n-\s*/).map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 4);
-    followsEl.innerHTML =
-      '<div class="oracle-followups">' +
-        '<div class="oracle-followups-label">Try next</div>' +
-        followups.map(function (f) {
-          return '<button class="oracle-followup">' + escapeHtml(f) + '</button>';
-        }).join('') +
-      '</div>';
-    followsEl.querySelectorAll('.oracle-followup').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        if (oracleTextarea) oracleTextarea.value = btn.textContent;
-        askOracle();
-      });
-    });
-  }
-  attachCiteHandlers(bodyEl);
-  // Keep the finished answer in the conversation store so the rail can replay this thread.
-  mcStoreTurnAnswer(mainText, turnRec);
-  // Once the answer has settled, surface related molecules from the same corpus. mainText is
-  // the prose (follow-ups stripped) so the lookup reflects what was actually discussed.
-  mcFetchRelatedMolecules(mcOracleActiveQuestion, mainText, relatedEl);
+  // The stored answer is plain text; the numeric boundary preserves the same preview on reload.
+  var cleanText = mainText.trim();
+  if (Number.isInteger(briefEnd)) briefEnd = Math.max(0, briefEnd - (mainText.length - mainText.trimStart().length));
+  mcRenderAnswerContent(bodyEl, cleanText, citedIds, briefEnd);
+  // Keep only the requested expansion control; no suggested questions or molecule requests.
+  if (followsEl) followsEl.innerHTML = '';
+  if (relatedEl) relatedEl.innerHTML = '';
+  mcPaintCitations(bodyEl, turnRec && turnRec.consensus);
+  mcStoreTurnAnswer(cleanText, turnRec, briefEnd);
   mcThreadFollow();
 }
 
@@ -6291,13 +6380,26 @@ function mcRouteToMolecule(id, name) {
   else if (typeof setScene === 'function') setScene();
 }
 
+function mcRenderAnswerContent(bodyEl, text, citedIds, briefEnd, streaming) {
+  if (window.MCOracleAnswer) {
+    window.MCOracleAnswer.mount(bodyEl, text, citedIds, { briefEnd: briefEnd, streaming: streaming, moreSources: Object.keys(citedIds || {}).length > 2, format: renderAnswerHTML });
+  } else {
+    // A failed asset load must leave the original answer available.
+    bodyEl.innerHTML = renderAnswerHTML(text, citedIds);
+  }
+  attachCiteHandlers(bodyEl);
+  mcSyncAnswerExpansion(bodyEl.closest('.oracle-answer'));
+}
+
 function renderAnswerHTML(text, citedIds) {
   // Paragraphs: split on double-newline
   var paras = text.split(/\n\n+/).map(function (p) { return p.trim(); }).filter(Boolean);
   return paras.map(function (p) {
     // Replace [12] markers with clickable inline chips
     var html = escapeHtml(p).replace(/\[(\d+)\]/g, function (_, id) {
-      return '<span class="oracle-cite-chip inline" data-paper-id="' + id + '">[' + id + ']</span>';
+      var source = citedIds[id] || {}, href = window.MCOracleEvidence && MCOracleEvidence.paperURL(source);
+      return href ? '<a class="oracle-cite-chip inline" data-paper-id="' + id + '" href="' + escapeHtml(href) + '" target="_blank" rel="noopener">[' + id + ']</a>' :
+        '<button type="button" class="oracle-cite-chip inline" data-paper-id="' + id + '">[' + id + ']</button>';
     });
     return '<p>' + html + '</p>';
   }).join('');
@@ -6309,8 +6411,58 @@ function escapeHtml(s) {
   });
 }
 
+function mcCleanOracleSources(rows) {
+  return (Array.isArray(rows)?rows:[]).slice(0,20).filter(function(p){return p && Number.isSafeInteger(Number(p.id)) && Number(p.id)>0;}).map(function(p){
+    return {id:Number(p.id),title:String(p.title||p.name||'').slice(0,600),year:p.year,journal:String(p.journal||'').slice(0,200),doi:String(p.doi||'').slice(0,300),url:String(p.url||'').slice(0,2000),full_text:p.full_text===true};
+  });
+}
+function mcPaintCitations(root, data) {
+  var map = {};
+  ((data && data.per_source) || []).forEach(function(p){map[String(p.id)] = p.stance === 'support' ? 'agree' : p.stance;});
+  root.querySelectorAll('[data-paper-id]').forEach(function(el){
+    var stance = map[el.getAttribute('data-paper-id')] || 'unassessed';
+    if (['agree','oppose','neutral'].indexOf(stance)<0) stance='unassessed';
+    el.setAttribute('data-stance',stance);
+  });
+}
+function mcSyncAnswerExpansion(card) {
+  if (!card) return;
+  var disclosure = card.querySelector('.oracle-answer-detail');
+  function sync() {
+    var open = !!(disclosure && disclosure.open);
+    card.querySelectorAll('.oracle-source-extra').forEach(function(row){row.hidden=!open;});
+  }
+  if (disclosure && !disclosure.dataset.sourceToggleBound) {
+    disclosure.dataset.sourceToggleBound='true';
+    disclosure.addEventListener('toggle',sync);
+  }
+  sync();
+}
+function mcRenderEvidence(list, summary, sources, data) {
+  if (!window.MCOracleEvidence) return;
+  var cs = MCOracleEvidence.consensus(sources,data);
+  list.innerHTML = sources.map(function(p,index){
+    var id=escapeHtml(String(p.id)), href=MCOracleEvidence.paperURL(p);
+    var stance=(cs.per_source.filter(function(x){return String(x.id)===String(p.id);})[0]||{}).stance||'unassessed';
+    var classes='oracle-paper'+(index>=2?' oracle-source-extra':'')+(href?'':' oracle-cite-chip');
+    var attrs=' class="'+classes+'" data-paper-id="'+id+'" data-stance="'+stance+'"'+(index>=2?' hidden':'');
+    return (href?'<a'+attrs+' href="'+escapeHtml(href)+'" target="_blank" rel="noopener">':'<button type="button"'+attrs+'>')+
+      '<span class="oracle-paper-title">['+id+'] '+escapeHtml(p.title||p.name||'Untitled paper')+'</span>'+
+      (p.full_text?'<span class="oracle-fulltext" title="The Oracle read passages of this paper\'s full text for this answer, not only its abstract">Full text</span>':'')+
+      '<span class="oracle-stance">'+MCOracleEvidence.label(stance)+'</span>'+(href?'</a>':'</button>');
+  }).join('');
+  attachCiteHandlers(list);
+  mcSyncAnswerExpansion(list.closest('.oracle-answer'));
+  if(summary) summary.innerHTML = cs.total ? '<div class="oracle-consensus" title="Model assessment of these retrieved papers, not a systematic literature review">'+
+    '<span class="cs-lbl">'+cs.total+' sources</span><span class="cs support"><b>'+cs.agree+'</b> support</span> · '+
+    '<span class="cs oppose"><b>'+cs.oppose+'</b> oppose</span> · <span class="cs neutral"><b>'+cs.neutral+'</b> neutral</span>'+
+    (cs.unassessed?' · <span class="cs"><b>'+cs.unassessed+'</b> not assessed</span>':'')+'</div>'+
+    (cs.central_claim?'<p class="oracle-consensus-claim">Assessed claim: '+escapeHtml(cs.central_claim)+'</p>':''):'';
+}
+
 function attachCiteHandlers(root) {
   root.querySelectorAll('.oracle-cite-chip[data-paper-id]').forEach(function (chip) {
+    if (chip.tagName === 'A' && chip.getAttribute('href')) return;
     chip.addEventListener('click', function () {
       var id = chip.getAttribute('data-paper-id');
       openPaperModal(id);
@@ -6326,21 +6478,34 @@ var modalBody     = document.getElementById('paperModalBody');
 var modalCloseEl  = document.getElementById('paperModalClose');
 
 function openPaperModal(id) {
-  modalBody.innerHTML =
+  var cached = (window.__REAKTZIA_SOURCES || {})[id];
+  modalBody.innerHTML = cached ? renderPaperModal(cached) :
     '<div class="oracle-loading" style="padding: 0;"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="label">Loading paper…</span></div>';
   modalBackdrop.classList.add('open');
-  fetch(API_BASE + '/api/papers/' + id)
+  modalBody.dataset.paperId=String(id);
+  if(cached)mcBindPaperPDF(id);
+  fetch(API_BASE + '/api/papers/' + encodeURIComponent(id), {credentials:'same-origin'})
     .then(function (r) { if (!r.ok) throw new Error('Not found'); return r.json(); })
-    .then(function (p) { modalBody.innerHTML = renderPaperModal(p); })
+    .then(function (p) { if(modalBody.dataset.paperId!==String(id))return; modalBody.innerHTML = renderPaperModal(p); mcBindPaperPDF(id); })
     .catch(function (e) {
-      modalBody.innerHTML =
-        '<h2>Paper unavailable</h2>' +
-        '<div class="modal-meta">id ' + escapeHtml(id) + '</div>' +
-        '<p style="color:var(--ink-dim); font-size:14px;">' +
-          'Couldn\'t load this paper. The most common cause is that the FastAPI server isn\'t running on port 8000 — start it from the <code>reaktzia-mvp/</code> folder.' +
-        '</p>';
+      if(modalBody.dataset.paperId!==String(id))return;
+      if (cached) { modalBody.innerHTML = renderPaperModal(cached); mcBindPaperPDF(id); return; }
+      modalBody.innerHTML = '<h2>Paper details unavailable</h2><p>Please retry in a moment. Your answer is still available.</p>';
+
     });
 }
+function mcBindPaperPDF(id) {
+  var button=modalBody.querySelector('.paper-check-pdf');
+  if(button)button.onclick=function(){button.disabled=true;button.textContent='Checking…';mcResolvePaperPDF(id);};
+}
+function mcResolvePaperPDF(id) {
+  fetch(API_BASE+'/api/papers/'+encodeURIComponent(id)+'/access',{credentials:'same-origin'}).then(function(r){if(!r.ok)throw new Error();return r.json();}).then(function(p){
+    var el=modalBody.querySelector('#paperPDFAccess');if(!el||modalBody.dataset.paperId!==String(id))return;
+    var href=MCOracleEvidence.safeURL(p.pdf_url);
+    el.innerHTML=href?'<a class="modal-cta" href="'+escapeHtml(href)+'" target="_blank" rel="noopener" download>Open / download PDF ↗</a>':'No open PDF link is available. Use the publisher link to check institutional access.';
+  }).catch(function(){var el=modalBody.querySelector('#paperPDFAccess');if(el)el.textContent='PDF availability could not be checked. The publisher link is still available.';});
+}
+
 function closePaperModal() { modalBackdrop.classList.remove('open'); }
 modalCloseEl.addEventListener('click', closePaperModal);
 modalBackdrop.addEventListener('click', function (e) { if (e.target === modalBackdrop) closePaperModal(); });
@@ -6354,11 +6519,11 @@ function renderPaperModal(p) {
   var authors  = p.authors || '';
   var abs      = p.abstract || '(no abstract on file)';
   var doiLine  = '';
-  var doiHref  = p.doi ? ('https://doi.org/' + encodeURIComponent(p.doi)) : (p.url || '');
+  var doiHref  = window.MCOracleEvidence ? MCOracleEvidence.paperURL(p) : '';
   var topics   = p.dimensions_topics || [];
 
   return '' +
-    '<h2>' + escapeHtml(p.name || '(untitled)') + '</h2>' +
+    '<h2>' + escapeHtml(p.name || p.title || '(untitled)') + '</h2>' +
     '<div class="modal-meta">' +
       [authors, journal, year].filter(Boolean).map(escapeHtml).join(' · ') +
     '</div>' +
@@ -6371,6 +6536,7 @@ function renderPaperModal(p) {
       '<h4>Abstract</h4>' +
       '<div class="modal-abstract">' + escapeHtml(abs) + '</div>' +
     '</div>' +
+    '<div id="paperPDFAccess" class="modal-meta" role="status"><button type="button" class="modal-cta ghost paper-check-pdf">Check open PDF</button></div>' +
     '<div class="modal-cta-row">' +
       (doiHref
         ? '<a class="modal-cta" href="' + escapeHtml(doiHref) + '" target="_blank" rel="noopener">Open at publisher →</a>'
@@ -7338,49 +7504,98 @@ window.rebuildExpertList = function () {};
   };
 })();
 
-/* ═══ 2026-08-15 · Oracle attach (preview) ═══
-   Paperclip next to the mic in the ask box. CLIENT-SIDE ONLY: picking a file just shows
-   a removable filename chip above the ask controls — there is NO backend upload yet, so
-   we never show a success/processing message (the tooltip says processing is coming). */
+/* ═══ Oracle attach ═══
+   2026-12-10 · Claude (Fable 5.2): where the server allows it (dev/staging: GET /api/oracle/uploads/config), a picked
+   file is UPLOADED at once (POST /api/oracle/uploads, the file as the request body), stored whole in the research
+   logs with the session and the person, and read by the Oracle with the next question (file_ids in /api/ask).
+   Elsewhere (production today) the 2026-08-15 preview is unchanged: a filename chip, nothing sent. */
 (function initOracleAttach() {
   var btn   = document.getElementById('oracleAttachBtn');
   var input = document.getElementById('oracleFileInput');
   var row   = document.getElementById('oracleAttachRow');
   if (!btn || !input || !row) return;
-  function clearAttach() {
-    try { input.value = ''; } catch (e) {}
+  var live = false, limits = { max_files: 3 }, items = [], carry = [], keepNext = false, key = '';
+  try {
+    key = sessionStorage.getItem('mc_upload_session') || '';
+    if (!key) {
+      key = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('upload-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '-session');
+      sessionStorage.setItem('mc_upload_session', key);
+    }
+  } catch (e) { key = 'upload-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '-session'; }
+  function render() {
     row.innerHTML = '';
-    row.hidden = true;
-    btn.classList.remove('on');
+    items.forEach(function (it) {
+      var chip = document.createElement('span');
+      chip.className = 'oracle-attach-chip';
+      chip.title = live ? (it.error || it.name) : (it.name + ' — attached as a preview only; processing coming soon');
+      var name = document.createElement('span');
+      name.className = 'oracle-attach-name';
+      name.textContent = it.name;                   // textContent → no HTML-injection risk
+      var tag = document.createElement('span');
+      tag.className = 'oracle-attach-tag';
+      tag.textContent = !live ? 'preview' : it.pending ? 'uploading…' : it.error ? 'not attached' : 'attached';
+      var x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'oracle-attach-x';
+      x.setAttribute('aria-label', 'Remove attachment');
+      x.title = 'Remove attachment';
+      x.textContent = '×';
+      x.addEventListener('click', function () { items = items.filter(function (v) { return v !== it; }); render(); });
+      chip.appendChild(name); chip.appendChild(tag); chip.appendChild(x);
+      row.appendChild(chip);
+    });
+    row.hidden = !items.length;
+    btn.classList.toggle('on', !!items.length);
   }
-  function renderChip(file) {
-    row.innerHTML = '';
-    var chip = document.createElement('span');
-    chip.className = 'oracle-attach-chip';
-    chip.title = file.name + ' — attached as a preview only; processing coming soon';
-    var name = document.createElement('span');
-    name.className = 'oracle-attach-name';
-    name.textContent = file.name;                 // textContent → no HTML-injection risk
-    var tag = document.createElement('span');
-    tag.className = 'oracle-attach-tag';
-    tag.textContent = 'preview';
-    var x = document.createElement('button');
-    x.type = 'button';
-    x.className = 'oracle-attach-x';
-    x.setAttribute('aria-label', 'Remove attachment');
-    x.title = 'Remove attachment';
-    x.textContent = '×';
-    x.addEventListener('click', clearAttach);
-    chip.appendChild(name); chip.appendChild(tag); chip.appendChild(x);
-    row.appendChild(chip);
-    row.hidden = false;
-    btn.classList.add('on');
+  function clearAttach() { items = []; try { input.value = ''; } catch (e) {} render(); }
+  function upload(file) {
+    var it = { name: file.name, pending: true };
+    items.push(it); render();
+    var base = (typeof API_BASE !== 'undefined') ? API_BASE : '';
+    fetch(base + '/api/oracle/uploads', {
+      method: 'POST', credentials: 'same-origin', body: file,
+      headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), 'X-Oracle': 'classic',
+                 'X-Upload-Session': key, 'X-Conversation-Id': encodeURIComponent(String(window.oracleActiveId || '')) }
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (d) {
+        if (!res.ok) throw new Error(d.error || ('The file could not be uploaded (' + res.status + ').'));
+        it.pending = false; it.file_id = d.file_id; render();
+      });
+    }).catch(function (e) { it.pending = false; it.error = (e && e.message) || 'The file could not be uploaded.'; render(); });
   }
   btn.addEventListener('click', function () { input.click(); });
   input.addEventListener('change', function () {
-    var f = input.files && input.files[0];
-    if (f) renderChip(f); else clearAttach();
+    var picked = Array.prototype.slice.call(input.files || []);
+    if (!live) { items = picked[0] ? [{ name: picked[0].name }] : []; render(); return; }
+    picked.slice(0, Math.max(0, (limits.max_files || 3) - items.length)).forEach(upload);
+    try { input.value = ''; } catch (e) {}
   });
+  window.mcOracleFiles = {
+    headers: function () { return live ? { 'X-Upload-Session': key } : {}; },
+    busy: function () { return live && items.some(function (it) { return it.pending; }); },
+    /* The files for the question being asked now. After a question the Oracle asked back, the same files go again. */
+    take: function () {
+      if (!live) return { ids: [], names: [] };
+      var ready = items.filter(function (it) { return it.file_id; });
+      var ids = (keepNext ? carry : []).concat(ready.map(function (it) { return it.file_id; }));
+      ids = ids.filter(function (id, i) { return ids.indexOf(id) === i; }).slice(0, limits.max_files || 3);
+      keepNext = false; carry = ids;
+      items = items.filter(function (it) { return it.pending; });
+      render();
+      return { ids: ids, names: ready.map(function (it) { return it.name; }) };
+    },
+    onAsk: function () { keepNext = true; },
+    clear: clearAttach
+  };
+  fetch(((typeof API_BASE !== 'undefined') ? API_BASE : '') + '/api/oracle/uploads/config', { credentials: 'same-origin' })
+    .then(function (res) { return res.ok ? res.json() : {}; })
+    .then(function (c) {
+      if (!c || !c.enabled) return;
+      live = true; limits = c; items = []; render();
+      input.setAttribute('accept', '.pdf,.docx,.xlsx,.png,.jpg,.jpeg'); input.multiple = true;
+      var label = 'Attach a PDF, Word, Excel, PNG or JPG file (up to 10 MB each)';
+      btn.title = label; btn.setAttribute('aria-label', label);
+    }).catch(function () {});
 })();
 
 </script>
@@ -8293,7 +8508,7 @@ window.rebuildExpertList = function () {};
       }
     } catch (e) {}
     try {
-      var raw = localStorage.getItem('mc_oracle_history_v1');
+      var raw = localStorage.getItem(typeof mcOracleKey === 'function' ? mcOracleKey() : 'mc_oracle_history_v1');
       var arr = raw ? JSON.parse(raw) : [];
       return Array.isArray(arr) ? arr.filter(function (c) { return c && c.pinned; }) : [];
     } catch (e) { return []; }
@@ -8495,6 +8710,7 @@ window.rebuildExpertList = function () {};
   document.addEventListener('click', function (e) {
     var el = e.target.closest && e.target.closest('.domain, [class*="card"], [data-goto]');
     if (!el) return;
+    if (el.closest('.user-card, [data-mod-chip]')) return;   /* 2026-11-22 · profile card and module chips own their clicks: the label match sent "Graph Oracle" to #oracle and a profile reading "Researcher" to #research */
     var dest = destFor(el);
     if (!dest) return;
     e.preventDefault();
@@ -9190,8 +9406,9 @@ function mcOracleHistory() {
   } catch (e) { return []; }
 }
 function mcOracleRequestBody(q) {
-  if (!mcOracleGuidedOn()) return { question: q };
-  var body = { question: q, guided: true, history: mcOracleHistory(), skip: mcOracleSkipNext };
+  var now = window.mcOracleFilesNow, extra = (now && now.ids.length) ? { file_ids: now.ids, conversation_id: String(oracleActiveId || '') } : {};
+  if (!mcOracleGuidedOn()) return Object.assign({ question: q }, extra);
+  var body = Object.assign({ question: q, guided: true, history: mcOracleHistory(), skip: mcOracleSkipNext }, extra);
   mcOracleSkipNext = false;
   return body;
 }
@@ -9228,6 +9445,7 @@ function mcRenderOracleAsk(raw, turnRec) {
     askOracle();
   });
   if (turnRec) turnRec.kind = 'ask';
+  if (window.mcOracleFiles) window.mcOracleFiles.onAsk();   // the attached files go again with the reply to this question
   mcStoreTurnAnswer(d.question, turnRec);
   mcThreadFollow();
 }
@@ -9240,42 +9458,7 @@ function mcRenderOracleAsk(raw, turnRec) {
       .replace(/<p>(\s*Next step:)/, '<p class="oracle-nextstep">$1');
   };
 
-  var SCIENCE_OF = [
-    ['fat', /\b(fat|fats|lipid|lipids|oxidation|aldehydes?|hexanal|decadienal|marbling|oleogel)/i],
-    ['juice', /\b(maillard|strecker|amino acids?|cysteine|methionine|sugars?|ribose|xylose|thiamine|nucleotides?|pyrazines?|precursors?)/i],
-    ['matrix', /\b(matrix|texture|extru\w*|connective|collagen|water[- ]holding|fibres?|fibers?)/i]
-  ];
-  function scienceTopic(q, a) {
-    for (var pass = 0; pass < 2; pass++) {
-      var t = pass === 0 ? q : a;
-      for (var i = 0; i < SCIENCE_OF.length; i++) if (SCIENCE_OF[i][1].test(t || '')) return SCIENCE_OF[i][0];
-    }
-    return null;
-  }
-  var baseFinalize = finalizeAnswer;
-  finalizeAnswer = function (fullText, bodyEl, followsEl, citedIds, relatedEl, turnRec) {
-    baseFinalize.apply(this, arguments);
-    try {
-      var card = bodyEl && bodyEl.closest ? bodyEl.closest('.oracle-answer') : null;
-      if (!card || card.querySelector('.oracle-xactions') || typeof window.mcOpenModule !== 'function') return;
-      var cls = document.body.classList;
-      var q = (turnRec && turnRec.q) || mcOracleActiveQuestion || '';
-      var topic = cls.contains('ff-science_module') ? scienceTopic(q, fullText) : null;
-      var eco = cls.contains('ff-ecosystem_module');
-      if (!topic && !eco) return;
-      var row = document.createElement('div');
-      row.className = 'oracle-xactions';
-      row.innerHTML = (topic ? '<button type="button" class="oracle-xaction" data-x="science">Open in Science →</button>' : '') +
-                      (eco ? '<button type="button" class="oracle-xaction" data-x="ecosystem">Experts on this →</button>' : '');
-      row.querySelectorAll('[data-x]').forEach(function (b) {
-        b.addEventListener('click', function () {
-          if (b.getAttribute('data-x') === 'science') window.mcOpenModule('science', { topic: topic });
-          else window.mcOpenModule('ecosystem', { q: q });
-        });
-      });
-      card.appendChild(row);
-    } catch (e) { /* never break a finished answer over its cross-links */ }
-  };
+
 })();
 </script>
 
@@ -9330,6 +9513,8 @@ function mcRenderOracleAsk(raw, turnRec) {
         Object.keys(flags||{}).forEach(function(k){
           if(flags[k]) document.body.classList.add('ff-'+k);
         });
+        // Denver is on unless the registry explicitly switches him off (older registries have no `denver` entry).
+        if (flags && flags.denver === false) document.body.classList.add('mc-denver-off');
         document.body.classList.add('mc-flags-ready');
         window.dispatchEvent(new Event('mc:flags-ready'));
       })
@@ -9369,9 +9554,6 @@ document.addEventListener('keydown', function(e){
 </script>
 <style>
   /* Release Center in-app overlay — only wired on dev environments. */
-  #rcHint{ position:fixed; bottom:14px; left:14px; z-index:99998; background:rgba(20,14,16,.82); color:#fff;
-           font:600 12px -apple-system,BlinkMacSystemFont,sans-serif; padding:6px 11px; border-radius:999px; display:none; }
-  body.rc-dev #rcHint{ display:block; }
   #rcOverlay{ position:fixed; inset:0; z-index:99999; display:none; background:rgba(20,14,16,.5); }
   #rcOverlay.open{ display:block; }
   #rcPanel{ position:absolute; top:0; right:0; bottom:0; width:min(880px,96vw); background:#fff;
@@ -9382,15 +9564,15 @@ document.addEventListener('keydown', function(e){
   #rcBar button{ border:none; background:#f0e9ea; border-radius:8px; padding:6px 11px; cursor:pointer; font-size:13px; color:#5c2130; }
   #rcFrame{ flex:1; border:none; width:100%; }
 </style>
-<div id="rcHint">Press H · Release Center</div>
+<!-- 2026-12-10 · the H shortcut was removed too (Lior). 2026-12-03 · the "Press H · Release Center" pill was removed (Lior). -->
 <div id="rcOverlay" aria-hidden="true">
   <div id="rcPanel" role="dialog" aria-label="Release Center">
-    <div id="rcBar"><span>MeatCODE · Release Center</span><button type="button" id="rcClose">Close (H / Esc)</button></div>
+    <div id="rcBar"><span>MeatCODE · Release Center</span><button type="button" id="rcClose">Close (Esc)</button></div>
     <iframe id="rcFrame" title="Release Center"></iframe>
   </div>
 </div>
 <script>
-/* In-app Release Center: press H (on dev only) to open/close the control panel as an overlay. */
+/* In-app Release Center overlay (dev only). No keyboard shortcut opens it since 2026-12-10. */
 (function(){
   function enable(){
     document.body.classList.add('rc-dev');
@@ -9404,7 +9586,8 @@ document.addEventListener('keydown', function(e){
       if(e.key==='Escape'){ close(); return; }
       var t=e.target, tag=(t&&t.tagName||'').toLowerCase();
       var typing = tag==='input'||tag==='textarea'||(t&&t.isContentEditable);
-      if((e.key==='h'||e.key==='H') && !typing && !e.metaKey && !e.ctrlKey && !e.altKey){ e.preventDefault(); toggle(); }
+      // 2026-12-10 · Lior: pressing H no longer opens or closes the Release Center. It is opened on the Mac with
+      // release-center.command; Esc and the Close button still close this panel if something else opened it.
     });
   }
   try{
@@ -10172,8 +10355,10 @@ document.addEventListener('keydown', function(e){
   });
 })();
 </script>
-<script src="/app/assets/denver/oracle-companion.js?v=20261103-idle30" defer></script>
-<script src="/app/assets/user-research.js?v=20261101-denver-rating" defer></script>
+<script src="/app/assets/oracle-evidence.js?v=20261117-sources" defer></script>
+<script src="/app/assets/oracle-answer.js?v=20261118-compact" defer></script>
+<script src="/app/assets/denver/oracle-companion.js?v=20261210-notesnoname" defer></script>
+<script src="/app/assets/user-research.js?v=20261201-kg-logs" defer></script>
 <style>
 /* 2026-10-29: release switches govern navigation, starters and deep links. */
 body:not(.ff-maillard_sim) .domain[data-module-simulate],
@@ -10193,6 +10378,12 @@ body:not(.ff-analytics) a[href="/analytics"] {display:none!important}
 </script>
 <script src="/app/assets/environment-badge.js" defer></script>
 <script src="/app/assets/oracle-appearance.js" defer></script>
+<script src="/app/assets/graph-oracle-nav.js" defer></script>
+<script src="/app/assets/oracle-process-map.js?v=20261203" defer></script>
+<script src="/app/assets/account-menu.js?v=20261203b" defer></script>
+<script src="/app/assets/user-landing.js?v=20261203c" defer></script>
+<script src="/app/assets/user-profile.js?v=20261203c" defer></script>
+<script src="/app/assets/ui-refresh.js" defer></script>
 </body>
 </html>
 

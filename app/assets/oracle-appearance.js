@@ -1,4 +1,4 @@
-/* Last updated: 2026-10-29 · Codex · Release Center demo/portrait flags and browser-local avatar selection. */
+/* Last updated: 2026-12-10 14:40 UTC · Claude (Opus 5.5) · a page the server sent in its final state (html[data-mc-flags=server]) is read from its body classes at once; the DEMO label and avatar no longer wait for /api/flags · prev 2026-10-29 · Codex · Release Center demo/portrait flags and browser-local avatar selection. */
 (function(){
  'use strict';
  var DEFAULT='/app/assets/meatcode-avatar.jpg',KEY='mc_oracle_avatar_v1',flags={},dialog;
@@ -33,6 +33,8 @@
   }dialog.showModal();
  }
  var style=document.createElement('style');style.textContent='.topbar .brand-name{display:inline-flex;align-items:center;white-space:nowrap}.mc-demo-label{display:inline-flex;vertical-align:middle;margin-left:8px;padding:3px 7px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface-2);color:var(--wine);font:700 10px/1.2 var(--round,system-ui);letter-spacing:.08em}.mc-avatar-change{width:100%;height:100%;padding:0;border:0;border-radius:50%;overflow:hidden;cursor:pointer;background:var(--wine)}.mc-avatar-change img{display:block;width:100%;height:100%;object-fit:cover}.mc-avatar-change:focus-visible{outline:3px solid var(--wine);outline-offset:4px}#oracle .oracle-empty-state .icon:has(.mc-avatar-change){width:96px;height:96px;overflow:visible}.mc-avatar-dialog{max-width:min(420px,calc(100vw - 32px));padding:26px;border:1px solid var(--line);border-radius:18px;background:var(--surface);color:var(--ink);font:14px/1.5 var(--round,system-ui)}.mc-avatar-dialog button{padding:9px 14px;margin:12px 8px 0 0;border:1px solid var(--line);border-radius:10px;background:var(--wine-mist);color:var(--wine);cursor:pointer}.mc-avatar-dialog input{display:block;margin-top:10px;max-width:100%}';document.head.appendChild(style);
- fetch('/api/flags',{credentials:'same-origin',cache:'no-store'}).then(function(r){if(!r.ok)throw new Error();return r.json();}).then(function(value){flags=value||{};apply();}).catch(function(){});
+ if(document.documentElement.getAttribute('data-mc-flags')==='server'){   /* sent by the server in its final state: no second request, no late change */
+  var on=function(k){return document.body.classList.contains('ff-'+k);};flags={demo_badge:on('demo_badge'),meatcode_avatar:on('meatcode_avatar')};apply();
+ }else fetch('/api/flags',{credentials:'same-origin',cache:'no-store'}).then(function(r){if(!r.ok)throw new Error();return r.json();}).then(function(value){flags=value||{};apply();}).catch(function(){});
  var thread=document.getElementById('oracleThread');if(thread)new MutationObserver(function(){apply();}).observe(thread,{childList:true,subtree:true});
 })();
