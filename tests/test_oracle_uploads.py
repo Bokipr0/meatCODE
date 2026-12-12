@@ -164,6 +164,28 @@ class SwitchTests(unittest.TestCase):
         self.assertFalse(u.enabled(dict(DEV, ORACLE_UPLOADS="0")))
         self.assertFalse(u.enabled({"APP_ENV": "dev"}))                              # nowhere to store
 
+    def test_the_release_center_switch_decides_when_the_web_server_supplies_it(self):
+        with patch.dict(os.environ, {"APP_ENV": "dev", "DATABASE_URL": "postgres://x/dev"}, clear=False):
+            os.environ.pop("ORACLE_UPLOADS", None)
+            with patch.object(u, "FLAG", lambda: False):
+                self.assertFalse(u.enabled())                                         # switched off in the Release Center
+            with patch.object(u, "FLAG", lambda: True):
+                self.assertTrue(u.enabled())
+                with patch.dict(os.environ, {"ORACLE_UPLOADS": "0"}):
+                    self.assertFalse(u.enabled())                                     # the server's own off switch wins
+            def broken():
+                raise RuntimeError("flags unreadable")
+            with patch.object(u, "FLAG", broken):
+                self.assertFalse(u.enabled())
+
+    def test_the_switch_is_registered_for_staging_only(self):
+        flags = json.loads((ROOT / "Release Center" / "features.json").read_text())["flags"]
+        self.assertEqual((flags["oracle_uploads"]["dev"], flags["oracle_uploads"]["prod"]), (True, False))
+        self.assertIn('oracle_uploads.FLAG = lambda: _flag_on("oracle_uploads")', (ROOT / "server/meatcode_server.py").read_text())
+        for key in ("oracle_uploads", "mcp_graph_engine", "graph_oracle"):
+            for field in ("label", "description", "kind", "added", "status", "where"):
+                self.assertTrue(flags[key].get(field), (key, field))
+
     def test_production_uses_the_research_database_and_staging_its_own_dev_database(self):
         prod = {"APP_ENV": "prod", "DATABASE_URL": "postgres://x/science", "RESEARCH_DATABASE_URL": "postgres://x/research"}
         self.assertEqual(u.database_url(prod), "postgres://x/research")

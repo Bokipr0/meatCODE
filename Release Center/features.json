@@ -18,7 +18,7 @@
       "dev": "boolean — ON in the dev environment.",
       "prod": "boolean — ON in production."
     },
-    "last_updated": "2026-12-03 UTC · Claude (Fable 5.2) · sidebar_profile_card (the demo person card; dev off); user_landing asks for organisation and role. Prev: 2026-12-03 UTC · Claude (Fable 5.2) · add user_landing, user_profile and ui_refresh (all off in dev and prod until Lior switches them on); preserve every existing switch."
+    "last_updated": "2026-12-12 UTC · Claude (Fable 5.2) · add oracle_uploads (file attachments, a real switch) and mcp_graph_engine (record only); graph_oracle brought up to date (hosted graph, narrowing, cut-off recovery, attachments). Prev: 2026-12-03 UTC · Claude (Fable 5.2) · sidebar_profile_card (the demo person card; dev off); user_landing asks for organisation and role. Prev: 2026-12-03 UTC · Claude (Fable 5.2) · add user_landing, user_profile and ui_refresh (all off in dev and prod until Lior switches them on); preserve every existing switch."
   },
   "flags": {
     "new_logo": {
@@ -466,19 +466,50 @@
     },
     "graph_oracle": {
       "label": "Knowledge Graph Oracle",
-      "description": "Separate graph-only Oracle: ask the connected LightRAG graph, explore five process stages (precursors, reactions, volatiles, descriptors, methods) with evidence by entity ID, refine maps and continue from an earlier map in a new chat.",
+      "description": "Separate graph Oracle: asks the hosted LightRAG knowledge graph (search by meaning over the whole paper collection), narrows a broad request with up to two short questions per subject, answers in a short reply with expandable detail, and draws five process stages (precursors, reactions, volatiles, descriptors, methods) with evidence by entity ID. Maps can be refined and continued in a new chat.",
       "kind": "screen",
       "added": "2026-11-17",
-      "updated": "2026-11-22",
+      "updated": "2026-12-12",
       "status": "preview",
       "where": {
         "screen": "Graph Oracle module — 'Graph Oracle' button in the top nav (in-app #graphoracle scene, iframing /app/modules/graph-oracle.html) and the standalone page with the same banner and GFI logo",
         "spot": "Nav button after Science/Ecosystem, added by app/assets/graph-oracle-nav.js only when /api/graph-oracle/status reports ready; routes /api/graph-oracle/status|ask|feedback.",
         "file": "app/meatcode_mockup.html + app/modules/graph-oracle.html + app/modules/graph-oracle.js + app/modules/graph-oracle.css + app/assets/graph-oracle-nav.js + server/graph_oracle.py"
       },
-      "destination": "Local demo for now. Needs expert scoring of answer quality and a decision on promoting the LightRAG graph into Neon before any staging/production use (platform_docs/GRAPH_ORACLE_DEMO.md).",
+      "destination": "On staging for the team. Needs expert scoring of answer quality and Lior's approval before production (platform_docs/GRAPH_ORACLE_DEMO.md).",
       "url": "/app/modules/graph-oracle.html",
-      "note": "Not gated by these switches: availability depends on KG_ORACLE_GRAPH_PATH (a local LightRAG GraphML export, no Neon retrieval), which is configured locally only; staging and production report not ready. Run locally via Release Center/demo-graph-oracle.command. Feedback is stored as unverified, provenance-labelled graph overlay nodes.",
+      "note": "Not gated by these switches: it is available where the server is connected to the hosted graph (KG_ORACLE_REMOTE_URL + key; staging yes, production no). Since 2026-12-09: a new subject gets its own clarifying questions, an answer to a still-broad request takes one stated reading and offers the other directions as buttons, answers have a word limit, and a reply cut off by the model is repaired or asked again instead of failing. Since 2026-12-10: files can be attached (switch oracle_uploads). Feedback is stored as unverified, provenance-labelled graph overlay notes.",
+      "dev": true,
+      "prod": false
+    },
+    "oracle_uploads": {
+      "label": "File attachments in the Oracle and the Graph Oracle",
+      "description": "Attach a PDF, Word (.docx), Excel (.xlsx), PNG or JPG file to a question in either Oracle. The Oracle reads the file with its answer, and the whole file is kept in the research logs with the session, the question and who uploaded it.",
+      "kind": "feature",
+      "added": "2026-12-10",
+      "updated": "2026-12-12",
+      "status": "preview",
+      "where": {
+        "screen": "Oracle (paperclip in the ask box) and Graph Oracle (Attach button in the ask box)",
+        "spot": "A picked file is sent at once to POST /api/oracle/uploads; the next question names it (file_ids). GET /api/oracle/uploads/config tells the pages whether the switch is on.",
+        "file": "server/oracle_uploads.py · server/meatcode_server.py · server/graph_oracle.py · app/meatcode_mockup.html · app/modules/graph-oracle.js · db/migrations/0043 + 0044"
+      },
+      "note": "Up to 10 MB a file (images 4 MB), three files a question. Stored in user_research.uploaded_files, each file in the column of its own format (pdf_file, docx_file, xlsx_file, png_file, jpg_file). Staging files go to the dev database; the production table exists and is empty. Everyone's files are kept (Lior, 2026-12-10), not only consented research sessions; no retention rule yet. Only the browser session that uploaded a file, or the same signed-in person, can ask about it. ORACLE_UPLOADS=0 on a server forces it off whatever this switch says.",
+      "dev": true,
+      "prod": false
+    },
+    "mcp_graph_engine": {
+      "label": "MCP service: Graph Oracle retrieval",
+      "description": "The invited-collaborator MCP service (ChatGPT connector) searches the knowledge graph with the Graph Oracle's own retrieval: the whole hosted graph, search by meaning, name-match fallback. Before, it matched words on a small demo copy.",
+      "kind": "feature",
+      "added": "2026-12-12",
+      "status": "preview",
+      "where": {
+        "screen": "Not a screen of this site: the separate Render service meatcode-mcp (https://meatcode-mcp.onrender.com), tool search_knowledge_graph",
+        "spot": "Branch codex/private-mcp-pilot. /healthz on that service reports graph_engine (graph_oracle or lexical_demo) and graph_passages.",
+        "file": "server/mcp_pilot/backend.py · server/mcp_pilot/main.py · server/mcp_pilot/hosted.py (MCP branch) · platform_docs/MCP_HOSTED_ACCESS.md"
+      },
+      "note": "Not gated by these switches: it is set on the MCP service itself (KG_ORACLE_REMOTE_URL + key = on; MCP_GRAPH_ENGINE=0 = the earlier demo). The two columns here only record the state: on for the invited pilot, no production counterpart. Source passages (paper text) are withheld from MCP results unless MCP_GRAPH_PASSAGES=1 is set there; that is Lior's decision. Validated 2026-12-12 against the engine on ten queries: same relations, 99.6-99.8 % same entities.",
       "dev": true,
       "prod": false
     },

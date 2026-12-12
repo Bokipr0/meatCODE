@@ -1,4 +1,4 @@
-# Last updated: 2026-12-10 16:40 UTC · Claude (Fable 5.2) · the whole file is stored in the column of its own format (pdf_file, docx_file, xlsx_file, png_file, jpg_file; migration 0044). Prior: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · first version: files a person attaches in the Oracle or the Graph Oracle are stored whole (research logs, table user_research.uploaded_files) with who, which session and which question, and are read by the model with the question
+# Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · on/off follows the Release Center switch `oracle_uploads` (FLAG, set by the web server). Prior: 2026-12-10 16:40 UTC · Claude (Fable 5.2) · the whole file is stored in the column of its own format (pdf_file, docx_file, xlsx_file, png_file, jpg_file; migration 0044). Prior: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · first version: files a person attaches in the Oracle or the Graph Oracle are stored whole (research logs, table user_research.uploaded_files) with who, which session and which question, and are read by the model with the question
 """Files attached to an Oracle question (xlsx, pdf, docx, png, jpg).
 
   * The whole file is stored, byte for byte, in the research-logs database (migrations 0043 + 0044), in the column
@@ -52,13 +52,24 @@ class UploadError(ValueError):
     """Something the person can fix (wrong type, too large, unreadable). The message is shown to them."""
 
 
+FLAG = None        # set by the web server: a function that says whether the Release Center switch `oracle_uploads` is on here
+
+
 def enabled(environ=None):
+    """On when the Release Center switch `oracle_uploads` is on for this environment (dev column on staging, prod column
+    in production) and there is a database to store in. ORACLE_UPLOADS=0 on a server forces it off; =1 forces it on.
+    Without the web server (tests, tools) the earlier rule holds: on for the dev site only."""
     env = os.environ if environ is None else environ
     switch = str(env.get('ORACLE_UPLOADS', '')).strip().lower()
     if switch in ('1', 'true', 'yes', 'on'):
         return bool(database_url(env))
     if switch in ('0', 'false', 'no', 'off'):
         return False
+    if FLAG is not None and environ is None:
+        try:
+            return bool(FLAG()) and bool(database_url(env))
+        except Exception:
+            return False
     return str(env.get('APP_ENV', 'prod')).strip().lower() == 'dev' and bool(database_url(env))
 
 

@@ -648,6 +648,7 @@ except Exception as _e:
 # On by default on the dev/staging site only (ORACLE_UPLOADS overrides); module missing -> both Oracles as before.
 try:
     import oracle_uploads
+    oracle_uploads.FLAG = lambda: _flag_on("oracle_uploads")     # the Release Center switch decides (dev / prod column)
 except Exception as _e:
     oracle_uploads = None
     sys.stderr.write("[oracle-uploads] module unavailable: %s\n" % str(_e)[:200])
