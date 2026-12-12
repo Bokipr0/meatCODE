@@ -1392,6 +1392,17 @@ class Handler(SimpleHTTPRequestHandler):
             pass
 
     # ─── Release Center: local-only admin capability check ───
+    def _uploads_admin(self):
+        """May this caller list and download every uploaded file? The local Release Center cockpit, or a signed-in
+        person named in AUDIT_ADMIN_EMAILS (the same people who may open the per-person audit)."""
+        if self._local_admin_ok():
+            return True
+        try:
+            user = self._session_user()
+            return bool(user and user_accounts.is_audit_admin(user, os.environ))
+        except Exception:
+            return False
+
     def _local_admin_ok(self):
         # These powers exist ONLY on your local cockpit: RELEASE_CENTER=1 is set solely by
         # release-center.command / run-local on your Mac (never on Render), AND the caller
@@ -1745,6 +1756,25 @@ class Handler(SimpleHTTPRequestHandler):
             return graph_oracle.handle(self, "status", client, MODEL)
         if path == "/api/oracle/uploads/config":       # whether a file can be attached here, and the limits
             return self._send_json(oracle_uploads.config() if oracle_uploads else {"enabled": False})
+        if path == "/api/admin/uploads":               # every stored file, newest first, no content (admin only)
+            if oracle_uploads is None:
+                return self._send_json({"error": "not found"}, 404)
+            return oracle_uploads.handle_list(self, self._uploads_admin())
+        if path.startswith("/api/oracle/uploads/") and path.endswith("/download"):
+            # The stored file exactly as it was uploaded: its uploader (signed in) or an admin. See oracle_uploads.py.
+            if oracle_uploads is None:
+                return self._send_json({"error": "not found"}, 404)
+            admin = self._uploads_admin()
+            sent = oracle_uploads.handle_download(self, path[len("/api/oracle/uploads/"):-len("/download")], admin)
+            if sent:
+                try:
+                    user = self._session_user()
+                    if user:
+                        user_accounts.audit(_acct_store()[0], user["id"], "upload_downloaded",
+                                            user_accounts.session_ref(self.headers), self.headers, detail=sent["file_id"])
+                except Exception:
+                    pass
+            return
         if path in ("/api/research/dashboard","/api/research/transcript","/api/research/journey"):
             if research_dashboard is None:
                 return self._send_json({"error": "Research dashboard unavailable."}, 503)

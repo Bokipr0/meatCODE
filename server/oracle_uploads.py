@@ -1,4 +1,5 @@
 # Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · on/off follows the Release Center switch `oracle_uploads` (FLAG, set by the web server). Prior: 2026-12-10 16:40 UTC · Claude (Fable 5.2) · the whole file is stored in the column of its own format (pdf_file, docx_file, xlsx_file, png_file, jpg_file; migration 0044). Prior: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · first version: files a person attaches in the Oracle or the Graph Oracle are stored whole (research logs, table user_research.uploaded_files) with who, which session and which question, and are read by the model with the question
+# 2026-12-12 UTC · Claude (Fable 5.2) · stored files can be downloaded exactly as uploaded: handle_download, handle_list, PgStore.listing / fetch.
 """Files attached to an Oracle question (xlsx, pdf, docx, png, jpg).
 
   * The whole file is stored, byte for byte, in the research-logs database (migrations 0043 + 0044), in the column
@@ -351,6 +352,10 @@ COLUMNS = ('file_id', 'environment', 'oracle', 'file_name', 'file_format', 'medi
            'auth_kind', 'user_id', 'user_email', 'user_display_name', 'login_session_ref', 'user_agent', 'site_commit')
 
 
+LIST_COLUMNS = ('file_id', 'created_at', 'oracle', 'file_name', 'file_format', 'media_type', 'size_bytes', 'sha256',
+                'auth_kind', 'user_id', 'user_email', 'user_display_name', 'conversation_id', 'question', 'use_count')
+
+
 class PgStore:
     def __init__(self, url):
         self.url = url
@@ -388,6 +393,34 @@ class PgStore:
         finally:
             conn.close()
         return [found[i] for i in file_ids if i in found]
+
+    def listing(self, environment, limit=500):
+        """What is stored, newest first, without any file content."""
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute('SELECT %s FROM user_research.uploaded_files WHERE environment = %%s '
+                            'ORDER BY created_at DESC LIMIT %%s' % ', '.join(LIST_COLUMNS), (environment, int(limit)))
+                return [dict(zip(LIST_COLUMNS, row)) for row in cur.fetchall()]
+        finally:
+            conn.close()
+
+    def fetch(self, file_id, environment):
+        """One stored file with its bytes, or None."""
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute('SELECT file_id::text, file_name, file_format, media_type, size_bytes, sha256, user_id, '
+                            'COALESCE(pdf_file, docx_file, xlsx_file, png_file, jpg_file, content) '
+                            'FROM user_research.uploaded_files WHERE file_id = %s::uuid AND environment = %s',
+                            (file_id, environment))
+                r = cur.fetchone()
+        finally:
+            conn.close()
+        if not r or r[7] is None:
+            return None
+        return dict(file_id=r[0], file_name=r[1], file_format=r[2], media_type=r[3], size_bytes=r[4], sha256=r[5],
+                    user_id=r[6], content=bytes(r[7]))
 
     def used(self, file_ids, question, conversation_id):
         conn = self._connect()
@@ -495,3 +528,91 @@ def files_for(handler, body, oracle, question, environ=None, loader=None, marker
 def public(files):
     """What the page may show about the files that were read (never content)."""
     return [dict(file_id=f['file_id'], name=f['file_name'], format=f['file_format']) for f in files]
+
+
+
+# ---- downloading a stored file exactly as it was uploaded ------------------------------------------------------
+FILE_ID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+
+
+def may_download(row, person, admin):
+    """An admin may download any file; a signed-in person the files they uploaded while signed in. A file uploaded
+    without an account belongs to a browser session, which a plain link cannot prove, so only an admin gets it."""
+    if admin:
+        return True
+    return bool(person and row.get('user_id') is not None and person.get('id') == row.get('user_id'))
+
+
+def attachment_name(name, kind):
+    """The stored name, safe for a download header, always ending in the format the bytes really are."""
+    name = re.sub(r'[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069"\\/]+', ' ', str(name or '')).strip().strip('.') or 'file'
+    if not name.lower().endswith('.' + kind) and not (kind == 'jpg' and name.lower().endswith('.jpeg')):
+        name += '.' + kind
+    if len(name) > 150:                              # shorten the name, never the extension
+        stem, ext = name.rsplit('.', 1)
+        name = stem[:150 - len(ext) - 1].rstrip() + '.' + ext
+    return name
+
+
+def handle_list(handler, admin, environ=None, lister=None):
+    """GET /api/admin/uploads: every stored file of this environment, newest first, without content. Admin only;
+    anyone else gets the same 404 as an address that does not exist."""
+    if not admin or not database_url(environ):
+        return handler._send_json({'error': 'not found'}, 404)
+    try:
+        rows = (lister or store(environ).listing)(environment(environ))
+    except Exception as error:
+        sys.stderr.write('[oracle-uploads] list failed: %s\n' % type(error).__name__)
+        return handler._send_json({'error': 'The file list is unavailable right now.'}, 503)
+    files = []
+    for row in rows:
+        row = dict(row)
+        row['file_id'] = str(row['file_id'])
+        row['created_at'] = row['created_at'].isoformat() if hasattr(row.get('created_at'), 'isoformat') else row.get('created_at')
+        row['question'] = _clip(row.get('question'), 300)
+        row['download'] = '/api/oracle/uploads/%s/download' % row['file_id']
+        files.append(row)
+    return handler._send_json({'environment': environment(environ), 'files': files})
+
+
+def handle_download(handler, file_id, admin, environ=None, fetcher=None):
+    """GET /api/oracle/uploads/<file_id>/download: the stored bytes, unchanged, as an attachment with the original
+    name and media type. The reply carries the file's sha256 so the copy can be checked. Returns the row it sent
+    (without content) or None."""
+    file_id = str(file_id or '').lower()
+    if not FILE_ID.fullmatch(file_id) or not database_url(environ):
+        handler._send_json({'error': 'not found'}, 404)
+        return None
+    try:
+        person = handler._session_user() if hasattr(handler, '_session_user') else None
+    except Exception:
+        person = None
+    if not admin and not person:                     # nobody to give it to: answer before reading anything
+        handler._send_json({'error': 'not found'}, 404)
+        return None
+    try:
+        row = (fetcher or store(environ).fetch)(file_id, environment(environ))
+    except Exception as error:
+        sys.stderr.write('[oracle-uploads] download failed: %s\n' % type(error).__name__)
+        handler._send_json({'error': 'The file is unavailable right now.'}, 503)
+        return None
+    if not row or not may_download(row, person, admin):
+        handler._send_json({'error': 'not found'}, 404)
+        return None
+    data = row['content']
+    if len(data) != row['size_bytes'] or hashlib.sha256(data).hexdigest() != row['sha256']:
+        sys.stderr.write('[oracle-uploads] stored file %s does not match its recorded size or sha256\n' % file_id)
+        handler._send_json({'error': 'The stored file is damaged.'}, 500)
+        return None
+    name = attachment_name(row['file_name'], row['file_format'])
+    plain = name.encode('ascii', 'replace').decode('ascii').replace('?', '_')
+    handler.send_response(200)
+    handler.send_header('Content-Type', FORMATS.get(row['file_format'], 'application/octet-stream'))
+    handler.send_header('Content-Disposition', 'attachment; filename="%s"; filename*=UTF-8\'\'%s' % (plain, urllib.parse.quote(name)))
+    handler.send_header('Content-Length', str(len(data)))
+    handler.send_header('X-File-SHA256', row['sha256'])
+    handler.send_header('X-Content-Type-Options', 'nosniff')
+    handler.send_header('Cache-Control', 'private, no-store')
+    handler.end_headers()
+    handler.wfile.write(data)
+    return {k: v for k, v in row.items() if k != 'content'}
