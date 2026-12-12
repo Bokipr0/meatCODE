@@ -1,0 +1,548 @@
+# Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · first version: blind test of the two Oracles behind one Ask box (switch oracle_ab, staging only)
+"""Blind test of the two Oracles behind one Ask box (switch `oracle_ab`; platform_docs/ORACLE_AB_TEST.md).
+
+Lior, 2026-12-12. Every question is answered by BOTH engines behind the scenes:
+  corpus : the classic Oracle (full-text retrieval over the papers in Neon);
+  graph  : the Knowledge Graph Oracle (retrieval through the hosted graph).
+The tester sees ONE answer, from the engine that is currently "visible" for them (corpus at the start). After every
+PAIR_AFTER single answers the next question shows both answers side by side, as "Answer A" and "Answer B" in a random
+order, and asks which one they prefer. The preferred engine becomes the visible one until the next vote. Tie, both
+bad and skip leave it as it was. The page is never told which engine wrote an answer.
+
+Rules kept here:
+  * both answers go through one format (short answer, detail, numbered sources) so the layout does not name the engine;
+  * the hidden answer is stored too, from a background thread that never delays the reply;
+  * a paired question waits for both answers and shows them together (speed would otherwise name the engine);
+  * the engine behind A and B is stored with the turn and never sent to the browser;
+  * a tester is the signed-in person, else an ID derived from a random browser token (the token is not stored);
+  * nothing is asked before the tester agreed to the test wording (CONSENT_VERSION).
+
+Tables: schema oracle_ab in the server's own database (migration 0046). No database (a local run): kept in memory.
+"""
+import hashlib
+import json
+import os
+import random
+import re
+import sys
+import threading
+import time
+import uuid
+
+ENGINES = ('corpus', 'graph')
+START_ENGINE = 'corpus'
+CONSENT_VERSION = '2026-12-12'
+PAIRED_CHOICES = ('A', 'B', 'tie', 'both_bad', 'skip')
+SINGLE_CHOICES = ('up', 'down')
+REASONS = ('more_accurate', 'better_sources', 'clearer', 'more_practical', 'more_complete',
+           'too_long', 'wrong', 'missing_source', 'unclear', 'off_topic')
+WAIT_SECONDS = 170
+DETAIL_MARKER = '[[MEATCODE_DETAILS]]'
+
+
+def pair_after(environ=None):
+    """How many single answers come between two side-by-side questions (ORACLE_AB_PAIR_AFTER, default 2)."""
+    try:
+        return max(0, min(20, int((os.environ if environ is None else environ).get('ORACLE_AB_PAIR_AFTER', '2'))))
+    except ValueError:
+        return 2
+
+
+# ── Who is asking ───────────────────────────────────────────────────────────────────────────────────────────
+def tester_key(person, token):
+    """Stable ID of the tester: the signed-in person, else derived from the browser's random token. '' = none."""
+    if person and person.get('id') is not None:
+        return 'u:%s' % person['id']
+    token = str(token or '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{16,100}', token):
+        return ''
+    return 's:' + hashlib.sha256(('oracle-ab|' + token).encode()).hexdigest()[:40]
+
+
+def graph_owner(key):
+    """The session name the Graph Oracle files this tester's maps under (its own format: letters, digits, - and _)."""
+    return 'oracle-ab-' + hashlib.sha256(str(key).encode()).hexdigest()[:40]
+
+
+def clean_code(value):
+    """The tester's link code (?t=<code>), when the page has one. Letters, digits, - and _ only."""
+    value = str(value or '').strip()
+    return value if re.fullmatch(r'[A-Za-z0-9_-]{1,40}', value) else None
+
+
+# ── One format for both engines ─────────────────────────────────────────────────────────────────────────────
+def _clip(value, limit):
+    return ''.join(c for c in str(value or '') if c in '\n\t' or ord(c) >= 32)[:limit]
+
+
+def split_detail(text):
+    short, _, detail = str(text or '').partition(DETAIL_MARKER)
+    return short.strip(), detail.strip()
+
+
+# Words after which a graph mark is read as the noun of the sentence ("driven by [Hexanal]"), not as a citation.
+NOUN_BEFORE = frozenset('by of as notably especially like in from the a an and or with to into including via between both '
+                        'is are than on for e.g i.e namely'.split())
+
+
+def renumber(short, detail, resolve, keep_names=False):
+    """Rewrite each engine's own citation marks ([123] for a paper, [Entity name] for a graph record) as [1], [2]...
+    in order of first use. resolve(token) gives the list of sources a mark stands for; a mark that stands for nothing
+    is removed. keep_names (graph): the graph engine writes a mark either AS the noun ("driven by [Hexanal] (formed
+    ...") or after the statement as a citation ("... of cooked meat [Meaty Aroma]."). The name stays as text in the
+    first case and is dropped in the second (relation labels are written in the second way).
+    Returns (short, detail, sources) where each source has n, title, meta and url."""
+    sources, seen = [], {}
+
+    def number(source):
+        key = source.get('key') or source.get('title')
+        if key not in seen:
+            seen[key] = len(sources) + 1
+            sources.append(dict(n=seen[key], title=_clip(source.get('title'), 300), meta=_clip(source.get('meta'), 200),
+                                url=source.get('url') or ''))
+        return seen[key]
+
+    def swap(match):
+        token = match.group(1).strip()
+        found = resolve(token)
+        marks = ''.join('[%d]' % n for n in dict.fromkeys(number(s) for s in found)) if found else ''
+        if not keep_names or re.fullmatch(r'[\d\s,;]+', token):
+            return marks                                    # a paper number
+        before, after = match.string[:match.start()], match.string[match.end():]
+        sentence = re.split(r'[.!?\n]', before)[-1][-120:].lower()
+        if token.lower() in sentence:
+            return marks                                    # the sentence just said it: the mark is only a citation
+        last = re.findall(r"[A-Za-z.]+|\(", before[-24:])
+        noun = bool(re.match(r'\s*[A-Za-z0-9(]', after)) or (last and last[-1].lower().rstrip('.') in NOUN_BEFORE) or before.rstrip().endswith('(')
+        return (token + marks) if noun else marks
+
+    def tidy(text):
+        text = re.sub(r'\[([^\[\]\n]{1,200})\]', swap, text)
+        text = re.sub(r'[ \t]+(\[\d+\])', r'\1', text)             # "word [1]" -> "word[1]"
+        text = re.sub(r'\s*\(?\bdoi-[0-9a-f]{12,}(\.[a-z.]+)?\)?', '', text)   # a hashed file name is not for the reader
+        text = re.sub(r'\(\s*\)', '', text)
+        text = re.sub(r'[ \t]+([.,;:])', r'\1', text)               # a removed mark leaves " ." behind
+        text = re.sub(r',+([.;:])', r'\1', text)                    # ... or ",."
+        return re.sub(r'[ \t]{2,}', ' ', text).strip()
+
+    return tidy(short), tidy(detail), sources
+
+
+def paper_source(row):
+    """A paper of the corpus as a source line: title, journal and year, link."""
+    url = row.get('url') or (('https://doi.org/' + row['doi']) if row.get('doi') else '')
+    meta = ' · '.join(str(v) for v in (row.get('journal'), row.get('year')) if v)
+    return dict(key='p:%s' % row.get('id'), title=row.get('title') or 'Untitled paper', meta=meta,
+                url=url if str(url).startswith(('http://', 'https://')) else '')
+
+
+def corpus_resolver(rows):
+    by_id = {str(row.get('id')): paper_source(row) for row in rows}
+
+    def resolve(token):
+        return [by_id[t] for t in (p.strip() for p in re.split(r'[,;]', token)) if t in by_id]
+    return resolve
+
+
+def paper_stem(file_name):
+    """The graph's file name for a paper without its technical endings ("275.tei.xml" -> "275")."""
+    name = str(file_name or '').strip()
+    for _ in range(4):
+        name = re.sub(r'\.(tei\.xml|xml|pdf|txt|md|json)$', '', name, flags=re.I)
+    return name
+
+
+def paper_title(file_name):
+    stem = paper_stem(file_name)
+    hashed = re.fullmatch(r'doi-([0-9a-f]{8})[0-9a-f]{8,}', stem)
+    if hashed:                                              # a paper the graph knows only by a hashed file name
+        return 'Paper without a stored title (ref %s)' % hashed.group(1)
+    name = re.sub(r'\s*-\s*searchable$', '', stem, flags=re.I)
+    return re.sub(r'\s+', ' ', name.replace('_', ' ')).strip() or 'Paper'
+
+
+def graph_resolver(nodes, lookup=None):
+    """lookup(ids) gives the corpus rows of papers the graph names by their corpus number ("275.tei.xml"), so those
+    appear with their real title, journal and year, exactly as the corpus engine lists them. Best effort."""
+    files = list(dict.fromkeys(p for node in nodes or [] for p in (node.get('papers') or [])[:2]))
+    known, numbers = {}, [paper_stem(p) for p in files if paper_stem(p).isdigit()]
+    if lookup and numbers:
+        try:
+            known = {str(row.get('id')): paper_source(row) for row in lookup(list(dict.fromkeys(numbers))[:60])}
+        except Exception as error:
+            sys.stderr.write('[oracle-ab] paper titles not read: %s\n' % type(error).__name__)
+
+    def source(file_name):
+        return known.get(paper_stem(file_name)) or dict(key='g:' + file_name, title=paper_title(file_name), meta='', url='')
+
+    by_id = {}
+    for node in nodes or []:
+        papers = [source(p) for p in (node.get('papers') or [])[:2]]
+        for name in (node.get('id'), node.get('name')):
+            if name:
+                by_id[str(name).strip().lower()] = papers
+
+    def resolve(token):                                     # None = not a record of this answer
+        if token.lower() in by_id:
+            return by_id[token.lower()]
+        parts = [by_id.get(part.strip().lower()) for part in re.split(r'[;,]', token)]
+        if len(parts) < 2 or any(p is None for p in parts):
+            return None
+        return [source for p in parts for source in p]
+    return resolve
+
+
+def shaped(engine, short, detail, resolve, extra=None, keep_names=False):
+    """One answer in the shared shape. `extra` is kept in the log only (never sent to the page)."""
+    short, detail, sources = renumber(_clip(short, 6000), _clip(detail, 12000), resolve, keep_names)
+    if not short:
+        raise ValueError('empty answer')
+    return dict(engine=engine, short=short, detail=detail, sources=sources, extra=extra or {})
+
+
+def public(answer, slot):
+    """What the page gets for one answer: a slot letter and the text. No engine, no timing, no log fields."""
+    return dict(slot=slot, short=answer['short'], detail=answer['detail'], sources=answer['sources'])
+
+
+# ── Storage ─────────────────────────────────────────────────────────────────────────────────────────────────
+class MemoryStore:
+    """Used when the server has no database (a local run) and by the tests. Same behaviour as PgStore."""
+    def __init__(self):
+        self.testers, self.turns, self.votes, self.lock = {}, {}, {}, threading.Lock()
+
+    def tester(self, key, code=None):
+        with self.lock:
+            row = self.testers.setdefault(key, dict(tester_key=key, tester_code=code, consent_version=None,
+                                                    visible_engine=START_ENGINE, singles_since_pair=0))
+            if code and not row['tester_code']:
+                row['tester_code'] = code
+            return dict(row)
+
+    def consent(self, key, version):
+        with self.lock:
+            self.testers[key]['consent_version'] = version
+
+    def open_turn(self, turn):
+        with self.lock:
+            self.turns[turn['turn_id']] = dict(turn, answers={}, vote=None)
+
+    def close_turn(self, turn_id, key, fields, counter):
+        with self.lock:
+            self.turns[turn_id].update(fields)
+            if counter is not None:
+                self.testers[key]['singles_since_pair'] = counter
+
+    def save_answer(self, turn_id, engine, record):
+        with self.lock:
+            if turn_id in self.turns:
+                self.turns[turn_id]['answers'][engine] = record
+
+    def turn(self, turn_id, key):
+        with self.lock:
+            row = self.turns.get(turn_id)
+            return dict(row) if row and row['tester_key'] == key else None
+
+    def vote(self, turn_id, key, vote, visible):
+        with self.lock:
+            self.votes[turn_id] = dict(vote)
+            if visible:
+                self.testers[key]['visible_engine'] = visible
+
+
+class PgStore:
+    def __init__(self, url):
+        self.url = url
+
+    def _run(self, sql, args=(), fetch=False):
+        import psycopg2
+        import psycopg2.extras
+        connection = psycopg2.connect(self.url, connect_timeout=10)
+        try:
+            with connection, connection.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cursor:
+                cursor.execute(sql, args)
+                return [dict(r) for r in cursor.fetchall()] if fetch else None
+        finally:
+            connection.close()
+
+    def tester(self, key, code=None):
+        return self._run(
+            "INSERT INTO oracle_ab.tester (tester_key, tester_code, visible_engine) VALUES (%s, %s, %s) "
+            "ON CONFLICT (tester_key) DO UPDATE SET last_seen_at = now(), "
+            "tester_code = COALESCE(oracle_ab.tester.tester_code, EXCLUDED.tester_code) "
+            "RETURNING tester_key, tester_code, consent_version, visible_engine, singles_since_pair",
+            (key, code, START_ENGINE), fetch=True)[0]
+
+    def consent(self, key, version):
+        self._run("UPDATE oracle_ab.tester SET consent_version = %s, consented_at = now() WHERE tester_key = %s", (version, key))
+
+    def open_turn(self, turn):
+        self._run(
+            "INSERT INTO oracle_ab.turn (turn_id, tester_key, tester_code, environment, question, planned_mode, "
+            "visible_engine, pair_after, server_commit, flags) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (turn['turn_id'], turn['tester_key'], turn.get('tester_code'), turn['environment'], turn['question'],
+             turn['planned_mode'], turn['visible_engine'], turn['pair_after'], turn.get('server_commit'),
+             json.dumps(turn.get('flags') or {})))
+
+    def close_turn(self, turn_id, key, fields, counter):
+        self._run(
+            "WITH t AS (UPDATE oracle_ab.turn SET mode = %s, shown = %s, slot_a = %s, slot_b = %s, error = %s, "
+            "total_ms = %s, answered_at = now() WHERE turn_id = %s AND tester_key = %s RETURNING 1) "
+            "UPDATE oracle_ab.tester SET singles_since_pair = COALESCE(%s, singles_since_pair) "
+            "WHERE tester_key = %s AND EXISTS (SELECT 1 FROM t)",
+            (fields.get('mode'), json.dumps(fields.get('shown') or []), fields.get('slot_a'), fields.get('slot_b'),
+             fields.get('error'), fields.get('total_ms'), turn_id, key, counter, key))
+
+    def save_answer(self, turn_id, engine, record):
+        self._run(
+            "INSERT INTO oracle_ab.answer (turn_id, engine, ok, short, detail, sources, error, latency_ms, extra) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (turn_id, engine) DO NOTHING",
+            (turn_id, engine, record['ok'], record.get('short'), record.get('detail'),
+             json.dumps(record.get('sources') or []), record.get('error'), record.get('latency_ms'),
+             json.dumps(record.get('extra') or {}, default=str)))
+
+    def turn(self, turn_id, key):
+        rows = self._run("SELECT turn_id, tester_key, mode, slot_a, slot_b FROM oracle_ab.turn "
+                         "WHERE turn_id = %s AND tester_key = %s", (turn_id, key), fetch=True)
+        return rows[0] if rows else None
+
+    def vote(self, turn_id, key, vote, visible):
+        self._run(
+            "WITH v AS (INSERT INTO oracle_ab.vote (turn_id, tester_key, choice, chosen_engine, reasons, comment, decision_ms) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (turn_id) DO UPDATE SET choice = EXCLUDED.choice, "
+            "chosen_engine = EXCLUDED.chosen_engine, reasons = EXCLUDED.reasons, comment = EXCLUDED.comment, "
+            "decision_ms = COALESCE(oracle_ab.vote.decision_ms, EXCLUDED.decision_ms), changed_at = now() RETURNING 1) "
+            "UPDATE oracle_ab.tester SET visible_engine = COALESCE(%s, visible_engine) "
+            "WHERE tester_key = %s AND EXISTS (SELECT 1 FROM v)",
+            (turn_id, key, vote['choice'], vote.get('chosen_engine'), json.dumps(vote.get('reasons') or []),
+             vote.get('comment'), vote.get('decision_ms'), visible, key))
+
+
+_MEMORY = MemoryStore()
+
+
+def store(environ=None):
+    url = (os.environ if environ is None else environ).get('DATABASE_URL')
+    return PgStore(url.strip()) if url else _MEMORY
+
+
+# ── The question ────────────────────────────────────────────────────────────────────────────────────────────
+def plan(tester, gap):
+    """('paired' | 'single') for the tester's next question."""
+    return 'paired' if tester['singles_since_pair'] >= gap else 'single'
+
+
+def run_engines(engines, visible, mode, save, wait=WAIT_SECONDS):
+    """Start both engines. Returns {engine: answer} for the ones the reply needs: both for a paired question, the
+    visible one for a single question (the other finishes in the background). An engine that fails is left out.
+    save(engine, record) is called once per engine when it ends, from that engine's own thread."""
+    done, results = {e: threading.Event() for e in engines}, {}
+
+    def work(engine):
+        started = time.time()
+        try:
+            answer = engines[engine]()
+            results[engine] = answer
+            record = dict(ok=True, short=answer['short'], detail=answer['detail'], sources=answer['sources'],
+                          extra=answer.get('extra'), latency_ms=int((time.time() - started) * 1000))
+        except Exception as error:
+            sys.stderr.write('[oracle-ab] %s failed: %s %s\n' % (engine, type(error).__name__, str(error)[:200]))
+            record = dict(ok=False, error=type(error).__name__, latency_ms=int((time.time() - started) * 1000))
+        try:
+            save(engine, record)
+        except Exception as error:
+            sys.stderr.write('[oracle-ab] answer not stored: %s\n' % type(error).__name__)
+        done[engine].set()
+
+    for engine in engines:
+        threading.Thread(target=work, args=(engine,), daemon=True, name='oracle-ab-' + engine).start()
+    deadline = time.time() + wait
+    needed = list(engines) if mode == 'paired' else [visible]
+    for engine in needed:
+        done[engine].wait(max(0.0, deadline - time.time()))
+    ready = {e: results[e] for e in needed if e in results}
+    if mode == 'single' and not ready:                      # the visible engine failed: the other one answers
+        for engine in engines:
+            if engine != visible:
+                done[engine].wait(max(0.0, deadline - time.time()))
+                if engine in results:
+                    ready[engine] = results[engine]
+    return ready
+
+
+def ask(body, key, engines, backend, environ=None, commit=None, flags=None, rng=random):
+    """One question. Returns (status, reply for the page)."""
+    question = body.get('question')
+    if not isinstance(question, str) or not 1 <= len(question.strip()) <= 2000:
+        return 400, dict(error='Enter a question of up to 2,000 characters.')
+    question = question.strip()
+    tester = backend.tester(key, clean_code(body.get('tester_code')))
+    if tester['consent_version'] != CONSENT_VERSION:
+        return 403, dict(error='consent_required')
+    gap = pair_after(environ)
+    planned, visible = plan(tester, gap), tester['visible_engine'] if tester['visible_engine'] in ENGINES else START_ENGINE
+    turn_id, started = str(uuid.uuid4()), time.time()
+    backend.open_turn(dict(turn_id=turn_id, tester_key=key, tester_code=tester.get('tester_code'),
+                           environment=str((os.environ if environ is None else environ).get('APP_ENV', 'prod')).strip().lower(),
+                           question=_clip(question, 2000), planned_mode=planned, visible_engine=visible, pair_after=gap,
+                           server_commit=commit, flags=flags))
+    ready = run_engines(engines, visible, planned, lambda engine, record: backend.save_answer(turn_id, engine, record))
+    total = int((time.time() - started) * 1000)
+    if not ready:
+        backend.close_turn(turn_id, key, dict(mode=None, error='no_answer', total_ms=total), None)
+        return 503, dict(error='The Oracle is unavailable right now. Please try again in a moment.')
+    if planned == 'paired' and len(ready) == 2:
+        order = list(ENGINES)
+        rng.shuffle(order)
+        backend.close_turn(turn_id, key, dict(mode='paired', shown=order, slot_a=order[0], slot_b=order[1], total_ms=total), 0)
+        return 200, dict(turn_id=turn_id, mode='paired', answers=[public(ready[order[0]], 'A'), public(ready[order[1]], 'B')])
+    # One answer: a normal single question, or a paired question where one engine failed (it stays due next time).
+    engine = visible if visible in ready else next(iter(ready))
+    counter = tester['singles_since_pair'] + 1 if planned == 'single' else None
+    backend.close_turn(turn_id, key, dict(mode='single', shown=[engine], slot_a=engine, total_ms=total), counter)
+    return 200, dict(turn_id=turn_id, mode='single', answers=[public(ready[engine], 'A')])
+
+
+def vote(body, key, backend):
+    """A preference on a paired question (A, B, tie, both_bad, skip) or a thumb on a single answer (up, down)."""
+    turn_id = str(body.get('turn_id') or '')
+    try:
+        turn_id = str(uuid.UUID(turn_id))
+    except ValueError:
+        return 400, dict(error='Unknown question.')
+    turn = backend.turn(turn_id, key)
+    if not turn or turn.get('mode') not in ('paired', 'single'):
+        return 404, dict(error='Unknown question.')
+    choice = body.get('choice')
+    if choice not in (PAIRED_CHOICES if turn['mode'] == 'paired' else SINGLE_CHOICES):
+        return 400, dict(error='Choose one of the offered options.')
+    chosen = {'A': turn.get('slot_a'), 'B': turn.get('slot_b')}.get(choice) if turn['mode'] == 'paired' else None
+    reasons = [r for r in body.get('reasons') or [] if r in REASONS][:len(REASONS)] if isinstance(body.get('reasons'), list) else []
+    spent = body.get('decision_ms')
+    backend.vote(turn_id, key, dict(choice=choice, chosen_engine=chosen, reasons=list(dict.fromkeys(reasons)),
+                                    comment=_clip(body.get('comment'), 1000).strip() or None,
+                                    decision_ms=max(0, min(int(spent), 3600000)) if isinstance(spent, (int, float)) else None),
+                 chosen if chosen in ENGINES else None)
+    return 200, dict(ok=True)
+
+
+# Added in front of the graph engine's own prompt in this mode only. The first real answers (12 Dec 2026) said "the
+# graph shows", "beyond the graph" and quoted file names, which told the tester which engine was writing.
+BLIND_WORDING = (
+    "WORDING FOR THIS REPLY (it overrides any wording habit below, not the evidence rules): the reader must not be "
+    "able to tell how the evidence was found. In the answer text never write 'graph', 'knowledge graph', 'record', "
+    "'records', 'entity', 'passage', 'database', 'corpus', 'beyond the graph' or any file name or code such as "
+    "'doi-...' or '.pdf'. Say 'the literature', 'published studies' or name the authors and year instead. Keep the "
+    "bracket citations exactly as instructed below, and place each one AFTER the words it supports, never as the "
+    "subject or object of the sentence. Write plain prose without markdown. The visible short answer is at most 100 "
+    "words.\n\n")
+
+
+# ── The two engines, called without their own pages ─────────────────────────────────────────────────────────
+def corpus_engine(question, llm, model, max_tokens, retrieve, grounding_prompt, files=None, uploads=None):
+    def run():
+        began = time.time()
+        rows, fallback = retrieve(question)
+        found = time.time()
+        system = grounding_prompt(rows, fallback)
+        messages = [{'role': 'user', 'content': question}]
+        if files and uploads:
+            system += uploads.note_for(files)
+            messages = uploads.with_files(messages, files)
+        response = llm.messages.create(model=model, max_tokens=max_tokens, system=system, messages=messages, timeout=120)
+        text = ''.join(b.text for b in response.content if getattr(b, 'type', None) == 'text')
+        short, detail = split_detail(text)
+        return shaped('corpus', short, detail, corpus_resolver(rows), dict(
+            retrieved=len(rows), fallback=bool(fallback), source_ids=[r.get('id') for r in rows], model=model,
+            retrieval_ms=int((found - began) * 1000), generation_ms=int((time.time() - found) * 1000)))
+    return run
+
+
+def graph_engine(question, llm, model, graph_oracle, owner, files=None, uploads=None, papers=None):
+    def reason(prompt, attached=None):                       # the same call the Graph Oracle's own route makes
+        response = llm.messages.create(
+            model=os.environ.get('KG_ORACLE_MODEL', model),
+            max_tokens=int(os.environ.get('KG_ORACLE_MAX_TOKENS') or (2000 if graph_oracle.funnel_on() else 3500)),
+            timeout=120 if attached else 60,
+            messages=(uploads.with_files([{'role': 'user', 'content': prompt}], attached) if attached and uploads
+                      else [{'role': 'user', 'content': prompt}]))
+        text = graph_oracle.ModelText(''.join(b.text for b in response.content if getattr(b, 'type', None) == 'text'))
+        text.cut = getattr(response, 'stop_reason', None) == 'max_tokens'
+        return text
+
+    def blind(prompt, attached=None):
+        return reason(BLIND_WORDING + prompt, attached)
+
+    def run():
+        body = {'question': question}
+        if files:
+            body['_files'] = files
+        result = graph_oracle.dispatch('ask', body, owner, blind)       # no guided questions: answers straight away
+        short, detail = str(result.get('answer') or ''), str(result.get('answer_detail') or '')
+        if not detail:
+            short, detail = split_detail(short)
+        nodes = result.get('evidence') or []
+        return shaped('graph', short, detail, graph_resolver(nodes, papers), keep_names=True, extra=dict(
+            retrieved=len(nodes), retrieval=result.get('retrieval'), graph_version=result.get('graph_version'),
+            supplemented=result.get('supplemented'), supplement_note=result.get('supplement_note'),
+            shortened=result.get('shortened'), has_map=bool(result.get('map')),
+            model=os.environ.get('KG_ORACLE_MODEL', model)))
+    return run
+
+
+# ── HTTP ────────────────────────────────────────────────────────────────────────────────────────────────────
+def handle(handler, action, deps):
+    """POST /api/oracle-ab/<state|consent|ask|vote>. `deps` carries what the server already has: person, llm (a
+    callable giving the client, called only for a question), model, max_tokens, retrieve, grounding_prompt,
+    graph_oracle, uploads, papers (corpus rows by number, for the graph's source titles), commit, flags."""
+    try:
+        length = int(handler.headers.get('Content-Length', '0') or 0)
+    except ValueError:
+        length = -1
+    if length < 0 or length > 16384:
+        handler.close_connection = True
+        return handler._send_json({'error': 'Request is too large.'}, 413)
+    body = handler._read_json_body()
+    if not isinstance(body, dict):
+        return handler._send_json({'error': 'A JSON object is required.'}, 400)
+    token = handler.headers.get('X-AB-Session', '')
+    key = tester_key(deps.get('person'), token)
+    if not key:
+        return handler._send_json({'error': 'A tester session is required.'}, 400)
+    backend = deps.get('store') or store()
+    try:
+        if action == 'state':
+            tester = backend.tester(key, clean_code(body.get('tester_code')))
+            return handler._send_json(dict(on=True, consented=tester['consent_version'] == CONSENT_VERSION,
+                                           consent_version=CONSENT_VERSION, reasons=list(REASONS)))
+        if action == 'consent':
+            if body.get('agree') is not True or body.get('version') != CONSENT_VERSION:
+                return handler._send_json({'error': 'Agreement to the current wording is required.'}, 400)
+            backend.tester(key, clean_code(body.get('tester_code')))
+            backend.consent(key, CONSENT_VERSION)
+            return handler._send_json(dict(ok=True, consented=True))
+        if action == 'vote':
+            status, reply = vote(body, key, backend)
+            return handler._send_json(reply, status)
+        if action == 'ask':
+            tester = backend.tester(key, clean_code(body.get('tester_code')))
+            if tester['consent_version'] != CONSENT_VERSION:        # before any model client is chosen or paid for
+                return handler._send_json(dict(error='consent_required'), 403)
+            llm = deps['llm']()
+            if llm is None:                                         # the server already answered (for example 402)
+                return
+            question = str(body.get('question') or '').strip()
+            uploads, files = deps.get('uploads'), []
+            if uploads is not None and question:
+                files = uploads.files_for(handler, body, 'classic', question)
+            owner = graph_owner(key)
+            engines = dict(
+                corpus=corpus_engine(question, llm, deps['model'], deps['max_tokens'], deps['retrieve'],
+                                     deps['grounding_prompt'], files, uploads),
+                graph=graph_engine(question, llm, deps['model'], deps['graph_oracle'], owner, files, uploads, deps.get('papers')))
+            status, reply = ask(body, key, engines, backend, commit=deps.get('commit'), flags=deps.get('flags'))
+            return handler._send_json(reply, status)
+        return handler._send_json({'error': 'not found'}, 404)
+    except Exception as error:
+        sys.stderr.write('[oracle-ab] %s failed: %s %s\n' % (action, type(error).__name__, str(error)[:200]))
+        return handler._send_json({'error': 'The Oracle is unavailable right now. Please try again in a moment.'}, 503)

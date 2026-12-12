@@ -656,6 +656,13 @@ except Exception as _e:
     oracle_uploads = None
     sys.stderr.write("[oracle-uploads] module unavailable: %s\n" % str(_e)[:200])
 
+# Blind test of the two Oracles behind one Ask box (2026-12-12, switch `oracle_ab`): see server/oracle_ab.py.
+try:
+    import oracle_ab
+except Exception as _e:
+    oracle_ab = None
+    sys.stderr.write("[oracle-ab] module unavailable: %s\n" % str(_e)[:200])
+
 MAILLARD_SYNC_WAIT      = float(os.environ.get("MAILLARD_SYNC_WAIT", "8"))    # s waited inline before 202
 MAILLARD_JOB_TTL        = float(os.environ.get("MAILLARD_JOB_TTL", "3600"))   # s a finished job is kept
 MAILLARD_MAX_JOBS       = 200
@@ -1382,7 +1389,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
-        if urlparse(self.path).path.startswith(("/api/research/", "/api/account/", "/api/graph-oracle/")):
+        if urlparse(self.path).path.startswith(("/api/research/", "/api/account/", "/api/graph-oracle/", "/api/oracle-ab/")):
             self.send_header("Cache-Control", "no-store")
         for _k, _v in (headers or {}).items():          # e.g. Set-Cookie for the session
             self.send_header(_k, _v)
@@ -3080,6 +3087,19 @@ class Handler(SimpleHTTPRequestHandler):
             if oracle_uploads is None:
                 return self._send_json({"error": "File upload is not available here."}, 404)
             return oracle_uploads.handle_upload(self)
+        if path.startswith("/api/oracle-ab/"):          # blind test of the two Oracles (switch oracle_ab)
+            if oracle_ab is None or not _flag_on("oracle_ab"):
+                self._read_json_body()                  # take the request in before answering, so the reply is not cut off
+                return self._send_json({"error": "not found"}, 404)
+            import graph_oracle
+            person = getattr(self, "_session_user", lambda: None)()
+            return oracle_ab.handle(self, path.rsplit("/", 1)[-1], dict(
+                person=person, llm=self._resolve_llm, model=MODEL, max_tokens=MAX_TOKENS,
+                retrieve=_retrieve_sources, grounding_prompt=_grounding_system_prompt, graph_oracle=graph_oracle,
+                uploads=oracle_uploads, commit=BUILD_COMMIT[:12] or None,
+                papers=lambda ids: pg_rows("SELECT id, name AS title, year, COALESCE(journal, venue) AS journal, doi, url "
+                                           "FROM sources WHERE id IN (%s)" % ", ".join(["%s"] * len(ids)), tuple(int(i) for i in ids)),
+                flags={k: _flag_on(k) for k in ("oracle_guided", "oracle_uploads", "graph_oracle", "ui_refresh")}))
         if path in ("/api/graph-oracle/ask", "/api/graph-oracle/feedback"):
             import graph_oracle
             llm = self._resolve_llm() if path.endswith("/ask") else client   # who pays: see _resolve_llm

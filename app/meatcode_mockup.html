@@ -2662,6 +2662,8 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
   .dev-show-tab, .dev-nav { display: none !important; }
 </style>
 <link rel="stylesheet" href="/app/assets/ui-refresh.css">
+<!-- 2026-12-12 · blind test of the two Oracles (switch oracle_ab): welcome pop-up, answer cards, vote banner -->
+<link rel="stylesheet" href="/app/assets/oracle-ab.css?v=20261212e">
 </head>
 <body data-clarity-mask="true">
 
@@ -6058,6 +6060,8 @@ function askOracle() {
   var q = oracleTextarea.value.trim();
   if (!q) { oracleTextarea.focus(); return; }
   if (window.mcOracleFiles && window.mcOracleFiles.busy()) { mcSetMicStatus('Wait for the file to finish uploading, then ask.'); return; }
+  /* 2026-12-12 · blind test of the two Oracles (switch oracle_ab): agree first, then the question is asked again. */
+  if (window.MCOracleAB && window.MCOracleAB.needsWelcome()) { window.MCOracleAB.welcome(askOracle); return; }
   window.mcOracleFilesNow = window.mcOracleFiles ? window.mcOracleFiles.take() : { ids: [], names: [] };   // files attached to THIS question
   mcOracleActiveQuestion = q;     // remember it for the Related-molecules lookup on completion
   stopOracleDictation();          // asking ends any in-progress dictation
@@ -6079,6 +6083,20 @@ function askOracle() {
   setOracleLoading();
   mcScrollThread(userTurnEl);
   oracleAskBtn.disabled = true;
+
+  /* 2026-12-12 · blind test of the two Oracles (switch oracle_ab): one request answers from both engines and the
+     page shows one answer or two side by side (app/assets/oracle-ab.js). Switch off: the path below, unchanged. */
+  if (window.MCOracleAB && window.MCOracleAB.active()) {
+    var abTurnRec = mcActiveTurnRec, abFiles = window.mcOracleFilesNow || { ids: [] }, abChat = oracleActiveId, abSlot = oracleSlot;
+    window.MCOracleAB.ask(q, abSlot, {
+      fileIds: abFiles.ids, conversationId: abChat,
+      headers: window.mcOracleFiles ? window.mcOracleFiles.headers() : {},
+      store: function (text) { mcStoreTurnAnswer(text, abTurnRec); },
+      done: function () { if (oracleAskBtn) oracleAskBtn.disabled = false; },
+      scroll: function () { mcScrollThread(userTurnEl); }
+    });
+    return;
+  }
 
   // Use fetch + ReadableStream to consume the SSE response. EventSource only
   // supports GET, so we hand-roll the SSE parsing on POST.
@@ -10379,6 +10397,7 @@ body:not(.ff-analytics) a[href="/analytics"] {display:none!important}
 <script src="/app/assets/environment-badge.js" defer></script>
 <script src="/app/assets/oracle-appearance.js" defer></script>
 <script src="/app/assets/graph-oracle-nav.js" defer></script>
+<script src="/app/assets/oracle-ab.js?v=20261212e" defer></script>
 <script src="/app/assets/oracle-process-map.js?v=20261203" defer></script>
 <script src="/app/assets/account-menu.js?v=20261203b" defer></script>
 <script src="/app/assets/user-landing.js?v=20261203c" defer></script>

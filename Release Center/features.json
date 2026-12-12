@@ -498,6 +498,21 @@
       "dev": true,
       "prod": false
     },
+    "oracle_ab": {
+      "label": "Blind test of the two Oracles (one Ask box)",
+      "description": "Every Oracle question is answered by both engines behind the scenes (the classic corpus Oracle and the Knowledge Graph Oracle). The tester sees one answer; after every two answers the next question shows both side by side as Answer A and Answer B and asks which is preferred. The preferred engine is the one shown until the next vote. The page never says which engine wrote an answer. A welcome pop-up asks agreement first.",
+      "kind": "feature",
+      "added": "2026-12-12",
+      "status": "preview",
+      "where": {
+        "screen": "Oracle (the Graph Oracle tab is hidden while this is on)",
+        "spot": "Welcome pop-up on entering the Oracle; answers in the thread; a side-by-side pair is voted by clicking the preferred answer, then a small note pop-up. POST /api/oracle-ab/state, /consent, /ask, /vote.",
+        "file": "server/oracle_ab.py · server/meatcode_server.py · app/assets/oracle-ab.js · app/assets/oracle-ab.css · app/meatcode_mockup.html · db/migrations/0046 · platform_docs/ORACLE_AB_TEST.md"
+      },
+      "note": "Staging only: production has no Knowledge Graph Oracle, keep prod off. Each question costs two answers. Both answers, the engine behind A and B, and every vote are stored in schema oracle_ab of the staging database. The guided questions and the process map are not used in this mode. ORACLE_AB_PAIR_AFTER on the server sets how many single answers come between two votes (default 2).",
+      "dev": false,
+      "prod": false
+    },
     "mcp_graph_engine": {
       "label": "MCP service: Graph Oracle retrieval",
       "description": "The invited-collaborator MCP service (ChatGPT connector) searches the knowledge graph with the Graph Oracle's own retrieval: the whole hosted graph, search by meaning, name-match fallback. Before, it matched words on a small demo copy.",

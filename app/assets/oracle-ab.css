@@ -1,0 +1,191 @@
+/* Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · first version: welcome pop-up, answer cards and note pop-up of the blind Oracle test (switch oracle_ab).
+   Uses the page's own colour names (--wine, --surface, --line, --ink...), so it follows the current look and the
+   new look (ui_refresh) without separate rules. Every rule is scoped to .ab-* or to body.ff-oracle_ab. */
+
+/* The Graph Oracle tab is part of the one Ask box while the test is on. */
+body.ff-oracle_ab:not(.ab-declined) [data-mod-chip="graphoracle"] { display: none !important; }
+
+/* ── Buttons ─────────────────────────────────────────────────────────────────────────────────────────── */
+.ab-btn {
+  font: inherit; font-size: 14px; font-weight: 600; line-height: 1.2; cursor: pointer;
+  min-height: 40px; padding: 9px 16px; border-radius: 999px;
+  border: 1.5px solid var(--line-strong, #cfcfcf); background: var(--surface, #fff); color: var(--ink, #111);
+  transition: background .15s ease, border-color .15s ease, color .15s ease, transform .1s ease;
+}
+.ab-btn:hover { border-color: var(--wine, #367b88); }
+.ab-btn:active { transform: translateY(1px); }
+.ab-btn:disabled { opacity: .55; cursor: default; }
+.ab-btn:focus-visible, .ab-chip:focus-visible { outline: 3px solid var(--wine, #367b88); outline-offset: 2px; }
+.ab-btn.ab-primary { background: var(--wine, #367b88); border-color: var(--wine, #367b88); color: #fff; }
+.ab-btn.ab-primary:hover { background: var(--wine-deep, #265b64); border-color: var(--wine-deep, #265b64); }
+.ab-btn.ab-choice { background: var(--wine, #367b88); border-color: var(--wine, #367b88); color: #fff; min-width: 112px; }
+.ab-btn.ab-choice:hover { background: var(--wine-deep, #265b64); border-color: var(--wine-deep, #265b64); }
+.ab-btn.ab-quiet { background: transparent; color: var(--ink-dim, #4a4a4a); }
+.ab-btn.ab-link { border-color: transparent; background: transparent; color: var(--ink-dim, #4a4a4a); text-decoration: underline; padding-inline: 8px; }
+.ab-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ── Welcome pop-up ──────────────────────────────────────────────────────────────────────────────────── */
+.ab-welcome {
+  border: 0; padding: 0; border-radius: 20px; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px);
+  background: var(--surface, #fff); color: var(--ink, #111); box-shadow: 0 24px 64px rgba(0, 0, 0, .28); overflow: auto;
+}
+.ab-welcome::backdrop { background: rgba(17, 17, 17, .45); backdrop-filter: blur(2px); }
+.ab-welcome[open] { animation: ab-pop .22s ease-out; }
+.ab-welcome-box { margin: 0; padding: 28px 28px 22px; border-top: 6px solid var(--wine, #367b88); }
+.ab-eyebrow {
+  display: inline-block; font-family: var(--mono, ui-monospace, Menlo, monospace); font-size: 11px; font-weight: 500;
+  letter-spacing: .08em; text-transform: uppercase; padding: 4px 8px; border-radius: 4px;
+  background: var(--wine-mist, #dbedf0); color: var(--wine-deep, #265b64);
+}
+.ab-welcome h2 { margin: 14px 0 8px; font-size: 24px; line-height: 1.2; letter-spacing: -.2px; text-wrap: balance; }
+.ab-lead { margin: 0 0 16px; font-size: 15px; line-height: 1.5; color: var(--ink-dim, #4a4a4a); }
+.ab-points { list-style: none; margin: 0 0 16px; padding: 0; counter-reset: ab; display: grid; gap: 10px; }
+.ab-points li {
+  counter-increment: ab; display: grid; grid-template-columns: 30px 1fr; column-gap: 12px; align-items: start;
+  padding: 12px 14px; border-radius: 12px; background: var(--surface-2, #faf8f0);
+}
+.ab-points li::before {
+  content: counter(ab); grid-row: 1 / span 2; width: 30px; height: 30px; border-radius: 50%;
+  display: grid; place-items: center; font-weight: 700; font-size: 14px;
+  background: var(--wine, #367b88); color: #fff;
+}
+.ab-points b { font-size: 14.5px; }
+.ab-points span { grid-column: 2; font-size: 13.5px; line-height: 1.45; color: var(--ink-dim, #4a4a4a); }
+.ab-consent { margin: 0 0 18px; font-size: 12.5px; line-height: 1.5; color: var(--ink-faint, #5c5c5c); }
+.ab-welcome-error { margin: 0 0 12px; font-size: 13px; color: #a3261a; }
+.ab-welcome-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+
+/* ── Answer cards ────────────────────────────────────────────────────────────────────────────────────── */
+.ab-turn { display: grid; gap: 14px; }
+.ab-compare-note {
+  margin: 0; padding: 10px 14px; border-radius: 10px; font-size: 14px; line-height: 1.45;
+  background: var(--wine-mist, #dbedf0); color: var(--wine-deep, #265b64);
+}
+.ab-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.ab-card {
+  min-width: 0; padding: 16px 18px; border-radius: 14px; border: 1.5px solid var(--line, #e4e4e4);
+  background: var(--surface, #fff); color: var(--ink, #111); transition: border-color .2s ease, opacity .2s ease, box-shadow .2s ease;
+}
+.ab-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.ab-tag {
+  font-family: var(--mono, ui-monospace, Menlo, monospace); font-size: 11.5px; font-weight: 500; letter-spacing: .06em;
+  text-transform: uppercase; padding: 4px 9px; border-radius: 4px; background: var(--bg-deep, #f3f3f3); color: var(--ink-dim, #4a4a4a);
+}
+.ab-pick { font-size: 12.5px; font-weight: 700; color: var(--wine-deep, #265b64); }
+.ab-short p, .ab-detail p { margin: 0 0 10px; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+.ab-short p:last-child, .ab-detail p:last-child { margin-bottom: 0; }
+.ab-cite {
+  font-size: 10.5px; font-weight: 700; line-height: 1; margin-left: 2px; padding: 1px 4px; border-radius: 4px;
+  background: var(--wine-mist, #dbedf0); color: var(--wine-deep, #265b64); vertical-align: super;
+}
+.ab-more, .ab-sources { margin-top: 12px; border-top: 1px solid var(--line, #e4e4e4); padding-top: 10px; }
+.ab-more summary, .ab-sources summary {
+  cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--wine-deep, #265b64); min-height: 28px; display: flex; align-items: center; gap: 6px;
+  list-style: none;
+}
+.ab-more summary::-webkit-details-marker, .ab-sources summary::-webkit-details-marker { display: none; }
+.ab-more summary::before, .ab-sources summary::before { content: "+"; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--wine-mist, #dbedf0); font-weight: 700; }
+.ab-more[open] summary::before, .ab-sources[open] summary::before { content: "\2212"; }
+.ab-detail { margin-top: 10px; }
+.ab-sources ol { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 6px; }
+.ab-sources li { font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.ab-sources a { color: var(--wine-deep, #265b64); }
+.ab-meta { display: block; font-size: 12px; color: var(--ink-faint, #5c5c5c); }
+.ab-nosources { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line, #e4e4e4); font-size: 12.5px; color: var(--ink-faint, #5c5c5c); }
+.ab-card.ab-picked { border-color: var(--wine, #367b88); box-shadow: 0 0 0 3px var(--wine-mist, #dbedf0); }
+.ab-card.ab-passed { opacity: .62; }
+
+/* A pair: the answer itself is the button (Lior, 2026-12-12). */
+.ab-card.ab-selectable { cursor: pointer; position: relative; overflow: hidden; transition: border-color .2s ease, box-shadow .25s ease, transform .25s cubic-bezier(.2, .8, .2, 1), opacity .2s ease; }
+/* Hover highlight (Lior, 2026-12-12): the answer under the pointer lifts, its frame lights up with a soft pulse,
+   and one band of light passes across it. Also shown for keyboard focus. */
+.ab-card.ab-selectable:hover, .ab-card.ab-selectable:focus-visible {
+  border-color: var(--wine, #367b88); transform: translateY(-3px);
+  box-shadow: 0 0 0 3px var(--wine-mist, #dbedf0), 0 12px 28px rgba(0, 0, 0, .12);
+  animation: ab-glow 1.6s ease-in-out infinite;
+}
+.ab-card.ab-selectable::after {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: 45%; pointer-events: none; opacity: 0;
+  background: linear-gradient(100deg, transparent, var(--wine-mist, #dbedf0) 50%, transparent);
+  transform: translateX(-120%) skewX(-12deg);
+}
+.ab-card.ab-selectable:hover::after, .ab-card.ab-selectable:focus-visible::after { animation: ab-sweep .7s ease-out 1; }
+.ab-card.ab-selectable > * { position: relative; z-index: 1; }
+.ab-card.ab-selectable:focus-visible { outline: 3px solid var(--wine, #367b88); outline-offset: 2px; }
+.ab-hint { font-size: 12.5px; font-weight: 600; color: var(--wine-deep, #265b64); opacity: .75; transition: opacity .2s ease, transform .25s ease; }
+.ab-card.ab-selectable:hover .ab-hint, .ab-card.ab-selectable:focus-visible .ab-hint { opacity: 1; text-decoration: underline; transform: translateX(-2px); }
+.ab-card.ab-selectable:hover .ab-tag, .ab-card.ab-selectable:focus-visible .ab-tag { background: var(--wine, #367b88); color: #fff; transition: background .2s ease, color .2s ease; }
+@keyframes ab-glow {
+  0%, 100% { box-shadow: 0 0 0 3px var(--wine-mist, #dbedf0), 0 12px 28px rgba(0, 0, 0, .12); }
+  50% { box-shadow: 0 0 0 6px var(--wine-mist, #dbedf0), 0 14px 32px rgba(0, 0, 0, .14); }
+}
+@keyframes ab-sweep {
+  0% { opacity: 0; transform: translateX(-120%) skewX(-12deg); }
+  25% { opacity: .55; }
+  100% { opacity: 0; transform: translateX(260%) skewX(-12deg); }
+}
+.ab-card.ab-picked .ab-hint { display: none; }
+
+/* ── Note pop-up after a choice ──────────────────────────────────────────────────────────────────────── */
+.ab-note {
+  border: 0; padding: 0; border-radius: 16px; width: min(420px, calc(100vw - 32px));
+  background: var(--surface, #fff); color: var(--ink, #111); box-shadow: 0 20px 56px rgba(0, 0, 0, .28);
+}
+.ab-note::backdrop { background: rgba(17, 17, 17, .35); }
+.ab-note[open] { animation: ab-pop .2s ease-out; }
+.ab-note-box { margin: 0; padding: 20px; display: grid; gap: 12px; border-top: 5px solid var(--wine, #367b88); }
+.ab-note h3 { margin: 0; font-size: 18px; line-height: 1.25; }
+.ab-note-lead { margin: 0; font-size: 14px; font-weight: 600; }
+.ab-note-lead span { font-weight: 400; font-size: 12.5px; color: var(--ink-faint, #5c5c5c); margin-left: 4px; }
+.ab-note textarea {
+  font: inherit; font-size: 14px; width: 100%; box-sizing: border-box; resize: vertical; padding: 9px 12px; border-radius: 10px;
+  border: 1.5px solid var(--line-strong, #cfcfcf); background: var(--surface, #fff); color: var(--ink, #111);
+}
+.ab-note-error { margin: 0; font-size: 13px; color: #a3261a; }
+.ab-note-actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+/* ── Banner under a pair: the question and its explanation; stays in view while both answers are read ── */
+.ab-vote {
+  position: sticky; bottom: 12px; z-index: 5; display: grid; gap: 6px;
+  padding: 16px 18px; border-radius: 16px; background: var(--wine-deep, #265b64); color: #fff;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .22); animation: ab-rise .32s cubic-bezier(.2, .8, .2, 1);
+}
+.ab-vote-title { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.25; }
+.ab-vote-sub { margin: 3px 0 0; font-size: 13px; opacity: .85; }
+.ab-vote-status { margin: 0; font-size: 13.5px; }
+.ab-vote-status:empty { display: none; }
+.ab-vote.ab-voted { position: static; box-shadow: none; }
+@keyframes ab-rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+
+.ab-why { display: grid; gap: 10px; }
+.ab-why-title { margin: 0; font-size: 14px; font-weight: 600; }
+.ab-why-title span { font-weight: 400; opacity: .75; margin-left: 4px; font-size: 12.5px; }
+.ab-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.ab-chip {
+  font: inherit; font-size: 13px; cursor: pointer; min-height: 34px; padding: 6px 13px; border-radius: 999px;
+  border: 1.5px solid var(--line-strong, #cfcfcf); background: transparent; color: inherit;
+}
+.ab-chip[aria-pressed="true"] { background: var(--wine, #367b88); border-color: var(--wine, #367b88); color: #fff; }
+.ab-why textarea {
+  font: inherit; font-size: 14px; width: 100%; box-sizing: border-box; resize: vertical; padding: 9px 12px; border-radius: 10px;
+  border: 1.5px solid var(--line-strong, #cfcfcf); background: var(--surface, #fff); color: var(--ink, #111);
+}
+.ab-why-actions { display: flex; justify-content: flex-end; }
+
+/* ── Thumb under a single answer ─────────────────────────────────────────────────────────────────────── */
+.ab-thumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink-dim, #4a4a4a); }
+.ab-thumbs .ab-btn { min-height: 34px; padding: 6px 14px; font-size: 13px; }
+.ab-thumbs .ab-why { flex-basis: 100%; color: var(--ink, #111); }
+
+@keyframes ab-pop { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (max-width: 760px) {
+  .ab-grid { grid-template-columns: 1fr; }
+  .ab-welcome-box { padding: 22px 18px 18px; }
+  .ab-welcome h2 { font-size: 21px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ab-vote, .ab-welcome[open], .ab-note[open] { animation: none; }
+  .ab-btn, .ab-card { transition: none; }
+  .ab-card.ab-selectable:hover, .ab-card.ab-selectable:focus-visible { animation: none; transform: none; }
+  .ab-card.ab-selectable:hover::after, .ab-card.ab-selectable:focus-visible::after { animation: none; }
+}
