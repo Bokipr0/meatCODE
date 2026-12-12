@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · nightly graph -> Neon tables: target guard, unpacking, ledger fetch, result handling; every finished paper is loaded; tables follow the graph; in-place update; hourly check
+# Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · the stand-in-loader check no longer fails in a full test run (it compared with None; another test file imports the real loader first). Prior: 2026-12-01 UTC · Lior with Claude (Fable 5.2) · nightly graph -> Neon tables: target guard, unpacking, ledger fetch, result handling; every finished paper is loaded; tables follow the graph; in-place update; hourly check
 import contextlib, importlib.util, io, json, sys, tarfile, tempfile, types, unittest, urllib.error
 from pathlib import Path
 from unittest import mock
@@ -46,6 +46,7 @@ class KgNeonSyncTests(unittest.TestCase):
         loader.write = lambda cur, payload, keep, allow_shrink: ("synced", []); loader.base = types.SimpleNamespace(migration_body=lambda: "")
         def fake_fetch(url, key, target):
             seen.update(url=url, key=key); Path(target).write_bytes(b"SQLite format 3\x00")
+        seen["loader_before"] = sys.modules.get("sync_lightrag_to_neon")   # the real one, when another test file imported it
         with tempfile.TemporaryDirectory() as temp, mock.patch.dict(sys.modules, {"sync_lightrag_to_neon": loader}), \
              mock.patch.object(k, "fetch_ledger", side_effect=fake_fetch):
             env = {"KG_NEON_DATABASE_URL": GOOD, "KG_EXPORT_KEY": "machine", "KG_EXPORT_URL": "https://intake.example/api/kg-export", **(extra_env or {})}
@@ -60,7 +61,11 @@ class KgNeonSyncTests(unittest.TestCase):
         skipped = {"documents": {"not_finished_in_lightrag": 2}, "items": {}, "graph_totals": {"entities": 5, "relations": 4}}
         out, seen = self._run({"status": "synced", "batch_id": "b1", "counts": {"entities": 5}, "skipped": skipped, "pruned_batches": ["old"]})
         self.assertEqual((out["status"], out["counts"], out["skipped"], out["pruned_batches"]), ("synced", {"entities": 5}, skipped, ["old"]))
-        self.assertTrue(seen["apply"]); self.assertEqual(seen["guard"], "ep-lucky-base-almg2v17"); self.assertIs(sys.modules.get("sync_lightrag_to_neon", None), None)
+        self.assertTrue(seen["apply"]); self.assertEqual(seen["guard"], "ep-lucky-base-almg2v17")
+        # The stand-in loader must not stay behind. Alone, nothing was loaded before; in a full run test_sync_lightrag.py
+        # has already imported the real module, and it must be that one again (this line used to demand None and so
+        # failed only in the full run).
+        self.assertIs(sys.modules.get("sync_lightrag_to_neon"), seen["loader_before"])
         self.assertEqual((seen["url"], seen["key"]), ("https://intake.example/api/ledger-export", "machine"))
         self.assertIn("DATABASE_URL=" + GOOD, seen["env"]); self.assertFalse(seen["env_file_left"]); self.assertNotIn("pw", str(out))
         # the whole graph, one snapshot, tables that follow the graph; a large drop only on request
