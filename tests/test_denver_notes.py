@@ -1,4 +1,4 @@
-# Updated 2026-10-31 · Denver notes: validation, ownership, missing context and retries.
+# Updated 2026-12-12 · Claude (Opus 5.5) · a note also stores its answer's turn_id as a column (dev list F1) · prev 2026-10-31 · Denver notes: validation, ownership, missing context and retries.
 # Updated 2026-12-10 UTC · Claude (Fable 5.2) · a note no longer needs a name (no tester_label lookup).
 from pathlib import Path
 import sys, unittest, uuid, json
@@ -20,9 +20,9 @@ class NoteTests(unittest.TestCase):
  def test_owned_anchors_are_saved_without_inventing_a_rating(self):
   p=payload();r,c=self.write(p,[None,(p['session_id'],p['conversation_id'],2),(p['session_id'],'oracle.completed')])
   self.assertTrue(r['ok']);sql,args=c.calls[-1];self.assertIn("NULL,'other'",sql)
-  context=json.loads(args[-1]);self.assertEqual(context['turn_id'],p['turn_id']);self.assertEqual(context['anchor_event_id'],p['anchor_event_id']);self.assertEqual(context['opened_elapsed_ms'],1500)
+  context=json.loads(args[-2]);self.assertEqual(args[-1],p['turn_id']);self.assertEqual(context['turn_id'],p['turn_id']);self.assertEqual(context['anchor_event_id'],p['anchor_event_id']);self.assertEqual(context['opened_elapsed_ms'],1500)
  def test_missing_context_saves_note_but_never_claims_a_link(self):
-  p=payload();r,c=self.write(p,[None,None,None]);context=json.loads(c.calls[-1][1][-1]);self.assertEqual(context['turn_status'],'unavailable');self.assertNotIn('turn_id',context);self.assertEqual(context['event_status'],'unavailable')
+  p=payload();r,c=self.write(p,[None,None,None]);context=json.loads(c.calls[-1][1][-2]);self.assertIsNone(c.calls[-1][1][-1]);self.assertEqual(context['turn_status'],'unavailable');self.assertNotIn('turn_id',context);self.assertEqual(context['event_status'],'unavailable')
  def test_cross_session_turn_and_event_are_rejected(self):
   p=payload()
   for rows in [[None,(uid(),p['conversation_id'],1)],[None,(p['session_id'],p['conversation_id'],1),(uid(),'scene.viewed')]]:

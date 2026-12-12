@@ -1,4 +1,4 @@
-/* Last updated: 2026-10-29 · Codex · automatic post-login demo start plus optional-mode privacy regressions. */
+/* Last updated: 2026-12-12 · Claude (Opus 5.5) · no name dialog any more (dev list F2): a session without a tester link is anonymous and sends no name · prev 2026-10-29 · Codex · automatic post-login demo start plus optional-mode privacy regressions. */
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -67,12 +67,11 @@ const COMMENT = 'EXPLICIT_FEEDBACK_COMMENT_2859';
  assert.equal(await demo.page.locator('#oracle .mc-dashboard-btn').getAttribute('href'),'/research-dashboard');
  assert(await demo.page.locator('#oracle .mc-dashboard-btn').isVisible(),'Dashboard remains visible independently of inventory flag');
  assert.equal(await demo.page.locator('#oracle .mc-dev-label').count(),0,'production must not be labelled development');
- await demo.page.locator('#mcTesterWelcome').waitFor();
- await demo.page.locator('[name=testerName]').fill('Alex');await demo.page.locator('#mcTesterWelcome button').click();await demo.page.locator('#mcTesterWelcome').waitFor({state:'hidden'});
+ assert.equal(await demo.page.locator('#mcTesterWelcome').count(),0,'no name dialog (testers are known by link code)');
  await demo.ask(PRIVATE);
  const demoChats=demo.records.filter(r=>r.path==='/api/research/chat');
  assert(demoChats.some(r=>r.body.question===PRIVATE&&r.body.status==='complete'),'first submitted question and answer captured');
- assert(demoChats.every(r=>r.body.tester_label==='Alex'));
+ assert(demoChats.every(r=>!('tester_label' in r.body)&&!('tester_code' in r.body)),'an anonymous session sends neither a name nor a code');
  assert(demoChats.every(r=>r.body.consent_version==='2026-10-29-demo-v1'&&r.body.full_chat_consent===true));
  assert(demo.events().some(e=>e.name==='session.started'));
  assert.equal(await demo.page.locator('#mcResearchPanel,.mc-testing-settings').count(),0);

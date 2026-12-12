@@ -1,4 +1,4 @@
-# Last updated: 2026-10-29 · Journey capture · consent, separation, time bounds and rollback-only identity tests.
+# Last updated: 2026-12-12 · Claude (Opus 5.5) · tester code instead of a stored name · prev 2026-10-29 · Journey capture · consent, separation, time bounds and rollback-only identity tests.
 from pathlib import Path
 import os,sys,uuid,unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'server'))
@@ -24,11 +24,17 @@ class JourneyValidationTests(unittest.TestCase):
    if change=='same':p['clarity_ref']=p['user_ref']
    else:p[change]=p['session_id']
    with self.assertRaises(research.InputError):research.validate_events(p)
- def test_optional_label_is_explicit_and_bounded(self):
-  p=event_payload();p['tester_label']=''
-  self.assertIsNone(research._journey(p,p['session_id'])['tester_label'])
+ def test_a_name_is_checked_but_never_stored_and_a_code_is_bounded(self):
+  # 2026-12-12 (dev list F2): testers are known by a code; a name from an older page is validated and dropped.
+  p=event_payload();p['tester_label']='Alex'
+  self.assertNotIn('tester_label',research._journey(p,p['session_id']))
   for value in ('x'*81,'bad\nlabel',{},True):
    p=event_payload();p['tester_label']=value
+   with self.assertRaises(research.InputError):research.validate_events(p)
+  p=event_payload();p['tester_code']=' Noga-01 '
+  self.assertEqual(research._journey(p,p['session_id'])['tester_code'],'noga-01')
+  for value in ('a','-x','x'*33,'no spaces','ünï',3,True,{}):
+   p=event_payload();p['tester_code']=value
    with self.assertRaises(research.InputError):research.validate_events(p)
  def test_legacy_chat_is_accepted_without_relabelling_or_fabricated_time(self):
   p=chat_payload();p['consent_version']='2026-10-29-chat-v1'

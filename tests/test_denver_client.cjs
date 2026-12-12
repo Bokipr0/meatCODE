@@ -1,4 +1,4 @@
-/* Updated 2026-10-31 · Denver stays visible, saves real research notes and preserves Oracle drafts. */
+/* Updated 2026-12-12 · Claude (Opus 5.5) · the tester arrives with a code link instead of typing a name (dev list F2) · prev 2026-10-31 · Denver stays visible, saves real research notes and preserves Oracle drafts. */
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'),fs=require('fs'),path=require('path'),assert=require('node:assert/strict');
 const root=process.env.DENVER_ROOT||path.resolve(__dirname,'..');
 (async()=>{const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_EXECUTABLE});
@@ -19,7 +19,7 @@ try{
   const relative=u.pathname==='/'?'app/meatcode_mockup.html':u.pathname.slice(1);let file=path.join(root,relative);if(!fs.existsSync(file))file=path.resolve(__dirname,'..',relative);
   return fs.existsSync(file)?route.fulfill({contentType:file.endsWith('.js')?'application/javascript; charset=utf-8':file.endsWith('.html')?'text/html; charset=utf-8':'image/png',body:fs.readFileSync(file)}):route.fulfill({status:404,body:''});
  });
- await page.goto('http://127.0.0.1:18774/#oracle');await page.locator('#mcTesterWelcome').waitFor();await page.locator('[name=testerName]').fill('Denver Tester');await page.locator('#mcTesterWelcome button').click();await page.locator('#mcTesterWelcome').waitFor({state:'hidden'});
+ await page.goto('http://127.0.0.1:18774/?t=denver-tester#oracle');assert.equal(await page.locator('#mcTesterWelcome').count(),0);
  const pet=page.locator('#mcDenver');assert(await pet.isVisible());assert.equal(await pet.evaluate(e=>getComputedStyle(e).backgroundColor),'rgba(0, 0, 0, 0)');assert.equal(await pet.evaluate(e=>getComputedStyle(e).pointerEvents),'none');
  const sid=await page.evaluate(()=>sessionStorage.getItem('mc_research_session_v1'));
  await page.locator('#oracleTextarea').fill('Fixture question');await page.locator('#oracleAskBtn').click();await page.waitForTimeout(450);
@@ -31,11 +31,11 @@ try{
  fail=true;await page.locator('#mcDenver .submit').click();await page.waitForFunction(()=>document.querySelector('#mcDenver').output.textContent.includes('could not'));
  assert.equal(await page.locator('#mcDenver textarea').inputValue(),'This is a research note.');
  fail=false;await page.locator('#mcDenver .submit').click();await page.waitForFunction(()=>document.querySelector('#mcDenver').output.textContent.includes('was saved'));
- const notes=records.filter(r=>r.path.endsWith('/note'));assert.equal(notes.length,2);assert.equal(notes[0].body.event_id,notes[1].body.event_id);assert.equal(notes[1].body.session_id,sid);assert.equal(notes[1].body.tester_label,'Denver Tester');assert.equal(notes[1].body.turn_id,firstTurn.turn_id);assert.equal(notes[1].body.conversation_id,firstTurn.conversation_id);assert(!('rating' in notes[1].body));assert.equal(await page.locator('#mcDenver textarea').inputValue(),'');
+ const notes=records.filter(r=>r.path.endsWith('/note'));assert.equal(notes.length,2);assert.equal(notes[0].body.event_id,notes[1].body.event_id);assert.equal(notes[1].body.session_id,sid);assert.equal(notes[1].body.tester_code,'denver-tester');assert(!('tester_label' in notes[1].body));assert.equal(notes[1].body.turn_id,firstTurn.turn_id);assert.equal(notes[1].body.conversation_id,firstTurn.conversation_id);assert(!('rating' in notes[1].body));assert.equal(await page.locator('#mcDenver textarea').inputValue(),'');
  assert(!JSON.stringify(records.filter(r=>r.body.events)).includes('This is a research note.'));
  await page.locator('#mcDenver textarea').fill('Oracle draft');await page.locator('#mcDenver .oracle').click();assert.equal(await page.locator('#oracleTextarea').inputValue(),'Oracle draft');assert(await pet.isVisible());
  await page.locator('#mcDenver .hit').focus();await page.keyboard.press('Enter');await page.locator('#mcDenver textarea').waitFor({state:'visible'});await page.keyboard.press('Escape');assert(!(await page.locator('#mcDenver textarea').isVisible()));
- await page.emulateMedia({reducedMotion:'reduce'});assert.equal(await pet.evaluate(e=>e.motionAllowed),false);await page.reload();await pet.waitFor();assert.equal(await page.locator('#mcTesterWelcome').count(),0,'existing named testers still see Denver');
+ await page.emulateMedia({reducedMotion:'reduce'});assert.equal(await pet.evaluate(e=>e.motionAllowed),false);await page.reload();await pet.waitFor();assert.equal(await page.locator('#mcTesterWelcome').count(),0,'testers with a code still see Denver');
  // With body animation paused, a pixel change in the eye proves actual gaze movement.
  async function eyePixels() {
   return pet.evaluate(e=>Array.from(e.sc.getImageData(43,50,14,14).data).join(','));

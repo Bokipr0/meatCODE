@@ -1,4 +1,4 @@
-# Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · + write_kg_chat / write_kg_feedback: Graph Oracle research logs (server/kg_research.py, schema kg_research). Prior: 2026-10-31 · Self-reported name linked immutably to one research session.
+# Last updated: 2026-12-12 · Claude (Opus 5.5) · dev list F1/F2: testers are known by a code from a personal link (?t=<code>, sessions.tester_code), never by name — a typed name is accepted from older pages but no longer stored; every turn stores duration_ms, variant and tester_code; ratings and notes store the answer's turn_id as a column. Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · + write_kg_chat / write_kg_feedback: Graph Oracle research logs (server/kg_research.py, schema kg_research). Prior: 2026-10-31 · Self-reported name linked immutably to one research session.
 """Private server-side storage; callers own HTTP auth, Origin checks and feature gating.
 
 Transcript capture requires a versioned research policy and enabled full-chat field.
@@ -14,7 +14,10 @@ CONSENT_VERSION = '2026-10-29-journey-v1'
 DEMO_VERSION = '2026-10-29-demo-v1'
 JOURNEY_VERSIONS = frozenset((CONSENT_VERSION, DEMO_VERSION))
 ACCEPTED_CONSENT_VERSIONS = JOURNEY_VERSIONS | frozenset(('2026-10-29-chat-v1',))
-JOURNEY_FIELDS = ('user_ref','clarity_ref','tester_label')
+JOURNEY_FIELDS = ('user_ref','clarity_ref','tester_label','tester_code')
+SESSION_KEYS = ('user_ref','clarity_ref','tester_code')   # stored on the session, immutable once set
+TESTER_CODE = re.compile(r'[a-z0-9][a-z0-9-]{1,31}')
+VARIANTS = frozenset(('A-plain','B-abstracts','C-graph'))   # dev list F3: plain model, abstract retrieval, knowledge graph
 RETENTION_DAYS = 90
 EVENT_NAMES = frozenset(('session.started','scene.viewed','module.clicked','oracle.submitted','oracle.completed',
                          'oracle.failed','feedback.submitted'))
@@ -113,9 +116,13 @@ def _journey(payload, session_id):
     if any(value==session_id for value in result.values()) or (result.get('user_ref') and result.get('user_ref')==result.get('clarity_ref')):
         raise InputError('Research references must be distinct.')
     if payload.get('tester_label') is not None:
+        # 2026-12-12 (dev list F2): no name is stored any more; an older page may still send one, which is checked and dropped.
         label=payload['tester_label']
         if not isinstance(label,str) or len(label)>80 or any(ord(c)<32 for c in label):raise InputError('Tester label must be at most 80 characters.')
-        result['tester_label']=label.strip() or None
+    if payload.get('tester_code') is not None:
+        code=payload['tester_code']
+        if not isinstance(code,str) or not TESTER_CODE.fullmatch(code.strip().lower()):raise InputError('A tester code is 2-32 letters, digits or dashes.')
+        result['tester_code']=code.strip().lower()
     if (result or payload.get('elapsed_ms') is not None) and payload.get('consent_version') not in JOURNEY_VERSIONS:
         raise InputError('Fresh consent is required for journey references.')
     return result
@@ -210,13 +217,13 @@ def _session(cur, environment, session_id, journey=None, consent_version=CONSENT
                        THEN now() ELSE existing.consent_at END''', (session_id,environment,consent_version))
 
     if journey:
-        cur.execute('SELECT user_ref,clarity_ref,tester_label FROM user_research.sessions WHERE session_id=%s AND environment=%s',(session_id,environment))
+        cur.execute('SELECT user_ref,clarity_ref,tester_code FROM user_research.sessions WHERE session_id=%s AND environment=%s',(session_id,environment))
         previous=cur.fetchone()
-        for index,key in enumerate(JOURNEY_FIELDS):
+        for index,key in enumerate(SESSION_KEYS):
             proposed=journey.get(key)
             if previous[index] is not None and proposed is not None and str(previous[index])!=str(proposed):raise InputError('Research references cannot change within a session.')
-        cur.execute('UPDATE user_research.sessions SET user_ref=COALESCE(user_ref,%s::uuid),clarity_ref=COALESCE(clarity_ref,%s::uuid),tester_label=COALESCE(tester_label,%s) WHERE session_id=%s AND environment=%s',
-                    (journey.get('user_ref'),journey.get('clarity_ref'),journey.get('tester_label'),session_id,environment))
+        cur.execute('UPDATE user_research.sessions SET user_ref=COALESCE(user_ref,%s::uuid),clarity_ref=COALESCE(clarity_ref,%s::uuid),tester_code=COALESCE(tester_code,%s) WHERE session_id=%s AND environment=%s',
+                    (journey.get('user_ref'),journey.get('clarity_ref'),journey.get('tester_code'),session_id,environment))
 
 
 def _write_events(cur, environment, session_id, events, journey=None, consent_version=CONSENT_VERSION):
@@ -241,17 +248,18 @@ def write_events(db_url, app_env, payload):
 
 
 def name_session(db_url, app_env, payload):
-    """Attach a self-reported name to this session; retries cannot rename it."""
+    """Kept for pages loaded before 2026-12-12, which still ask for a name: the name is checked and NOT stored (dev
+    list F2: testers are known by code only). The session and any code it carries are recorded as usual."""
     environment = _environment(app_env)
     _object(payload, ('session_id','consent','consent_version')+JOURNEY_FIELDS,
             ('session_id','consent','consent_version','tester_label'))
     session_id = _consent(payload)
     journey = _journey(payload, session_id)
-    if not journey.get('tester_label'):
+    if not str(payload.get('tester_label') or '').strip():
         raise InputError('A name is required.')
     with transaction(db_url) as cur:
         _session(cur, environment, session_id, journey, payload['consent_version'])
-    return {'ok': True}
+    return {'ok': True, 'stored': False}
 
 
 def _write_feedback(cur, environment, session_id, feedback, journey=None, consent_version=CONSENT_VERSION):
@@ -315,9 +323,10 @@ def _write_note(cur,environment,sid,note,identity,version):
             context.update(anchor_event_id=note['anchor_event_id'],anchor_event_name=anchor[1],event_status='linked')
         else:context['event_status']='unavailable'
     cur.execute('''INSERT INTO user_research.feedback
-      (event_id,environment,session_id,rating,category,comment,elapsed_ms,source,context)
-      VALUES(%s,%s,%s,NULL,'other',%s,%s,'denver',%s::jsonb)''',
-      (note['event_id'],environment,sid,note['comment'],note['elapsed_ms'],json.dumps(context)))
+      (event_id,environment,session_id,rating,category,comment,elapsed_ms,source,context,turn_id)
+      VALUES(%s,%s,%s,NULL,'other',%s,%s,'denver',%s::jsonb,%s)''',
+      (note['event_id'],environment,sid,note['comment'],note['elapsed_ms'],json.dumps(context),
+       context.get('turn_id')))
     return {'ok':True,'duplicate':False}
 
 
@@ -338,16 +347,16 @@ def _save_answer_rating(cur, environment, sid, turn_id, rating, elapsed_ms):
     cur.execute("""SELECT t.conversation_id,t.turn_index,t.answer_number
                    FROM user_research.oracle_turns t JOIN user_research.sessions s USING(session_id,environment)
                    WHERE t.turn_id=%s AND t.session_id=%s AND t.environment=%s AND t.status='complete'
-                     AND s.tester_label IS NOT NULL AND s.withdrawn_at IS NULL""", (turn_id,sid,environment))
+                     AND s.tester_code IS NOT NULL AND s.withdrawn_at IS NULL""", (turn_id,sid,environment))
     turn = cur.fetchone()
     if not turn or not turn[2] or turn[2] % 2:
         raise InputError('This answer is not eligible for a Denver rating.')
     context = {'kind':'denver.answer_rating','turn_id':turn_id,'turn_index':turn[1],
                'conversation_id':str(turn[0]),'answer_number':turn[2]}
-    cur.execute("""INSERT INTO user_research.feedback(event_id,environment,session_id,rating,category,elapsed_ms,context)
-                   VALUES(%s,%s,%s,%s,'answer',%s,%s::jsonb)
+    cur.execute("""INSERT INTO user_research.feedback(event_id,environment,session_id,rating,category,elapsed_ms,context,turn_id)
+                   VALUES(%s,%s,%s,%s,'answer',%s,%s::jsonb,%s)
                    ON CONFLICT(event_id,environment) DO NOTHING""",
-                (turn_id,environment,sid,rating,elapsed_ms,json.dumps(context)))
+                (turn_id,environment,sid,rating,elapsed_ms,json.dumps(context),turn_id))
     if not cur.rowcount:
         cur.execute("""SELECT 1 FROM user_research.feedback WHERE event_id=%s AND session_id=%s
                        AND environment=%s AND rating=%s AND context->>'kind'='denver.answer_rating'""",
@@ -384,7 +393,7 @@ def withdraw(db_url, app_env, payload):
 
 def validate_chat(payload):
     fields=('session_id','consent','consent_version','full_chat_consent','turn_id','conversation_id','turn_index','question','answer','status','revision','source_ids','error_code','truncated')
-    _object(payload,fields+JOURNEY_FIELDS+('elapsed_ms',),tuple(x for x in fields if x!='error_code'),max_bytes=393216)
+    _object(payload,fields+JOURNEY_FIELDS+('elapsed_ms','duration_ms','variant'),tuple(x for x in fields if x!='error_code'),max_bytes=393216)
     sid=_consent(payload)
     if payload['full_chat_consent'] is not True:raise InputError('Explicit full-chat consent is required.')
     turn={k:payload[k] for k in fields if k not in ('session_id','consent','consent_version','full_chat_consent') and k in payload}
@@ -400,6 +409,10 @@ def validate_chat(payload):
     if not isinstance(turn['source_ids'],list) or len(turn['source_ids'])>100 or any(type(x) is not int or not 1<=x<=9223372036854775807 for x in turn['source_ids']):raise InputError('Invalid citations.')
     turn['source_ids']=list(dict.fromkeys(turn['source_ids']))
     turn.update(_journey(payload,sid));turn['elapsed_ms']=_elapsed(payload.get('elapsed_ms'));turn['consent_version']=payload['consent_version']
+    duration=payload.get('duration_ms')
+    if duration is not None and (type(duration) is not int or not 0<=duration<=3600000):raise InputError('Answer time is outside the supported range.')
+    turn['duration_ms']=duration
+    turn['variant']=_choice(payload['variant'],VARIANTS) if payload.get('variant') is not None else 'B-abstracts'
     return sid,turn
 
 
@@ -413,13 +426,16 @@ def _write_chat(cur,environment,sid,turn):
     previous=cur.fetchone()
     if previous and (str(previous[0]),str(previous[1]),previous[2],previous[3])!=(sid,turn['conversation_id'],turn['turn_index'],turn['question']):raise InputError('Turn identity differs.')
     cur.execute("""INSERT INTO user_research.oracle_turns AS existing
-      (turn_id,environment,session_id,conversation_id,turn_index,question,answer,status,revision,source_ids,error_code,truncated,consent_version,elapsed_ms)
-      VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+      (turn_id,environment,session_id,conversation_id,turn_index,question,answer,status,revision,source_ids,error_code,truncated,consent_version,elapsed_ms,
+       duration_ms,variant,tester_code)
+      VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+             (SELECT tester_code FROM user_research.sessions WHERE session_id=%s AND environment=%s))
       ON CONFLICT(turn_id,environment) DO UPDATE SET answer=EXCLUDED.answer,status=EXCLUDED.status,
       revision=EXCLUDED.revision,source_ids=EXCLUDED.source_ids,error_code=EXCLUDED.error_code,
-      truncated=EXCLUDED.truncated,updated_at=now()
+      truncated=EXCLUDED.truncated,duration_ms=COALESCE(EXCLUDED.duration_ms,existing.duration_ms),updated_at=now()
       WHERE existing.status='submitted' AND EXCLUDED.revision>existing.revision""",
-      (turn['turn_id'],environment,sid,turn['conversation_id'],turn['turn_index'],turn['question'],turn['answer'],turn['status'],turn['revision'],turn['source_ids'],turn.get('error_code'),turn['truncated'],turn.get('consent_version',CONSENT_VERSION),turn.get('elapsed_ms')))
+      (turn['turn_id'],environment,sid,turn['conversation_id'],turn['turn_index'],turn['question'],turn['answer'],turn['status'],turn['revision'],turn['source_ids'],turn.get('error_code'),turn['truncated'],turn.get('consent_version',CONSENT_VERSION),turn.get('elapsed_ms'),
+       turn.get('duration_ms'),turn.get('variant','B-abstracts'),sid,environment))
     result = {'ok':True, 'accepted':cur.rowcount}
     if result['accepted'] and turn['status']=='complete' and turn['answer'].strip():
         # _session already holds the per-session transaction lock. An SSE duplicate

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · file attachments follow the Release Center switch `oracle_uploads` (features.json).
+# Last updated: 2026-12-12 16:40 UTC · Claude (Opus 5.5) · the bare-site redirect keeps the query string, so a tester link /?t=<code> reaches the platform with its code
+# Prev 2026-12-12 UTC · Claude (Fable 5.2) · file attachments follow the Release Center switch `oracle_uploads` (features.json).
 # Prev 2026-12-10 15:35 UTC · Claude (Opus 5.5) · the platform page is also sent with its DEV label (staging) and DEMO label (demo_badge) in every brand name, so they no longer pop in after load · prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
 # Prev 2026-12-10 15:20 UTC · Claude (Fable 5.2) · files attached to an Oracle question: POST /api/oracle/uploads stores the file (oracle_uploads.py), /api/ask reads the named files with the answer.
 # Prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
@@ -1707,7 +1708,8 @@ class Handler(SimpleHTTPRequestHandler):
         # Bare URL → the product mockup, so visitors land on MeatCODE (not a file list).
         if path in ("/", ""):
             self.send_response(302)
-            self.send_header("Location", "/app/meatcode_mockup.html")
+            query = urlparse(self.path).query          # keeps a tester link's ?t=<code> (dev list F2)
+            self.send_header("Location", "/app/meatcode_mockup.html" + ("?" + query if query else ""))
             self.end_headers()
             return
         # Public-server hygiene: never serve repo internals / secrets / scripts.

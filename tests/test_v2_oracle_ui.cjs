@@ -1,4 +1,4 @@
-/* Last updated: 2026-10-29 · Codex · v2 notes: banners, avatar customization, demo label and flags. */
+/* Last updated: 2026-12-12 · Claude (Opus 5.5) · no name dialog step · prev 2026-10-29 · Codex · v2 notes: banners, avatar customization, demo label and flags. */
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'),fs=require('fs'),path=require('path'),assert=require('assert/strict');
 (async()=>{const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_EXECUTABLE});try{
 const context=await browser.newContext({viewport:{width:1440,height:1000}});await context.addInitScript(()=>Object.defineProperty(navigator,'webdriver',{get:()=>false}));const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));let enabled=true;
@@ -15,7 +15,7 @@ assert.equal(await page.locator('#oracle .mc-demo-label').innerText(),'DEMO');as
 await page.locator('#mcResearchButton').waitFor();assert.equal(await page.locator('#mcResearchButton').evaluate(el=>el.tagName),'SPAN');assert.equal(await page.locator('#mcResearchButton').innerText(),'Demo testing');assert.equal(await page.locator('#mcResearchPanel,.mc-testing-settings').count(),0);
 assert.deepEqual(await page.evaluate(()=>[mcOracleTopicTitle('Walk me through the Maillard reaction and its steps'),mcOracleTopicTitle('What causes lipid oxidation?'),mcOracleLabel({q:'Original question',title:'My own custom name'})]),['Maillard Reaction','Lipid Oxidation','My own custom name']);
 const geometry=await page.evaluate(()=>{const input=document.querySelector('#oracle .oracle-input').getBoundingClientRect(),row=document.querySelector('#oracle .oracle-starter-row').getBoundingClientRect();return {height:input.height,center:Math.abs(input.x+input.width/2-row.x-row.width/2)};});assert(geometry.height<80,JSON.stringify(geometry));assert(geometry.center<5,JSON.stringify(geometry));
-await page.locator('#mcTesterWelcome input').fill('Browser fixture');await page.locator('#mcTesterWelcome button').click();await page.locator('#mcTesterWelcome').waitFor({state:'hidden'});
+assert.equal(await page.locator('#mcTesterWelcome').count(),0);   // 2026-12-12: no name dialog (dev list F2)
 // Fresh-chat controls preserve history, clear drafts and cancel late answers.
 await page.evaluate(()=>{mcRecordOracleQuestion('Existing history fixture');renderOracleSidebar();});
 const historyBefore=await page.evaluate(()=>oracleChats.length);

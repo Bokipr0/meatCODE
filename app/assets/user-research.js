@@ -1,4 +1,4 @@
-/* Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · + Graph Oracle research logs: MCResearch.startGraph / finishGraph / graphFeedback post to /api/research/kg-chat and /kg-feedback under the same session, consent and withdrawal. Prior: 2026-10-31 · Name-only Oracle welcome, durable session binding and tab isolation. */
+/* Last updated: 2026-12-12 · Claude (Opus 5.5) · dev list F1/F2: a tester is known by the code in a personal link (?t=<code>, kept for return visits and removed from the address), sent with every write and to Clarity as tag tester_code; no name is asked or stored; Oracle events are tagged scene oracle; each answer records its time and variant. Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · + Graph Oracle research logs: MCResearch.startGraph / finishGraph / graphFeedback post to /api/research/kg-chat and /kg-feedback under the same session, consent and withdrawal. Prior: 2026-10-31 · Name-only Oracle welcome, durable session binding and tab isolation. */
 (function () {
   'use strict';
   // Known browser automation must not create research rows or provider sessions.
@@ -14,8 +14,22 @@
   var NAMES = ['session.started','scene.viewed','module.clicked','oracle.submitted','oracle.completed','oracle.failed','feedback.submitted'];
   var chatConsent=false, conversations={}, CHAT_KEY='mc_research_chat_consent_v1', CHAT_MAP='mc_research_chat_map_v1';
   var journey=null, journeyBaseline=0, journeyPerformance=0, JOURNEY_KEY='mc_research_journey_v1';
-  var starting=false, welcome=null, oraclePending=false;
+  var starting=false, oraclePending=false;
   var nativeFetch = window.fetch.bind(window);
+  // A tester's personal link carries ?t=<code> (dev list F2). The code is kept in this browser for return visits and taken
+  // out of the address at once: Clarity only loads on a clean URL, and no page route should carry it.
+  var CODE_KEY = 'mc_research_tester_code_v1', VARIANT = 'B-abstracts';
+  function validCode(value) { return /^[a-z0-9][a-z0-9-]{1,31}$/.test(value || ''); }
+  function testerCode() { try { var value = localStorage.getItem(CODE_KEY); return validCode(value) ? value : null; } catch (_) { return null; } }
+  (function captureCode() {
+    try {
+      var params = new URLSearchParams(location.search); if (!params.has('t')) return;
+      var code = String(params.get('t') || '').trim().toLowerCase();
+      if (validCode(code)) { try { localStorage.setItem(CODE_KEY, code); } catch (_) {} }
+      params.delete('t'); var rest = params.toString();
+      history.replaceState(history.state, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+    } catch (_) {}
+  })();
   document.body.setAttribute('data-clarity-mask', 'true');
   function read(key) { try { return sessionStorage.getItem(key); } catch (_) { return null; } }
   function save(key, value) { try { if (value === null) sessionStorage.removeItem(key); else sessionStorage.setItem(key, value); } catch (_) {} }
@@ -26,7 +40,7 @@
   function permitted() { return !internalBrowser() && active && config && config.environment==='prod' && config.enabled === true && session; }
   function speak(text) { if (status) status.textContent = text; }
   function elapsed(){return journey?Math.max(0,Math.min(86400000,Math.round(journeyBaseline+performance.now()-journeyPerformance))):null;}
-  function journeyFields(body){if(!journey)return body;body.user_ref=journey.user_ref;if(journey.clarity_ref)body.clarity_ref=journey.clarity_ref;if(journey.tester_label)body.tester_label=journey.tester_label;return body;}
+  function journeyFields(body){if(!journey)return body;body.user_ref=journey.user_ref;if(journey.clarity_ref)body.clarity_ref=journey.clarity_ref;if(journey.tester_code)body.tester_code=journey.tester_code;return body;}
   function clarityReference(){if(chatConsent&&journey&&validUUID(journey.clarity_ref))clarityCall('set','research_reference',journey.clarity_ref);}
   function post(path, body, signal) {
     return nativeFetch('/api/research/' + path, {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json','X-MeatCODE-Research':'1'}, body:JSON.stringify(body), referrerPolicy:'no-referrer', signal:signal}).then(function (res) {
@@ -75,6 +89,7 @@
     // Official Microsoft ConsentV2 API. Advertising remains denied.
     clarityCall('consentv2', {ad_Storage:'denied', analytics_Storage:'granted'});
     clarityCall('set','environment',['dev','prod','staging','local'].indexOf(config.environment)>=0 ? config.environment : 'other');
+    if (journey && validCode(journey.tester_code)) clarityCall('set','tester_code',journey.tester_code);   // filter recordings by tester
     clarityReference();
     var sdk = document.createElement('script'); sdk.async = true; sdk.id = 'mc-clarity-sdk';
     sdk.src = 'https://www.clarity.ms/tag/z4upnrbddu'; sdk.referrerPolicy = 'no-referrer';
@@ -165,134 +180,18 @@
     try{conversations=JSON.parse(read(CHAT_MAP)||'{}');}catch(_){conversations={};}
     var stored=null;try{stored=JSON.parse(read(JOURNEY_KEY)||'null');}catch(_){}
     if(previous&&stored&&stored.session===session&&validUUID(stored.user_ref)&&stored.user_ref!==session&&(!chatConsent||(validUUID(stored.clarity_ref)&&stored.clarity_ref!==session&&stored.clarity_ref!==stored.user_ref))){journey=stored;}
-    else{journey={session:session,user_ref:uuid(),clarity_ref:chatConsent?uuid():null,started_at:Date.now(),tester_label:chatConsent&&action&&!demoMode?panel.querySelector('[data-research-label]').value.trim().slice(0,80):null};}
-    if(!chatConsent){journey.clarity_ref=null;journey.tester_label=null;}
+    else{var typed=action&&!demoMode?panel.querySelector('[data-research-label]').value.trim().toLowerCase():'';
+      journey={session:session,user_ref:uuid(),clarity_ref:chatConsent?uuid():null,started_at:Date.now(),tester_code:validCode(typed)?typed:testerCode()};}
+    if(!chatConsent)journey.clarity_ref=null;
     if(!validUUID(journey.user_ref)){journey=null;speak('Testing is unavailable in this browser.');return;}
     var age=Date.now()-Number(journey.started_at);journeyBaseline=Number.isFinite(age)?Math.max(0,Math.min(86400000,age)):0;journeyPerformance=performance.now();save(JOURNEY_KEY,JSON.stringify(journey));
     active = true; generation++; save(SESSION_KEY, session); save(CONSENT_KEY, VERSION + ':yes');
     loadClarity(); loadPosthog(); event('session.started'); event('scene.viewed'); renderState();
     speak(demoMode ? 'Demo testing is active. New Oracle conversations are saved privately for review.' : 'Optional testing is on for this tab. You can stop at any time.');
-    welcomeTester();
   }
-  function trackWelcomeGaze(dialog) {
-    if (!window.DenverSprite) return;
-    var image = dialog.querySelector('.denver-peek');
-    var canvas = document.createElement('canvas');
-    canvas.width = 96;
-    canvas.height = 36;
-    canvas.className = image.className;
-    canvas.setAttribute('aria-hidden', 'true');
-    var ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.translate(0, -10);
-    function draw(x, y) {
-      DenverSprite.draw(ctx, {portraitPeek:true, upperOnly:true, animateEyes:true, lookX:x, lookY:y});
-    }
-    draw(0, 2);
-    image.replaceWith(canvas);
-    function follow(e) {
-      if (e.pointerType === 'touch' || !dialog.open) return;
-      var rect = canvas.getBoundingClientRect();
-      var gaze = DenverSprite.gazeAt(e.clientX - (rect.left + rect.width / 2),
-                                     e.clientY - (rect.top + rect.height * .56));
-      draw(gaze.x, gaze.y);
-    }
-    window.addEventListener('pointermove', follow, {capture:true, passive:true});
-    dialog.addEventListener('close', function() {
-      window.removeEventListener('pointermove', follow, true);
-    }, {once:true});
-  }
-  function introduceDenver(dialog) {
-    trackWelcomeGaze(dialog);
-    var lines = Array.from(dialog.querySelectorAll('.denver-typed'));
-    var messages = lines.map(function(line) { return line.previousElementSibling.textContent; });
-    var preference = window.matchMedia('(prefers-reduced-motion: reduce)');
-    var timer, sentence = 0, length = 0;
-    function finish() {
-      clearTimeout(timer);
-      lines.forEach(function(line, index) {
-        line.textContent = messages[index];
-        line.classList.remove('typing');
-      });
-      dialog.removeEventListener('close', finish);
-      preference.removeEventListener('change', finish);
-    }
-    function typeNext() {
-      if (!dialog.open || sentence === lines.length) return finish();
-      var line = lines[sentence], message = messages[sentence];
-      line.classList.add('typing');
-      line.textContent = message.slice(0, ++length);
-      var character = message[length - 1];
-      if (length === message.length) {
-        line.classList.remove('typing');
-        sentence++;
-        length = 0;
-      }
-      timer = setTimeout(typeNext, character === '.' ? 220 : character === ',' ? 120 : 42);
-    }
-    if (preference.matches) return finish();
-    dialog.addEventListener('close', finish);
-    preference.addEventListener('change', finish);
-    typeNext();
-  }
-  function welcomeTester(){
-    if(!demoMode || !permitted() || !journey || journey.tester_label || (location.hash && scene()!=='oracle'))return;
-    if(welcome){if(!welcome.open)welcome.showModal();return;}
-    welcome=document.createElement('dialog');
-    welcome.id='mcTesterWelcome';
-    welcome.setAttribute('aria-labelledby','mcTesterTitle');
-    welcome.setAttribute('aria-describedby','mcDenverGreeting');
-    welcome.setAttribute('data-clarity-mask','true');
-    welcome.innerHTML=`
-      <style>
-        #mcTesterWelcome { box-sizing:border-box; width:min(400px,calc(100vw - 24px)); max-height:calc(100dvh - 16px); margin:auto; padding:60px 6px 8px; border:0; background:transparent; color:#223b38; font:16px/1.5 var(--round,system-ui); text-align:center; }
-        #mcTesterWelcome::backdrop { background:#173b3859; }
-        #mcTesterWelcome .denver-card { position:relative; padding:32px clamp(16px,5vw,32px) 28px; border:1px solid #ded4c6; border-radius:22px; background:#fbf7ee; box-shadow:0 3px 6px #143e381c; }
-        #mcTesterWelcome .denver-peek { position:absolute; left:50%; top:-57px; transform:translateX(-50%); width:192px; height:72px; image-rendering:pixelated; pointer-events:none; }
-        #mcTesterWelcome .denver-intro { display:grid; width:fit-content; max-width:100%; margin:0 auto; color:#6a383a; font:500 15px/1.55 ui-monospace,Menlo,monospace; text-align:left; }
-        #mcTesterWelcome .denver-intro span, #mcTesterWelcome h2 span { grid-area:1/1; }
-        #mcDenverGreeting, #mcTesterTitleText { opacity:0; }
-        #mcTesterWelcome .typing::after { content:''; display:inline; border-right:2px solid currentColor; }
-        #mcTesterWelcome h2 { display:grid; margin:10px 0 20px; font-size:26px; line-height:1.2; }
-        #mcTesterWelcome input { box-sizing:border-box; width:100%; padding:12px 14px; border:1px solid #b7c9c2; border-radius:12px; background:white; color:#223b38; font:inherit; }
-        #mcTesterWelcome :is(input,button):focus-visible { outline:3px solid #65b9b2; outline-offset:3px; }
-        #mcTesterWelcome button { width:100%; margin-top:12px; padding:12px; border:0; border-radius:12px; background:#00736e; color:white; font:inherit; cursor:pointer; }
-        #mcTesterWelcome button:disabled { opacity:.65; cursor:wait; }
-        #mcTesterWelcome [role=status] { margin:10px 0 0; font-size:13px; }
-        #mcTesterWelcome [role=status]:empty { margin:0; }
-      </style>
-      <div class="denver-card">
-        <img class="denver-peek" src="/app/assets/denver/denver-welcome-peek.png" width="192" height="72" alt="">
-        <p class="denver-intro"><span id="mcDenverGreeting">I’m Denver, your meaty companion.</span><span class="denver-typed" aria-hidden="true"></span></p>
-        <h2 id="mcTesterTitle"><span id="mcTesterTitleText">What’s your name?</span><span class="denver-typed" aria-hidden="true"></span></h2>
-        <form>
-          <input name="testerName" aria-label="Your name" placeholder="Your name" autocomplete="off" maxlength="80" required>
-          <button type="submit">Continue</button>
-          <p role="status" aria-live="polite"></p>
-        </form>
-      </div>`;
-    welcome.addEventListener('cancel',function(e){e.preventDefault();});
-    welcome.querySelector('form').addEventListener('submit',function(e){
-      e.preventDefault();if(!permitted()||!journey)return;
-      var form=e.target,input=form.elements.testerName,name=input.value.trim(),button=form.querySelector('button'),message=form.querySelector('[role=status]');
-      if(!name || /[\x00-\x1f]/.test(name)){message.textContent='Please enter your name.';input.focus();return;}
-      var sid=session,current=generation,controller=new AbortController(),timeout=setTimeout(function(){controller.abort();},10000);
-      var body=journeyFields({session_id:sid,consent:true,consent_version:VERSION});body.tester_label=name;
-      button.disabled=true;input.disabled=true;message.textContent='Saving…';requests.add(controller);
-      post('name',body,controller.signal).then(function(res){return res.json();}).then(function(result){
-        if(!result || result.ok!==true)throw new Error('NAME_NOT_SAVED');
-        if(current!==generation || session!==sid || !permitted())return;
-        journey.tester_label=name;save(JOURNEY_KEY,JSON.stringify(journey));welcome.close();
-      }).catch(function(){message.textContent='Your name could not be saved. Please try again.';}).finally(function(){
-        clearTimeout(timeout);requests.delete(controller);button.disabled=false;input.disabled=false;
-      });
-    });
-    document.body.appendChild(welcome);welcome.showModal();welcome.querySelector('input').focus();
-    introduceDenver(welcome);
-  }
+  // 2026-12-12 (dev list F2): the 'What's your name?' welcome is gone; a tester is known by the code in their link.
   function stop(options) {
     window.dispatchEvent(new Event('denver:session-end'));
-    if(welcome){welcome.close();welcome.remove();welcome=null;}
     var sid = session || read(PENDING_KEY) || read(SESSION_KEY);
     active = false; chatConsent=false;conversations={};journey=null;save(JOURNEY_KEY,null);save(CHAT_KEY,null);save(CHAT_MAP,null);generation++; queue = []; phQueue = [];
     if(ph){try{ph.opt_out_capturing({clear_persistence:true});}catch(_){}}
@@ -340,7 +239,8 @@
     if(!current(turn) || !turn.chat || !chatConsent)return;
     var body={session_id:session,consent:true,consent_version:VERSION,full_chat_consent:true,
       turn_id:turn.id,conversation_id:turn.conversation,turn_index:turn.index,question:turn.question,
-      answer:turn.answer,status:state,revision:turn.revision++,source_ids:turn.source_ids,truncated:turn.truncated,elapsed_ms:turn.elapsed_ms};
+      answer:turn.answer,status:state,revision:turn.revision++,source_ids:turn.source_ids,truncated:turn.truncated,elapsed_ms:turn.elapsed_ms,variant:VARIANT};
+    if(state!=='submitted')body.duration_ms=Math.max(0,Math.min(3600000,Math.round(performance.now()-turn.started)));   // answer time
     journeyFields(body);
     if(code)body.error_code=ERRORS.indexOf(code)>=0?code:'unknown';
     var controller=new AbortController();requests.add(controller);
@@ -349,7 +249,7 @@
       return response.json().then(function(result) {
         var number = result.rate_answer;
         function sameSession() { return permitted() && generation===turn.generation && session===body.session_id; }
-        if (!sameSession() || !journey.tester_label || !Number.isInteger(number) || number<2 || number%2) return;
+        if (!sameSession() || !journey.tester_code || !Number.isInteger(number) || number<2 || number%2) return;
         window.dispatchEvent(new CustomEvent('denver:rate-answer', {detail:{
           turnId:turn.id, number:number, question:body.question.slice(0,100), valid:sameSession,
           submit:function(rating) {
@@ -371,7 +271,7 @@
   function startOracle(question,chatKey) {
     oraclePending=true;window.dispatchEvent(new CustomEvent('mc:oracle-state',{detail:{state:'pending'}}));
     if (!permitted()) return null;
-    event('oracle.submitted');
+    event('oracle.submitted',null,null,'oracle');   // was tagged by the address hash, often 'other'
     var turn={generation:generation, started:performance.now(), finished:false, source_count:0};
     if(chatConsent && typeof question==='string' && question.length){
       var key=String(chatKey||'active');var conversation=conversations[key];
@@ -411,7 +311,7 @@
     var properties = {duration_ms:Math.max(0,Math.min(3600000,Math.round(performance.now()-turn.started)))};
     if (code) properties.error_code = ERRORS.indexOf(code) >= 0 ? code : 'unknown';
     else properties.source_count = turn.source_count;
-    event(code ? 'oracle.failed' : 'oracle.completed', properties);
+    event(code ? 'oracle.failed' : 'oracle.completed', properties, null, 'oracle');
   }
   function noteContext(chatKey){
     if(!permitted() || !journey)return null;   // 2026-12-10 · Lior: a note needs consent, not a name
@@ -520,7 +420,6 @@
     if(SCENES.indexOf(target)>=0)event('module.clicked',{}, {},target);
   },true);
   window.addEventListener('hashchange', function () {
-    welcomeTester();
     if (!permitted()) return;
     if (loaded && !safeURL()) { clarityCall('consentv2',{ad_Storage:'denied',analytics_Storage:'denied'}); clarityCall('stop'); needsReload = true; }
     event('scene.viewed');
@@ -553,7 +452,7 @@
     var button = document.createElement('button'); button.id = 'mcResearchButton'; button.type = 'button'; button.textContent = 'Testing privacy'; button.setAttribute('aria-haspopup','dialog');
     document.body.appendChild(button);
     panel = document.createElement('dialog'); panel.id = 'mcResearchPanel'; panel.setAttribute('aria-labelledby','mcResearchTitle'); panel.setAttribute('data-clarity-mask','true');
-    panel.innerHTML = '<h2 id="mcResearchTitle">Help improve MeatCODE</h2><section data-research-consent><p>Optional testing records navigation, response timing and success or failure in MeatCODE and, when configured, PostHog. PostHog receives explicit events with a temporary page identity; no recordings or account identity. Microsoft Clarity provides masked interactions and analytics cookies; advertising storage stays off. MeatCODE also records clicks on supported module links and time elapsed since joining testing, using a random tab pseudonym. Questions, answers, attachments and profile text are masked.</p><p>MeatCODE has a 90-day testing-data retention policy. You can stop and request deletion of this tab’s testing data below. Microsoft recordings follow the project’s separate Clarity retention settings.</p><label><input type="checkbox" data-research-chat> Also share my submitted Oracle questions, answers, clarification choices, citations and journey timing with MeatCODE researchers, linked to my masked Clarity session by a random research reference.</label><label>Tester nickname or code (optional; not your email)<input type="text" maxlength="80" data-research-label autocomplete="off" spellcheck="false"></label><p>The nickname stays in MeatCODE only. Only the random research reference is sent to Clarity; no question, answer, nickname or account details are sent. This optional full-chat history is stored privately in Neon under MeatCODE’s 90-day testing-data policy, not sent to Clarity or PostHog. Earlier chats, unsent text, attachment contents and account details are not imported. Avoid confidential or personal information. Stop testing deletes this tab’s first-party research data.</p><button type="button" data-research-accept>Allow optional testing</button><button type="button" data-research-decline>Continue without testing</button></section><section data-research-feedback hidden><p data-chat-status></p><form><label>How was this experience?<select name="rating" required><option value="" selected disabled>Choose one</option><option value="helpful">Helpful</option><option value="neutral">Neutral</option><option value="unhelpful">Unhelpful</option></select></label><label>About<select name="category"><option value="answer">Oracle answer</option><option value="usability">Using the platform</option><option value="bug">A problem or bug</option><option value="other">Other</option></select></label><label>Comment (optional)<textarea name="comment" maxlength="2000" placeholder="Please leave out names, contact details and confidential research."></textarea></label><p>Submitted feedback comments go to MeatCODE’s own database. Full chat text is included there only if you selected the separate chat-sharing option. It is never sent to Clarity or PostHog. Only the selected rating and category may be included in PostHog feedback events.</p><button type="submit">Send feedback</button></form></section><section data-research-exclusion><label><input type="checkbox" data-research-internal> Internal testing: exclude this browser</label><p data-research-exclusion-status></p></section><button type="button" data-research-stop hidden>Stop testing &amp; delete session data</button><p id="mcResearchStatus" role="status" aria-live="polite"></p><button type="button" data-research-close>Close</button>';
+    panel.innerHTML = '<h2 id="mcResearchTitle">Help improve MeatCODE</h2><section data-research-consent><p>Optional testing records navigation, response timing and success or failure in MeatCODE and, when configured, PostHog. PostHog receives explicit events with a temporary page identity; no recordings or account identity. Microsoft Clarity provides masked interactions and analytics cookies; advertising storage stays off. MeatCODE also records clicks on supported module links and time elapsed since joining testing, using a random tab pseudonym. Questions, answers, attachments and profile text are masked.</p><p>MeatCODE has a 90-day testing-data retention policy. You can stop and request deletion of this tab’s testing data below. Microsoft recordings follow the project’s separate Clarity retention settings.</p><label><input type="checkbox" data-research-chat> Also share my submitted Oracle questions, answers, clarification choices, citations and journey timing with MeatCODE researchers, linked to my masked Clarity session by a random research reference.</label><label>Tester code (optional, from your invitation link; not your name or email)<input type="text" maxlength="32" data-research-label autocomplete="off" spellcheck="false" pattern="[a-z0-9][a-z0-9-]{1,31}"></label><p>Your tester code and a random research reference are sent to Clarity so recordings can be grouped by tester; no question, answer, name or account details are sent. This optional full-chat history is stored privately in Neon under MeatCODE’s 90-day testing-data policy, not sent to Clarity or PostHog. Earlier chats, unsent text, attachment contents and account details are not imported. Avoid confidential or personal information. Stop testing deletes this tab’s first-party research data.</p><button type="button" data-research-accept>Allow optional testing</button><button type="button" data-research-decline>Continue without testing</button></section><section data-research-feedback hidden><p data-chat-status></p><form><label>How was this experience?<select name="rating" required><option value="" selected disabled>Choose one</option><option value="helpful">Helpful</option><option value="neutral">Neutral</option><option value="unhelpful">Unhelpful</option></select></label><label>About<select name="category"><option value="answer">Oracle answer</option><option value="usability">Using the platform</option><option value="bug">A problem or bug</option><option value="other">Other</option></select></label><label>Comment (optional)<textarea name="comment" maxlength="2000" placeholder="Please leave out names, contact details and confidential research."></textarea></label><p>Submitted feedback comments go to MeatCODE’s own database. Full chat text is included there only if you selected the separate chat-sharing option. It is never sent to Clarity or PostHog. Only the selected rating and category may be included in PostHog feedback events.</p><button type="submit">Send feedback</button></form></section><section data-research-exclusion><label><input type="checkbox" data-research-internal> Internal testing: exclude this browser</label><p data-research-exclusion-status></p></section><button type="button" data-research-stop hidden>Stop testing &amp; delete session data</button><p id="mcResearchStatus" role="status" aria-live="polite"></p><button type="button" data-research-close>Close</button>';
     document.body.appendChild(panel);
     consentSection = panel.querySelector('[data-research-consent]'); feedbackSection = panel.querySelector('[data-research-feedback]'); status = panel.querySelector('#mcResearchStatus');
     if(demoMode){

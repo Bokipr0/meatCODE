@@ -1,4 +1,4 @@
-# Last updated: 2026-10-28 15:51 UTC · Data/Backend · transactional additive migration with in-transaction verification.
+# Last updated: 2026-12-12 · Claude (Opus 5.5) · + 0045 (tester codes, testers table, turn duration/variant/tester_code, feedback.turn_id) · prev 2026-10-28 15:51 UTC · Data/Backend · transactional additive migration with in-transaction verification.
 """Apply only the isolated user_research schema. Run DEV, then production."""
 import argparse
 import json
@@ -9,15 +9,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from settings import ROOT, settings, research_database_url
 
 EXPECTED = {
-    'oracle_turns':{'answer_number','elapsed_ms','turn_id','environment','session_id','conversation_id','turn_index','question','answer','status','revision','source_ids','error_code','truncated','consent_version','consent_at','created_at','updated_at'},
-    'sessions': {'withdrawn_at','user_ref','clarity_ref','tester_label','session_id','environment','consent_version','consent_at','created_at','last_seen_at'},
+    'oracle_turns':{'duration_ms','variant','tester_code','answer_number','elapsed_ms','turn_id','environment','session_id','conversation_id','turn_index','question','answer','status','revision','source_ids','error_code','truncated','consent_version','consent_at','created_at','updated_at'},
+    'sessions': {'tester_code','withdrawn_at','user_ref','clarity_ref','tester_label','session_id','environment','consent_version','consent_at','created_at','last_seen_at'},
     'events': {'elapsed_ms','event_id','environment','session_id','name','scene','duration_ms','error_code','source_count','created_at'},
-    'feedback': {'source','context','elapsed_ms','event_id','environment','session_id','rating','category','comment','created_at'},
+    'feedback': {'turn_id','source','context','elapsed_ms','event_id','environment','session_id','rating','category','comment','created_at'},
+    'testers': {'code','persona','organization_type','internal','created_at'},
 
 }
+# Tables in this schema that other migrations own: legacy archives, and Oracle file uploads (0043/0044).
+OWNED_ELSEWHERE = {'withdrawals','clarity_exports','uploaded_files'}
 INDEXES = {'ur_sessions_clarity_ref','sessions_pkey','events_pkey','feedback_pkey',
            'oracle_turns_pkey','ur_completed_answer_number','ur_oracle_session','ur_oracle_updated','ur_sessions_last_seen','ur_events_session_time',
-           'ur_events_created','ur_feedback_created'}
+           'ur_events_created','ur_feedback_created','testers_pkey','ur_sessions_tester_code','ur_feedback_turn'}
 
 
 def verify(cur):
@@ -25,7 +28,7 @@ def verify(cur):
     actual = {}
     for table, column in cur.fetchall():
         actual.setdefault(table,set()).add(column)
-    if {k:v for k,v in actual.items() if k not in ('withdrawals','clarity_exports')} != EXPECTED:
+    if {k:v for k,v in actual.items() if k not in OWNED_ELSEWHERE} != EXPECTED:
         raise RuntimeError('Unexpected user_research schema; migration rolled back.')
     cur.execute("SELECT indexname FROM pg_indexes WHERE schemaname='user_research'")
     indexes = {row[0] for row in cur.fetchall()}
@@ -63,7 +66,7 @@ def run(environment, apply=False):
             before=cur.fetchone()[0]
             cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema='user_research'")
             existing={row[0] for row in cur.fetchall()}
-            if existing and not set(EXPECTED) <= existing <= set(EXPECTED) | {'withdrawals','clarity_exports'}:
+            if existing and not set(EXPECTED) - {'testers'} <= existing <= set(EXPECTED) | OWNED_ELSEWHERE:   # testers arrives with 0045
                 raise RuntimeError('Existing research schema differs; stop for review.')
             if not apply:
                 conn.rollback()
@@ -73,6 +76,7 @@ def run(environment, apply=False):
             migrations=[] if existing else ['research_core_baseline.sql']
             migrations.append('0028_session_withdrawal.sql')
             migrations.append('0030_denver_answer_number.sql')
+            migrations.append('0045_research_tester_codes.sql')
             for migration in migrations:
                 sql=(ROOT/'db/migrations'/migration).read_text()
                 body='\n'.join(line for line in sql.splitlines() if line.strip() not in ('BEGIN;','COMMIT;'))

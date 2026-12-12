@@ -1,4 +1,4 @@
-# Last updated: 2026-10-31 · Self-reported name linked immutably to one research session.
+# Last updated: 2026-12-12 · Claude (Opus 5.5) · testers shown by their code (sessions.tester_code); a name appears only for sessions recorded before codes · prev: 2026-10-31 · Self-reported name linked immutably to one research session.
 """Called only after the site's existing authentication gate. No provider API calls."""
 from contextlib import contextmanager
 import base64
@@ -206,7 +206,7 @@ def snapshot(cursor,environment,minutes=15,limit=50,now=None):
         WHERE environment=%s AND created_at >= %s AND created_at <= %s
         AND name='scene.viewed' GROUP BY scene ORDER BY count(*) DESC,scene''',args)
     scenes=[{'scene':scene,'count':int(count)} for scene,count in cursor.fetchall()]
-    cursor.execute('''SELECT e.event_id,e.name,e.scene,e.created_at,e.duration_ms,e.error_code,e.source_count,e.session_id,e.elapsed_ms,s.tester_label
+    cursor.execute('''SELECT e.event_id,e.name,e.scene,e.created_at,e.duration_ms,e.error_code,e.source_count,e.session_id,e.elapsed_ms,COALESCE(s.tester_code,s.tester_label)
         FROM user_research.events e JOIN user_research.sessions s USING(session_id,environment)
         WHERE e.environment=%s AND e.created_at >= %s AND e.created_at <= %s
         ORDER BY e.created_at DESC,e.event_id DESC LIMIT %s''',args+(limit,))
@@ -214,7 +214,7 @@ def snapshot(cursor,environment,minutes=15,limit=50,now=None):
                'duration_ms':duration,'error_code':error,'source_count':sources,
                'session_label':_session_label(session,environment),'tester_label':label,'elapsed_ms':elapsed}
               for event_id,name,scene,created,duration,error,sources,session,elapsed,label in cursor.fetchall()]
-    cursor.execute('''SELECT f.created_at,f.rating,f.category,f.comment,f.session_id,s.tester_label
+    cursor.execute('''SELECT f.created_at,f.rating,f.category,f.comment,f.session_id,COALESCE(s.tester_code,s.tester_label)
         FROM user_research.feedback f JOIN user_research.sessions s USING(session_id,environment)
         WHERE f.environment=%s AND f.created_at >= %s AND f.created_at <= %s
         ORDER BY f.created_at DESC,f.event_id DESC LIMIT 20''',args)
@@ -251,7 +251,7 @@ def journey(cursor,environment,minutes=60,limit=50,now=None):
         coalesce(nullif(comment,''),'Rating: '||rating||'; category: '||category),
         elapsed_ms,created_at,'submitted',context->>'conversation_id',context
       FROM user_research.feedback WHERE environment=%s AND created_at>=%s AND created_at<=%s
-    ) SELECT i.id,i.kind,i.created_at,s.user_ref,s.tester_label,i.input,i.elapsed_ms,
+    ) SELECT i.id,i.kind,i.created_at,s.user_ref,COALESCE(s.tester_code,s.tester_label),i.input,i.elapsed_ms,
       s.clarity_ref,i.conversation_id,i.status,s.session_id,i.context
     FROM inputs i JOIN user_research.sessions s
       ON s.environment=i.environment AND s.session_id=i.session_id
