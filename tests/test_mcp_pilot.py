@@ -76,7 +76,14 @@ class GraphOracleEngine(unittest.TestCase):
         self.assertEqual((len(short['entities'][0]['description']), len(short['relations'][0]['description'])), (300, 200))
         self.assertEqual([e['id'] for e in short['entities']], [e['id'] for e in full['entities']])   # never different entities
 
-    def test_paper_text_is_withheld_unless_the_owner_switches_it_on(self):
+    def test_paper_text_is_returned_by_default_and_the_owner_can_switch_it_off(self):
+        import os
+        with patch.dict('os.environ', {}, clear=False):
+            os.environ.pop('MCP_GRAPH_PASSAGES', None)
+            self.assertTrue(Backend.passages_allowed())                               # on unless switched off
+            default, _ = self.search()
+        self.assertEqual((len(default['passages']), default['passages_withheld']), (1, 0))
+        self.assertIn('never quote more than a short phrase', default['notice'])
         out, _ = self.search(env={'MCP_GRAPH_PASSAGES': '0'})
         self.assertEqual((out['passages'], out['passages_found'], out['passages_withheld']), ([], 1, 1))
         self.assertNotIn('Verbatim paper text', repr(out))

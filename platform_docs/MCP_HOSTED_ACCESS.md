@@ -70,7 +70,7 @@ Switches on the Render service (values are added by the owner in the dashboard, 
 |---|---|
 | `KG_ORACLE_REMOTE_URL` | address of the hosted LightRAG (the value the staging website uses). Absent: the earlier lexical demo is used. |
 | `KG_ORACLE_REMOTE_API_KEY` | its API key (same as the website's). |
-| `MCP_GRAPH_PASSAGES` | `1` returns up to 8 source passages (paper text) with each result. Default off: the website gives passages to its own model only and never shows them; here they would reach the caller's model and screen. |
+| `MCP_GRAPH_PASSAGES` | Up to 8 source passages (paper text) come with each result. On by default since 12 December 2026 (owner's decision, for the invited collaborators); set `0` to withhold them. Note: the website gives passages to its own model only and never shows them; here they reach the caller's model and screen. |
 | `MCP_GRAPH_ENGINE` | `0` forces the earlier lexical demo. |
 
 `/healthz` reports `graph_engine` (`graph_oracle` or `lexical_demo`) and `graph_passages` (`on` / `off`).
