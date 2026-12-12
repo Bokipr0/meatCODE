@@ -1,4 +1,4 @@
-# Last updated: 2026-11-16 · Codex · Authenticated hosted scientific MCP.
+# Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · /healthz says which graph retrieval is in use (graph_oracle = the Graph Oracle's engine, lexical_demo = the earlier demo). Prior: 2026-11-16 · Codex · Authenticated hosted scientific MCP.
 """Render entry point. Never starts a public listener without OAuth and invitations."""
 import hashlib
 import json
@@ -132,8 +132,13 @@ def create_hosted_app(settings=None, backend=None, verifier=None):
 
     @server.custom_route('/healthz', methods=['GET'])
     async def health(request):
+        try:                                       # which graph retrieval this deployment uses; never a URL or a key
+            graph_engine = 'graph_oracle' if Backend.engine() is not None else 'lexical_demo'
+        except Exception:
+            graph_engine = 'misconfigured'
         return JSONResponse({'status': 'ok', 'service': 'MeatCODE MCP', 'authentication': 'required',
-                             'revision': os.environ.get('RENDER_GIT_COMMIT', 'local')})
+                             'revision': os.environ.get('RENDER_GIT_COMMIT', 'local'), 'graph_engine': graph_engine,
+                             'graph_passages': 'on' if Backend.passages_allowed() else 'off'})
 
     @server.custom_route('/api/config', methods=['GET'])
     async def config(request):

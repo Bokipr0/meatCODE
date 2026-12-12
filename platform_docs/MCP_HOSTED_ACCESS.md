@@ -1,6 +1,6 @@
 # Hosted MeatCODE MCP — invited collaborators
 
-_Last updated: 2026-11-16 21:48 UTC · Codex · Render OAuth sign-in and all three ChatGPT tools verified; invitations sent._
+_Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · the graph tool uses the Graph Oracle's retrieval when the service is connected to the hosted graph (section below) · prev 2026-11-16 21:48 UTC · Codex · Render OAuth sign-in and all three ChatGPT tools verified; invitations sent._
 
 ## Architecture
 
@@ -55,3 +55,35 @@ ChatGPT created the hosted custom-plugin entry and reached its connection-disclo
 Observed ChatGPT plugin settings for `plugin_asdk_app_6afb78301cd881919eeef93bbb884dc7`: exact hosted `/mcp` address, OAuth supported/used, owner account connected. A fresh ChatGPT conversation selected MeatCODE research and returned successful results for search, fetch and search_knowledge_graph. Literature source IDs 880 and 144 were returned; fetch 880 explicitly reported no stored structured summary. Graph query `cysteine sulfur aroma`, limit 3 returned three seeds and two neighbors, labeled `extracted_demo`, with source 275. ChatGPT acknowledged indirect relevance rather than claiming a direct cysteine–sulfur pathway. UI work duration was 13 seconds, a single smoke observation rather than a quality or latency benchmark.
 
 Gmail confirmed SENT for two invitation messages: one to Yochai’s approved contractor address with his approved Gmail copied, and one to Daniel’s approved GFI address. Both contain the hosted connection page, exact `/mcp` URL, OAuth setup steps, test prompt and pilot limitations. No credentials were shared. Invitations being sent does not establish either collaborator has signed in or installed the custom connection. Their account/workspace controls may restrict custom MCP creation. The hosted service does not require the local tunnel or owner computer.
+
+## Graph tool = the Graph Oracle's retrieval (12 December 2026)
+
+`search_knowledge_graph` now calls the same function the website's Graph Oracle calls for its evidence
+(`graph_oracle.find_evidence`): LightRAG's search by meaning over entities, relations and paper text on the whole hosted
+graph, then graph expansion; neighbour records read on demand; and, when that search does not answer, entity names
+matched instead. The branch therefore carries the website code (dev merged in); the service still starts only
+`server.mcp_pilot.hosted`. Tool names and arguments are unchanged, so existing ChatGPT connections keep working.
+
+Switches on the Render service (values are added by the owner in the dashboard, never by an agent):
+
+| Variable | Meaning |
+|---|---|
+| `KG_ORACLE_REMOTE_URL` | address of the hosted LightRAG (the value the staging website uses). Absent: the earlier lexical demo is used. |
+| `KG_ORACLE_REMOTE_API_KEY` | its API key (same as the website's). |
+| `MCP_GRAPH_PASSAGES` | `1` returns up to 8 source passages (paper text) with each result. Default off: the website gives passages to its own model only and never shows them; here they would reach the caller's model and screen. |
+| `MCP_GRAPH_ENGINE` | `0` forces the earlier lexical demo. |
+
+`/healthz` reports `graph_engine` (`graph_oracle` or `lexical_demo`) and `graph_passages` (`on` / `off`).
+
+What a result holds: `entities` (name, type, description, internal paper file names, source chunk ids), `relations`
+(undirected, with description and keywords), `passages` (only when switched on), `mode` (`lightrag_query` = search by
+meaning, `keyword` = names matched), `graph_version`, counts and a notice. `limit` (1-10) sets how much text comes back:
+5 is what the Oracle's own model reads (descriptions of 1,500 and 1,000 characters); the entities are the same at
+every limit.
+
+Validated on 12 December 2026 with the service run on loopback and called through the MCP protocol, against the engine
+called directly, ten fixed queries: relations identical on all ten; entities 99.6 % identical (the engine against
+itself: 99.8 %); same retrieval mode 10 of 10; with the search by meaning forced off, the name-match fallback was
+identical on all ten; with passages switched on, the same 8 passages. Not part of the engine and not here: the
+Oracle's question step (the caller's model writes the search phrase; the tool description tells it how) and the
+website's user-feedback notes.
