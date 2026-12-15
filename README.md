@@ -18,9 +18,10 @@ Start with **[`CLAUDE.md`](./CLAUDE.md)** (operating protocol + the three-homes 
 
 - **Code, docs, mockup, SQL** live in this git repo — the single source of truth.
 - **Structured data** (literature, molecules, experts, protocols) lives in **Neon Postgres**.
-- 
-Pull and read `PROJECT_STATE.md` first; update it and commit/push last. That discipline keeps every
-session — human or agent — automatically current.
+- Agents build and verify locally, then queue requested files/patches and required dependencies in `Release Center/kg-queue.txt`.
+- Agents do not run git or publish commands. Lior reviews and approves publication through `Release Center/push-kg.command`; production promotion is a separate explicit decision.
+
+Read `PROJECT_STATE.md` first and update it at the end of each session.
 
 ## Quick start
 ```bash
