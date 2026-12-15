@@ -461,7 +461,7 @@
         "file": "server/user_accounts.py + server/claude_link.py + app/welcome.html + app/account.html"
       },
       "note": "Ships dark. Needs migration db/migrations/0031 applied, Render managed OIDC (Pro workspace) and a Claude OAuth app — see platform_docs/CLAUDE_LINKED_BILLING_SETUP.md. Sign-up is invitation-only by default (SIGNUP_MODE / SIGNUP_INVITE_CODE). Signed-in individuals never fall back to the shared Anthropic key.",
-      "dev": true,
+      "dev": false,
       "prod": false
     },
     "graph_oracle": {
