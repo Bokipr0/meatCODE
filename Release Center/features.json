@@ -556,7 +556,7 @@
         "file": "app/assets/user-landing.js · server/meatcode_server.py"
       },
       "note": "Switch ON locks everyone on that site until they register, the team included. Set ACCOUNTS_DATABASE_URL first so credentials go to the user-accounts Neon branch. On staging anyone past the site password may register; production keeps invitation-only sign-up. No email verification yet. See platform_docs/USER_LANDING_AND_PROFILE.md.",
-      "dev": false,
+      "dev": true,
       "prod": false,
       "updated": "2026-12-03"
     },

@@ -1516,9 +1516,11 @@ class Handler(SimpleHTTPRequestHandler):
     def _handle_account_get(self, path):
         """Landing + account pages, GET /api/account/me and the Claude approval callback. These work BEFORE the
         shared-password gate (a new person has no password). Returns True when it answered the request."""
-        if path in ("/", "") and _flag_on("user_accounts"):   # only the original layer has a welcome page; the pop-up lives in the app
-            self._redirect("/welcome")               # the landing page is the front door for EVERYONE (the team has its
-            return True                              # own "Open MeatCODE" button on it) — not only visitors without a login
+        if path in ("/", "", "/welcome") and _flag_on("user_accounts"):
+            # The Oracle chat is the front door. The optional account prompt is rendered over it by
+            # user-landing.js for signed-out visitors; signed-in people go straight to the chat.
+            self._redirect("/app/meatcode_mockup.html#oracle")
+            return True
         if path == "/app/assets/gfi_logo.png":        # public brand asset: the pre-sign-in pages show it
             SimpleHTTPRequestHandler.do_GET(self)
             return True
@@ -1530,7 +1532,7 @@ class Handler(SimpleHTTPRequestHandler):
             out = doc(os.environ) if doc else None
             self._send_json(out if out else {"error": "not found"}, 200 if out else 404)
             return True
-        pages = {"/welcome": "/app/welcome.html", "/account": "/app/account.html", "/login": "/app/account.html",
+        pages = {"/account": "/app/account.html", "/login": "/app/account.html",
                  "/connect": "/app/connect.html"}
         if path in pages:
             self.path = pages[path]
