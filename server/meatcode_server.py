@@ -1516,7 +1516,7 @@ class Handler(SimpleHTTPRequestHandler):
     def _handle_account_get(self, path):
         """Landing + account pages, GET /api/account/me and the Claude approval callback. These work BEFORE the
         shared-password gate (a new person has no password). Returns True when it answered the request."""
-        if path in ("/", "", "/welcome") and _flag_on("user_accounts"):
+        if path in ("/", "", "/welcome") and _accounts_on():
             # The Oracle chat is the front door. The optional account prompt is rendered over it by
             # user-landing.js for signed-out visitors; signed-in people go straight to the chat.
             self._redirect("/app/meatcode_mockup.html#oracle")
