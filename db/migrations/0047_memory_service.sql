@@ -117,7 +117,7 @@ CREATE TABLE IF NOT EXISTS memory_module.memory_import_raw (
 );
 CREATE INDEX IF NOT EXISTS memory_import_raw_expires_idx ON memory_module.memory_import_raw (expires_at);
 
--- 3. Facts. 'draft' rows are the review step (not used by the Oracle, expire if never reviewed);
+-- 3. Facts. 'draft' rows are the short-lived pre-commit state (not used by the Oracle, expire if import is abandoned);
 --    'accepted' rows are live; 'paused' rows are kept but ignored. Rejected candidates are DELETED, not kept.
 CREATE TABLE IF NOT EXISTS memory_module.memory_facts (
     id               BIGSERIAL   PRIMARY KEY,

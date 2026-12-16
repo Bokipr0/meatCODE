@@ -123,6 +123,11 @@ class Base(unittest.TestCase):
 
 
 class ConsentAndStorage(Base):
+    def test_upload_imports_record_the_export_file_source(self):
+        out = self.svc.start_import(self.A, "export_file", CATS, "test-v1", text=PASTE, source_label="profile.json")
+        row = self.db.rows("SELECT source, source_label FROM memory_module.memory_imports WHERE id = %s", (out["import_id"],))[0]
+        self.assertEqual(row, ("export_file", "profile.json"))
+
     def test_the_consent_record_says_what_was_agreed(self):
         out = self.start(self.A, ["style", "persona", "interests"], source_label="ChatGPT paste, Dec 2026")
         row = self.db.rows("SELECT source, source_label, categories, policy_version, consented_at, status, facts_proposed, facts_accepted, "
@@ -137,7 +142,7 @@ class ConsentAndStorage(Base):
 
     def test_every_refusal_leaves_nothing_behind(self):
         cases = [
-            (ConsentError, lambda: self.svc.start_import(self.A, "export_file", CATS, "test-v1", text=PASTE)),
+            (ConsentError, lambda: self.svc.start_import(self.A, "connected", CATS, "test-v1", text=PASTE)),
             (ConsentError, lambda: self.svc.start_import(self.A, "paste", CATS, "v-unknown", text=PASTE)),
             (ConsentError, lambda: self.svc.start_import(self.A, "paste", [], "test-v1", text=PASTE)),
             (InvalidInput, lambda: self.svc.start_import(self.A, "paste", ["persona", "everything"], "test-v1", text=PASTE)),
@@ -299,7 +304,7 @@ class Proposals(Base):
 
 
 class Commit(Base):
-    def test_accept_edit_reject_embed_and_rebuild(self):
+    def test_accept_edit_reject_and_rebuild_structured_profile_without_vectors(self):
         iid, out, ids = self.propose(self.A)
         keep = [ids[TERM], ids[PERSONA], ids[STYLE]]
         edited = "GC-MS (gas chromatography-mass spectrometry)"
@@ -309,7 +314,7 @@ class Commit(Base):
                             "weight, confidence, text FROM memory_module.memory_facts WHERE import_id = %s ORDER BY id", (iid,))
         self.assertEqual(len(rows), 3)                                                    # rejected drafts are gone, not kept
         for fid, status, was_edited, no_snip, no_exp, accepted_at, dims, weight, conf, text in rows:
-            self.assertEqual((status, no_snip, no_exp, accepted_at, dims), ("accepted", True, True, self.clock.now, 1024))
+            self.assertEqual((status, no_snip, no_exp, accepted_at, dims), ("accepted", True, True, self.clock.now, None))
             self.assertAlmostEqual(weight, conf, places=5)
             self.assertEqual(was_edited, fid == ids[TERM])
         texts = {r[0]: r[9] for r in rows}
@@ -317,11 +322,7 @@ class Commit(Base):
         self.assertEqual(self.count("memory_import_raw", "t.import_id = %s", (iid,)), 0)
         imp = self.db.rows("SELECT status, facts_accepted, committed_at FROM memory_module.memory_imports WHERE id = %s", (iid,))[0]
         self.assertEqual(imp, ("committed", 3, self.clock.now))
-        # the embedding is of the EDITED text
-        sim = self.db.scalar("SELECT 1 - (embedding <=> %s::vector) FROM memory_module.memory_facts WHERE id = %s",
-                             ("[" + ",".join(map(str, self.embedder.vector(edited))) + "]", ids[TERM]))
-        self.assertAlmostEqual(sim, 1.0, places=4)
-        self.assertCountEqual(self.embedder.texts, [edited, PERSONA, STYLE])
+        self.assertEqual(self.embedder.texts, [])                         # structured facts need no semantic vector
         profile = self.svc.get_profile(self.A)
         self.assertEqual((profile["version"], profile["personalization_enabled"]), (1, True))
         self.assertEqual(profile["summary"], PERSONA + ".")
@@ -342,10 +343,14 @@ class Commit(Base):
         self.embedder.fail = False
         self.assertEqual(self.svc.commit_facts(self.A, iid, list(ids.values()))["accepted"], 6)
 
-    def test_no_embedder_means_nothing_can_be_accepted(self):
+    def test_no_embedder_allows_structured_facts_but_not_semantic_snippets(self):
+        iid, out, ids = self.propose(self.A)
+        result = self.make_service(embedder=None).commit_facts(self.A, iid, [ids[TERM]])
+        self.assertEqual(result["accepted"], 1)
+        self.assertEqual(self.db.scalar("SELECT embedding IS NULL FROM memory_module.memory_facts WHERE id = %s", (ids[TERM],)), True)
         iid, out, ids = self.propose(self.A)
         with self.assertRaises(NotConfigured):
-            self.make_service(embedder=None).commit_facts(self.A, iid, list(ids.values()))
+            self.make_service(embedder=None).commit_facts(self.A, iid, [ids[SNIPPET]])
         self.assertEqual(self.count("memory_facts", "t.import_id = %s AND t.status = 'accepted'", (iid,)), 0)
 
     def test_bad_commits_are_refused(self):
@@ -473,7 +478,7 @@ class ContextPacks(Base):
         self.assertIsNone(self.svc.get_context_pack(self.A, "query_rewriter", HEME_TASK))
         self.assertEqual(self.svc.get_profile(self.A)["profile"]["vocabulary"], [])
         self.assertEqual(self.db.scalar("SELECT status FROM memory_module.memory_facts WHERE id = %s", (self.ids[TERM],)), "paused")
-        self.assertEqual(self.db.scalar("SELECT vector_dims(embedding) FROM memory_module.memory_facts WHERE id = %s", (self.ids[TERM],)), 1024)
+        self.assertIsNone(self.db.scalar("SELECT vector_dims(embedding) FROM memory_module.memory_facts WHERE id = %s", (self.ids[TERM],)))
         self.assertIn(self.ids[TERM], [f["id"] for f in self.svc.list_facts(self.A)])
         self.assertIsNone(self.svc.pause(self.A, self.ids[TERM])["profile_version"])  # already paused: nothing changed
         self.svc.resume(self.A, self.ids[TERM])
@@ -529,15 +534,13 @@ class EditAndDelete(Base):
         super().setUp()
         self.iid, self.ids, self.res = self.accept_all(self.A)
 
-    def test_edit_fact_cleans_the_text_and_recomputes_the_embedding(self):
+    def test_edit_fact_cleans_structured_text_without_requiring_an_embedding_service(self):
         fid = self.ids[INTEREST]
         v = self.svc.get_profile(self.A)["version"]
         res = self.svc.edit_fact(self.A, fid, "Maillard reaction kinetics")
         self.assertEqual((res["status"], res["profile_version"]), ("accepted", v + 1))
         self.assertEqual(self.db.rows("SELECT text, user_edited FROM memory_module.memory_facts WHERE id = %s", (fid,))[0], ("Maillard reaction kinetics", True))
-        sim = self.db.scalar("SELECT 1 - (embedding <=> %s::vector) FROM memory_module.memory_facts WHERE id = %s",
-                             ("[" + ",".join(map(str, self.embedder.vector("Maillard reaction kinetics"))) + "]", fid))
-        self.assertAlmostEqual(sim, 1.0, places=4)
+        self.assertTrue(self.db.scalar("SELECT embedding IS NULL FROM memory_module.memory_facts WHERE id = %s", (fid,)))
         self.assertEqual([i["text"] for i in self.svc.get_profile(self.A)["profile"]["interests"]], ["Maillard reaction kinetics"])
         for exc, call in [(InvalidInput, lambda: self.svc.edit_fact(self.A, fid, "write to bob@example.org")),
                           (InvalidInput, lambda: self.svc.edit_fact(self.A, fid, "")),

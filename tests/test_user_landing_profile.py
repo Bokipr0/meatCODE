@@ -80,7 +80,7 @@ class LandingProfileTests(unittest.TestCase):
     def test_me_tells_the_page_which_features_are_on_and_that_sign_up_is_open_on_staging(self):
         status, me, _ = self.call("GET", "/api/account/me", headers=BASIC)
         self.assertEqual(status, 200)
-        self.assertEqual(me["features"], {"landing": True, "profile": True, "accounts": False})
+        self.assertEqual(me["features"], {"landing": True, "profile": True, "accounts": False, "memory": False})
         self.assertTrue(me["open_signup"])
         self.assertFalse(me["signed_in"])
         self.assertEqual(me["min_password"], user_accounts.MIN_PASSWORD)
@@ -328,7 +328,7 @@ class ProfileOnlyTests(LandingProfileTests):
 
     def test_me_tells_the_page_which_features_are_on_and_that_sign_up_is_open_on_staging(self):
         me = self.call("GET", "/api/account/me", headers=BASIC)[1]
-        self.assertEqual(me["features"], {"landing": False, "profile": True, "accounts": False})
+        self.assertEqual(me["features"], {"landing": False, "profile": True, "accounts": False, "memory": False})
         self.assertFalse(me["open_signup"])
 
     def register(self, email="lior@example.com", headers=BASIC, **extra):

@@ -7,8 +7,8 @@ and, unless the 'sensitive' category was ticked, first-person sentences about he
 
 This is DEFENCE IN DEPTH, not a guarantee. Regular expressions cannot find every identifier, and names are the weakest part:
 they are found only after cues ("my colleague X", "Dr X", "told X", greetings, sign-offs, "Name <email>"), never by guessing, and
-only written with a capital first letter. The mandatory review step (the user sees every proposed fact with its source snippet)
-is the check that catches the rest. Over-removal is accepted: a capitalised domain term right after a cue ("worked with Maillard
+only written with a capital first letter. Candidate facts are checked against their selected category and a verbatim source
+excerpt before they can be accepted. Over-removal is accepted: a capitalised domain term right after a cue ("worked with Maillard
 chemistry") may be replaced by [person].
 
 Pure functions, no I/O. Placeholders ([email], [person], ...) are never matched again, so minimise() is idempotent.

@@ -18,9 +18,7 @@
       "dev": "boolean — ON in the dev environment.",
       "prod": "boolean — ON in production."
     },
-    "last_updated": "2026-12-12 UTC · Claude (Fable 5.2) · add oracle_uploads (file attachments, a real switch) and mcp_graph_engine (record only); graph_oracle brought up to date (hosted graph, narrowing, cut-off recovery, attachments). Prev: 2026-12-03 UTC · Claude (Fable 5.2) · sidebar_profile_card (the demo person card; dev off); user_landing asks for organisation and role. Prev: 2026-12-03 UTC · Claude (Fable 5.2) · add user_landing, user_profile and ui_refresh (all off in dev and prod until Lior switches them on); preserve every existing switch."
-    "last_updated": "2026-12-12 UTC · Claude (Sonnet 5.5) · user_memory (per-user memory service; placeholder, OFF in dev and prod; no route or UI yet). Prev: 2026-12-03 UTC · Claude (Fable 5.2) · sidebar_profile_card (the demo person card; dev off); user_landing asks for organisation and role. Prev: 2026-12-03 UTC · Claude (Fable 5.2) · add user_landing, user_profile and ui_refresh (all off in dev and prod until Lior switches them on); preserve every existing switch."
->>>>>>> e4fbbd8 (Memory service, deliverable 2: server/memory/ module + user_memory flag (off); migration renumbered 0044 -> 0045)
+    "last_updated": "2026-12-16 UTC · Codex · personal memory onboarding import interface, account-authenticated routes and Oracle answer context; flag remains off pending dev Neon configuration."
   },
   "flags": {
     "new_logo": {
@@ -609,16 +607,17 @@
     },
     "user_memory": {
       "label": "Personal memory (what the Oracle knows about you)",
-      "description": "Per-user memory: a person pastes text they choose, reviews the facts distilled from it, and the Oracle may then personalise query wording, ranking and answers (it re-ranks, it never hides results). Consent per import, raw text deleted at commit, pausable and fully deletable.",
+      "description": "First-use onboarding: upload a text or JSON export, choose the categories to share, submit once, and see the facts saved to a private profile for the Oracle.",
       "kind": "feature",
       "added": "2026-12-12",
-      "status": "placeholder",
+      "updated": "2026-12-16",
+      "status": "preview",
       "where": {
-        "screen": "None yet (planned: Oracle answers, and a 'What the Oracle knows about you' page)",
-        "spot": "Not wired to any screen, API route or Oracle step yet.",
-        "file": "server/memory/ (service module) · db/migrations/0045_memory_service.sql (schema; not applied to dev or prod)"
+        "screen": "First-use onboarding after account creation",
+        "spot": "Upload personal AI export, choose profile categories, review facts, and save.",
+        "file": "app/memory-onboarding.html · server/memory/http.py · server/memory/service.py · db/migrations/0047_memory_service.sql"
       },
-      "note": "Registered OFF in dev and prod. Today only the service module and the schema exist: there is no route, no screen and nothing in the Oracle reads it. Do not switch ON before: the migration is applied to the accounts database, the dedicated database role exists, the consent text (policy_version) has an owner, and the distillation model + cost ceiling are decided. Plan: AGENT_BRIEF.md in MeatCODE-memory-service-draft (outside the repo).",
+      "note": "Dev preview only. Must be configured with a dedicated non-BYPASSRLS MEMORY_DATABASE_URL on accounts_dev, migration 0047 applied there, a bounded distillation model, and maintenance for 24-hour raw-upload expiry. On submit, only validated facts in the selected categories are saved; sensitive category is opt-in. No production switch or data migration.",
       "dev": false,
       "prod": false
     }

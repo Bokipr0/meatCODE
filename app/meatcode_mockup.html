@@ -6254,6 +6254,16 @@ function streamSSE(res, researchTurn) {
           mcRenderEvidence(sourcesEl, consensusEl, sourceRows, cs);
           mcPaintCitations(bodyEl, cs);
         } catch (e) { /* unavailable classifications stay explicitly not assessed */ }
+      } else if (event === 'personalization') {
+        try {
+          var memoryState = JSON.parse(data) || {};
+          if (memoryState.active && bodyEl.parentNode && !bodyEl.parentNode.querySelector('.mc-memory-badge')) {
+            var badge = document.createElement('span'); badge.className = 'mc-memory-badge';
+            badge.textContent = 'Personalized from your profile';
+            badge.style.cssText = 'display:inline-block;margin:0 0 8px;padding:3px 9px;border-radius:999px;background:#e9f3ef;color:#315d4c;font-size:12px;font-weight:600';
+            bodyEl.parentNode.insertBefore(badge, bodyEl);
+          }
+        } catch (e) { /* personalization indicator is additive */ }
       } else if (event === 'credits_required') {
         // flag user_accounts: the free sessions are used and the person's own Claude account has no credit —
         // account-menu.js draws the guided "Add credits" card in place of the answer.

@@ -108,7 +108,9 @@
     api(mode === 'signup' ? '/api/account/signup' : '/api/account/login', v).then(function (r) {
       if (r.ok) {
         try { if (r.json && r.json.user && r.json.user.id != null) localStorage.setItem('mc_account_uid', String(r.json.user.id)); } catch (e) {}   // this person's own chats from the first paint
-        go.textContent = 'Opening MeatCODE…'; location.reload(); return;
+        go.textContent = 'Opening MeatCODE…';
+        if (mode === 'signup' && ME && ME.features && ME.features.memory) { location.assign('/onboarding/memory'); return; }
+        location.reload(); return;
       }
       busy = false; go.disabled = false;
       err.textContent = (r.json && r.json.error) || 'That did not work. Please try again.';

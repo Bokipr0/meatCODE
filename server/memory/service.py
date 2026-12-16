@@ -4,7 +4,8 @@
 Hard rules this module keeps (each has a test in tests/test_memory_service_pg.py):
   * consent is per import: start_import() writes the consent record; there is no "always import" path;
   * identifiers are removed BEFORE anything is stored or sent to a model (the original text never touches the database);
-  * nothing is `accepted` without commit_facts(), i.e. the user's review step; rejected drafts are deleted, not kept;
+  * nothing is `accepted` without commit_facts(); onboarding calls it only after explicit category consent and candidate
+    validation, then deletes rejected drafts;
   * embeddings exist only for accepted facts and are computed from the (possibly user-edited) final text;
   * get_context_pack() returns nothing when personalisation is paused, and never a category the import did not consent to;
   * delete_* really delete (facts, embeddings, raw text). Only the memory_imports row stays, as proof, with status 'deleted';
@@ -221,8 +222,8 @@ class MemoryService:
         created in ONE transaction (no consent record without content, no content without a consent record).
         """
         user_id = _uid(user_id)
-        if source != "paste":
-            raise ConsentError("only source 'paste' is supported in v1")
+        if source not in ("paste", "export_file"):
+            raise ConsentError("unsupported import source")
         cats = self._categories(categories)
         if not self.policy_versions:
             raise NotConfigured("no consent policy version is configured")
@@ -255,8 +256,8 @@ class MemoryService:
             with self.store.tx(user_id) as cur:
                 cur.execute(
                     "INSERT INTO memory_module.memory_imports (user_id, source, source_label, categories, policy_version, consented_at) "
-                    "VALUES (%s, 'paste', %s, %s, %s, %s) RETURNING id",
-                    (user_id, label, cats, policy_version, now))
+                    "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+                    (user_id, source, label, cats, policy_version, now))
                 import_id = str(cur.fetchone()["id"])
                 cur.execute("INSERT INTO memory_module.memory_import_raw (import_id, user_id, content, expires_at) VALUES (%s, %s, %s, %s)",
                             (import_id, user_id, clean, expires))
@@ -271,7 +272,7 @@ class MemoryService:
     # ------------------------------------------------------------------ 2. proposals (distillation)
 
     def propose_facts(self, user_id, import_id):
-        """Distil the stored (minimised) text into DRAFT facts. One model call; the user reviews before anything is accepted."""
+        """Distil the stored (minimised) text into DRAFT facts. One bounded model call; validation precedes acceptance."""
         user_id, iid = _uid(user_id), _import_id(import_id)
         if self.distiller is None:
             raise NotConfigured("no distiller configured")
@@ -341,10 +342,10 @@ class MemoryService:
             raise InvalidState("facts were already proposed for this import")
         return raw["expires_at"]               # drafts live exactly as long as the raw upload they came from
 
-    # ------------------------------------------------------------------ 3. reading (review page, "what the Oracle knows")
+    # ------------------------------------------------------------------ 3. reading drafts before the category-consented submit commits them
 
     def get_review(self, user_id, import_id):
-        """The import and its DRAFT facts (with the supporting snippet), for the review step."""
+        """The import and its validated DRAFT facts (with their source excerpts)."""
         user_id, iid = _uid(user_id), _import_id(import_id)
         with self.store.tx(user_id) as cur:
             imp = self._get_import(cur, user_id, iid)
@@ -385,7 +386,7 @@ class MemoryService:
             row = cur.fetchone()
         return _plain(row) if row else {"version": 0, "summary": None, "profile": {}, "personalization_enabled": True, "updated_at": None}
 
-    # ------------------------------------------------------------------ 4. commit (the user's review step)
+    # ------------------------------------------------------------------ 4. commit facts the user consented to by category
 
     def commit_facts(self, user_id, import_id, accepted_ids, edits=None):
         """Accept the listed drafts (with optional text edits), delete every other draft, embed, rebuild the profile, delete the raw upload.
@@ -416,7 +417,10 @@ class MemoryService:
             if fid in raw_edits:
                 text = self._clean_fact_text(raw_edits[fid], draft["category"])
             final[fid] = text
-        vectors = dict(zip(ids, self._embed([final[i] for i in ids]))) if ids else {}      # outside the transaction; failure = nothing accepted
+        # Only short memory snippets need semantic vectors. Persona, interests, terms and style
+        # are already structured and usable without an embedding service in the dev MVP.
+        vector_ids = [i for i in ids if drafts[i]["kind"] == "snippet"]
+        vectors = dict(zip(vector_ids, self._embed([final[i] for i in vector_ids]))) if vector_ids else {}
         links = {i: (self._link(final[i]) if drafts[i]["kind"] == "term" and final[i] != drafts[i]["text"] else None) for i in ids}
 
         now = self._now()
@@ -431,7 +435,7 @@ class MemoryService:
                     "support_snippet = NULL, expires_at = NULL, accepted_at = %s, weight = COALESCE(confidence, 0.5), updated_at = %s, "
                     "graph_entity_ids = COALESCE(%s, graph_entity_ids) "
                     "WHERE id = %s AND user_id = %s AND import_id = %s AND status = 'draft'",
-                    (final[fid], edited, vectors[fid], now, now, links[fid], fid, user_id, iid))
+                    (final[fid], edited, vectors.get(fid), now, now, links[fid], fid, user_id, iid))
                 if cur.rowcount != 1:
                     raise InvalidState("a draft changed while committing")
             cur.execute("DELETE FROM memory_module.memory_facts WHERE user_id = %s AND import_id = %s AND status = 'draft'", (user_id, iid))
@@ -592,7 +596,7 @@ class MemoryService:
         if fact["status"] not in ("accepted", "paused"):
             raise InvalidState("only accepted or paused facts can be edited (drafts are edited while committing)")
         clean = self._clean_fact_text(text, fact["category"])
-        vector = self._embed([clean])[0]
+        vector = self._embed([clean])[0] if fact["kind"] == "snippet" else None
         links = self._link(clean) if fact["kind"] == "term" else None
         now = self._now()
         with self.store.tx(user_id) as cur:

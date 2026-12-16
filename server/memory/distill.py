@@ -4,8 +4,8 @@
 Everything a model returns is UNTRUSTED. normalise_candidates() checks each candidate against the consent given for the
 import (category ticked? kind allowed in that category?), against the source (the supporting snippet must really occur in the
 text the model was given, otherwise the fact is dropped as invented), and runs the minimiser over the fact text again.
-Pasted text can contain instructions aimed at the model; the prompt marks it as data, and the schema checks plus the mandatory
-user review are what actually contain that risk.
+Pasted text can contain instructions aimed at the model; the prompt marks it as data, and the schema, category and source
+checks run before any fact can be saved.
 """
 import json
 import math
