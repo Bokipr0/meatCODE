@@ -1,3 +1,11 @@
+## 2026-12-17 14:10 UTC · Claude (Fable 5.2) for Lior · memory onboarding verified end to end on a local database; dev still waits on Neon and Render steps
+
+**Request:** continue the memory onboarding from 2026-12-16 (upload, choose what to share, submit, saved confirmation, start session).
+**Done:** ran the flow on a throw-away local Postgres 17 + pgvector with the accounts migrations, 0047 and a `memory_service` role holding exactly the 0047 header grants. The 78 database and row-level-security tests skipped on 2026-12-16 pass. A headless browser run with the site password on went sign-up pop-up, `/onboarding/memory`, form checks, submit, "Your profile is ready", "Start your use session". A real extraction call saved 7 to 9 facts from a synthetic export and dropped the email, phone and health line; the raw upload was deleted; the restricted role saw nothing without a user set. The first Oracle question carried the `personalization` event; a person who skipped got none.
+**Changed:** `app/memory-onboarding.html` (the file label and its hint ran together on one line); `platform_docs/MEMORY_ONBOARDING.md` (exact enable steps with the role SQL, and what was verified).
+**Not done:** 0047 on `accounts_dev`, the `memory_service` role there, `MEMORY_DATABASE_URL` on `dev-meatCODE`, the `user_memory` switch. This session had no Neon connection and no accounts or Render credential, and the accounts connection string is handled by Lior only. `user_memory` stays OFF on dev and prod.
+**Found, not changed:** `tests.test_user_landing_profile.SwitchesOffTests` fails because it expects `user_landing` dev = false while the registry has had it true since e4da9b3. With "Terms I use" unticked the model still files tool and term statements under role or interests (see the doc).
+
 ## 2026-12-16 · Codex · single-submit memory onboarding implemented locally; dev enablement blocked on Neon/Render access
 
 **Request:** Make personal memory import the first onboarding interaction: upload a package, select what to share, submit, get clear saved feedback, and start an Oracle session.
