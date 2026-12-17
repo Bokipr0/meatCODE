@@ -1,4 +1,4 @@
-_Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · NEW: how the blind test of the two Oracles works (switch `oracle_ab`), what is stored, how to switch it on and what is still open_
+_Last updated: 2026-12-17 UTC · Claude (Fable 5.2) · follow-ups are answered in context and both engines now come back with papers: a follow-up becomes one standalone question for both engines, the corpus engine is told to use the papers it found, the graph engine's own map supplies its sources when its text cites none (migration 0048). Prev 2026-12-12 · NEW: how the blind test works_
 
 # Blind test of the two Oracles in one Ask box
 
@@ -21,6 +21,8 @@ The page is never told which engine wrote an answer. The Graph Oracle tab is hid
 - Both answers pass through one format: short answer, supporting detail, numbered sources. Each engine's own citation marks become [1], [2]...
 - The guided questions, the graph's narrowing questions and the process map are not used in this mode.
 - If one engine fails, the other answers alone; a paired question that could not be paired stays due for the next question.
+- **A follow-up is answered in context (17 Dec 2026).** The page names the chat with every question. When the tester has earlier answered questions in that chat (the last three, within six hours), one small model call rewrites the new message as a single standalone question, or leaves it as it is when it already stands alone. Both engines get that same question, so neither has more context than the other. Example from the test run: "please ellaborate" after "How to cook a burger?" was asked as "How to cook a burger in more detail?".
+- **Papers behind each answer (17 Dec 2026).** The corpus engine is told, in this mode only, to build on the papers it found and cite them (its citation rules are unchanged: nothing is cited that a paper does not support). When a rewritten follow-up finds no paper with its own wording, the papers of the chat's latest earlier question are used. When the graph engine's text carries no citation mark, the papers of the records it put on its own process map are listed as its sources.
 - `ORACLE_AB_PAIR_AFTER` on the server sets how many single answers come between two votes (default 2).
 
 ## Where it lives
@@ -37,15 +39,15 @@ The page is never told which engine wrote an answer. The Graph Oracle tab is hid
 ## What is stored (schema `oracle_ab`, staging database)
 
 - `tester`: one row per tester (the signed-in person, or an ID derived from a random browser token; the token itself is not stored), the link code when there is one, the agreed wording version, the visible engine.
-- `turn`: the question, planned and shown mode, which engine was Answer A and Answer B, total time, server commit, switch settings.
-- `answer`: both engines' answers for every question, with time taken, sources, and engine details (papers retrieved, fallback used, graph version, whether the graph answer went beyond the graph).
+- `turn`: the question, planned and shown mode, which engine was Answer A and Answer B, total time, server commit, switch settings; from 17 Dec 2026 also the chat (`conversation_id`) and, for a follow-up, the standalone question both engines were given (`asked_as`; empty = the tester's own words).
+- `answer`: both engines' answers for every question, with time taken, sources, and engine details (papers retrieved, fallback used, graph version, whether the graph answer went beyond the graph; `retrieved_with` = the earlier question whose papers a follow-up used; `sources_from: map` = the sources were taken from the graph engine's map because the text cited none).
 - `vote`: the choice, the engine it stood for, reasons, comment, time to decide.
 
 The repository is public: questions, answers and votes stay in the database, never in git.
 
 ## Switching it on
 
-1. Apply migration 0046 to the staging database (done on 12 Dec 2026 for Neon branch `dev`).
+1. Apply migrations 0046 and 0048 to the staging database (0046 done on 12 Dec 2026, 0048 on 17 Dec 2026, Neon branch `dev`).
 2. Publish the code, then turn on **Blind test of the two Oracles** for staging in the Release Center.
 3. Production: keep it off. Production has no Knowledge Graph Oracle.
 
@@ -58,7 +60,18 @@ Twelve real questions were asked through a local copy of the server connected to
 - In this mode the graph engine is told not to write "the graph", "records" or file names, so its wording does not name it (`BLIND_WORDING`).
 - Hovering an answer of a pair lifts it, lights its frame with a soft pulse and passes one band of light across it.
 
+## Checked on 17 Dec 2026
+
+**The staging log is being written.** Schema `oracle_ab` on Neon branch `dev` held 7 questions, 14 answers (both engines every time) and 2 votes from the staging site itself, 15 to 17 Dec.
+
+**What that log showed.** Both paired questions were follow-ups ("lets proceed with ellaboration", "please ellaborate"). Each engine got those words alone, answered that there was no earlier question, and the corpus engine found no paper. Fixed as described above.
+
+**After the fix, local copy of the server on the staging corpus (graph: the local graph file, not the hosted one).** Over 18 questions in three chats, 10 of them follow-ups: both engines found papers or records on every question (corpus 1 to 6 papers, graph 25 to 32 records). Five of the six pairs showed sources under both answers. In the sixth the corpus answer showed none: one paper was found, it did not support the point, and the citation rule kept it uncited.
+
 ## Still open
+
+- **A corpus answer can still show no source** when the papers found do not support what it says. That is the citation rule working, not a retrieval failure. Decision for Lior: leave it, or hold a pair back (show one answer, keep the pair due) whenever one side has no source.
+- **The rewrite adds one model call** (about one to two seconds) to every question after the first in a chat.
 
 - **Not yet run on the staging site itself**, only against its database and graph from a local copy.
 - **Short answers run over 100 words** in both engines (up to about 145).

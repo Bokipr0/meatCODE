@@ -338,6 +338,8 @@
     options = options || {};
     loading(slot);
     var body = { question: question };
+    /* The chat this question belongs to: the server reads a follow-up ("please elaborate") with the earlier turns of the same chat. */
+    if (options.conversationId) body.conversation_id = String(options.conversationId);
     if (options.fileIds && options.fileIds.length) { body.file_ids = options.fileIds; body.conversation_id = String(options.conversationId || ''); }
     return post('ask', body, options.headers).then(function (reply) {
       if (reply.status === 401) return fail(slot, 'Your sign-in expired. Refresh the page and sign in again, then re-ask your question.');

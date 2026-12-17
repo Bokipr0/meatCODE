@@ -1,3 +1,12 @@
+## 2026-12-17 16:10 UTC · Claude (Fable 5.2) for Lior · blind test of the two Oracles: staging log checked; follow-ups answered in context; both engines come back with papers
+
+**Request:** check that the test round's logs reach the staging database, that a signed-in person sees their profile button on the landing page and in the test round, and that when two answers are shown both engines retrieved sources; fix and re-test what fails.
+**Logs:** reaching Neon branch `dev`, schema `oracle_ab`: 7 questions, 14 answers, 2 votes from the staging site (15 to 17 Dec).
+**Found:** both paired questions in that log were follow-ups ("please ellaborate"). Each engine got those words with no earlier turns; the corpus engine found no paper and showed no source. Also: a corpus answer often left the papers it found unused, and a graph answer sometimes named a paper in prose without a citation mark, so no source was listed.
+**Changed (`server/oracle_ab.py`, `app/assets/oracle-ab.js`, migration `0048_oracle_ab_conversation.sql`, applied to Neon `dev` before the push):** the page names the chat; a follow-up is rewritten as one standalone question from the tester's last three turns of that chat and BOTH engines get it (`turn.asked_as`); the corpus engine is told to build on the papers it found, and a follow-up that finds none uses the papers of the chat's previous question (`answer.extra.retrieved_with`); the graph engine's map supplies its sources when the text cites none (`answer.extra.sources_from`).
+**Verified locally** (real server on the staging corpus, local graph file, A/B rows in a throw-away local Postgres): 31 A/B tests pass; 18 questions in three chats, both engines found papers every time; 5 of 6 pairs showed sources under both answers (the sixth: the one paper found did not support the point, so it stayed uncited). Browser run: the initials button and personal card show on the landing page and through the test round when `user_profile` is on; with it off (staging until today) a signed-in person had no button at all.
+**Not changed:** the classic Oracle outside this mode, its relevance gate and its citation rule. See `platform_docs/ORACLE_AB_TEST.md` for what is still open.
+
 ## 2026-12-17 14:10 UTC · Claude (Fable 5.2) for Lior · memory onboarding verified end to end on a local database; dev still waits on Neon and Render steps
 
 **Request:** continue the memory onboarding from 2026-12-16 (upload, choose what to share, submit, saved confirmation, start session).

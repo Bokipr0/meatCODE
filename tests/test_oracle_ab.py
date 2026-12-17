@@ -1,4 +1,5 @@
-# Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · blind test of the two Oracles: rules of server/oracle_ab.py and the page hooks
+# Last updated: 2026-12-17 UTC · Claude (Fable 5.2) · follow-ups: the standalone question, the chat's earlier turns, both engines get the same question, the corpus engine is told to use the papers it found
+# Prev 2026-12-12 UTC · Claude (Fable 5.2) · blind test of the two Oracles: rules of server/oracle_ab.py and the page hooks
 """No network, no database, no model: fake engines and the in-memory store."""
 import json
 import random
@@ -159,6 +160,67 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.ask(question='x' * 2001)[0], 400)
 
 
+class FollowUps(unittest.TestCase):
+    """A follow-up ("please elaborate") is read with the earlier turns of the same chat and becomes one standalone
+    question. On staging (15 to 17 Dec 2026) both engines answered such messages with "there is no earlier question"."""
+    class Model:
+        def __init__(self, text=None, error=None):
+            self.text, self.error, self.calls, self.messages = text, error, [], self
+        def create(self, **kw):
+            self.calls.append(kw)
+            if self.error:
+                raise self.error
+            return type('R', (), {'content': [type('B', (), {'type': 'text', 'text': self.text})()]})()
+
+    HISTORY = [dict(question='How to cook a burger?', answer='Grill at about 200 C to a core of 74 C.')]
+
+    def test_without_earlier_turns_the_model_is_not_called(self):
+        model = self.Model('anything')
+        self.assertEqual(ab.standalone('please elaborate', [], model, 'm'), 'please elaborate')
+        self.assertEqual(model.calls, [])
+
+    def test_a_follow_up_is_rewritten_from_the_earlier_turns(self):
+        model = self.Model('"How to cook a burger in more detail?"')
+        self.assertEqual(ab.standalone('please elaborate', self.HISTORY, model, 'model-x'), 'How to cook a burger in more detail?')
+        call = model.calls[0]
+        self.assertEqual((call['model'], call['system']), ('model-x', ab.STANDALONE_RULES))
+        self.assertIn('How to cook a burger?', call['messages'][0]['content'])
+        self.assertIn('<new_message>\nplease elaborate\n</new_message>', call['messages'][0]['content'])
+
+    def test_the_testers_own_words_stay_when_the_rewrite_is_not_usable(self):
+        for model in (self.Model('SAME'), self.Model('same.'), self.Model(''), self.Model('Line one\nline two'),
+                      self.Model('x' * 500), self.Model(error=RuntimeError('down'))):
+            self.assertEqual(ab.standalone('What is hexanal?', self.HISTORY, model, 'm'), 'What is hexanal?')
+
+    def test_earlier_turns_are_this_testers_and_this_chats_and_prefer_the_voted_answer(self):
+        store, other = ab.MemoryStore(), ab.tester_key(None, 'c' * 32)
+        for key in (KEY, other):
+            store.tester(key)
+            store.consent(key, ab.CONSENT_VERSION)
+        env, ask = {'APP_ENV': 'dev', 'ORACLE_AB_PAIR_AFTER': '0'}, None
+        def ask(key, question, chat, asked_as=None):
+            status, reply = ab.ask({'question': question}, key, engines(), store, environ=env, rng=random.Random(1),
+                                   conversation=chat, asked_as=asked_as)
+            self.assertEqual((status, reply['mode']), (200, 'paired'))
+            return reply['turn_id']
+        first = ask(KEY, 'How to cook a burger?', 'oq-1')
+        ask(KEY, 'Another chat', 'oq-2')
+        ask(other, 'Another person', 'oq-1')
+        self.assertEqual(store.history(KEY, 'oq-1'), [dict(question='How to cook a burger?', answer='Answer from %s[1].' % store.turns[first]['slot_a'])])
+        ab.vote({'turn_id': first, 'choice': 'B'}, KEY, store)
+        self.assertEqual(store.history(KEY, 'oq-1')[0]['answer'], 'Answer from %s[1].' % store.turns[first]['slot_b'])
+        second = ask(KEY, 'please elaborate', 'oq-1', asked_as='How to cook a burger in more detail?')
+        self.assertEqual((store.turns[second]['question'], store.turns[second]['asked_as'], store.turns[second]['conversation_id']),
+                         ('please elaborate', 'How to cook a burger in more detail?', 'oq-1'))
+        self.assertEqual([t['question'] for t in store.history(KEY, 'oq-1')], ['How to cook a burger?', 'How to cook a burger in more detail?'])
+        self.assertIsNone(store.turns[ask(KEY, 'Same words', 'oq-3', asked_as='Same words')]['asked_as'])   # NULL = the tester's own words
+
+    def test_chat_ids(self):
+        self.assertEqual(ab.clean_conversation('oq-mj1x2-ab3de'), 'oq-mj1x2-ab3de')
+        for bad in ('', None, 'a b', 'x' * 81, "x';--"):
+            self.assertIsNone(ab.clean_conversation(bad))
+
+
 class OneFormat(unittest.TestCase):
     def test_paper_numbers_become_1_2_3_in_order_of_use(self):
         rows = [dict(id=812, title='Ribose and cysteine', journal='Food Chem', year=2019, doi='10.1/x', url=None),
@@ -191,6 +253,16 @@ class OneFormat(unittest.TestCase):
         self.assertEqual(ab.paper_title('doi-19983a151ad3a0548555.tei.xml'), 'Paper without a stored title (ref 19983a15)')
         self.assertEqual(asked, [['275']])
         self.assertNotIn('[Hexanal]', short)
+
+    def test_an_answer_without_marks_lists_what_the_engine_built_it_on(self):
+        papers = [dict(key='g:a.pdf', title='Paper A'), dict(key='g:a.pdf', title='Paper A'), dict(key='g:b.pdf', title='Paper B', url='https://x')]
+        plain = ab.shaped('graph', 'Kosowska et al. (2017) rank the thiols. Next step: read it.', '', lambda t: None, keep_names=True, built_on=papers)
+        self.assertEqual(plain['sources'], [dict(n=1, title='Paper A', meta='', url=''), dict(n=2, title='Paper B', meta='', url='https://x')])
+        self.assertEqual(plain['extra']['sources_from'], 'map')
+        cited = ab.shaped('graph', 'Thiols matter [x].', '', lambda t: [dict(key='g:c.pdf', title='Paper C')], keep_names=True, built_on=papers)
+        self.assertEqual([x['title'] for x in cited['sources']], ['Paper C'])          # cited sources win; nothing is added
+        self.assertNotIn('sources_from', cited['extra'])
+        self.assertEqual(ab.shaped('graph', 'No map.', '', lambda t: None, built_on=[])['sources'], [])
 
     def test_tester_identity(self):
         self.assertEqual(ab.tester_key({'id': 7}, ''), 'u:7')
@@ -242,6 +314,16 @@ class Wiring(unittest.TestCase):
         for table in ('oracle_ab.tester', 'oracle_ab.turn', 'oracle_ab.answer', 'oracle_ab.vote'):
             self.assertIn('CREATE TABLE IF NOT EXISTS ' + table, sql)
         self.assertNotIn('DROP ', sql.upper())
+        later = (ROOT / 'db' / 'migrations' / '0048_oracle_ab_conversation.sql').read_text(encoding='utf-8')
+        store = (ROOT / 'server' / 'oracle_ab.py').read_text(encoding='utf-8')
+        for column in ('conversation_id', 'asked_as'):
+            self.assertIn('ALTER TABLE oracle_ab.turn ADD COLUMN IF NOT EXISTS ' + column, later)
+            self.assertIn(column, store[store.index('class PgStore'):store.index('_MEMORY = MemoryStore()')])
+        self.assertNotIn('DROP ', later.upper())
+
+    def test_the_page_names_the_chat_with_every_question(self):
+        script = (ROOT / 'app' / 'assets' / 'oracle-ab.js').read_text(encoding='utf-8')
+        self.assertIn('if (options.conversationId) body.conversation_id = String(options.conversationId);', script)
 
 
 class OverTheRealServer(unittest.TestCase):
@@ -290,6 +372,33 @@ class OverTheRealServer(unittest.TestCase):
         self.assertEqual((turn['tester_code'], turn['environment']), ('lab-07', self.server.APP_ENV))
         self.assertEqual(self.post('vote', {'turn_id': reply['turn_id'], 'choice': 'A'}, token='z' * 32)[0], 404)   # another browser
 
+    def test_a_follow_up_reaches_both_engines_as_the_same_standalone_question(self):
+        from unittest.mock import patch
+        got = []
+        def record(name):
+            def make(question, *a, **k):
+                got.append((name, question))
+                if name == 'corpus':
+                    earlier.append(list(a[-1]))                   # the chat's earlier questions, for a follow-up only
+                return lambda: answer(name)
+            return make
+        earlier = []
+        rewrite = lambda question, history, llm, model: 'How to cook a burger in more detail?' if history else question
+        with patch.object(ab, 'corpus_engine', record('corpus')), patch.object(ab, 'graph_engine', record('graph')), \
+                patch.object(ab, 'standalone', rewrite):
+            self.post('consent', {'agree': True, 'version': ab.CONSENT_VERSION})
+            asked = [('How to cook a burger?', 'oq-1'), ('please elaborate', 'oq-1'), ('please elaborate', 'oq-2'), ('please elaborate', None)]
+            turns = []
+            for question, chat in asked:
+                status, reply = self.post('ask', dict({'question': question}, **({'conversation_id': chat} if chat else {})))
+                self.assertEqual(status, 200)
+                turns.append(self.memory.turns[reply['turn_id']])
+        expected = ['How to cook a burger?', 'How to cook a burger in more detail?', 'please elaborate', 'please elaborate']
+        self.assertEqual(got, [(engine, question) for question in expected for engine in ('corpus', 'graph')])
+        self.assertEqual([t['asked_as'] for t in turns], [None, 'How to cook a burger in more detail?', None, None])
+        self.assertEqual([t['conversation_id'] for t in turns], ['oq-1', 'oq-1', 'oq-2', None])
+        self.assertEqual(earlier, [[], ['How to cook a burger?'], [], []])
+
 
 class RealEngineCode(unittest.TestCase):
     """The two adapters against the engines' own code: the Graph Oracle on a small local graph, the classic Oracle's
@@ -332,6 +441,18 @@ class RealEngineCode(unittest.TestCase):
         self.assertEqual(ab.renumber('Furans form on pan-frying [X],. See the study (doi-232963e2cc6324ad4cca) too.', '', lambda t: None, True)[0],
                          'Furans form on pan-frying. See the study too.')
         self.assertNotIn('ribose]', out['short'])
+        self.assertIn('does not replace a bracket citation', ab.BLIND_WORDING)
+        with tempfile.TemporaryDirectory() as tmp:                    # the same question, answered without any mark
+            path = Path(tmp) / 'graph.graphml'
+            path.write_text(graphml)
+            with patch.dict(os.environ, {'KG_ORACLE_GRAPH_PATH': str(path), 'KG_ORACLE_STATE_DIR': str(Path(tmp) / 'state'),
+                                         'KG_ORACLE_URL': '', 'KG_ORACLE_LIGHTRAG_URL': ''}):
+                g.CACHE.clear()
+                bare = self.Model(json.dumps({'ingredient_question': True, 'focus': 'Precursors', 'stages': {'Precursors': ['ribose']},
+                                              'relation_ids': [], 'title': 'Ribose', 'same_process': False,
+                                              'answer': 'Ribose drives the meaty note, as Mottram (1998) showed. Next step: test it.'}))
+                out = ab.graph_engine('ribose precursor', bare, 'model-x', g, ab.graph_owner('u:8'))()
+        self.assertEqual(([x['title'] for x in out['sources']], out['extra']['sources_from']), (['mottram 1998'], 'map'))
 
     def test_corpus_adapter_uses_the_real_grounding_prompt(self):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -346,6 +467,23 @@ class RealEngineCode(unittest.TestCase):
         self.assertEqual((call['model'], call['max_tokens']), ('model-x', 900))
         self.assertIn('[812]', call['system'])
         self.assertEqual(out['extra']['source_ids'], [812])
+        self.assertTrue(call['system'].endswith(ab.USE_THE_SOURCES))        # papers were found: the answer is to be built on them
+        empty = self.Model('General answer. Next step: test it.')
+        ab.corpus_engine('Which sugar?', empty, 'model-x', 900, lambda q: ([], True), base.server._grounding_system_prompt)()
+        self.assertNotIn(ab.USE_THE_SOURCES, empty.calls[0]['system'])      # no paper found: nothing to build on
+        # A follow-up whose own wording finds nothing uses the papers of the chat's latest earlier question that finds some.
+        asked, found = [], {'Which sugar browns fastest?': rows}
+        def retrieve(question):
+            asked.append(question)
+            return found.get(question, []), False
+        follow = self.Model('Ribose, because it is a pentose [812].')
+        out = ab.corpus_engine('Why is ribose the fastest?', follow, 'model-x', 900, retrieve, base.server._grounding_system_prompt,
+                               earlier=['An unrelated earlier question', 'Which sugar browns fastest?', 'Never reached'])()
+        self.assertEqual(asked, ['Why is ribose the fastest?', 'An unrelated earlier question', 'Which sugar browns fastest?'])
+        self.assertEqual((out['extra']['retrieved'], out['extra']['retrieved_with'], out['extra']['fallback'], len(out['sources'])),
+                         (1, 'Which sugar browns fastest?', True, 1))
+        self.assertIsNone(ab.corpus_engine('Which sugar browns fastest?', self.Model('Ribose [812].'), 'model-x', 900, retrieve,
+                                           base.server._grounding_system_prompt, earlier=['x'])()['extra']['retrieved_with'])
 
 
 if __name__ == '__main__':
