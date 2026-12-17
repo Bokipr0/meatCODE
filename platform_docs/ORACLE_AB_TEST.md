@@ -68,12 +68,13 @@ Twelve real questions were asked through a local copy of the server connected to
 
 **After the fix, local copy of the server on the staging corpus (graph: the local graph file, not the hosted one).** Over 18 questions in three chats, 10 of them follow-ups: both engines found papers or records on every question (corpus 1 to 6 papers, graph 25 to 32 records). Five of the six pairs showed sources under both answers. In the sixth the corpus answer showed none: one paper was found, it did not support the point, and the citation rule kept it uncited.
 
+**On the staging site itself, commit `ec82413` (17 Dec 2026, synthetic account `claude-selftest-...@example.invalid`).** Three questions in one chat, the second and third follow-ups. All three were logged with their chat and, for the follow-ups, the standalone question. Both engines found papers each time (corpus 4 to 6 papers, hosted graph 35 to 40 records) and the pair showed sources under both answers (3 and 6). The initials button and personal card (`user_profile`, turned on for dev the same day) showed on the landing page and through the round.
+
 ## Still open
 
 - **A corpus answer can still show no source** when the papers found do not support what it says. That is the citation rule working, not a retrieval failure. Decision for Lior: leave it, or hold a pair back (show one answer, keep the pair due) whenever one side has no source.
 - **The rewrite adds one model call** (about one to two seconds) to every question after the first in a chat.
 
-- **Not yet run on the staging site itself**, only against its database and graph from a local copy.
 - **Short answers run over 100 words** in both engines (up to about 145).
 - **Sources still look different.** Graph papers stored under a hashed file name have no title on staging and are listed as "Paper without a stored title (ref ...)"; a careful tester can tell. The titles are in the intake ledger (Neon branch `kg-lightrag`), which the staging server does not read.
 - **Different papers behind each engine** (brief section 4): a vote still measures corpus as well as engine until the shared frozen corpus exists.

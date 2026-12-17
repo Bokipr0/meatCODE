@@ -1,6 +1,6 @@
 # Personal memory onboarding (dev)
 
-`user_memory` stays OFF until this checklist is complete on the dev service. Production remains OFF.
+`user_memory` is ON for dev since 17 Dec 2026 (see below). Production remains OFF.
 
 ## Data path
 
@@ -14,28 +14,20 @@ New registrations on dev go to `/onboarding/memory` when the switch is ON. The p
 
 Current MVP has no semantic snippet embeddings, profile editing screen, or production rollout. Sensitive data is opt-in and is only eligible for answer wording. The onboarding text explains that unselected details can still be present in the minimized file sent for extraction.
 
-## Enable after configuration
+## Live on dev since 17 Dec 2026
 
-Three steps remain, all on the dev side. Steps 1 and 2 need access an agent session does not have by default (the accounts database and the Render environment).
+`user_memory` is ON for dev (live switch in the dev database; the registry file still says false, and `prod` stays false).
 
-**1. Database (Neon console, SQL Editor, branch `user-accounts`, database `accounts_dev`).** Run the whole of `db/migrations/0047_memory_service.sql`, then create the restricted role. Create it with SQL, not with the console's "New role" button: console roles join `neon_superuser`, bypass row-level security, and the service refuses them.
+What was done, in order:
 
-```sql
-CREATE ROLE memory_service LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '<a long random password>';
-GRANT USAGE ON SCHEMA memory_module TO memory_service;
-GRANT SELECT, INSERT, UPDATE ON memory_module.memory_imports TO memory_service;
-GRANT SELECT, INSERT, UPDATE, DELETE ON memory_module.memory_import_raw, memory_module.memory_facts,
-      memory_module.memory_profile, memory_module.memory_access_log TO memory_service;
-GRANT USAGE ON SEQUENCE memory_module.memory_facts_id_seq, memory_module.memory_access_log_id_seq TO memory_service;
-GRANT SELECT (id) ON public.app_users TO memory_service;
-SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'memory_service';   -- expect: f, f
-```
+1. **Database.** `db/migrations/0047_memory_service.sql` applied to Neon branch `user-accounts`, database `accounts_dev` (the database `ACCOUNTS_DATABASE_URL` of `dev-meatCODE` points at; checked before applying). Role `memory_service` created with SQL as `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`, member of no other role, with exactly the grants listed in the 0047 header. Checked as that role: no fact visible without a user set, account emails refused, deleting consent records refused.
+2. **Render.** `MEMORY_DATABASE_URL` added to `dev-meatCODE` (same host and database as the accounts URL, user `memory_service`) and the service redeployed.
+3. **Switch.** `user_memory` turned on for dev.
+4. **Checked on the dev site** with a synthetic account (`claude-selftest-...@example.invalid`): sign-up pop-up, redirect to `/onboarding/memory`, upload of a 9-line synthetic export with four categories, "Your profile is ready" with 7 facts listed, "Start your use session" opened the Oracle signed in. In `accounts_dev` afterwards: one committed import, 7 facts, no raw upload left, no email, phone number or health wording stored.
 
-**2. Render (`dev-meatCODE`, Environment).** Add `MEMORY_DATABASE_URL`: the same host and database as `ACCOUNTS_DATABASE_URL`, with user `memory_service` and the password from step 1 (`postgresql://memory_service:<password>@<accounts host>/accounts_dev?sslmode=require`). The pooled host is fine: the service sets the user per transaction. Save; Render redeploys.
+To switch it off again: turn `user_memory` off in the Release Center on the dev site. To remove it completely: also delete `MEMORY_DATABASE_URL` on `dev-meatCODE`, and drop schema `memory_module` and role `memory_service` in `accounts_dev`.
 
-**3. Switch.** In the Release Center on the dev site turn on `user_memory` (dev only; `prod` stays false). `/onboarding/memory` then answers instead of 404.
-
-**4. Check on dev.** Register a new test account, upload a small export, select categories, confirm, submit, read the saved confirmation, press "Start your use session", ask one Oracle question and look for the "Personalized from your profile" badge.
+**While the blind test of the two Oracles (`oracle_ab`) is on, answers do not use the profile.** That mode asks both engines through its own route, which does not read the profile, so "Personalized from your profile" does not appear on dev today. It appears when `oracle_ab` is off (verified locally, below).
 
 ## Verified locally on 2026-12-17 (not yet on dev)
 
@@ -47,5 +39,3 @@ Run against a throw-away local Postgres 17 with pgvector, holding the accounts m
 - The first Oracle question of a person with a profile carried the `personalization` event (profile version 1); a person who skipped got none.
 
 Known behaviour to decide on: the categories overlap in meaning. With "Terms I use" unticked, the model still saved "Uses GC-MS and GC-O daily" under "My role and goals". Every saved fact is in a ticked category and is shown on the confirmation screen, but a person cannot yet remove a single fact there.
-
-Not verified: anything on Neon `accounts_dev` or on the dev site, which wait on steps 1 to 3.

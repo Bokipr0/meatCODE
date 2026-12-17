@@ -1,3 +1,13 @@
+## 2026-12-17 16:35 UTC · Claude (Fable 5.2) for Lior · dev: A/B fix verified on the staging site; profile button on; personal memory onboarding live
+
+Lior signed this session in to Neon and Render (their own command-line tools on his Mac; no key passed through the chat).
+- **A/B (commit `ec82413`, deployed):** run on the staging site with a synthetic account. Three questions in one chat, two of them follow-ups: logged with chat and standalone question; both engines found papers each time; the pair showed sources under both answers. Details in `platform_docs/ORACLE_AB_TEST.md`.
+- **Profile button:** `user_profile` turned ON for dev (live switch). Before, a signed-in person on staging had no button and no way to see who they were signed in as or to sign out. Now the initials button and personal card show on the landing page and through the test round.
+- **Personal memory:** migration 0047 applied to `accounts_dev`, role `memory_service` created (no superuser, no row-security bypass, grants as in the 0047 header), `MEMORY_DATABASE_URL` set on `dev-meatCODE`, `user_memory` turned ON for dev. Verified on the staging site: sign-up, upload, 7 facts saved, raw upload deleted, session started. Details and how to undo in `platform_docs/MEMORY_ONBOARDING.md`.
+- **Left on dev:** three synthetic accounts (`claude-selftest-...@example.invalid`) in `accounts_dev`, one of them with a 7-fact profile, and their three A/B turns in schema `oracle_ab`.
+- **Seen, not caused by this work:** six tester rows without consent disappeared from `oracle_ab.tester` and the account count in `accounts_dev` fell to 6 during the afternoon; nothing in the code deletes them. Six older tests in `test_accounts_server` and `test_user_landing_profile` fail on `dev` with and without these changes (they expect the landing page and switch defaults from before 15 Dec).
+- **Open:** while `oracle_ab` is on, answers do not use the personal profile; `prod` untouched.
+
 ## 2026-12-17 16:10 UTC · Claude (Fable 5.2) for Lior · blind test of the two Oracles: staging log checked; follow-ups answered in context; both engines come back with papers
 
 **Request:** check that the test round's logs reach the staging database, that a signed-in person sees their profile button on the landing page and in the test round, and that when two answers are shown both engines retrieved sources; fix and re-test what fails.
