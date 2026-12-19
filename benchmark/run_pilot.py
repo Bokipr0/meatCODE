@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:40 UTC · Claude (Sonnet 5.5, advisory) · the three MeatCODE Oracle cells can be run too (--cells oracle:classic-full,oracle:classic-partial,oracle:graph; --oracle-env; dry run uses a fake local Oracle) · earlier 2026-12-19: pilot runner for the Anthropic cells (dry-run by default; live needs --live --confirm-spend)
+# Last updated: 2026-12-19 22:34 UTC · Claude (Sonnet 5.5, advisory) · the three MeatCODE Oracle cells can be run too (--cells oracle:classic-full,oracle:classic-partial,oracle:graph; --oracle-env; dry run uses a fake local Oracle) · earlier 2026-12-19: pilot runner for the Anthropic cells (dry-run by default; live needs --live --confirm-spend)
 """Run the Anthropic model cells on a few questions and write one AnswerRecord per answer.
 
     python3 -m benchmark.run_pilot                       # dry run: fake client, no network, no cost

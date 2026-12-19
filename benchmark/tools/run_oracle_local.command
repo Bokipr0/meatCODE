@@ -1,5 +1,5 @@
 #!/bin/bash
-# Last updated: 2026-12-19 22:58 UTC · Claude (Sonnet 5.5, advisory) · NEW: starts the MeatCODE Oracle on THIS Mac for the benchmark (decision D31); contains no secret
+# Last updated: 2026-12-19 22:34 UTC · Claude (Sonnet 5.5, advisory) · NEW: starts the MeatCODE Oracle on THIS Mac for the benchmark (decision D31); contains no secret
 # ============================================================================
 # run_oracle_local.command: the three MeatCODE Oracle cells run on your own Mac, not on Render.
 #

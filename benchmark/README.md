@@ -1,4 +1,4 @@
-_Last updated: 2026-12-19 23:45 UTC · Claude (Sonnet 5.5, advisory) · oracle_adapter.py and the oracle:<kind> cells in run_pilot added; local launcher for the MeatCODE Oracle cells; Not built yet updated · earlier 2026-12-19: runner scaffold for the benchmark's model arm (answer record, Anthropic adapter, Langfuse tracing, leak check)_
+_Last updated: 2026-12-19 22:34 UTC · Claude (Sonnet 5.5, advisory) · oracle_adapter.py and the oracle:<kind> cells in run_pilot added; local launcher for the MeatCODE Oracle cells; Not built yet updated · earlier 2026-12-19: runner scaffold for the benchmark's model arm (answer record, Anthropic adapter, Langfuse tracing, leak check)_
 
 # Benchmark runner scaffold (WP3 / WP8, started 19 Dec 2026)
 

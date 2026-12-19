@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:20 UTC · Claude (Sonnet 5.5, advisory) · FakeOracleServer added (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
+# Last updated: 2026-12-19 22:34 UTC · Claude (Sonnet 5.5, advisory) · FakeOracleServer added (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
 """A stand-in for `anthropic.Anthropic` that replays canned responses in the shape of
 `Message.model_dump(mode="json")`. All text is synthetic (example.org); nothing here is a real answer."""
 from __future__ import annotations

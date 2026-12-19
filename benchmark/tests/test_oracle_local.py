@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 22:50 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests for benchmark/tools/oracle_local.py (the helper that runs the MeatCODE Oracle cells on Lior's Mac, D31); local stub servers only, no network, no secret
+# Last updated: 2026-12-19 22:34 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests for benchmark/tools/oracle_local.py (the helper that runs the MeatCODE Oracle cells on Lior's Mac, D31); local stub servers only, no network, no secret
 """Run:  /usr/local/bin/python3 benchmark/tests/test_oracle_local.py   (from anywhere)"""
 import contextlib
 import io

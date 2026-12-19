@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:10 UTC · Claude (Sonnet 5.5, advisory) · NEW: runner-side adapter for the three MeatCODE Oracle cells (classic-full, classic-partial, graph) over the token-gated benchmark path (decisions D28 to D31); stdlib only
+# Last updated: 2026-12-19 22:34 UTC · Claude (Sonnet 5.5, advisory) · NEW: runner-side adapter for the three MeatCODE Oracle cells (classic-full, classic-partial, graph) over the token-gated benchmark path (decisions D28 to D31); stdlib only
 """Calls the MeatCODE Oracle running on the runner's own Mac and returns one AnswerRecord per answer.
 
 The server side is `server/oracle_benchmark.py` (patch `oracle-benchmark-path.patch`, started by
