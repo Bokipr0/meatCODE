@@ -1,0 +1,259 @@
+# Last updated: 2026-12-19 23:45 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests for benchmark/scoring.py (weights table, per-answer index, Test 1 and Test 2, summaries, bootstrap, no gate, check command); synthetic weights only
+"""Run:  /usr/local/bin/python3 benchmark/tests/test_scoring.py   (from anywhere)"""
+import contextlib
+import io
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from benchmark.scoring import (ScoringError, answer_index, average_passes, check_table, load_weights, main as scoring_main,
+                               question_weights, summarise, table_from_dict)
+
+# Synthetic: three parameters per tab, three types, nothing taken from the real workbook.
+DATA = {"version": "test-1", "types": ["AA", "BB", "EE"], "params": [
+    {"id": "P1", "tab": "Quant", "weights": {"AA": 3, "BB": 1, "EE": 0}},
+    {"id": "P2", "tab": "Quant", "weights": {"AA": 2, "BB": 2, "EE": 0}},
+    {"id": "P3", "tab": "Qual", "weights": {"AA": 1, "BB": 3, "EE": 0}},
+    {"id": "P4", "tab": "Style", "weights": {"AA": 1, "BB": 1, "EE": 0}, "requires": ["rule_x"]},
+    {"id": "P5", "tab": "Style", "weights": {"AA": 0, "BB": 0, "EE": 0}},          # reported, never in the index
+]}
+TABLE = table_from_dict(DATA)
+QTYPES = {"q1": ("AA", None), "q2": ("BB", "AA"), "q3": ("EE", None)}
+
+
+def row(cell, q, rep, **scores):
+    return {"cell": cell, "question_id": q, "repetition": rep, "scores": scores}
+
+
+class TableTests(unittest.TestCase):
+    def bad(self, mutate, needle):
+        data = json.loads(json.dumps(DATA))
+        mutate(data)
+        with self.assertRaises(ScoringError) as cm:
+            table_from_dict(data)
+        self.assertIn(needle, str(cm.exception))
+
+    def test_a_bad_table_is_refused_with_a_reason(self):
+        self.bad(lambda d: d.update(params=[]), "at least one parameter")
+        self.bad(lambda d: d["params"].append(dict(d["params"][0])), "appears twice")
+        self.bad(lambda d: d["params"][0]["weights"].update(ZZ=1), "unknown type")
+        self.bad(lambda d: d["params"][0]["weights"].update(AA=-1), "at least 0")
+        self.bad(lambda d: d["params"][0]["weights"].update(AA=True), "at least 0")
+        self.bad(lambda d: d["params"][0]["weights"].update(AA=float("nan")), "at least 0")
+        self.bad(lambda d: d.update(types=["AA", "AA"]), "without repeats")
+        self.bad(lambda d: d["params"].append({"tab": "x", "weights": {}}), "needs an id")
+        self.bad(lambda d: d["params"][0].pop("weights"), "no weights")
+
+    def test_the_hash_is_the_files_bytes_and_a_change_shows(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+        (d / "w.json").write_text(json.dumps(DATA), encoding="utf-8")
+        a = load_weights(d / "w.json")
+        (d / "w.json").write_text(json.dumps(DATA) + "\n", encoding="utf-8")
+        self.assertNotEqual(a.sha256, load_weights(d / "w.json").sha256)
+        (d / "bad.json").write_text("{not json", encoding="utf-8")
+        with self.assertRaises(ScoringError):
+            load_weights(d / "bad.json")
+
+
+class WeightTests(unittest.TestCase):
+    def test_primary_only_and_the_two_to_one_mix(self):
+        self.assertEqual(question_weights(TABLE, "AA")["P1"], 3.0)
+        mixed = question_weights(TABLE, "BB", "AA")                         # (2 x BB + AA) / 3
+        self.assertAlmostEqual(mixed["P1"], (2 * 1 + 3) / 3)
+        self.assertAlmostEqual(mixed["P3"], (2 * 3 + 1) / 3)
+
+    def test_test_one_is_equal_weights_on_what_is_in_the_index(self):
+        w1 = question_weights(TABLE, "AA", rules=["rule_x"], test=1)
+        self.assertEqual(w1, {"P1": 1.0, "P2": 1.0, "P3": 1.0, "P4": 1.0, "P5": 0.0})
+        self.assertEqual(question_weights(TABLE, "EE", test=1), {p: 0.0 for p in TABLE.params})   # a type with all zeros is out of the index
+
+    def test_a_rule_that_was_not_in_the_prompt_takes_its_parameter_out_of_both_tests(self):
+        for test in (1, 2):
+            self.assertEqual(question_weights(TABLE, "AA", rules=[], test=test)["P4"], 0.0)
+            self.assertGreater(question_weights(TABLE, "AA", rules=["rule_x"], test=test)["P4"], 0)
+            self.assertGreater(question_weights(TABLE, "AA", rules=None, test=test)["P4"], 0)       # None: every rule counts
+
+    def test_unknown_types_and_tests_are_refused(self):
+        for args, kw in ((("ZZ",), {}), (("AA", "ZZ"), {}), (("AA",), {"test": 3})):
+            with self.assertRaises(ScoringError):
+                question_weights(TABLE, *args, **kw)
+
+
+class IndexTests(unittest.TestCase):
+    def test_the_weighted_mean(self):
+        w = question_weights(TABLE, "AA", rules=["rule_x"])
+        r = answer_index({"P1": 100, "P2": 50, "P3": 0, "P4": 100}, w)
+        self.assertAlmostEqual(r.index, (3 * 100 + 2 * 50 + 1 * 0 + 1 * 100) / 7)
+        self.assertEqual((r.used, r.na, r.missing, r.weight_used), (4, 0, (), 7.0))
+
+    def test_na_is_left_out_missing_is_left_out_and_counted(self):
+        w = question_weights(TABLE, "AA", rules=["rule_x"])
+        r = answer_index({"P1": 80, "P2": None, "P3": 40}, w)               # P2 is N/A, P4 is missing
+        self.assertAlmostEqual(r.index, (3 * 80 + 1 * 40) / 4)
+        self.assertEqual((r.used, r.na, r.missing), (2, 1, ("P4",)))
+
+    def test_a_zero_weight_parameter_is_reported_but_never_counted(self):
+        w = question_weights(TABLE, "AA", rules=["rule_x"])
+        a = answer_index({"P1": 80, "P2": 80, "P3": 80, "P4": 80, "P5": 0}, w)
+        b = answer_index({"P1": 80, "P2": 80, "P3": 80, "P4": 80, "P5": 100}, w)
+        self.assertEqual((a.index, a.missing), (b.index, ()))
+
+    def test_nothing_to_average_is_none_not_zero(self):
+        self.assertIsNone(answer_index({"P1": 50}, question_weights(TABLE, "EE")).index)
+        self.assertIsNone(answer_index({}, question_weights(TABLE, "AA")).index)
+
+    def test_bad_scores_are_refused(self):
+        w = question_weights(TABLE, "AA")
+        for bad in ({"P9": 50}, {"P1": 101}, {"P1": -1}, {"P1": True}, {"P1": "80"}):
+            with self.assertRaises(ScoringError, msg=str(bad)):
+                answer_index(bad, w)
+
+    def test_the_two_judge_passes_are_averaged(self):
+        self.assertEqual(average_passes([{"P1": 100, "P2": None, "P3": 20}, {"P1": 50, "P2": None}]), {"P1": 75.0, "P2": None, "P3": 20.0})
+        self.assertEqual(average_passes([]), {})
+
+
+class SummaryTests(unittest.TestCase):
+    def answers(self):
+        out = []
+        for cell, shift in (("cellA", 0), ("cellB", 10)):
+            for q, base in (("q1", 80), ("q2", 40)):
+                for rep, delta in ((1, -5), (2, 0), (3, 5)):
+                    s = base + shift + delta
+                    out.append(row(cell, q, rep, P1=s, P2=s, P3=s, P4=s))
+        return out
+
+    def test_means_over_repetitions_then_over_questions(self):
+        s = summarise(self.answers(), TABLE, QTYPES, rules=["rule_x"], run_id="r", bootstrap=0)
+        a2, b2 = s["cells"]["cellA"]["test2"], s["cells"]["cellB"]["test2"]
+        self.assertAlmostEqual(a2["questions"]["q1"], 80.0)
+        self.assertAlmostEqual(a2["index"], 60.0)                              # (80 + 40) / 2, each question weighs the same
+        self.assertAlmostEqual(b2["index"], 70.0)
+        self.assertEqual((s["cells"]["cellA"]["answers"], s["weights_sha256"], s["weights_version"]), (12, TABLE.sha256, "test-1"))
+        self.assertIsNone(a2["interval_95"])
+
+    def test_each_question_weighs_the_same_even_with_unequal_repetitions(self):
+        rows = [row("c", "q1", 1, P1=100, P2=100, P3=100, P4=100)] + [row("c", "q2", r, P1=0, P2=0, P3=0, P4=0) for r in (1, 2, 3, 4)]
+        s = summarise(rows, TABLE, QTYPES, rules=["rule_x"], bootstrap=0)
+        self.assertAlmostEqual(s["cells"]["c"]["test2"]["index"], 50.0)        # not 20.0: one question, one vote
+
+    def test_test_one_and_test_two_read_the_same_scores_and_can_rank_differently(self):
+        rows = [row("x", "q1", 1, P1=100, P2=0, P3=0, P4=0), row("y", "q1", 1, P1=0, P2=100, P3=100, P4=100)]
+        s = summarise(rows, TABLE, QTYPES, rules=["rule_x"], bootstrap=0)
+        self.assertAlmostEqual(s["cells"]["x"]["test2"]["index"], 3 / 7 * 100)         # P1 weighs 3 of 7
+        self.assertAlmostEqual(s["cells"]["x"]["test1"]["index"], 25.0)                # equal weights: 1 of 4
+        self.assertEqual(s["ranks"]["test1"], {"y": 1, "x": 2})
+        self.assertEqual(s["ranks"]["test2"], {"y": 1, "x": 2})
+        rows = [row("x", "q1", 1, P1=100, P2=40, P3=40, P4=40), row("y", "q1", 1, P1=60, P2=100, P3=100, P4=100)]
+        s = summarise(rows, TABLE, QTYPES, rules=["rule_x"], bootstrap=0)
+        self.assertEqual(s["ranks"]["test1"], {"y": 1, "x": 2})
+        self.assertEqual(s["ranks"]["test2"], {"x": 1, "y": 2})
+        self.assertEqual(s["rank_changes_test1_to_test2"], {"x": [2, 1], "y": [1, 2]})
+
+    def test_there_is_no_gate_the_checks_never_change_a_score(self):
+        plain = self.answers()
+        checked = json.loads(json.dumps(plain))
+        for r in checked:
+            r["checks"] = {"two_pass_agreement": 0.0, "planted_errors_found": 0, "quote_check_failures": 9, "order_swap_flips": 5}
+        a = summarise(plain, TABLE, QTYPES, rules=["rule_x"], bootstrap=0)
+        b = summarise(checked, TABLE, QTYPES, rules=["rule_x"], bootstrap=0)
+        for cell in a["cells"]:
+            self.assertEqual(a["cells"][cell]["test1"], b["cells"][cell]["test1"])
+            self.assertEqual(a["cells"][cell]["test2"], b["cells"][cell]["test2"])
+            self.assertEqual(a["cells"][cell]["parameters"], b["cells"][cell]["parameters"])
+        self.assertEqual(b["cells"]["cellA"]["answers_with_checks"], 6)
+        self.assertEqual(a["cells"]["cellA"]["answers_with_checks"], 0)
+        self.assertIn("none (D35)", a["gate"])
+
+    def test_the_per_parameter_table_counts_na_and_spread(self):
+        rows = [row("c", "q1", 1, P1=100, P2=None, P3=50, P4=0), row("c", "q1", 2, P1=50, P2=None, P3=50, P4=0)]
+        p = summarise(rows, TABLE, QTYPES, rules=["rule_x"], bootstrap=0)["cells"]["c"]["parameters"]
+        self.assertEqual((p["P1"]["scored"], p["P1"]["mean"], round(p["P1"]["sd"], 3)), (2, 75.0, 35.355))
+        self.assertEqual((p["P2"]["scored"], p["P2"]["na"], p["P2"]["mean"], p["P2"]["sd"]), (0, 2, None, None))
+
+    def test_a_question_with_no_index_and_an_incomplete_answer_are_shown(self):
+        rows = [row("c", "q1", 1, P1=60, P2=60, P3=60), row("c", "q3", 1, P1=10)]      # q3 is type EE: out of the index; q1 lacks P4
+        c = summarise(rows, TABLE, QTYPES, rules=["rule_x"], bootstrap=0)["cells"]["c"]
+        self.assertEqual(c["test2"]["questions_without_index"], ["q3"])
+        self.assertAlmostEqual(c["test2"]["index"], 60.0)
+        self.assertEqual(c["answers_with_missing_scores"], 1)
+
+    def test_an_unknown_question_is_refused(self):
+        with self.assertRaises(ScoringError):
+            summarise([row("c", "q9", 1, P1=1)], TABLE, QTYPES, bootstrap=0)
+
+    def test_the_prompt_rules_change_the_index(self):
+        rows = [row("c", "q1", 1, P1=100, P2=100, P3=100, P4=0)]
+        with_rule = summarise(rows, TABLE, QTYPES, rules=["rule_x"], bootstrap=0)["cells"]["c"]["test2"]["index"]
+        without = summarise(rows, TABLE, QTYPES, rules=[], bootstrap=0)["cells"]["c"]["test2"]["index"]
+        self.assertAlmostEqual(with_rule, 600 / 7)
+        self.assertAlmostEqual(without, 100.0)                                  # P4 was never asked for, so it cannot count against anyone
+
+    def test_the_bootstrap_is_seeded_and_brackets_the_mean(self):
+        rows = [row("c", q, r, P1=v, P2=v, P3=v, P4=v) for q, v0 in (("q1", 80), ("q2", 40)) for r, v in ((1, v0 - 5), (2, v0), (3, v0 + 5))]
+        a = summarise(rows, TABLE, QTYPES, rules=["rule_x"], run_id="run-1", bootstrap=500)["cells"]["c"]["test2"]
+        b = summarise(rows, TABLE, QTYPES, rules=["rule_x"], run_id="run-1", bootstrap=500)["cells"]["c"]["test2"]
+        c = summarise(rows, TABLE, QTYPES, rules=["rule_x"], run_id="run-2", bootstrap=500)["cells"]["c"]["test2"]
+        self.assertEqual(a["interval_95"], b["interval_95"])
+        self.assertNotEqual(a["interval_95"], c["interval_95"])
+        lo, hi = a["interval_95"]
+        self.assertTrue(lo < a["index"] < hi, (lo, a["index"], hi))
+        same = [row("k", "q1", r, P1=70, P2=70, P3=70, P4=70) for r in (1, 2, 3)]
+        self.assertEqual(summarise(same, TABLE, QTYPES, rules=["rule_x"], bootstrap=200)["cells"]["k"]["test2"]["interval_95"], [70.0, 70.0])
+
+
+class CheckCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.d, ignore_errors=True))
+        (self.d / "w.json").write_text(json.dumps(DATA), encoding="utf-8")
+
+    def run_cli(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = scoring_main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_check_shows_shares_and_how_far_test_two_is_from_test_one(self):
+        rep = check_table(TABLE, ["AA"], rules=["rule_x"])["types"]["AA"]
+        self.assertEqual((rep["in_index"], rep["total_weight"]), (4, 7.0))
+        self.assertAlmostEqual(rep["tabs"]["Quant"]["share_test2"], 5 / 7, places=3)
+        self.assertAlmostEqual(rep["tabs"]["Quant"]["share_test1"], 0.5)
+        self.assertEqual(rep["heaviest"][0], ("P1", 3.0))
+        self.assertEqual(rep["zero_weight"], ["P5"])
+        self.assertLess(rep["cosine_test1_test2"], 1.0)
+        flat = check_table(table_from_dict({"version": "f", "types": ["AA"], "params": [{"id": "A", "weights": {"AA": 2}}, {"id": "B", "weights": {"AA": 2}}]}), ["AA"])
+        self.assertAlmostEqual(flat["types"]["AA"]["cosine_test1_test2"], 1.0)
+        out = check_table(TABLE, ["AA"], rules=[])["types"]["AA"]
+        self.assertEqual(out["out_by_rule"], ["P4"])
+
+    def test_the_command_line(self):
+        code, out, err = self.run_cli(["check", "--weights", str(self.d / "w.json"), "--types", "AA,BB", "--rules", "rule_x"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(sorted(json.loads(out)["types"]), ["AA", "BB"])
+        code, out, _ = self.run_cli(["check", "--weights", str(self.d / "w.json"), "--types", "AA", "--rules", ""])
+        self.assertEqual(json.loads(out)["types"]["AA"]["out_by_rule"], ["P4"])             # empty list: no rule was in the prompt
+        self.assertEqual(self.run_cli(["check", "--weights", str(self.d / "nope.json"), "--types", "AA"])[0], 2)
+        self.assertEqual(self.run_cli(["check", "--weights", str(self.d / "w.json"), "--types", "ZZ"])[0], 2)
+
+
+class RealTableTests(unittest.TestCase):
+    PATH = Path(__file__).resolve().parents[1] / "private" / "parameters" / "weights_v0.2_PROPOSED.json"
+
+    @unittest.skipUnless(PATH.exists(), "the private weights file is not in this checkout (it is never published)")
+    def test_the_private_table_loads_and_keeps_the_decisions_that_are_already_made(self):
+        t = load_weights(self.PATH)
+        self.assertEqual(len(t.params), 40)
+        self.assertEqual(sum(t.params["ST-B6"].weights.values()), 0)                       # D34(b): no word cap
+        self.assertEqual(question_weights(t, "AP", rules=[])["ST-B1"], 0)                  # a rule that is not in the prompt cannot count
+        self.assertTrue(all(w >= 0 for s in t.params.values() for w in s.weights.values()))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
