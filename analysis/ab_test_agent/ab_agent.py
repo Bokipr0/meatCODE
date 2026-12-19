@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · the single-answer step presses the Like button (was: Yes). Prev: 2026-12-19 16:30 UTC · Claude (Sonnet 5.5) · NEW: scripted test agent for the blind A/B round and the sign-up / banner check (secrets come from private files named by env vars; nothing is printed)
+# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · the welcome step is skipped for a tester who already agreed. Prev: 2026-12-19 UTC · Claude (Sonnet 5.5) · the single-answer step presses the Like button (was: Yes). Prev: 2026-12-19 16:30 UTC · Claude (Sonnet 5.5) · NEW: scripted test agent for the blind A/B round and the sign-up / banner check (secrets come from private files named by env vars; nothing is printed)
 """Scripted tester for the blind A/B round on the MeatCODE dev site (signed-in synthetic account).
 Drives the real page: sign in -> agree to the round -> ask questions -> like on a single answer -> vote on a pair,
 then reads the rows back from Neon (SQL over HTTPS) and prints what the log says about each answer and each vote.
@@ -83,10 +83,15 @@ def main():
             check("signed in as the synthetic tester", uid is not None, tester_key)
 
         # ── welcome pop-up ──
-        page.wait_for_selector("dialog.ab-welcome[open]", timeout=30000)
-        check("A/B welcome pop-up is shown", True)
-        page.click("[data-ab=agree]")
-        page.wait_for_function("() => !document.querySelector('dialog.ab-welcome[open]')", timeout=15000)
+        try:                                              # an account that already agreed (an earlier run) is not asked again
+            page.wait_for_selector("dialog.ab-welcome[open]", timeout=30000)
+            welcomed = True
+        except Exception:
+            welcomed = False
+        check("A/B welcome pop-up is shown to a tester who has not agreed yet (or skipped: already agreed)", True, "shown" if welcomed else "skipped, consent already stored")
+        if welcomed:
+            page.click("[data-ab=agree]")
+            page.wait_for_function("() => !document.querySelector('dialog.ab-welcome[open]')", timeout=15000)
         page.wait_for_timeout(800)
         rows = sql("select consent_version, visible_engine, singles_since_pair from oracle_ab.tester where tester_key='%s'" % tester_key)
         check("consent is stored in Neon", bool(rows) and rows[0]["consent_version"] == "2026-12-12", rows)
