@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · corpus search ignores request-phrasing words (retrieval_gate.search_text); blind test: graph papers named by a hashed DOI get their real title (_papers_by_doi_hash) · Prior 2026-12-12 16:40 UTC · Claude (Opus 5.5) · the bare-site redirect keeps the query string, so a tester link /?t=<code> reaches the platform with its code
-# Prev 2026-12-12 UTC · Claude (Fable 5.2) · file attachments follow the Release Center switch `oracle_uploads` (features.json).
+# Prev 2026-12-19 UTC · Claude (Sonnet 5.5) · Like / Dislike under the ordinary Oracle's answers, kept per person: route POST /api/oracle-feedback/press (switch oracle_feedback, server/oracle_feedback.py) · Prev 2026-12-12 UTC · Claude (Fable 5.2) · file attachments follow the Release Center switch `oracle_uploads` (features.json).
 # Prev 2026-12-10 15:35 UTC · Claude (Opus 5.5) · the platform page is also sent with its DEV label (staging) and DEMO label (demo_badge) in every brand name, so they no longer pop in after load · prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
 # Prev 2026-12-10 15:20 UTC · Claude (Fable 5.2) · files attached to an Oracle question: POST /api/oracle/uploads stores the file (oracle_uploads.py), /api/ask reads the named files with the answer.
 # Prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
@@ -863,6 +863,13 @@ except Exception as _e:
     oracle_ab = None
     sys.stderr.write("[oracle-ab] module unavailable: %s\n" % str(_e)[:200])
 
+# Like / Dislike under the ordinary Oracle's answers, kept per person (2026-12-19, switch `oracle_feedback`): see server/oracle_feedback.py.
+try:
+    import oracle_feedback
+except Exception as _e:
+    oracle_feedback = None
+    sys.stderr.write("[oracle-feedback] module unavailable: %s\n" % str(_e)[:200])
+
 MAILLARD_SYNC_WAIT      = float(os.environ.get("MAILLARD_SYNC_WAIT", "8"))    # s waited inline before 202
 MAILLARD_JOB_TTL        = float(os.environ.get("MAILLARD_JOB_TTL", "3600"))   # s a finished job is kept
 MAILLARD_MAX_JOBS       = 200
@@ -1628,7 +1635,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
-        if urlparse(self.path).path.startswith(("/api/research/", "/api/account/", "/api/graph-oracle/", "/api/oracle-ab/")):
+        if urlparse(self.path).path.startswith(("/api/research/", "/api/account/", "/api/graph-oracle/", "/api/oracle-ab/", "/api/oracle-feedback/")):
             self.send_header("Cache-Control", "no-store")
         for _k, _v in (headers or {}).items():          # e.g. Set-Cookie for the session
             self.send_header(_k, _v)
@@ -3417,6 +3424,12 @@ class Handler(SimpleHTTPRequestHandler):
                                            "FROM sources WHERE id IN (%s)" % ", ".join(["%s"] * len(ids)), tuple(int(i) for i in ids)),
                 papers_by_hash=_papers_by_doi_hash,
                 flags={k: _flag_on(k) for k in ("oracle_guided", "oracle_uploads", "graph_oracle", "ui_refresh")}))
+        if path.startswith("/api/oracle-feedback/"):    # like / dislike under an answer, kept per person (switch oracle_feedback)
+            if oracle_feedback is None or not _flag_on("oracle_feedback"):
+                self._read_json_body()                  # take the request in before answering, so the reply is not cut off
+                return self._send_json({"error": "not found"}, 404)
+            person = getattr(self, "_session_user", lambda: None)()
+            return oracle_feedback.handle(self, path.rsplit("/", 1)[-1], dict(person=person))
         if path in ("/api/graph-oracle/ask", "/api/graph-oracle/feedback"):
             import graph_oracle
             llm = self._resolve_llm() if path.endswith("/ask") else client   # who pays: see _resolve_llm

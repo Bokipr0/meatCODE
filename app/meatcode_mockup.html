@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
+<!-- Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · Like / Dislike under the ordinary Oracle's answers (switch oracle_feedback): oracle-feedback.js/css, attach() from finalizeAnswer and mcRenderConversation; blind-test turns are marked ab; mcLoadOracleChats keeps fb, fb_id and ab so a reopened chat shows the lit button -->
 <!-- Last updated: 2026-12-10 10:40 UTC · Claude (Opus 5.5) · the landing icon shows the MeatCODE avatar from the first frame when its switch is on (no "M" first) -->
 <!-- Last updated: 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · loads the UI refresh stylesheet and its switch script (new look only when the ui_refresh switch is on; off = previous UI). -->
 <!-- Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · the signed-in person's own banner shows at the bottom of the left sidebar (class mc-me, set by user-profile.js) · Prior 2026-12-10 01:30 UTC · Claude (Fable 5.2) · Oracle paperclip uploads the file where the server allows it (staging) and the question carries it. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · handles the credits_required event (guided Add-credits card via account-menu.js). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · loads app/assets/account-menu.js: the sidebar profile card becomes the signed-in user's profile pop-out (Claude connection, usage, log out). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · /api/ask 402 (individual not yet connected to Claude) now shows a clear message pointing to /account; nothing else touched. Prior 2026-11-18 09:04 UTC · Codex · Two-source preview, whole-card links and shared answer expansion. -->
@@ -2641,6 +2642,8 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
 <link rel="stylesheet" href="/app/assets/ui-refresh.css">
 <!-- 2026-12-12 · blind test of the two Oracles (switch oracle_ab): welcome pop-up, answer cards, vote banner -->
 <link rel="stylesheet" href="/app/assets/oracle-ab.css?v=20261212e">
+<!-- 2026-12-19 · Like / Dislike under the ordinary Oracle's answers, kept per person (switch oracle_feedback) -->
+<link rel="stylesheet" href="/app/assets/oracle-feedback.css?v=20261219a">
 </head>
 <body data-clarity-mask="true">
 
@@ -5473,6 +5476,7 @@ function mcRenderConversation(chat) {
         host.querySelector('.oracle-answer').appendChild(evidence);
         mcRenderEvidence(evidence.querySelector('.oracle-sources-list'),evidence.querySelector('.saved-consensus'),savedSources,t.consensus);
       }
+      if (window.MCOracleFeedback) window.MCOracleFeedback.attach(host.querySelector('.oracle-answer'), t, { conversationId: chat.id, save: mcSaveOracleChats });   // 2026-12-19 · shows what was pressed before
     } else {
       host.innerHTML = '<div class="oracle-turn-note">This question was saved before answers were kept in your history — ' +
                        'ask it again to get a fresh grounded answer.</div>';
@@ -5613,13 +5617,19 @@ function mcLoadOracleChats() {
         var turns = [];
         c.turns.forEach(function (t) {
           if (!t || typeof t.q !== 'string' || !t.q.trim()) return;
-          turns.push({
+          var turn = {
             q: t.q.trim().slice(0, 300),
             a: (typeof t.a === 'string') ? t.a.slice(0, MC_ORACLE_ANS_MAX) : '',
             sources: mcCleanOracleSources(t.sources),
             consensus: t.consensus && typeof t.consensus === 'object' ? t.consensus : null,
             brief_chars: Number.isInteger(t.brief_chars) && t.brief_chars > 0 && t.brief_chars <= String(t.a || '').length ? t.brief_chars : null
-          });
+          };
+          // Like / Dislike state (2026-12-19): the rating that stands and the id of its row in the person's log, so a
+          // reopened chat shows the lit button and a new press changes the SAME item. `ab` marks a blind-test turn.
+          if (t.fb === 'up' || t.fb === 'down') turn.fb = t.fb;
+          if (typeof t.fb_id === 'string' && /^[0-9a-f-]{36}$/i.test(t.fb_id)) turn.fb_id = t.fb_id;
+          if (t.ab) turn.ab = 1;
+          turns.push(turn);
         });
         if (turns.length) row.turns = turns.slice(-MC_ORACLE_TURN_MAX);
       }
@@ -6049,7 +6059,7 @@ function askOracle() {
     window.MCOracleAB.ask(q, abSlot, {
       fileIds: abFiles.ids, conversationId: abChat,
       headers: window.mcOracleFiles ? window.mcOracleFiles.headers() : {},
-      store: function (text) { mcStoreTurnAnswer(text, abTurnRec); },
+      store: function (text) { if (abTurnRec) abTurnRec.ab = 1; mcStoreTurnAnswer(text, abTurnRec); },   // ab: a blind-test turn has its own buttons and no single engine behind it
       done: function () { if (oracleAskBtn) oracleAskBtn.disabled = false; },
       scroll: function () { mcScrollThread(userTurnEl); }
     });
@@ -6276,6 +6286,8 @@ function finalizeAnswer(fullText, bodyEl, followsEl, citedIds, relatedEl, turnRe
   if (relatedEl) relatedEl.innerHTML = '';
   mcPaintCitations(bodyEl, turnRec && turnRec.consensus);
   mcStoreTurnAnswer(cleanText, turnRec, briefEnd);
+  /* 2026-12-19 · Like / Dislike at the end of the answer, kept per person (switch oracle_feedback; the row is hidden while it is off) */
+  if (window.MCOracleFeedback && bodyEl && turnRec) window.MCOracleFeedback.attach(bodyEl.closest('.oracle-answer'), turnRec, { conversationId: oracleActiveId, save: mcSaveOracleChats });
   mcThreadFollow();
 }
 
@@ -10366,6 +10378,7 @@ body:not(.ff-analytics) a[href="/analytics"] {display:none!important}
 <script src="/app/assets/oracle-appearance.js" defer></script>
 <script src="/app/assets/graph-oracle-nav.js" defer></script>
 <script src="/app/assets/oracle-ab.js?v=20261217a" defer></script>
+<script src="/app/assets/oracle-feedback.js?v=20261219a" defer></script>
 <script src="/app/assets/oracle-process-map.js?v=20261203" defer></script>
 <script src="/app/assets/account-menu.js?v=20261203b" defer></script>
 <script src="/app/assets/user-landing.js?v=20261203c" defer></script>

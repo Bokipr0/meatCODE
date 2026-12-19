@@ -653,6 +653,22 @@
       "prod": false,
       "module": "oracle"
     },
+    "oracle_feedback": {
+      "label": "Like / Dislike under every Oracle answer (kept per person)",
+      "description": "Each answer of the ordinary Oracle carries a Like and a Dislike button. A press is saved at once under the person who made it (the signed-in account, else the browser) together with the question, the answer text and its sources, and every press is kept in a history, so a change of mind or a take-back is visible. Replaces nothing in the blind test, which has its own buttons. Answer text is kept 90 days after the last press.",
+      "kind": "feature",
+      "added": "2026-12-19",
+      "status": "preview",
+      "where": {
+        "screen": "Oracle (under each finished answer; not under the two answers of the blind test)",
+        "spot": "A thumbs-up and a thumbs-down button at the end of the answer; the lit button again takes it back. POST /api/oracle-feedback/press.",
+        "file": "server/oracle_feedback.py · server/meatcode_server.py · app/assets/oracle-feedback.js · app/assets/oracle-feedback.css · app/meatcode_mockup.html · db/migrations/0051_oracle_feedback.sql · platform_docs/ORACLE_FEEDBACK.md"
+      },
+      "note": "Answer text is stored next to a person: schema oracle_feedback of the staging database, 90 days after the last press (ORACLE_FEEDBACK_RETENTION_DAYS). Apply migration 0051 to a database before turning this on there; until then a press answers 'Not saved'. Production: keep off until Lior has decided retention and wording.",
+      "dev": true,
+      "prod": false,
+      "module": "oracle"
+    },
     "mcp_graph_engine": {
       "label": "MCP service: Graph Oracle retrieval",
       "description": "The invited-collaborator MCP service (ChatGPT connector) searches the knowledge graph with the Graph Oracle's own retrieval: the whole hosted graph, search by meaning, name-match fallback. Before, it matched words on a small demo copy.",
