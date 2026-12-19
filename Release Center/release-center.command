@@ -22,7 +22,7 @@ import json,urllib.request
 try:
     with urllib.request.urlopen('http://127.0.0.1:8000/api/flags/all',timeout=2) as response:
         body=json.load(response)
-        assert body.get('admin') is True and 'live_dev' in body   # an older cockpit (no live dev switches) is NOT reused
+        assert body.get('admin') is True and 'live_dev' in body and 'live_prod' in body   # an older cockpit (no live dev switches) is NOT reused
 except Exception:
     raise SystemExit(1)
 CHECK_COCKPIT
@@ -44,4 +44,5 @@ echo "Opening the MeatCODE Release Center…"
 echo "  http://localhost:8000/app/release-center.html"
 echo "  (Admin cockpit — local only. You can also press H inside the app. Ctrl+C to stop.)"
 ( sleep 2; open "http://localhost:8000/app/release-center.html" 2>/dev/null ) &
-APP_ENV=dev RELEASE_CENTER=1 python3 server/meatcode_server.py
+# RELEASE_CENTER_LIVE_PROD=1 (2026-12-10): PROD switches are written to the production database and go live at once.
+APP_ENV=dev RELEASE_CENTER=1 RELEASE_CENTER_LIVE_PROD=1 python3 server/meatcode_server.py

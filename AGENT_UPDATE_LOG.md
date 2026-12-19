@@ -1,3 +1,11 @@
+## 2026-12-19 18:20 UTC · Claude (Fable 5.2) for Lior · live production switches merged into dev
+
+Lior asked to merge the live production switches from his Mac copy into `dev`.
+- **Server (`server/meatcode_server.py`):** a server now merges the live rows of its own environment from its own database (`feature_flag_overrides`: `env='dev'` on a dev server, `env='prod'` on a production server). The local Release Center writes a PROD toggle to the production database (`_set_prod_override`), shows the live production values (`_cockpit_flags`) and reports `live_prod` in `/api/flags/all`. `/api/version` reports `live_switches`.
+- **Guard:** the production database is reached only by the local cockpit: not on Render, `APP_ENV=dev`, `RELEASE_CENTER=1` and `RELEASE_CENTER_LIVE_PROD=1` (both set by `release-center.command`), and a production URL different from the server's own database.
+- **Migration `0045_feature_flag_overrides_prod.sql`:** added to Git. NOT applied to any database.
+- **Not live on production yet:** production runs `main`, which does not have this code, and its database has no switch table from this migration. Without the table a production server keeps the values in `features.json`.
+- **Checked:** `tests/test_flag_overrides.py` (27 tests) and the full Python suite (the same 7 older failures); staging after deploy.
 ## 2026-12-19 18:20 UTC · Claude (Sonnet 5.5) for Lior · blind A/B round: Like / Dislike buttons under a single answer, every press logged to that user's record. Branch `feature/ab-like-dislike` (stacked on `oracle-ab-clear-log.patch`; local commit, NOT pushed, NOT published); migration 0050 applied to Neon `dev` only
 
 **Request (Lior):** a like / dislike feature with buttons, instead of asking "was this answer useful?"; a press must be pushed and connected to that specific user's logs.

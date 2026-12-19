@@ -319,6 +319,9 @@ IS_RENDER = os.environ.get("RENDER") == "true"
 if not IS_RENDER:
     load_dotenv(os.path.join(REPO_ROOT, ".env"))
     load_dotenv(os.path.join(HERE, ".env"))
+# The production database as .env names it, remembered BEFORE .env.dev is laid over DATABASE_URL. Used only by the
+# local Release Center to make PROD switches live (see _prod_flags_url); never set on a hosted server.
+_LOCAL_PROD_DATABASE_URL = "" if IS_RENDER else (os.environ.get("PROD_FLAGS_DATABASE_URL") or os.environ.get("DATABASE_URL") or "").strip()
 APP_ENV = os.environ.get("APP_ENV", "prod").strip().lower()
 if APP_ENV == "dev" and not IS_RENDER:
     load_dotenv(os.path.join(REPO_ROOT, ".env.dev"), skip_empty=True)
@@ -368,13 +371,15 @@ _flag_overrides_lock = threading.Lock()
 
 
 def _flag_overrides():
-    if APP_ENV != "dev" or not DATABASE_URL:
+    """Live switches for THIS server's environment, from its own database: a dev server reads the rows with
+    env='dev', a production server the rows with env='prod'. Each database's table accepts only its own env."""
+    if APP_ENV not in ("dev", "prod") or not DATABASE_URL:
         return {}
     with _flag_overrides_lock:
         if time.time() - _flag_overrides_state["at"] < _FLAG_OVERRIDE_TTL:
             return dict(_flag_overrides_state["map"])
     try:
-        rows = pg_rows("SELECT key, value FROM feature_flag_overrides WHERE env = 'dev'")
+        rows = pg_rows("SELECT key, value FROM feature_flag_overrides WHERE env = %s", (APP_ENV,))
         found, ok = {r["key"]: bool(r["value"]) for r in rows}, True
     except Exception:
         with _flag_overrides_lock:
@@ -416,6 +421,93 @@ def _clear_flag_override(key):
     return _flag_overrides_write("DELETE FROM feature_flag_overrides WHERE env = 'dev' AND key = %s", (key,))
 
 
+# ── Live PROD switches, written by the local Release Center into the PRODUCTION database ──────────────────────
+_prod_overrides_state = {"at": 0.0, "map": {}, "ok": False}
+
+
+def _prod_flags_url():
+    """The production database, for the local cockpit only. Empty everywhere else: needs release-center.command's
+    two markers (RELEASE_CENTER=1 and RELEASE_CENTER_LIVE_PROD=1), a dev cockpit, and a production URL that is not
+    the database this server itself runs on."""
+    if IS_RENDER or APP_ENV != "dev" or os.environ.get("RELEASE_CENTER") != "1" or os.environ.get("RELEASE_CENTER_LIVE_PROD") != "1":
+        return ""
+    return _LOCAL_PROD_DATABASE_URL if _LOCAL_PROD_DATABASE_URL and _LOCAL_PROD_DATABASE_URL != (DATABASE_URL or "") else ""
+
+
+def _prod_db(sql, params=(), fetch=False):
+    import psycopg2
+    conn = psycopg2.connect(_prod_flags_url(), connect_timeout=8)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall() if fetch else None
+        conn.commit()
+        return rows
+    finally:
+        conn.close()
+
+
+def _prod_overrides():
+    """Live production switches as the production database holds them ({} when the cockpit cannot reach them)."""
+    if not _prod_flags_url():
+        return {}
+    with _flag_overrides_lock:
+        if time.time() - _prod_overrides_state["at"] < _FLAG_OVERRIDE_TTL:
+            return dict(_prod_overrides_state["map"])
+    try:
+        found = {k: bool(v) for k, v in _prod_db("SELECT key, value FROM feature_flag_overrides WHERE env = 'prod'", fetch=True)}
+        ok = True
+    except Exception as e:
+        sys.stderr.write("[flags] live prod switches not readable: %s\n" % type(e).__name__)
+        with _flag_overrides_lock:
+            found, ok = dict(_prod_overrides_state["map"]), False
+    with _flag_overrides_lock:
+        _prod_overrides_state.update(at=time.time(), map=found, ok=ok)
+    return dict(found)
+
+
+def _prod_overrides_write(sql, params):
+    """One write against the production switch table; True on success. Never raises."""
+    if not _prod_flags_url():
+        return False
+    try:
+        _prod_db(sql, params)
+    except Exception as e:
+        sys.stderr.write("[flags] live prod switch not saved: %s\n" % type(e).__name__)
+        return False
+    with _flag_overrides_lock:
+        _prod_overrides_state["at"] = 0.0
+    return True
+
+
+def _set_prod_override(key, value):
+    """Make a PROD toggle live. True when the production database took it (False: only features.json was saved)."""
+    return _prod_overrides_write(
+        "INSERT INTO feature_flag_overrides (env, key, value, updated_at) VALUES ('prod', %s, %s, now()) "
+        "ON CONFLICT (env, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()", (key, bool(value)))
+
+
+def _clear_prod_override(key):
+    return _prod_overrides_write("DELETE FROM feature_flag_overrides WHERE env = 'prod' AND key = %s", (key,))
+
+
+def _live_prod_available():
+    """True when this cockpit can write PROD switches to the production database (table present, reachable)."""
+    if not _prod_flags_url():
+        return False
+    _prod_overrides()
+    return bool(_prod_overrides_state["ok"])
+
+
+def _cockpit_flags():
+    """The registry as the Release Center shows it: this server's flags plus the live production switches."""
+    flags = load_flags()
+    for key, value in _prod_overrides().items():
+        if isinstance(flags.get(key), dict):
+            flags[key] = {**flags[key], "prod": value}
+    return flags
+
+
 def _live_dev_available():
     """True when dev toggles can take effect live here (dev server, database reachable, table present)."""
     _flag_overrides()
@@ -423,11 +515,12 @@ def _live_dev_available():
 
 
 def load_flags():
-    """The registry as THIS server should behave: features.json, with live dev overrides merged into the dev column."""
+    """The registry as THIS server should behave: features.json, with this environment's live switches merged into
+    its own column (dev rows on a dev server, prod rows on a production server)."""
     flags = _read_flags_file()
     for key, value in _flag_overrides().items():
         if isinstance(flags.get(key), dict):
-            flags[key] = {**flags[key], "dev": value}
+            flags[key] = {**flags[key], APP_ENV: value}
     return flags
 
 def _read_modules():
@@ -1969,12 +2062,14 @@ class Handler(SimpleHTTPRequestHandler):
             return self._send_json({k: bool(v.get(APP_ENV, False)) for k, v in flags.items()})
         if path == "/api/flags/all":
             # Full dev+prod matrix — powers the Release Center dashboard.
-            flags = load_flags()
-            return self._send_json({"env": APP_ENV, "admin": self._local_admin_ok(), "flags": flags,
+            admin = self._local_admin_ok()
+            flags = _cockpit_flags() if admin else load_flags()
+            return self._send_json({"env": APP_ENV, "admin": admin, "flags": flags,
                                     "modules": {k: {f: v.get(f) for f in ("label", "description", "flag")}
                                                 for k, v in _read_modules().items() if isinstance(v, dict)},
                                     "code": _feature_code(flags), "screens": _screen_links(flags), "repo": GITHUB_REPO,
-                                    "live_dev": _live_dev_available()})
+                                    "live_dev": _live_dev_available(),
+                                    "live_prod": bool(admin and _live_prod_available())})
         if path == "/api/modules/map":
             # What each module is made of — screens, server code, API routes, database tables, AI models, outside
             # services, settings — read from the code on GitHub dev (server/module_map.py). Local cockpit only.
@@ -2060,7 +2155,7 @@ class Handler(SimpleHTTPRequestHandler):
                 live = json.loads(raw)
                 if not isinstance(live, dict) or live.get("env") != release_env:
                     raise ValueError("unexpected production version response")
-                allowed = ("service", "env", "commit", "commit_full", "branch", "server_started_utc", "model")
+                allowed = ("service", "env", "commit", "commit_full", "branch", "server_started_utc", "model", "live_switches")
                 version = {key: live[key] for key in allowed if key in live}
                 published = live.get("feature_flags")
                 if isinstance(published, dict):
@@ -2089,6 +2184,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "commit_full": BUILD_COMMIT,
                 "branch": (BUILD_BRANCH or "local"),
                 "server_started_utc": STARTED_AT,
+                "live_switches": True,           # this server follows live switches from its database (dev since 0036, prod since 0045)
                 "build_time": BUILD_TIME,        # when this version's files were last changed (deploy time on Render)
                 "model": MODEL,
                 "password_gate": bool(SITE_PASSWORD),
@@ -3135,8 +3231,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._send_json({"error": "unknown flag or env"}, 400)
             flags[key][env] = val
             save_flags(flags)
-            live = _set_flag_override(key, val) if env == "dev" else False    # dev: also live on the dev site (no redeploy)
-            return self._send_json({"ok": True, "flags": load_flags(), "live": live})
+            # Both columns are live: dev through the dev database, prod through the production database (no redeploy).
+            live = _set_flag_override(key, val) if env == "dev" else _set_prod_override(key, val)
+            return self._send_json({"ok": True, "flags": _cockpit_flags(), "live": live})
         if path == "/api/flags/upsert":
             # Create OR update a whole registry entry, so a new feature/screen can be
             # registered from the Dev Area hub instead of hand-editing features.json.
@@ -3173,7 +3270,7 @@ class Handler(SimpleHTTPRequestHandler):
             flags[key] = entry
             save_flags(flags)
             return self._send_json({"ok": True, "created": is_new, "key": key,
-                                    "entry": entry, "flags": load_flags()})
+                                    "entry": entry, "flags": _cockpit_flags()})
         if path == "/api/open-file":
             # Opens one Python or HTML file from this repo in the Mac's default app. Local cockpit only (see do_POST).
             # Confined to files under REPO_ROOT with those endings, so the route can't be used to open anything else.
@@ -3201,7 +3298,8 @@ class Handler(SimpleHTTPRequestHandler):
             del flags[key]
             save_flags(flags)
             _clear_flag_override(key)
-            return self._send_json({"ok": True, "deleted": key, "flags": load_flags()})
+            _clear_prod_override(key)
+            return self._send_json({"ok": True, "deleted": key, "flags": _cockpit_flags()})
         if path in ("/api/release/deploy-dev", "/api/release/promote"):
             if not release_jobs.authorized_request(self.headers):
                 return self._send_json({"error":"Use the local Release Center to authorize this action."},403)

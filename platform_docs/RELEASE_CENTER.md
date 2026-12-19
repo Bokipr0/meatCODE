@@ -1,4 +1,4 @@
-_Last updated: 2026-07-23 · Advisory · feature flags + the Release Center_
+_Last updated: 2026-12-19 UTC · Claude (Fable 5.2) · PROD switches are live (code on dev; production needs migration 0045 and a release) · prev 2026-07-23 · Advisory · feature flags + the Release Center_
 
 # The Release Center — control what's live, per feature
 
@@ -54,3 +54,13 @@ Flipping a **DEV** switch in the Release Center now changes the **dev site withi
 - **Needs:** the local cockpit must run the new code (**restart** `release-center.command`) and its `.env.dev` `DATABASE_URL` must be the dev database.
 - **If the file and the live value ever differ** (e.g. someone edits `features.json` and deploys), the live dev value wins on the dev site until that switch is toggled again; the Release Center always shows the live value.
 - **Stale servers can no longer hide this:** `release-center.command` reuses a running Release Center only if it supports live dev switches; an older server of ours on port 8000 is stopped and replaced. If dev switches ever can't go live (old server, dev database unreachable), the page shows a red-bordered **"Dev switches are NOT live right now"** notice and the toggle label stays `dev · saved`.
+
+## PROD switches are live too (2026-12-10)
+Lior's decision: flipping a **PROD** switch changes the production site within seconds, with no confirmation and no Promote.
+- **How:** the toggle is saved to `features.json` and written to `feature_flag_overrides` in the **production** database (migration `0045`, accepts only `env = 'prod'`). A production server merges those rows into its prod column every 5 seconds. The dev table from `0036` still accepts only `env = 'dev'`.
+- **Who can write:** only the local cockpit started by `release-center.command`, which sets `RELEASE_CENTER=1` and `RELEASE_CENTER_LIVE_PROD=1`. It finds the production database as the `DATABASE_URL` in `.env` (before `.env.dev` is laid over it). Hosted servers never write.
+- **One-time step:** the production server must run this code. Until it does, the page says "Production does not follow live switches yet" and labels prod switches `saved`; the server reports support as `live_switches` in `/api/version`.
+- **Switches in every module:** the Features tab of a module has the same Dev and Prod switches as the All features list.
+- **No Promote button.** A switch can only show a feature whose code is already on production. When a feature is ON for production and its newest code is not there, a marked box appears with a big **Release code to production** button (the same guarded release as before, with its confirmation). The bottom button only says **Deploy to staging**.
+- **If the two ever differ:** the live production value wins on the site and is what the Release Center shows; the file is the fallback when the table has no row for a feature.
+- **Status on 19 Dec 2026:** the code is on `dev`. Production follows live switches only after (1) migration `0045` is applied to the production database and (2) this code is released to production. Until then a PROD switch is saved to `features.json` only.
