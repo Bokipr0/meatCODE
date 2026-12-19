@@ -1,4 +1,4 @@
-# Last updated: __STAMP__ · Claude (Sonnet 5.5, advisory) · NEW: Google adapter (Gemini 4 Carbon and Hydrogen with Grounding with Google Search, through the Interactions API) for the model arm; plain HTTPS from the standard library
+# Last updated: 2026-12-19 23:15 UTC · Claude (Sonnet 5.5, advisory) · NEW: Google adapter (Gemini 4 Carbon and Hydrogen with Grounding with Google Search, through the Interactions API) for the model arm; plain HTTPS from the standard library
 """Google adapter for the model arm (D21: each model on its OWN web search, no Oracle, no corpus).
 
 Written from Google's pages read on 19 Dec 2026 (ai.google.dev: google-search, interactions, thinking, models, pricing),
