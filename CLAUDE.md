@@ -7,6 +7,8 @@ _Last updated: 2026-10-11 · Advisory · handoff pass — START_HERE banner, rea
 > `platform_docs/SYSTEMS_MAP.md`, and live numbers in `platform_docs/SYSTEM_SNAPSHOT.md`
 > (regenerate with `Release Center/refresh-handoff.command`). Agent skills are versioned in `orchestration/skills/`.
 
+> 🧪 **Working on the Oracle benchmark?** Read [`benchmark/START_HERE.md`](benchmark/START_HERE.md) first. The public part of `benchmark/` is committed to GitHub `dev` automatically by a job on Lior's Mac (agents still never run git); the brief, workbook, questions and PDFs stay in `benchmark/private/` and never reach GitHub. _(Added 2026-12-19.)_
+
 **Read `ROLES.md` FIRST (who does what + file ownership), then this file, then `PROJECT_STATE.md`.** This repo is the single source of truth for everything
 file-based on MeatCODE. If anything here conflicts with a scattered copy elsewhere on disk
 (the parent *Claude Database* folder, the iCloud *GFI Database* folder, old uploads) — *this repo wins.*

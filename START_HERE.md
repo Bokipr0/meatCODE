@@ -68,6 +68,7 @@ people [`platform_docs/PEOPLE.md`](platform_docs/PEOPLE.md) · email-derived his
 4. Schema changes = a numbered file in `db/migrations/`, applied to **both** Neon branches.
 5. You can't run git from Cowork. Lior pushes with the `Release Center/*.command` scripts.
 6. End every session by appending to `AGENT_UPDATE_LOG.md` and updating `PROJECT_STATE.md`.
+7. **Benchmark work** (the Oracle benchmark, Dec 2026): read [`benchmark/START_HERE.md`](benchmark/START_HERE.md) first. The public part of `benchmark/` (scaffold, tests, tools, README) is committed to GitHub `dev` automatically by a background job on Lior's Mac, about once a minute. Agents still never run git. The brief, parameter workbook, questions, PDFs and package are in `benchmark/private/` and never reach GitHub; read them in the folder on Lior's Mac. From a clone: `https://raw.githubusercontent.com/Bokipr0/meatCODE/dev/benchmark/START_HERE.md`.
 
 ## 5. Keeping this true
 
