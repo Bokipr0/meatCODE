@@ -1,0 +1,70 @@
+_Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5, advisory) · new: runner scaffold for the benchmark's model arm (answer record, Anthropic adapter, Langfuse tracing, leak check)_
+
+# Benchmark runner scaffold (WP3 / WP8, started 19 Dec 2026)
+
+> **19 Dec 2026, later (Lior):** this folder now holds all the original benchmark files and its public part (code, tests, this README, research notes) is committed to GitHub `dev` automatically. That replaces "this folder stays local and untracked" below. Private material lives under `private/` and is never committed. See `START_HERE.md`.
+
+Local scaffold for the model arm of the benchmark (`platform_docs/BENCHMARK_DEV_BRIEF.md`: D21, D22, D23, 6C). Nothing here has called a live API yet: tests and `--dry-run` use a fake client. **No question text, persona text, answers or results belong in this folder or in git** (they live under `data/`, which is git-ignored).
+
+## Files
+
+| File | What it does |
+|---|---|
+| `answer_record.py` | The one record per answer, the same shape for every vendor: queries, sources, citations, the vendor's billed search count next to the logged one, usage, cost, settings, notes, raw-file hashes. Trace id from run + cell + question (same algorithm as `Langfuse.create_trace_id(seed=...)`). |
+| `anthropic_adapter.py` | Sonnet 5.5 / Opus 5.5 with Anthropic's own `web_search` tool. `build_request` pins every setting; raw JSON is saved before parsing; `pause_turn` is resumed (capped); transient errors retried with attempts counted; truncation and refusal recorded as results (no fallback model). |
+| `fakes.py` | Fake client and response builders (synthetic text, `example.org`). |
+| `leak_check.py` | After each answer, compares every returned URL with a deny list (our repo and site, plus `--deny-file`). Flags are stored on the record. |
+| `tracing.py` | `JsonlSink` (always) and `LangfuseTracer` (optional, Langfuse Python SDK v5): one trace per answer, a generation spanning the real API call, one `tool` child per search, usage and cost attached. Default text policy `hashes` sends no question, answer or query text. |
+| `run_pilot.py` | Pilot runner. Dry run by default; live needs `--live --confirm-spend` and a private questions file. |
+| `../tests/test_benchmark_scaffold.py` | 24 tests, no network: `python3 tests/test_benchmark_scaffold.py` |
+
+```
+python3 -m benchmark.run_pilot                      # dry run, fake client, no cost
+python3 -m benchmark.run_pilot --live --confirm-spend \
+    --questions data/benchmark/questions.jsonl --system-file data/benchmark/persona.txt --max-answers 5
+```
+Live runs read `ANTHROPIC_API_KEY` from the environment (use a dedicated benchmark key so the spend is separate) and cap at 2 answers unless `--max-answers` says otherwise. Langfuse needs `pip install langfuse`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`.
+
+## Settings (D23, 19 Dec 2026)
+
+DECIDED by Lior: vendor defaults; the same search cap (5) and the same `user_location` country on every vendor; an answer where the model did not search is kept, scored, and flagged in its notes; one repetition.
+DECIDED later the same day: country `US` (OpenAI falls back to it when omitted; Google has no setting); this folder stays local and untracked.
+PROPOSED: tool version `web_search_20260318`.
+Left at the default on purpose: no domain lists, no `search_context_size` change, `tool_choice` auto, live web (no cached mode), no temperature/top_p/top_k (rejected on the two Claude models), thinking not configured, effort set explicitly, **no fallback model**.
+
+## What each vendor lets you control (official pages read 17-19 Dec 2026)
+
+| | Anthropic | OpenAI (GPT-6.2 Sol) | Google (Gemini 4) |
+|---|---|---|---|
+| Cap searches | `max_uses` per turn | `max_tool_calls` (shared with other tools) | none; project quota 1,500 requests/day |
+| Domain lists | allowed or blocked, not both | up to 100 | none documented |
+| Location | `user_location` | `user_location` (US if omitted) | none documented |
+| Depth | none | `search_context_size` low/medium/high | none |
+| Force a search | not stated | `tool_choice: required` | no ("the model determines") |
+| Queries visible | yes (`server_tool_use`) | usually, not always | partly; extra queries are billed but may not appear |
+| Sources visible | url, title, page age, cited text of at most 150 characters | full consulted list via `include: web_search_call.action.sources` | chunk URI + title (redirect links in the docs' example) |
+| Page text | no | not confirmed | no |
+
+## What the research says to do (applied here)
+
+- Report the search service, access date and search budget; never pool live-web with fixed-corpus results (taxonomy paper, arXiv 2610.29189).
+- One short window, round-robin order, raw responses kept so scoring can be re-run (DiscoBench, arXiv 2606.27669). `run_pilot` shuffles pairs with the run id as seed.
+- Log every source and audit for leakage; URL filtering alone is not enough (arXiv 2508.13180). No vendor blocklist here: Google cannot filter and a list would send project names out.
+- Judge whether a source supports the claim, not how many citations there are (Liu et al. 2023; Search Arena; arXiv 2605.28565). The vendors return little or no page text, so the scorer must fetch cited pages itself (not built).
+- One run hides retrieval variance (NeurIPS 2026, "multi-run evaluation"). The first run stays at one repetition (D22); read its ranking with that caveat.
+
+## To verify in the 5-answer pilot (not stated on the vendor pages)
+
+1. Anthropic search together with adaptive thinking and an explicit effort on both models.
+2. `web_search_20260318` (dynamic filtering through code execution is the default) versus `web_search_20250305` or `--direct-only`: searches per answer, cost, and which results are listed.
+3. What happens when `max_uses` is hit; how `answer_text` (text after the last search result) compares with the full response.
+4. Langfuse shows the custom `web_search` key of `cost_details`.
+5. Later vendors: GPT-6.2 Sol's allowed effort values and default; Gemini's billed versus logged queries and how to resolve chunk URIs; whether retrieved context is billed as input tokens.
+
+## Not built yet
+
+OpenAI and Google adapters, the MeatCODE-cell runner (WP3 proper), the judge and scorer (WP4), the page fetcher for citation checks, `--questions` and persona files (private), the Langfuse project (host, region, retention still open: keep `hashes` until decided), prompt management links. Langfuse's legacy REST endpoints were removed on Cloud on 16 Nov 2026: read data back with the v2 observations and v3 scores endpoints or `npx @langfuse/cli api`.
+
+## Ownership
+
+New folder with no assigned role in `ROLES.md`; it was started by the Advisory chat at Lior's request on 19 Dec 2026. The dev agent that takes WP3/WP8 should take it over.

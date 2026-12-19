@@ -1,0 +1,122 @@
+# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5, advisory) · new: common answer record for the benchmark runner (WP3/WP8 scaffold)
+"""One record per answer, the same shape for every vendor and for the MeatCODE cells.
+
+Design rules (BENCHMARK_DEV_BRIEF.md, 6C.2, 6C.7, D21, D23):
+  * the raw vendor JSON is the real record; this object is the parsed index over it;
+  * every search query and every source the vendor reports is kept, plus the vendor's own
+    billed search count, so a gap between "logged" and "billed" is visible;
+  * the question text is NOT stored here (only its id), so a record can be shared without it;
+  * a cell is (arm, vendor, model, level); the trace id is derived from run + cell + question,
+    so a Langfuse trace can always be found again.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import asdict, dataclass, field
+from typing import Any, Optional
+from urllib.parse import urlparse
+
+SCHEMA_VERSION = 1
+
+_DOI_RE = re.compile(r"10\.\d{4,9}/[^\s\"<>?#]+", re.I)
+
+
+def sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def trace_id_for(seed: str) -> str:
+    """Same algorithm as Langfuse.create_trace_id(seed=...) (sha256, first 16 bytes, hex),
+    so ids agree with or without the Langfuse package installed (checked on langfuse 5.3.0)."""
+    return hashlib.sha256(seed.encode("utf-8")).digest()[:16].hex()
+
+
+def cell_id(arm: str, vendor: str, model: str, level: str) -> str:
+    return f"{arm}:{vendor}:{model}:{level}"
+
+
+def trace_seed(run_id: str, cell: str, question_id: str) -> str:
+    return f"{run_id}|{cell}|{question_id}"
+
+
+def domain_of(url: str) -> str:
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return ""
+    return host[4:] if host.startswith("www.") else host
+
+
+def doi_from_url(url: str) -> Optional[str]:
+    m = _DOI_RE.search(url or "")
+    return m.group(0).rstrip(".,;)").lower() if m else None
+
+
+@dataclass
+class SearchQuery:
+    index: int
+    query: str
+    tool_use_id: str = ""
+    n_results: int = 0
+    error_code: Optional[str] = None  # e.g. max_uses_exceeded, unavailable
+    caller: str = "direct"            # "direct" or the code-execution caller (dynamic filtering)
+
+
+@dataclass
+class Source:
+    url: str
+    title: str = ""
+    domain: str = ""
+    doi: Optional[str] = None
+    page_age: Optional[str] = None
+    query_index: Optional[int] = None  # which search returned it
+    cited: bool = False                # also appears in a citation of the answer
+
+
+@dataclass
+class Citation:
+    url: str
+    title: str = ""
+    cited_text: str = ""   # Anthropic: 150 characters at most
+    block_index: int = -1  # index of the text block that carries the citation
+
+
+@dataclass
+class AnswerRecord:
+    run_id: str
+    cell_id: str
+    arm: str                    # "models" or "meatcode"
+    vendor: str                 # "anthropic" | "openai" | "google" | "meatcode"
+    model_requested: str
+    level: str                  # reasoning/effort level as sent
+    question_id: str
+    trace_id: str
+    started_at: str
+    schema_version: int = SCHEMA_VERSION
+    model_returned: str = ""
+    status: str = "ok"          # ok | truncated | failed
+    stop_reason: str = ""
+    segments: int = 0           # API calls for this answer (more than 1 after pause_turn)
+    attempts: int = 0           # HTTP attempts incl. retries
+    latency_s: float = 0.0
+    answer_text: str = ""
+    pre_search_text: str = ""   # text the model wrote before its last search result (narration)
+    queries: list[SearchQuery] = field(default_factory=list)
+    sources: list[Source] = field(default_factory=list)
+    citations: list[Citation] = field(default_factory=list)
+    search_count_logged: int = 0
+    search_count_billed: Optional[int] = None  # the vendor's own counter, None if not reported
+    zero_search: bool = False
+    usage: dict[str, Any] = field(default_factory=dict)
+    cost_usd: dict[str, float] = field(default_factory=dict)
+    settings: dict[str, Any] = field(default_factory=dict)
+    block_types: dict[str, int] = field(default_factory=dict)
+    leak_flags: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)   # e.g. "No web search was run for this answer."
+    errors: list[str] = field(default_factory=list)
+    raw_paths: list[str] = field(default_factory=list)
+    raw_sha256: list[str] = field(default_factory=list)
+
+    def to_json(self) -> dict[str, Any]:
+        return asdict(self)

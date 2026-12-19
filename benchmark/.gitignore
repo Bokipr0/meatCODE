@@ -1,0 +1,11 @@
+# Benchmark folder: what never reaches the public repo
+private/
+linked/
+__pycache__/
+*.pyc
+.DS_Store
+*.xlsx
+*.pdf
+*.zip
+*.docx
+*.jsonl
