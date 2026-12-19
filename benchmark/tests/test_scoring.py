@@ -17,8 +17,8 @@ from benchmark.scoring import (ScoringError, answer_index, average_passes, check
 # Synthetic: three parameters per tab, three types, nothing taken from the real workbook.
 DATA = {"version": "test-1", "types": ["AA", "BB", "EE"], "params": [
     {"id": "P1", "tab": "Quant", "weights": {"AA": 3, "BB": 1, "EE": 0}},
-    {"id": "P2", "tab": "Quant", "weights": {"AA": 2, "BB": 2, "EE": 0}},
-    {"id": "P3", "tab": "Qual", "weights": {"AA": 1, "BB": 3, "EE": 0}},
+    {"id": "P2", "tab": "Quant", "weights": {"AA": 2, "BB": 2, "EE": 0}, "reference": "pooled_points"},
+    {"id": "P3", "tab": "Qual", "weights": {"AA": 1, "BB": 3, "EE": 0}, "reference": "type_tag"},
     {"id": "P4", "tab": "Style", "weights": {"AA": 1, "BB": 1, "EE": 0}, "requires": ["rule_x"]},
     {"id": "P5", "tab": "Style", "weights": {"AA": 0, "BB": 0, "EE": 0}},          # reported, never in the index
 ]}
@@ -83,6 +83,35 @@ class WeightTests(unittest.TestCase):
         for args, kw in ((("ZZ",), {}), (("AA", "ZZ"), {}), (("AA",), {"test": 3})):
             with self.assertRaises(ScoringError):
                 question_weights(TABLE, *args, **kw)
+
+
+class ReferenceTests(unittest.TestCase):
+    def test_a_parameter_whose_reference_does_not_exist_is_left_out_of_both_tests(self):
+        for test in (1, 2):
+            none = question_weights(TABLE, "AA", rules=["rule_x"], references=[], test=test)
+            self.assertEqual((none["P2"], none["P3"]), (0.0, 0.0))
+            self.assertGreater(none["P1"], 0)                                               # a parameter that needs no reference stays
+            tag = question_weights(TABLE, "AA", rules=["rule_x"], references=["type_tag"], test=test)
+            self.assertEqual((tag["P2"], tag["P3"] > 0), (0.0, True))
+            every = question_weights(TABLE, "AA", rules=["rule_x"], references=None, test=test)
+            self.assertTrue(every["P2"] > 0 and every["P3"] > 0)
+
+    def test_the_reference_free_index_is_a_different_number_and_the_scores_are_still_reported(self):
+        rows = [row("c", "q1", 1, P1=100, P2=0, P3=0, P4=100)]
+        with_refs = summarise(rows, TABLE, QTYPES, rules=["rule_x"], bootstrap=0)
+        core = summarise(rows, TABLE, QTYPES, rules=["rule_x"], references=[], bootstrap=0)
+        self.assertAlmostEqual(with_refs["cells"]["c"]["test2"]["index"], (300 + 0 + 0 + 100) / 7)
+        self.assertAlmostEqual(core["cells"]["c"]["test2"]["index"], 100.0)               # P1 and P4 only
+        self.assertEqual(core["references_available"], [])
+        self.assertIsNone(with_refs["references_available"])
+        self.assertEqual(core["cells"]["c"]["parameters"]["P2"]["scored"], 1)             # left out of the index, still in the table
+
+    def test_the_table_records_the_kind_of_reference_and_check_lists_what_is_needed(self):
+        self.assertEqual((TABLE.params["P2"].reference, TABLE.params["P1"].reference), ("pooled_points", None))
+        rep = check_table(TABLE, ["AA"], rules=["rule_x"])["types"]["AA"]
+        self.assertEqual(rep["references_needed"], ["pooled_points", "type_tag"])
+        none = check_table(TABLE, ["AA"], rules=["rule_x"], references=[])["types"]["AA"]
+        self.assertEqual((none["in_index"], none["out_by_rule_or_reference"], none["references_needed"]), (2, ["P2", "P3"], []))
 
 
 class IndexTests(unittest.TestCase):
@@ -231,14 +260,16 @@ class CheckCommandTests(unittest.TestCase):
         flat = check_table(table_from_dict({"version": "f", "types": ["AA"], "params": [{"id": "A", "weights": {"AA": 2}}, {"id": "B", "weights": {"AA": 2}}]}), ["AA"])
         self.assertAlmostEqual(flat["types"]["AA"]["cosine_test1_test2"], 1.0)
         out = check_table(TABLE, ["AA"], rules=[])["types"]["AA"]
-        self.assertEqual(out["out_by_rule"], ["P4"])
+        self.assertEqual(out["out_by_rule_or_reference"], ["P4"])
 
     def test_the_command_line(self):
         code, out, err = self.run_cli(["check", "--weights", str(self.d / "w.json"), "--types", "AA,BB", "--rules", "rule_x"])
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(sorted(json.loads(out)["types"]), ["AA", "BB"])
         code, out, _ = self.run_cli(["check", "--weights", str(self.d / "w.json"), "--types", "AA", "--rules", ""])
-        self.assertEqual(json.loads(out)["types"]["AA"]["out_by_rule"], ["P4"])             # empty list: no rule was in the prompt
+        self.assertEqual(json.loads(out)["types"]["AA"]["out_by_rule_or_reference"], ["P4"])             # empty list: no rule was in the prompt
+        code, out, _ = self.run_cli(["check", "--weights", str(self.d / "w.json"), "--types", "AA", "--rules", "rule_x", "--references", ""])
+        self.assertEqual(json.loads(out)["types"]["AA"]["in_index"], 2)                       # the reference-free core
         self.assertEqual(self.run_cli(["check", "--weights", str(self.d / "nope.json"), "--types", "AA"])[0], 2)
         self.assertEqual(self.run_cli(["check", "--weights", str(self.d / "w.json"), "--types", "ZZ"])[0], 2)
 
