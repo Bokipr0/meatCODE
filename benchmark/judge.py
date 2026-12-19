@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · smoke --compare-effort (reasoning tokens at the chosen effort vs none), temperature-may-be-ignored note · earlier 2026-12-19 22:56 UTC: NEW: the DeepSeek judge through DeepInfra (client, verdict record, schema and quote checks, two passes with the item order swapped, smoke test); no scoring recipes yet; stdlib only
+# Last updated: 2026-12-19 23:41 UTC · Claude (Sonnet 5.5, advisory) · default judge model is DeepSeek V4.1 Flash 1214 (decided 20 Dec) · earlier 2026-12-19 23:18 UTC: smoke --compare-effort (reasoning tokens at the chosen effort vs none), temperature-may-be-ignored note · earlier 2026-12-19 22:56 UTC: NEW: the DeepSeek judge through DeepInfra (client, verdict record, schema and quote checks, two passes with the item order swapped, smoke test); no scoring recipes yet; stdlib only
 """The judge: DeepSeek (open weights) called through DeepInfra's OpenAI-compatible API.
 
 Decisions: D18 (one judge outside the Claude family, no human, two passes per answer), D20 (DeepSeek), 19 Dec 2026 (Lior: "deepseek
@@ -7,8 +7,8 @@ checks the verdicts (shape, the quoted sentence really is in the answer) and com
 
 What is here:
   * `JudgeConfig`: the pinned model id, reasoning effort, temperature, token cap; its sha256 goes into every record so a freeze
-    can be checked afterwards. PROPOSED defaults (the version and the mode are Lior's choice, open item 6D-a): the dated checkpoint
-    `deepseek-ai/DeepSeek-V4-Pro-0813`, reasoning effort high, temperature 0 (sent and recorded, but a model in thinking mode may
+    can be checked afterwards. Model DECIDED by Lior on 20 Dec 2026 (D35): the dated checkpoint `deepseek-ai/DeepSeek-V4.1-Flash-1214`
+    (0.20 / 0.60 USD per million tokens in / out). The reasoning effort (high) and temperature 0 are still PROPOSED defaults (sent and recorded, but a model in thinking mode may
     ignore it, and a host may ignore `reasoning_effort`: `smoke --compare-effort` checks the second against the reasoning tokens).
   * `DeepInfraClient`: stdlib HTTPS to api.deepinfra.com only (loopback http for the tests). The key goes in one header, never in a
     record, a raw file or an error text. Retries 429 and 5xx with a back-off, never a 401 or a bad request.
@@ -47,7 +47,7 @@ BASE_URL = "https://api.deepinfra.com/v1/openai"
 HOST = "api.deepinfra.com"
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 ENV_KEYS = ("BENCHMARK_DEEPINFRA_API_KEY", "DEEPINFRA_API_KEY")    # names only; the dedicated benchmark key is used if it is set
-DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4-Pro-0813"
+DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1214"      # DECIDED by Lior on 20 Dec 2026 (D35); a dated checkpoint, so it stays fixed
 EFFORTS = ("none", "low", "medium", "high", "max")
 RETRY_STATUS = (408, 429, 500, 502, 503, 504)
 # USD per million tokens (input, output, cached input), DeepInfra's public model list read on 19 Dec 2026. An estimate: DeepInfra's own

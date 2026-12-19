@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · Oracle fake reports effort/max_tokens (wrong_effort, wrong_cap modes), judge fake reports reasoning tokens (ignores_effort mode) · earlier 2026-12-19 23:11 UTC: FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
+# Last updated: 2026-12-19 23:41 UTC · Claude (Sonnet 5.5, advisory) · judge fake defaults to the V4.1 Flash checkpoint · earlier 2026-12-19 23:18 UTC: Oracle fake reports effort/max_tokens (wrong_effort, wrong_cap modes), judge fake reports reasoning tokens (ignores_effort mode) · earlier 2026-12-19 23:11 UTC: FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
 """A stand-in for `anthropic.Anthropic` that replays canned responses in the shape of
 `Message.model_dump(mode="json")`. All text is synthetic (example.org); nothing here is a real answer."""
 from __future__ import annotations
@@ -261,7 +261,7 @@ class FakeDeepInfraServer:
     wrong_model | quote_wrong | no_choices | flip (the first key point changes its verdict when the list is reversed) |
     catalog_missing | ignores_effort (reasoning tokens do not follow reasoning_effort). `verdicts` maps an id to yes | partly | no (default yes). `requests` records every request."""
 
-    def __init__(self, key: str = "fake-key-for-the-dry-run", mode: str = "ok", model: str = "deepseek-ai/DeepSeek-V4-Pro-0813",
+    def __init__(self, key: str = "fake-key-for-the-dry-run", mode: str = "ok", model: str = "deepseek-ai/DeepSeek-V4.1-Flash-1214",
                  verdicts: Optional[dict[str, str]] = None):
         self.key, self.mode, self.model, self.verdicts = key, mode, model, dict(verdicts or {})
         self.requests: list[dict[str, Any]] = []

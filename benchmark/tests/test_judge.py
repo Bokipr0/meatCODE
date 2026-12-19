@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · compare-effort tests · earlier 2026-12-19 22:57 UTC: NEW: tests for the DeepSeek judge through DeepInfra (benchmark/judge.py) against a fake local server; no network, no cost
+# Last updated: 2026-12-19 23:41 UTC · Claude (Sonnet 5.5, advisory) · default model is V4.1 Flash · earlier 2026-12-19 23:18 UTC: compare-effort tests · earlier 2026-12-19 22:57 UTC: NEW: tests for the DeepSeek judge through DeepInfra (benchmark/judge.py) against a fake local server; no network, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_judge.py   (from anywhere)"""
 import contextlib
 import io
@@ -65,7 +65,7 @@ class CallTests(Case):
         body = req["body"]
         self.assertTrue(req["path"].endswith("/chat/completions"))
         self.assertEqual(req["headers"]["Authorization"], "Bearer " + KEY)
-        self.assertEqual(body["model"], "deepseek-ai/DeepSeek-V4-Pro-0813")
+        self.assertEqual(body["model"], "deepseek-ai/DeepSeek-V4.1-Flash-1214")
         self.assertEqual((body["temperature"], body["reasoning_effort"], body["max_tokens"]), (0.0, "high", 12000))
         self.assertEqual(body["response_format"]["type"], "json_schema")
         self.assertTrue(body["response_format"]["json_schema"]["strict"])
