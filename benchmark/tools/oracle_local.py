@@ -117,8 +117,9 @@ def render_token(cli_yaml):
     return m.group(1).strip("\"'")
 
 
-def render_env_items(service_id, token, base=RENDER_API, timeout=30):
+def render_env_items(service_id, token, base=None, timeout=30):
     """All environment variables of a Render service as [(name, value)] (paged)."""
+    base = base or RENDER_API                         # looked up at call time, so a test can point it at a local stub
     items, cursor = [], None
     for _ in range(20):
         url = "%s/services/%s/env-vars?limit=100%s" % (base, service_id, "&cursor=" + cursor if cursor else "")
@@ -127,6 +128,7 @@ def render_env_items(service_id, token, base=RENDER_API, timeout=30):
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 page = json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
+            e.close()
             raise Stop("Render answered HTTP %d for the dev service's settings (is the CLI still signed in? run: render login)." % e.code)
         except (urllib.error.URLError, OSError, ValueError) as e:
             raise Stop("Could not read the dev service's settings from Render (%s)." % type(e).__name__)
@@ -235,6 +237,7 @@ def _get(base, path, token, timeout=20):
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.status, json.loads(r.read().decode("utf-8") or "{}")
     except urllib.error.HTTPError as e:
+        e.close()
         return e.code, {}
     except (urllib.error.URLError, OSError, ValueError):
         return 0, {}
@@ -259,6 +262,9 @@ def cmd_preflight(a):
         if status == 401:
             raise Stop("The server refused the benchmark token on %s: the benchmark path is not live on this commit." % path)
         ok = ok and status == 200
+        if status == 200 and path.endswith("/status") and body.get("ready") is False:
+            print("   NOT READY: the graph is not connected on this server (check the dev service's hosted-graph settings).")
+            ok = False
     if (version or {}).get("env") != "dev":
         raise Stop("The server says it is not a dev server; stopping.")
     return 0 if ok else 1
