@@ -6,13 +6,18 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 BENCH="$(dirname "$HERE")"
 LABEL=org.meatcode.benchmark-autocommit
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+APPDIR="$HOME/Library/Application Support/MeatCODE"
+LAUNCHER="$APPDIR/benchmark-autocommit"
+mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs" "$APPDIR"
+# The launcher is the one program that gets Full Disk Access (see launcher.c). Rebuilt only when missing, so the
+# permission given to it stays valid.
+[ -x "$LAUNCHER" ] || cc -O2 -o "$LAUNCHER" "$HERE/launcher.c"
 cat > "$PLIST" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key><array><string>/usr/bin/python3</string><string>$HERE/autocommit.py</string></array>
+  <key>ProgramArguments</key><array><string>$LAUNCHER</string><string>$HERE/autocommit.py</string></array>
   <key>StartInterval</key><integer>60</integer>
   <key>RunAtLoad</key><true/>
   <key>WatchPaths</key><array><string>$BENCH</string></array>
@@ -25,3 +30,4 @@ PL
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "Installed. Log: benchmark/private/autocommit.log"
+echo "If the log stays silent: System Settings > Privacy & Security > Full Disk Access > add  $LAUNCHER"

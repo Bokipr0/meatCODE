@@ -30,7 +30,7 @@ REPO = os.path.dirname(BENCH)
 PRIVATE = os.path.join(BENCH, "private")
 LOG = os.path.join(PRIVATE, "autocommit.log")
 BRANCH = "dev"
-ALLOWED = {".py", ".md", ".csv", ".txt", ".json", ".yaml", ".yml", ".command", ".sh", ".plist", ".gitignore", ".toml"}
+ALLOWED = {".py", ".c", ".md", ".csv", ".txt", ".json", ".yaml", ".yml", ".command", ".sh", ".plist", ".gitignore", ".toml"}
 MAX_BYTES = 500 * 1024
 SECRET = re.compile(rb"sk-ant-[A-Za-z0-9_-]{20,}|sk-lf-[A-Za-z0-9-]{8,}|pk-lf-[A-Za-z0-9-]{8,}|sk-[A-Za-z0-9]{32,}|"
                     rb"AIza[0-9A-Za-z_-]{30,}|rnd_[A-Za-z0-9]{20,}|napi_[A-Za-z0-9]{20,}|npg_[A-Za-z0-9]{8,}|"
