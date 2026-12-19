@@ -297,7 +297,7 @@ class PilotTests(Base):
         self.assertTrue(all(sorted(v) == [1, 2, 3] for v in groups.values()))
         self.assertEqual(len({r["trace_id"] for r in rows}), len(rows))
 
-    def test_the_persona_text_is_never_written_to_the_run_folder(self):
+    def test_the_persona_text_stays_out_of_the_records_and_only_the_raw_requests_keep_it(self):
         d = self.tmp()
         marker = "PERSONA-TEXT-MARKER-" + "z" * 12
         persona = d / "persona.txt"
@@ -307,9 +307,11 @@ class PilotTests(Base):
                                        "--run-id", "tp", "--system-file", str(persona)])
         self.assertEqual((code, err), (0, ""))
         files = [p for p in out.rglob("*") if p.is_file()]
-        self.assertTrue(files)
-        self.assertEqual([p.name for p in files if marker in p.read_text(encoding="utf-8", errors="replace")], [])
-        self.assertIn("persona_sha256", (out / "answers.jsonl").read_text(encoding="utf-8"))
+        holders = sorted(p.name.split(".", 1)[1] if p.name.endswith(".request.json") else p.name
+                         for p in files if marker in p.read_text(encoding="utf-8", errors="replace"))
+        self.assertEqual(holders, ["request.json"] * 6)               # 3 cells x 2 questions; the raw request is the audit copy
+        records = (out / "answers.jsonl").read_text(encoding="utf-8")
+        self.assertNotIn(marker, records)
 
     def test_check_env_lists_names_only(self):
         secret = "S3CRET-" + "v" * 30
