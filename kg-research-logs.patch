@@ -1,0 +1,839 @@
+From 7119a944a01c674a1ab633c4c3880fe3fcc1aac4 Mon Sep 17 00:00:00 2001
+From: "Lior Teper (via Claude)" <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 20:03:50 +0100
+Subject: [PATCH] Graph Oracle research logs: schema kg_research, capture
+ through the research module
+
+New schema kg_research (oracle_turns, events, feedback) in research_prod
+mirrors the classic Oracle's research tables and belongs to the same
+sessions, consent and withdrawal. The Graph Oracle page reports each
+question, clarification, answer, failure and map feedback through
+MCResearch; /api/research/kg-chat and /kg-feedback pass the same
+production-only gate. Purge covers the new tables.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_016zLrAioD466oRJrYG368aU
+---
+ app/assets/user-research.js             |  73 ++++++++-
+ app/meatcode_mockup.html                |   2 +-
+ app/modules/graph-oracle.js             |  22 ++-
+ db/migrations/0039_kg_research_logs.sql | 104 +++++++++++++
+ pipeline/user_research/manage.py        |  10 +-
+ platform_docs/KG_RESEARCH_LOGS.md       |  19 +++
+ server/graph_oracle.py                  |   6 +-
+ server/kg_research.py                   | 193 ++++++++++++++++++++++++
+ server/research_http.py                 |   6 +-
+ server/user_research.py                 |  13 +-
+ tests/test_kg_research.py               | 156 +++++++++++++++++++
+ tests/test_user_research_client.cjs     |  27 ++++
+ 12 files changed, 621 insertions(+), 10 deletions(-)
+ create mode 100644 db/migrations/0039_kg_research_logs.sql
+ create mode 100644 platform_docs/KG_RESEARCH_LOGS.md
+ create mode 100644 server/kg_research.py
+ create mode 100644 tests/test_kg_research.py
+
+diff --git a/app/assets/user-research.js b/app/assets/user-research.js
+index d991c9c..2ba01b8 100644
+--- a/app/assets/user-research.js
++++ b/app/assets/user-research.js
+@@ -1,4 +1,4 @@
+-/* Last updated: 2026-10-31 · Name-only Oracle welcome, durable session binding and tab isolation. */
++/* Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · + Graph Oracle research logs: MCResearch.startGraph / finishGraph / graphFeedback post to /api/research/kg-chat and /kg-feedback under the same session, consent and withdrawal. Prior: 2026-10-31 · Name-only Oracle welcome, durable session binding and tab isolation. */
+ (function () {
+   'use strict';
+   // Known browser automation must not create research rows or provider sessions.
+@@ -438,7 +438,76 @@
+       event('feedback.submitted',{}, {},'oracle',context.id);return result;
+     }).finally(function(){clearTimeout(timeout);requests.delete(controller);});
+   }
+-  window.MCResearch = Object.freeze({noteContext:noteContext,submitNote:submitNote,startOracle:startOracle,sourceCount:sourceCount,appendOracle:appendOracle,clarifyOracle:clarifyOracle,completeOracle:function(t){finish(t);},failOracle:function(t,c){finish(t,c||'unknown');},interruptOracle:function(t){finish(t,'unknown',true);}});
++  // ── Knowledge Graph Oracle logs (schema kg_research). Same gate as the classic transcript: production, not an
++  // excluded browser, an active session and the chat-text choice. The module page (an iframe) calls these.
++  var KG_MAP='mc_research_kg_map_v1', kgConversations={};
++  try{kgConversations=JSON.parse(read(KG_MAP)||'{}')||{};}catch(_){kgConversations={};}
++  function clip(value,limit){return typeof value==='string'?chatPrefix(value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,' '),limit):null;}
++  function clipList(list,count,limit){return Array.isArray(list)?list.filter(function(x){return typeof x==='string'&&x.length;}).map(function(x){return clip(x,limit);}).filter(function(x,i,a){return a.indexOf(x)===i;}).slice(0,count):[];}
++  function putGraph(turn,state){
++    if(!current(turn)||!chatConsent)return;
++    var body={session_id:session,consent:true,consent_version:VERSION,full_chat_consent:true,turn_id:turn.id,conversation_id:turn.conversation,
++      turn_index:turn.index,question:turn.question,answer:turn.answer,status:state,revision:turn.revision++,entity_ids:turn.entity_ids,
++      truncated:turn.truncated,elapsed_ms:turn.elapsed_ms,skipped:turn.skipped};
++    Object.keys(turn.extra).forEach(function(key){if(turn.extra[key]!==null&&turn.extra[key]!==undefined)body[key]=turn.extra[key];});
++    journeyFields(body);
++    var controller=new AbortController();requests.add(controller);
++    post('kg-chat',body,controller.signal).catch(function(){}).finally(function(){requests.delete(controller);});
++  }
++  function startGraph(question,chatKey,options){
++    if(!permitted()||!chatConsent||typeof question!=='string'||!question.length)return null;
++    var key=String(chatKey||'active'),conversation=kgConversations[key];
++    if(!conversation||!validUUID(conversation.id))conversation=kgConversations[key]={id:uuid(),next:1};
++    if(!validUUID(conversation.id))return null;
++    var turn={generation:generation,started:performance.now(),finished:false,id:uuid(),conversation:conversation.id,index:conversation.next++,
++      question:clip(question,12000)||'?',answer:'',entity_ids:[],revision:0,truncated:question.length>12000,elapsed_ms:elapsed(),
++      skipped:!!(options&&options.skip),extra:{}};
++    conversation.last_turn_id=turn.id;save(KG_MAP,JSON.stringify(kgConversations));
++    putGraph(turn,'submitted');
++    return turn;
++  }
++  function finishGraph(turn,outcome){
++    if(!current(turn)||!outcome)return;
++    var state=['complete','clarification','failed','interrupted'].indexOf(outcome.status)>=0?outcome.status:'failed';
++    var answer=typeof outcome.answer==='string'?outcome.answer:'';
++    if(answer.length>64000)turn.truncated=true;
++    turn.answer=clip(answer,64000)||'';
++    turn.entity_ids=clipList(outcome.entity_ids,100,300);
++    var kinds=['LOOKUP','FORMULATION','METHOD','LANDSCAPE','GAP','FIND','OUT_OF_SCOPE','UNCLEAR'], stages=null, parameters=[];
++    if(outcome.map_stages&&typeof outcome.map_stages==='object'){stages={};['Precursors','Reactions','Volatiles','Descriptors','Methods'].forEach(function(name){if(Array.isArray(outcome.map_stages[name]))stages[name]=clipList(outcome.map_stages[name],3,300);});}
++    if(Array.isArray(outcome.parameters))outcome.parameters.slice(0,8).forEach(function(item){
++      if(!item||typeof item.name!=='string'||!item.name)return;
++      parameters.push({name:clip(item.name,40),value:typeof item.value==='string'?clip(item.value,80):null,
++        status:['given','implied','open','missing'].indexOf(item.status)>=0?item.status:'given'});});
++    turn.extra={answer_detail:clip(outcome.answer_detail||'',16000)||'',topic:clip(outcome.topic,300)||null,search_phrase:clip(outcome.search_phrase,400)||null,
++      question_type:kinds.indexOf(outcome.question_type)>=0?outcome.question_type:null,parameters:parameters,
++      ask_action:outcome.ask_action==='ask'||outcome.ask_action==='clarify'?outcome.ask_action:null,ask_options:clipList(outcome.ask_options,6,120),
++      retrieval:outcome.retrieval==='lightrag_query'||outcome.retrieval==='keyword'?outcome.retrieval:null,
++      supplemented:typeof outcome.supplemented==='boolean'?outcome.supplemented:null,supplement_note:clip(outcome.supplement_note,200)||null,
++      evidence_count:Number.isInteger(outcome.evidence_count)?Math.max(0,Math.min(1000,outcome.evidence_count)):null,
++      map_id:validUUID(outcome.map_id)?outcome.map_id:null,map_title:clip(outcome.map_title,200)||null,map_stages:stages,
++      graph_version:clip(outcome.graph_version,80)||null,
++      duration_ms:Math.max(0,Math.min(3600000,Math.round(performance.now()-turn.started))),
++      error_code:state==='failed'||state==='interrupted'?(ERRORS.indexOf(outcome.error_code)>=0?outcome.error_code:'unknown'):null};
++    putGraph(turn,state);
++    turn.finished=true;turn.question='';turn.answer='';turn.extra={};
++  }
++  function graphFeedback(detail){
++    if(!permitted()||!detail)return;
++    var id=uuid(),conversation=kgConversations[String(detail.chatKey||'active')];if(!id)return;
++    var comment=chatConsent?(clip(detail.comment||'',2000)||''):'';
++    var rating=['helpful','neutral','unhelpful'].indexOf(detail.rating)>=0?detail.rating:null;
++    if(!rating&&!comment)return;
++    var body={session_id:session,event_id:id,consent:true,consent_version:VERSION,full_chat_consent:chatConsent===true,rating:rating,
++      category:['map','answer','other'].indexOf(detail.category)>=0?detail.category:'other',comment:comment,elapsed_ms:elapsed()};
++    if(conversation&&validUUID(conversation.last_turn_id)){body.turn_id=conversation.last_turn_id;body.conversation_id=conversation.id;}
++    if(validUUID(detail.map_id))body.map_id=detail.map_id;
++    var ids=clipList(detail.entity_ids,30,300);if(ids.length)body.entity_ids=ids;
++    journeyFields(body);
++    var controller=new AbortController();requests.add(controller);
++    post('kg-feedback',body,controller.signal).catch(function(){}).finally(function(){requests.delete(controller);});
++  }
++  window.MCResearch = Object.freeze({startGraph:startGraph,finishGraph:finishGraph,graphFeedback:graphFeedback,noteContext:noteContext,submitNote:submitNote,startOracle:startOracle,sourceCount:sourceCount,appendOracle:appendOracle,clarifyOracle:clarifyOracle,completeOracle:function(t){finish(t);},failOracle:function(t,c){finish(t,c||'unknown');},interruptOracle:function(t){finish(t,'unknown',true);}});
+   document.addEventListener('click',function(e){
+     if(!permitted()||!e.isTrusted||!e.target||!e.target.closest)return;
+     var control=e.target.closest('a[href^="#"],a[href="/app/dev/index.html"],.domains .domain,#invBtn,.mc-toolbench-btn'),target=null;
+diff --git a/app/meatcode_mockup.html b/app/meatcode_mockup.html
+index 78f9cf7..8bc14bd 100644
+--- a/app/meatcode_mockup.html
++++ b/app/meatcode_mockup.html
+@@ -10268,7 +10268,7 @@ document.addEventListener('keydown', function(e){
+ <script src="/app/assets/oracle-evidence.js?v=20261117-sources" defer></script>
+ <script src="/app/assets/oracle-answer.js?v=20261118-compact" defer></script>
+ <script src="/app/assets/denver/oracle-companion.js?v=20261117-below" defer></script>
+-<script src="/app/assets/user-research.js?v=20261101-denver-rating" defer></script>
++<script src="/app/assets/user-research.js?v=20261201-kg-logs" defer></script>
+ <style>
+ /* 2026-10-29: release switches govern navigation, starters and deep links. */
+ body:not(.ff-maillard_sim) .domain[data-module-simulate],
+diff --git a/app/modules/graph-oracle.js b/app/modules/graph-oracle.js
+index ef94147..89dbd98 100644
+--- a/app/modules/graph-oracle.js
++++ b/app/modules/graph-oracle.js
+@@ -1,4 +1,4 @@
+-/* Last updated: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · direction question labelled 'Pick a direction'; answers show 'Understood as: <topic>' so a misread interest is visible and can be corrected by typing. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · kitchen-style working animation (spinning glyph + rotating verb: Marinating, Searing, Flipping… + seconds + the real phase); 'Beyond the graph' note when an answer includes knowledge outside the graph. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
++/* Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · research logs: each question, clarification, answer, failure and map feedback is reported to the platform's research module (parent MCResearch.startGraph / finishGraph / graphFeedback), which applies consent and the production-only gate. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · direction question labelled 'Pick a direction'; answers show 'Understood as: <topic>' so a misread interest is visible and can be corrected by typing. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · kitchen-style working animation (spinning glyph + rotating verb: Marinating, Searing, Flipping… + seconds + the real phase); 'Beyond the graph' note when an answer includes knowledge outside the graph. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
+ (() => {
+   'use strict';
+   const $ = id => document.getElementById(id);
+@@ -178,9 +178,14 @@
+     }, 140);
+   }
+   function stopLoading() { clearInterval(loadingTimer); loadingTimer = null; }
++  // Research logs go through the platform page that embeds this module (same origin); standalone = no logging.
++  function research() { try { const host = window.parent !== window ? window.parent : window; return host.MCResearch && host.MCResearch.startGraph ? host.MCResearch : null; } catch (_) { return null; } }
++  function logged(fn) { try { return fn(); } catch (_) { return null; } }   // logging never breaks the Oracle
+   async function run(action, body, userText) {
+     if (busy) return;
+     startLoading();
++    const chatKey = current().id, log = research();
++    const turn = log ? logged(() => log.startGraph(userText, chatKey, { skip: body.skip === true })) : null;
+     busy=true; $('ask').disabled=true; $('revise').disabled=true; $('newChat').disabled=true;
+     const chat=current();
+     chat.messages.push({kind:'user',text:userText}); if(chat.title==='New exploration')chat.title=userText.slice(0,55);
+@@ -191,14 +196,27 @@
+         chat.messages.push({kind:'ask',text:result.ask.question,options:result.ask.options,why:result.ask.why,question:body.question,
+                             action:result.ask.action,asked:result.ask.asked,max:result.ask.max});
+         $('requestStatus').textContent='One short question first, so the graph is searched for the right thing.';
++        if (turn) logged(() => log.finishGraph(turn, { status:'clarification', ask_action:result.ask.action, ask_options:result.ask.options,
++          answer:result.ask.question+'\nOptions: '+(result.ask.options||[]).join(' | ')+' | Not sure | Just answer',
++          topic:result.ask.topic, search_phrase:result.ask.search, question_type:result.ask.intent, parameters:result.ask.params }));
+         return;
+       }
+       chat.messages.push({kind:'answer',text:result.answer,detail:result.answer_detail||'',evidence:result.evidence,map:result.map,
+                           supplemented:result.supplemented===true,note:result.supplement_note||'',topic:(result.brief&&result.brief.topic)||''});
+       if(result.map){chat.maps.push(result.map);viewing=null;}
++      if (turn) logged(() => log.finishGraph(turn, { status:'complete', answer:result.answer, answer_detail:result.answer_detail,
++        entity_ids:(result.evidence||[]).map(n => n.id), evidence_count:(result.evidence||[]).length, retrieval:result.retrieval,
++        topic:result.brief&&result.brief.topic, search_phrase:result.brief&&result.brief.search, question_type:result.brief&&result.brief.question_type,
++        parameters:result.brief&&result.brief.parameters, supplemented:result.supplemented, supplement_note:result.supplement_note,
++        map_id:result.map&&result.map.id, map_title:result.map&&result.map.title, map_stages:result.map&&result.map.stages,
++        graph_version:result.graph_version || (result.map&&result.map.graph_version) }));
++      if (log && action==='feedback') logged(() => log.graphFeedback({ chatKey, category:'map', map_id:body.map_id,
++        rating: body.comment==='This map is useful as shown.' ? 'helpful' : null,
++        comment: body.comment==='This map is useful as shown.' ? '' : body.comment, entity_ids: body.entity_ids }));
+       if(action==='feedback'){refreshStatus();feedbackRequest=null;$('feedback').value='';$('feedbackForm').hidden=true;}
+       $('requestStatus').textContent=result.map ? 'Answer and process map ready.' : 'Answer ready. No ingredient map was created.';
+-    } catch(e){ $('requestStatus').textContent=e.message; }
++    } catch(e){ $('requestStatus').textContent=e.message;
++      if (turn) logged(() => log.finishGraph(turn, { status:'failed', error_code: e instanceof TypeError ? 'network' : /unavailable|credential/i.test(e.message) ? 'model_unavailable' : 'unknown' })); }
+     finally { stopLoading(); busy=false; $('ask').disabled=false;$('revise').disabled=false;$('newChat').disabled=false;save();render();
+       $('messages').lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }   // show the newest card from its top
+   }
+diff --git a/db/migrations/0039_kg_research_logs.sql b/db/migrations/0039_kg_research_logs.sql
+new file mode 100644
+index 0000000..dd946f3
+--- /dev/null
++++ b/db/migrations/0039_kg_research_logs.sql
+@@ -0,0 +1,104 @@
++-- 0039 · 2026-12-01 · Claude (Fable 5.2) · Knowledge Graph Oracle research logs: schema kg_research beside user_research.
++-- Mirrors user_research.oracle_turns / events / feedback for the Graph Oracle chat. Rows belong to the SAME research
++-- sessions (user_research.sessions): one consent, one withdrawal, one deletion. Additive only; no existing object changes.
++BEGIN;
++SET LOCAL lock_timeout='3s';
++SET LOCAL statement_timeout='15s';
++DO $guard$ BEGIN
++ IF current_database()<>'research_prod' THEN RAISE EXCEPTION 'This migration requires the dedicated research_prod database'; END IF;
++END $guard$;
++
++CREATE SCHEMA IF NOT EXISTS kg_research;
++REVOKE ALL ON SCHEMA kg_research FROM PUBLIC;
++COMMENT ON SCHEMA kg_research IS 'Production-only research logs of the Knowledge Graph Oracle chat. Same sessions, consent and withdrawal as user_research. No scientific data dependency.';
++
++CREATE TABLE IF NOT EXISTS kg_research.oracle_turns (
++ -- same columns as user_research.oracle_turns (source_ids -> entity_ids: graph records are named, not numbered)
++ turn_id uuid NOT NULL,
++ environment text NOT NULL CHECK (environment IN ('dev','prod')),
++ session_id uuid NOT NULL,
++ conversation_id uuid NOT NULL,
++ turn_index integer NOT NULL CHECK (turn_index BETWEEN 1 AND 1000000),
++ question text NOT NULL CHECK (char_length(question) BETWEEN 1 AND 12000),
++ answer text NOT NULL DEFAULT '' CHECK (char_length(answer) <= 64000),
++ status text NOT NULL CHECK (status IN ('submitted','complete','failed','clarification','interrupted')),
++ revision integer NOT NULL CHECK (revision BETWEEN 0 AND 1000000),
++ entity_ids text[] NOT NULL DEFAULT '{}'::text[] CHECK (cardinality(entity_ids) <= 100),
++ error_code text CHECK (error_code IN ('network','model_unavailable','session_expired','unknown')),
++ truncated boolean NOT NULL DEFAULT false,
++ consent_version text NOT NULL CHECK (consent_version IN ('2026-10-29-chat-v1','2026-10-29-journey-v1','2026-10-29-demo-v1')),
++ consent_at timestamptz NOT NULL DEFAULT now(),
++ created_at timestamptz NOT NULL DEFAULT now(),
++ updated_at timestamptz NOT NULL DEFAULT now(),
++ elapsed_ms bigint CHECK (elapsed_ms BETWEEN 0 AND 86400000),
++ answer_number integer,
++ -- what only the Graph Oracle has
++ answer_detail text NOT NULL DEFAULT '' CHECK (char_length(answer_detail) <= 16000),
++ topic text CHECK (char_length(topic) <= 300),                       -- "Understood as"
++ search_phrase text CHECK (char_length(search_phrase) <= 400),       -- what the graph was searched for
++ question_type text CHECK (question_type IN ('LOOKUP','FORMULATION','METHOD','LANDSCAPE','GAP','FIND','OUT_OF_SCOPE','UNCLEAR')),
++ parameters jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(parameters) = 'array'),
++ ask_action text CHECK (ask_action IN ('ask','clarify')),            -- kind of question the Oracle asked back
++ ask_options text[] NOT NULL DEFAULT '{}'::text[] CHECK (cardinality(ask_options) <= 6),
++ skipped boolean NOT NULL DEFAULT false,                             -- user pressed "Just answer"
++ retrieval text CHECK (retrieval IN ('lightrag_query','keyword')),
++ supplemented boolean,                                               -- answer includes knowledge beyond the graph
++ supplement_note text CHECK (char_length(supplement_note) <= 200),
++ evidence_count integer CHECK (evidence_count BETWEEN 0 AND 1000),
++ map_id uuid,
++ map_title text CHECK (char_length(map_title) <= 200),
++ map_stages jsonb CHECK (map_stages IS NULL OR jsonb_typeof(map_stages) = 'object'),
++ graph_version text CHECK (char_length(graph_version) <= 80),
++ duration_ms integer CHECK (duration_ms BETWEEN 0 AND 3600000),
++ PRIMARY KEY (turn_id, environment),
++ UNIQUE (conversation_id, turn_index, environment),
++ FOREIGN KEY (session_id, environment) REFERENCES user_research.sessions(session_id, environment) ON DELETE CASCADE,
++ CONSTRAINT research_production_only CHECK (environment = 'prod'),
++ CHECK (answer_number IS NULL OR (answer_number > 0 AND status = 'complete'))
++);
++CREATE INDEX IF NOT EXISTS kg_oracle_session ON kg_research.oracle_turns (environment, session_id);
++CREATE INDEX IF NOT EXISTS kg_oracle_updated ON kg_research.oracle_turns (environment, updated_at);
++CREATE UNIQUE INDEX IF NOT EXISTS kg_completed_answer_number ON kg_research.oracle_turns (environment, session_id, answer_number) WHERE answer_number IS NOT NULL;
++
++CREATE TABLE IF NOT EXISTS kg_research.events (
++ event_id uuid NOT NULL,
++ environment text NOT NULL CHECK (environment IN ('dev','prod')),
++ session_id uuid NOT NULL,
++ name text NOT NULL CHECK (name IN ('kg.submitted','kg.completed','kg.clarified','kg.failed','kg.interrupted','kg.feedback')),
++ scene text NOT NULL DEFAULT 'graphoracle' CHECK (scene = 'graphoracle'),
++ duration_ms integer CHECK (duration_ms BETWEEN 0 AND 3600000),
++ error_code text CHECK (error_code IN ('network','model_unavailable','session_expired','unknown')),
++ evidence_count integer CHECK (evidence_count BETWEEN 0 AND 1000),
++ created_at timestamptz NOT NULL DEFAULT now(),
++ elapsed_ms bigint CHECK (elapsed_ms BETWEEN 0 AND 86400000),
++ turn_id uuid,
++ PRIMARY KEY (event_id, environment),
++ FOREIGN KEY (session_id, environment) REFERENCES user_research.sessions(session_id, environment) ON DELETE CASCADE,
++ CONSTRAINT research_production_only CHECK (environment = 'prod')
++);
++CREATE INDEX IF NOT EXISTS kg_events_created ON kg_research.events (created_at);
++CREATE INDEX IF NOT EXISTS kg_events_session_time ON kg_research.events (environment, session_id, created_at);
++
++CREATE TABLE IF NOT EXISTS kg_research.feedback (
++ event_id uuid NOT NULL,
++ environment text NOT NULL CHECK (environment = 'prod'),
++ session_id uuid NOT NULL,
++ rating text CHECK (rating IN ('helpful','neutral','unhelpful')),
++ category text NOT NULL CHECK (category IN ('map','answer','other')),
++ comment text NOT NULL DEFAULT '' CHECK (char_length(comment) <= 2000),
++ elapsed_ms bigint CHECK (elapsed_ms BETWEEN 0 AND 86400000),
++ created_at timestamptz NOT NULL DEFAULT now(),
++ source text NOT NULL DEFAULT 'graph_oracle' CHECK (source = 'graph_oracle'),
++ context jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(context) = 'object'),
++ PRIMARY KEY (event_id, environment),
++ FOREIGN KEY (session_id, environment) REFERENCES user_research.sessions(session_id, environment) ON DELETE CASCADE,
++ CONSTRAINT research_production_only CHECK (environment = 'prod'),
++ CONSTRAINT kg_feedback_rating_or_comment CHECK (rating IS NOT NULL OR comment <> '')
++);
++CREATE INDEX IF NOT EXISTS kg_feedback_created ON kg_research.feedback (created_at);
++
++REVOKE ALL ON ALL TABLES IN SCHEMA kg_research FROM PUBLIC;
++GRANT USAGE ON SCHEMA kg_research TO research_prod_writer, research_prod_reader;
++GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA kg_research TO research_prod_writer;
++GRANT SELECT ON ALL TABLES IN SCHEMA kg_research TO research_prod_reader;
++COMMIT;
+diff --git a/pipeline/user_research/manage.py b/pipeline/user_research/manage.py
+index 69b45dc..e46f6f8 100644
+--- a/pipeline/user_research/manage.py
++++ b/pipeline/user_research/manage.py
+@@ -1,4 +1,4 @@
+-# Last updated: 2026-10-28 15:51 UTC · Data/Backend · private JSONL export and explicit 90-day retention command.
++# Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · purge also covers kg_research (Graph Oracle logs). Prior: 2026-10-28 15:51 UTC · Data/Backend · private JSONL export and explicit 90-day retention command.
+ """Manual maintenance only. No automatic retention/import job is scheduled."""
+ import argparse
+ import datetime
+@@ -30,6 +30,14 @@ def purge(environment,apply=False):
+                 sql.SQL('DELETE' if apply else 'SELECT count(*)'),sql.Identifier(table),sql.Identifier(TIMESTAMPS[table]))
+             cur.execute(query,(environment,RETENTION_DAYS))
+             counts[table]=cur.rowcount if apply else cur.fetchone()[0]
++        # Graph Oracle logs (schema kg_research, migration 0039): same 90-day boundary.
++        for table,stamp in (('oracle_turns','updated_at'),('events','created_at'),('feedback','created_at')):
++            cur.execute('SELECT to_regclass(%s)',('kg_research.'+table,))
++            if cur.fetchone()[0] is None:continue
++            query=sql.SQL('{} FROM kg_research.{} WHERE environment=%s AND {} < now() - (%s * interval \'1 day\')').format(
++                sql.SQL('DELETE' if apply else 'SELECT count(*)'),sql.Identifier(table),sql.Identifier(stamp))
++            cur.execute(query,(environment,RETENTION_DAYS))
++            counts['kg_research.'+table]=cur.rowcount if apply else cur.fetchone()[0]
+     return {'mode':'purged' if apply else 'preview','environment':environment,'retention_days':RETENTION_DAYS,'rows':counts}
+ 
+ 
+diff --git a/platform_docs/KG_RESEARCH_LOGS.md b/platform_docs/KG_RESEARCH_LOGS.md
+new file mode 100644
+index 0000000..d30f3e2
+--- /dev/null
++++ b/platform_docs/KG_RESEARCH_LOGS.md
+@@ -0,0 +1,19 @@
++# Knowledge Graph Oracle research logs
++
++_Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · first version (migration 0039, built; live only where research capture is live)_
++
++**Where:** Neon branch `research-logs`, database `research_prod`, schema `kg_research` (beside `user_research`). Migration `db/migrations/0039_kg_research_logs.sql`, applied 2026-12-01. Additive only.
++
++| Table | Mirrors | Holds |
++| --- | --- | --- |
++| `kg_research.oracle_turns` | `user_research.oracle_turns` | One row per Graph Oracle turn: question, answer, answer detail, status, clarification question and options, what the Oracle understood (`topic`), the graph search phrase, question type, parameters, retrieval mode, whether knowledge beyond the graph was used, evidence entity IDs and count, the map (id, title, stages), graph version, duration, error code |
++| `kg_research.events` | `user_research.events` | `kg.submitted`, `kg.completed`, `kg.clarified`, `kg.failed`, `kg.interrupted`, `kg.feedback`, linked to the turn |
++| `kg_research.feedback` | `user_research.feedback` | Map marked useful, or a written correction, with the map and turn it refers to |
++
++**Same rules as the classic Oracle capture.** Rows belong to the same research sessions (`user_research.sessions`, foreign key with cascade): one consent, one "Stop testing & delete session data" that erases graph logs too, the same 90-day purge command (`pipeline/user_research/manage.py purge`). Production only: `/api/research/kg-chat` and `/api/research/kg-feedback` pass the same gate as `/api/research/chat` (production host, not an excluded browser, research flag on) and every table has the `research_production_only` check. Staging and local use are never logged.
++
++**How a turn is captured.** The Graph Oracle module (an iframe) reports to the platform page's research module (`MCResearch.startGraph / finishGraph / graphFeedback` in `app/assets/user-research.js`), which posts to the server (`server/kg_research.py`). Browser-observed, like the classic transcript: a closed tab can leave a `submitted` row.
++
++**Not done yet:** the research dashboard does not show graph conversations; the JSONL export command does not include them; no Denver-style rating prompt for graph answers.
++
++**Tests:** `tests/test_kg_research.py` (validation; storage checks are opt-in and rollback-only via `USER_RESEARCH_TEST_DB_URL`, run 2026-12-01 against a local PostgreSQL copy of the schema, never against production) and the graph section of `tests/test_user_research_client.cjs`.
+diff --git a/server/graph_oracle.py b/server/graph_oracle.py
+index ed69b2f..a8990f5 100644
+--- a/server/graph_oracle.py
++++ b/server/graph_oracle.py
+@@ -1,4 +1,4 @@
+-# Last updated: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: no more 'what kind of help?' check; the question step works out what the user is interested in (topic), asks at most 2 questions about the SUBJECT (directions the graph has near the user's words; formulation parameters only for an explicit how-do-I-make request) and writes a clean graph search phrase; retrieval drops filler turns and uses that phrase; the answer prompt answers the stated interest, ignores off-topic records, never opens with what is missing and never uses Next step to ask for more; replies carry brief.topic ('Understood as'). Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · (1) the model reply is read tolerantly (text after the JSON no longer fails the request: 'Extra data' on staging), with plain wording for an unusable reply; (2) the graph is the primary evidence, not a closed set: where it is silent the model completes the answer from established knowledge, uncited and flagged (supplemented + supplement_note, source knowledge_graph_plus_model), also when no record matches; KG_ORACLE_SUPPLEMENT=0 restores graph-only. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
++# Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · replies carry brief.search and graph_version so the research log can record what was searched and on which graph. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: no more 'what kind of help?' check; the question step works out what the user is interested in (topic), asks at most 2 questions about the SUBJECT (directions the graph has near the user's words; formulation parameters only for an explicit how-do-I-make request) and writes a clean graph search phrase; retrieval drops filler turns and uses that phrase; the answer prompt answers the stated interest, ignores off-topic records, never opens with what is missing and never uses Next step to ask for more; replies carry brief.topic ('Understood as'). Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · (1) the model reply is read tolerantly (text after the JSON no longer fails the request: 'Extra data' on staging), with plain wording for an unusable reply; (2) the graph is the primary evidence, not a closed set: where it is silent the model completes the answer from established knowledge, uncited and flagged (supplemented + supplement_note, source knowledge_graph_plus_model), also when no record matches; KG_ORACLE_SUPPLEMENT=0 restores graph-only. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
+ """Graph-only Oracle. Feedback augments a provenance-labelled graph overlay.
+ 
+ Two graph sources (read-only):
+@@ -363,6 +363,8 @@ def brief_of(decision):
+     brief = dict(question_type=decision.get('intent') or 'UNCLEAR', parameters=params)
+     if decision.get('topic'):
+         brief['topic'] = decision['topic']
++    if decision.get('search'):
++        brief['search'] = decision['search']
+     return brief
+ 
+ 
+@@ -559,6 +561,7 @@ that brief and prefer the records that match it. Never present a guessed paramet
+     out = dict(answer=answer, map=process_map, evidence=selected['nodes'], source='knowledge_graph_only', retrieval=how)
+     if funnel_on():
+         out['answer_detail'] = detail
++        out['graph_version'] = data['version']
+     if supplement_on():                                 # say plainly when the answer goes beyond the graph
+         beyond = result.get('supplemented') is True or not selected['nodes']
+         out['supplemented'] = beyond
+@@ -682,6 +685,7 @@ def dispatch(action, body, session, call_model):
+                 asked = oracle_guided.questions_asked(history) + 1
+                 return dict(ask=dict(question=decision['question'], options=decision['options'], why=decision['why'],
+                                      intent=decision['intent'], params=decision['params'], action=decision['action'],
++                                     topic=decision.get('topic') or '', search=decision.get('search') or '',
+                                      asked=asked, max=GRAPH_MAX_QUESTIONS if funnel_on() else oracle_guided.MAX_QUESTIONS),
+                             answer=None, map=None, source='knowledge_graph_only')
+         if history is None:
+diff --git a/server/kg_research.py b/server/kg_research.py
+new file mode 100644
+index 0000000..01a4c43
+--- /dev/null
++++ b/server/kg_research.py
+@@ -0,0 +1,193 @@
++# Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · research logs of the Knowledge Graph Oracle chat (schema kg_research, migration 0039)
++"""Private storage for Graph Oracle research logs: the same contract as user_research's Oracle chat capture.
++
++Rows live in schema kg_research (oracle_turns, events, feedback) and belong to the SAME research sessions as the
++classic Oracle (user_research.sessions): one consent, one session lock, one withdrawal that erases everything by
++cascade. Callers own HTTP auth, Origin checks, production-only gating and browser exclusion (research_http).
++Browser-observed, like the classic transcript: not a tamper-proof server audit.
++"""
++import json
++import uuid
++
++import user_research as research
++
++InputError = research.InputError
++QUESTION_TYPES = frozenset(('LOOKUP', 'FORMULATION', 'METHOD', 'LANDSCAPE', 'GAP', 'FIND', 'OUT_OF_SCOPE', 'UNCLEAR'))
++STATUSES = ('submitted', 'complete', 'failed', 'clarification', 'interrupted')
++EVENT_OF = {'complete': 'kg.completed', 'failed': 'kg.failed', 'clarification': 'kg.clarified', 'interrupted': 'kg.interrupted'}
++STAGES = ('Precursors', 'Reactions', 'Volatiles', 'Descriptors', 'Methods')
++BASE = ('session_id', 'consent', 'consent_version', 'full_chat_consent', 'turn_id', 'conversation_id', 'turn_index',
++        'question', 'answer', 'status', 'revision', 'entity_ids', 'truncated')
++OPTIONAL = ('error_code', 'answer_detail', 'topic', 'search_phrase', 'question_type', 'parameters', 'ask_action',
++            'ask_options', 'skipped', 'retrieval', 'supplemented', 'supplement_note', 'evidence_count', 'map_id',
++            'map_title', 'map_stages', 'graph_version', 'duration_ms')
++COLUMNS = ('answer', 'status', 'revision', 'entity_ids', 'error_code', 'truncated', 'answer_detail', 'topic',
++           'search_phrase', 'question_type', 'parameters', 'ask_action', 'ask_options', 'skipped', 'retrieval',
++           'supplemented', 'supplement_note', 'evidence_count', 'map_id', 'map_title', 'map_stages', 'graph_version',
++           'duration_ms')
++
++
++def _text(value, maximum, minimum=0):
++    if not isinstance(value, str) or not minimum <= len(value) <= maximum or any(ord(c) < 32 and c not in '\n\r\t' for c in value):
++        raise InputError('Invalid transcript text.')
++    return value
++
++
++def _texts(value, count, length):
++    if not isinstance(value, list) or len(value) > count:
++        raise InputError('Invalid list.')
++    return list(dict.fromkeys(_text(item, length, 1) for item in value))
++
++
++def _integer(value, maximum):
++    if type(value) is not int or not 0 <= value <= maximum:
++        raise InputError('Research numeric property is outside the supported range.')
++    return value
++
++
++def validate_chat(payload):
++    research._object(payload, BASE + OPTIONAL + research.JOURNEY_FIELDS + ('elapsed_ms',), BASE, max_bytes=393216)
++    sid = research._consent(payload)
++    if payload['full_chat_consent'] is not True:
++        raise InputError('Explicit full-chat consent is required.')
++    turn = {'turn_id': research._uuid(payload['turn_id']), 'conversation_id': research._uuid(payload['conversation_id'])}
++    for key, minimum in (('turn_index', 1), ('revision', 0)):
++        if type(payload[key]) is not int or not minimum <= payload[key] <= 1000000:
++            raise InputError('Invalid turn order.')
++        turn[key] = payload[key]
++    turn['question'] = _text(payload['question'], 12000, 1)
++    turn['answer'] = _text(payload['answer'], 64000)
++    turn['status'] = research._choice(payload['status'], STATUSES)
++    turn['entity_ids'] = _texts(payload['entity_ids'], 100, 300)
++    if type(payload['truncated']) is not bool:
++        raise InputError('Invalid truncation flag.')
++    turn['truncated'] = payload['truncated']
++    turn['error_code'] = research._choice(payload['error_code'], research.ERROR_CODES) if payload.get('error_code') is not None else None
++    turn['answer_detail'] = _text(payload.get('answer_detail') or '', 16000)
++    for key, maximum in (('topic', 300), ('search_phrase', 400), ('supplement_note', 200), ('map_title', 200), ('graph_version', 80)):
++        turn[key] = _text(payload[key], maximum) if payload.get(key) is not None else None
++    turn['question_type'] = research._choice(payload['question_type'], QUESTION_TYPES) if payload.get('question_type') is not None else None
++    turn['ask_action'] = research._choice(payload['ask_action'], ('ask', 'clarify')) if payload.get('ask_action') is not None else None
++    turn['ask_options'] = _texts(payload.get('ask_options') or [], 6, 120)
++    turn['retrieval'] = research._choice(payload['retrieval'], ('lightrag_query', 'keyword')) if payload.get('retrieval') is not None else None
++    for key in ('skipped', 'supplemented'):
++        if payload.get(key) is not None and type(payload[key]) is not bool:
++            raise InputError('Invalid flag.')
++    turn['skipped'] = payload.get('skipped') is True
++    turn['supplemented'] = payload.get('supplemented')
++    turn['evidence_count'] = _integer(payload['evidence_count'], 1000) if payload.get('evidence_count') is not None else None
++    turn['duration_ms'] = _integer(payload['duration_ms'], 3600000) if payload.get('duration_ms') is not None else None
++    turn['map_id'] = research._uuid(payload['map_id']) if payload.get('map_id') is not None else None
++    parameters = payload.get('parameters') or []
++    if not isinstance(parameters, list) or len(parameters) > 8:
++        raise InputError('Invalid parameters.')
++    turn['parameters'] = []
++    for item in parameters:
++        research._object(item, ('name', 'value', 'status'), ('name',), max_bytes=1024)
++        turn['parameters'].append({'name': _text(item['name'], 40, 1),
++                                   'value': _text(item['value'], 80) if item.get('value') is not None else None,
++                                   'status': research._choice(item.get('status', 'given'), ('given', 'implied', 'open', 'missing'))})
++    stages = payload.get('map_stages')
++    if stages is not None:
++        research._object(stages, STAGES, (), max_bytes=8192)
++        stages = {name: _texts(ids, 3, 300) for name, ids in stages.items()}
++    turn['map_stages'] = stages
++    turn.update(research._journey(payload, sid))
++    turn['elapsed_ms'] = research._elapsed(payload.get('elapsed_ms'))
++    turn['consent_version'] = payload['consent_version']
++    return sid, turn
++
++
++def _write_chat(cur, environment, sid, turn):
++    research._session(cur, environment, sid, {key: turn[key] for key in research.JOURNEY_FIELDS if key in turn},
++                      turn.get('consent_version', research.CONSENT_VERSION))   # same lock/tombstone boundary as the classic capture
++    cur.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('kg-research-chat:' + environment + ':' + turn['conversation_id'],))
++    cur.execute('SELECT session_id FROM kg_research.oracle_turns WHERE conversation_id=%s AND environment=%s LIMIT 1',
++                (turn['conversation_id'], environment))
++    previous = cur.fetchone()
++    if previous and str(previous[0]) != sid:
++        raise InputError('Conversation ownership differs.')
++    cur.execute('SELECT session_id,conversation_id,turn_index,question FROM kg_research.oracle_turns WHERE turn_id=%s AND environment=%s',
++                (turn['turn_id'], environment))
++    previous = cur.fetchone()
++    if previous and (str(previous[0]), str(previous[1]), previous[2], previous[3]) != (sid, turn['conversation_id'], turn['turn_index'], turn['question']):
++        raise InputError('Turn identity differs.')
++    new = previous is None
++    values = dict(turn, parameters=json.dumps(turn['parameters']),
++                  map_stages=json.dumps(turn['map_stages']) if turn['map_stages'] is not None else None)
++    cur.execute('''INSERT INTO kg_research.oracle_turns AS existing
++      (turn_id,environment,session_id,conversation_id,turn_index,question,consent_version,elapsed_ms,%s)
++      VALUES(%%s,%%s,%%s,%%s,%%s,%%s,%%s,%%s,%s)
++      ON CONFLICT(turn_id,environment) DO UPDATE SET %s,updated_at=now()
++      WHERE existing.status='submitted' AND EXCLUDED.revision>existing.revision''' % (
++        ','.join(COLUMNS), ','.join(['%s'] * len(COLUMNS)), ','.join('%s=EXCLUDED.%s' % (c, c) for c in COLUMNS)),
++        [turn['turn_id'], environment, sid, turn['conversation_id'], turn['turn_index'], turn['question'],
++         turn.get('consent_version', research.CONSENT_VERSION), turn.get('elapsed_ms')] + [values[c] for c in COLUMNS])
++    result = {'ok': True, 'accepted': cur.rowcount}
++    if not result['accepted']:
++        return result
++    # Lifecycle rows, as the classic Oracle's oracle.submitted / oracle.completed / oracle.failed events.
++    names = (['kg.submitted'] if new else []) + ([EVENT_OF[turn['status']]] if turn['status'] in EVENT_OF else [])
++    for name in names:
++        terminal = name != 'kg.submitted'
++        cur.execute('''INSERT INTO kg_research.events(event_id,environment,session_id,name,duration_ms,error_code,evidence_count,elapsed_ms,turn_id)
++                       VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
++                    (str(uuid.uuid4()), environment, sid, name, turn['duration_ms'] if terminal else None,
++                     turn['error_code'] if terminal else None, turn['evidence_count'] if terminal else None,
++                     turn.get('elapsed_ms'), turn['turn_id']))
++    if turn['status'] == 'complete' and turn['answer'].strip():
++        cur.execute("""UPDATE kg_research.oracle_turns SET answer_number=(
++                         SELECT GREATEST(COALESCE(MAX(answer_number)+1, 0), COUNT(*))
++                         FROM kg_research.oracle_turns
++                         WHERE session_id=%s AND environment=%s AND status='complete' AND answer ~ '[^[:space:]]')
++                       WHERE turn_id=%s AND environment=%s""", (sid, environment, turn['turn_id'], environment))
++    return result
++
++
++def write_chat(db_url, app_env, payload):
++    sid, turn = validate_chat(payload)
++    with research.transaction(db_url) as cur:
++        return _write_chat(cur, research._environment(app_env), sid, turn)
++
++
++def validate_feedback(payload):
++    fields = ('session_id', 'event_id', 'consent', 'consent_version', 'full_chat_consent', 'rating', 'category', 'comment',
++              'elapsed_ms', 'turn_id', 'conversation_id', 'map_id', 'entity_ids')
++    research._object(payload, fields + research.JOURNEY_FIELDS, ('session_id', 'event_id', 'consent', 'consent_version', 'category'))
++    sid = research._consent(payload)
++    identity = research._journey(payload, sid)
++    comment = _text(payload.get('comment') or '', 2000).strip()
++    if comment and payload.get('full_chat_consent') is not True:
++        raise InputError('Explicit full-chat consent is required for written feedback.')
++    rating = research._choice(payload['rating'], ('helpful', 'neutral', 'unhelpful')) if payload.get('rating') is not None else None
++    if rating is None and not comment:
++        raise InputError('Feedback needs a rating or a comment.')
++    context = {}
++    for key in ('turn_id', 'conversation_id', 'map_id'):
++        if payload.get(key) is not None:
++            context[key] = research._uuid(payload[key])
++    if payload.get('entity_ids'):
++        context['entity_ids'] = _texts(payload['entity_ids'], 30, 300)
++    return sid, {'event_id': research._uuid(payload['event_id']), 'rating': rating,
++                 'category': research._choice(payload['category'], ('map', 'answer', 'other')), 'comment': comment,
++                 'elapsed_ms': research._elapsed(payload.get('elapsed_ms')), 'context': context}, identity
++
++
++def _write_feedback(cur, environment, sid, feedback, identity, version):
++    research._session(cur, environment, sid, identity, version)
++    cur.execute('''INSERT INTO kg_research.feedback(event_id,environment,session_id,rating,category,comment,elapsed_ms,context)
++                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s::jsonb) ON CONFLICT(event_id,environment) DO NOTHING''',
++                (feedback['event_id'], environment, sid, feedback['rating'], feedback['category'], feedback['comment'],
++                 feedback['elapsed_ms'], json.dumps(feedback['context'])))
++    accepted = cur.rowcount
++    if accepted:
++        cur.execute('''INSERT INTO kg_research.events(event_id,environment,session_id,name,elapsed_ms,turn_id)
++                       VALUES(%s,%s,%s,'kg.feedback',%s,%s)''',
++                    (str(uuid.uuid4()), environment, sid, feedback['elapsed_ms'], feedback['context'].get('turn_id')))
++    return {'ok': True, 'accepted': accepted, 'duplicate': 1 - accepted}
++
++
++def write_feedback(db_url, app_env, payload):
++    sid, feedback, identity = validate_feedback(payload)
++    with research.transaction(db_url) as cur:
++        return _write_feedback(cur, research._environment(app_env), sid, feedback, identity, payload['consent_version'])
+diff --git a/server/research_http.py b/server/research_http.py
+index 8aed0f4..f602905 100644
+--- a/server/research_http.py
++++ b/server/research_http.py
+@@ -1,4 +1,4 @@
+-# Last updated: 2026-10-31 · Self-reported name linked immutably to one research session.
++# Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · + /api/research/kg-chat and /api/research/kg-feedback (Graph Oracle research logs). Prior: 2026-10-31 · Self-reported name linked immutably to one research session.
+ """HTTP glue only. The caller MUST apply its existing site-password gate first.
+ 
+ Storage and consent validation live in user_research. No model client, database
+@@ -53,6 +53,8 @@ _POST_ROUTES = {
+     "/api/research/name": "name_session",
+     "/api/research/events": "write_events",
+     "/api/research/chat": "write_chat",
++    "/api/research/kg-chat": "write_kg_chat",
++    "/api/research/kg-feedback": "write_kg_feedback",
+     "/api/research/feedback": "write_feedback",
+     "/api/research/withdraw": "withdraw",
+ }
+@@ -229,7 +231,7 @@ def handle(handler, method, path, module, database_url, app_env, environ, flag_e
+         return _error(handler, 503, "research_unavailable", "Research settings are temporarily unavailable.", close=True)
+     if path != "/api/research/withdraw" and not enabled:
+         return _error(handler, 404, "research_disabled", "Research capture is disabled.", close=True)
+-    payload, error = _read_payload(handler, withdrawal=path == "/api/research/withdraw", max_bytes=393216 if path=="/api/research/chat" else MAX_BODY_BYTES)
++    payload, error = _read_payload(handler, withdrawal=path == "/api/research/withdraw", max_bytes=393216 if path in ("/api/research/chat", "/api/research/kg-chat") else MAX_BODY_BYTES)
+     if error:
+         return _error(handler, *error, close=True)
+     try:
+diff --git a/server/user_research.py b/server/user_research.py
+index 392606f..821d3d7 100644
+--- a/server/user_research.py
++++ b/server/user_research.py
+@@ -1,4 +1,4 @@
+-# Last updated: 2026-10-31 · Self-reported name linked immutably to one research session.
++# Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · + write_kg_chat / write_kg_feedback: Graph Oracle research logs (server/kg_research.py, schema kg_research). Prior: 2026-10-31 · Self-reported name linked immutably to one research session.
+ """Private server-side storage; callers own HTTP auth, Origin checks and feature gating.
+ 
+ Transcript capture requires a versioned research policy and enabled full-chat field.
+@@ -440,3 +440,14 @@ def write_chat(db_url,app_env,payload):
+     sid,turn=validate_chat(payload)
+     with transaction(db_url) as cur:return _write_chat(cur,_environment(app_env),sid,turn)
+ 
++
++# Knowledge Graph Oracle logs: same sessions, consent and withdrawal; own tables (schema kg_research).
++def write_kg_chat(db_url, app_env, payload):
++    import kg_research
++    return kg_research.write_chat(db_url, app_env, payload)
++
++
++def write_kg_feedback(db_url, app_env, payload):
++    import kg_research
++    return kg_research.write_feedback(db_url, app_env, payload)
++
+diff --git a/tests/test_kg_research.py b/tests/test_kg_research.py
+new file mode 100644
+index 0000000..5b8f542
+--- /dev/null
++++ b/tests/test_kg_research.py
+@@ -0,0 +1,156 @@
++# Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · Graph Oracle research logs: validation, storage, lifecycle events, erasure.
++"""kg_research mirrors the classic Oracle chat capture for the Knowledge Graph Oracle. Database checks are opt-in and
++rollback-only (USER_RESEARCH_TEST_DB_URL), like tests/test_oracle_chat_research.py; never point them at production."""
++from pathlib import Path
++import os, sys, uuid, unittest
++sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'server')]
++import user_research as research
++import kg_research as kg
++import research_http
++
++
++def payload(**change):
++    p = {'session_id': str(uuid.uuid4()), 'consent': True, 'consent_version': research.CONSENT_VERSION, 'full_chat_consent': True,
++         'turn_id': str(uuid.uuid4()), 'conversation_id': str(uuid.uuid4()), 'turn_index': 1, 'question': 'burger flavour',
++         'answer': '', 'status': 'submitted', 'revision': 0, 'entity_ids': [], 'truncated': False}
++    p.update(change)
++    return p
++
++
++COMPLETE = dict(status='complete', revision=1, answer='Combine [cysteine] with [ribose]. Next step: run GC-MS.',
++                answer_detail='Working from: roasted note.', entity_ids=['cysteine', 'ribose', 'cysteine'], topic='roasted notes in a burger',
++                search_phrase='Maillard roasted notes cysteine ribose', question_type='FORMULATION',
++                parameters=[{'name': 'Target note', 'value': 'roasted', 'status': 'given'}], retrieval='lightrag_query',
++                supplemented=True, supplement_note='Strecker background', evidence_count=27, map_id=str(uuid.uuid4()),
++                map_title='Roasted notes', map_stages={'Precursors': ['cysteine', 'ribose']}, graph_version='abc123', duration_ms=8200)
++
++
++class ValidationTests(unittest.TestCase):
++    def test_consent_and_chat_text_choice_are_mandatory(self):
++        for change in ({'full_chat_consent': False}, {'consent': False}, {'consent_version': '2026-10-29'}):
++            with self.assertRaises(research.InputError):
++                kg.validate_chat(payload(**change))
++
++    def test_complete_turn_keeps_all_graph_fields(self):
++        sid, turn = kg.validate_chat(payload(**COMPLETE))
++        self.assertEqual(turn['entity_ids'], ['cysteine', 'ribose'])             # de-duplicated, order kept
++        for key in ('topic', 'search_phrase', 'question_type', 'retrieval', 'supplemented', 'supplement_note', 'evidence_count',
++                    'map_id', 'map_title', 'map_stages', 'graph_version', 'duration_ms', 'answer_detail'):
++            self.assertEqual(turn[key], COMPLETE[key])
++        self.assertEqual(turn['parameters'], COMPLETE['parameters'])
++
++    def test_bounds_and_unknown_fields_are_rejected(self):
++        for change in ({'question': ''}, {'question': 'x' * 12001}, {'answer': 'x' * 64001}, {'answer_detail': 'x' * 16001},
++                       {'entity_ids': ['x'] * 0 + [str(i) for i in range(101)]}, {'entity_ids': [1]}, {'topic': 'x' * 301},
++                       {'question_type': 'CHAT'}, {'retrieval': 'guess'}, {'ask_action': 'tell'}, {'ask_options': ['a'] * 7 + ['b']},
++                       {'map_id': 'not-a-uuid'}, {'map_stages': {'Sauces': ['x']}}, {'map_stages': {'Precursors': ['a', 'b', 'c', 'd']}},
++                       {'parameters': [{'name': 'pH', 'status': 'guessed'}]}, {'evidence_count': 1001}, {'duration_ms': -1},
++                       {'supplemented': 'yes'}, {'status': 'done'}, {'error_code': 'boom'}, {'question': 'bad\x00text'}, {'prompt': 'extra'}):
++            with self.assertRaises(research.InputError, msg=str(change)[:60]):
++                kg.validate_chat(payload(**change))
++
++    def test_clarification_turn(self):
++        sid, turn = kg.validate_chat(payload(status='clarification', revision=1, answer='Which side?\nOptions: a | b',
++                                             ask_action='clarify', ask_options=['Maillard and roasted notes', 'Off-notes']))
++        self.assertEqual((turn['ask_action'], turn['ask_options']), ('clarify', ['Maillard and roasted notes', 'Off-notes']))
++
++    def test_feedback_needs_a_rating_or_a_comment_and_text_needs_the_chat_choice(self):
++        base = {'session_id': str(uuid.uuid4()), 'event_id': str(uuid.uuid4()), 'consent': True,
++                'consent_version': research.CONSENT_VERSION, 'category': 'map'}
++        with self.assertRaises(research.InputError):
++            kg.validate_feedback(dict(base))
++        with self.assertRaises(research.InputError):
++            kg.validate_feedback(dict(base, comment='Wrong precursor'))
++        with self.assertRaises(research.InputError):
++            kg.validate_feedback(dict(base, rating='helpful', category='science'))
++        sid, feedback, _ = kg.validate_feedback(dict(base, rating='helpful', map_id=str(uuid.uuid4())))
++        self.assertEqual(feedback['rating'], 'helpful')
++        sid, feedback, _ = kg.validate_feedback(dict(base, comment=' Wrong precursor ', full_chat_consent=True, entity_ids=['cysteine']))
++        self.assertEqual((feedback['comment'], feedback['context']['entity_ids']), ('Wrong precursor', ['cysteine']))
++
++    def test_routes_exist_behind_the_same_production_gate(self):
++        self.assertEqual(research_http._POST_ROUTES['/api/research/kg-chat'], 'write_kg_chat')
++        self.assertEqual(research_http._POST_ROUTES['/api/research/kg-feedback'], 'write_kg_feedback')
++        self.assertTrue(callable(research.write_kg_chat) and callable(research.write_kg_feedback))
++
++
++@unittest.skipUnless(os.environ.get('USER_RESEARCH_TEST_DB_URL'), 'Rollback-only database checks are opt-in.')
++class DatabaseTests(unittest.TestCase):
++    def setUp(self):
++        import psycopg2
++        self.conn = psycopg2.connect(os.environ['USER_RESEARCH_TEST_DB_URL'], connect_timeout=5)
++        self.cur = self.conn.cursor()
++        self.p = payload()
++
++    def tearDown(self):
++        self.conn.rollback()
++        self.conn.close()
++
++    def write(self, **change):
++        sid, turn = kg.validate_chat(dict(self.p, **change))
++        return kg._write_chat(self.cur, 'prod', sid, turn)
++
++    def one(self, sql, *args):
++        self.cur.execute(sql, args)
++        return self.cur.fetchone()
++
++    def test_submit_then_complete_stores_every_field_and_two_events(self):
++        self.assertEqual(self.write()['accepted'], 1)
++        self.assertEqual(self.write(**COMPLETE)['accepted'], 1)
++        row = self.one('''SELECT status,answer,answer_detail,entity_ids,topic,search_phrase,question_type,parameters,retrieval,supplemented,
++                          supplement_note,evidence_count,map_title,map_stages,graph_version,duration_ms,answer_number,skipped
++                          FROM kg_research.oracle_turns WHERE turn_id=%s''', self.p['turn_id'])
++        self.assertEqual(row[:7], ('complete', COMPLETE['answer'], COMPLETE['answer_detail'], ['cysteine', 'ribose'],
++                                   COMPLETE['topic'], COMPLETE['search_phrase'], 'FORMULATION'))
++        self.assertEqual(row[7], COMPLETE['parameters'])
++        self.assertEqual(row[8:], ('lightrag_query', True, 'Strecker background', 27, 'Roasted notes',
++                                   {'Precursors': ['cysteine', 'ribose']}, 'abc123', 8200, 1, False))
++        self.cur.execute('SELECT name,duration_ms,evidence_count FROM kg_research.events WHERE turn_id=%s ORDER BY name', (self.p['turn_id'],))
++        self.assertEqual(self.cur.fetchall(), [('kg.completed', 8200, 27), ('kg.submitted', None, None)])
++
++    def test_terminal_answers_are_immutable_and_retries_add_no_events(self):
++        self.write(); self.write(**COMPLETE)
++        self.assertEqual(self.write(**dict(COMPLETE, revision=2, answer='changed'))['accepted'], 0)
++        self.assertEqual(self.one('SELECT answer FROM kg_research.oracle_turns WHERE turn_id=%s', self.p['turn_id'])[0], COMPLETE['answer'])
++        self.assertEqual(self.one('SELECT count(*) FROM kg_research.events WHERE turn_id=%s', self.p['turn_id'])[0], 2)
++
++    def test_clarification_and_failure_events(self):
++        self.write(); self.write(status='clarification', revision=1, answer='Which side?', ask_action='clarify', ask_options=['a', 'b'])
++        other = dict(turn_id=str(uuid.uuid4()), turn_index=2)
++        self.write(**other); self.write(**dict(other, status='failed', revision=1, error_code='model_unavailable', duration_ms=900))
++        self.cur.execute('SELECT name,error_code FROM kg_research.events WHERE session_id=%s ORDER BY name', (self.p['session_id'],))
++        self.assertEqual(self.cur.fetchall(), [('kg.clarified', None), ('kg.failed', 'model_unavailable'), ('kg.submitted', None), ('kg.submitted', None)])
++
++    def test_another_session_cannot_write_into_a_conversation(self):
++        self.write()
++        with self.assertRaises(research.InputError):
++            self.write(session_id=str(uuid.uuid4()), turn_id=str(uuid.uuid4()), turn_index=2)
++
++    def test_feedback_row_and_event(self):
++        self.write()
++        sid, feedback, identity = kg.validate_feedback({'session_id': self.p['session_id'], 'event_id': str(uuid.uuid4()), 'consent': True,
++            'consent_version': research.CONSENT_VERSION, 'category': 'map', 'rating': 'helpful', 'turn_id': self.p['turn_id'],
++            'conversation_id': self.p['conversation_id']})
++        self.assertEqual(kg._write_feedback(self.cur, 'prod', sid, feedback, identity, research.CONSENT_VERSION)['accepted'], 1)
++        self.assertEqual(kg._write_feedback(self.cur, 'prod', sid, feedback, identity, research.CONSENT_VERSION)['duplicate'], 1)
++        self.assertEqual(self.one("SELECT rating,category,context->>'turn_id' FROM kg_research.feedback WHERE session_id=%s", sid),
++                         ('helpful', 'map', self.p['turn_id']))
++        self.assertEqual(self.one("SELECT count(*) FROM kg_research.events WHERE session_id=%s AND name='kg.feedback'", sid)[0], 1)
++
++    def test_withdrawal_erases_graph_logs_and_blocks_late_writes(self):
++        self.write(); self.write(**COMPLETE)
++        research._withdraw(self.cur, 'prod', self.p['session_id'])
++        for table in ('oracle_turns', 'events', 'feedback'):
++            self.assertEqual(self.one('SELECT count(*) FROM kg_research.' + table + ' WHERE session_id=%s', self.p['session_id'])[0], 0)
++        with self.assertRaises(research.WithdrawnError):
++            self.write(turn_id=str(uuid.uuid4()), turn_index=2)
++
++    def test_development_rows_are_refused_by_the_database(self):
++        import psycopg2
++        sid, turn = kg.validate_chat(self.p)
++        with self.assertRaises(psycopg2.Error):
++            kg._write_chat(self.cur, 'dev', sid, turn)
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/tests/test_user_research_client.cjs b/tests/test_user_research_client.cjs
+index d4f3bcf..e3dcde7 100644
+--- a/tests/test_user_research_client.cjs
++++ b/tests/test_user_research_client.cjs
+@@ -143,6 +143,33 @@ const COMMENT = 'EXPLICIT_FEEDBACK_COMMENT_2859';
+  const blocked=await fixture({blockPosthog:true});await blocked.page.locator('[data-research-accept]').click();await blocked.page.locator('[data-research-close]').click();await blocked.ask(PRIVATE);assert(blocked.events().some(e=>e.name==='oracle.completed'));assert.equal(await blocked.page.evaluate(()=>window.__phInitCount),undefined);await blocked.context.close();
+  const race=await fixture({delayPosthog:600,noClarity:true});await race.page.locator('[data-research-accept]').click();await race.page.locator('[data-research-stop]').click();await race.page.waitForTimeout(850);assert.equal(await race.page.evaluate(()=>window.__phInitCount),undefined,'withdraw during SDK loading cannot initialize tracking');assert.equal(await race.page.evaluate(()=>window.MCResearch.startOracle()),null);await race.context.close();
+  const pending=await fixture({enabled:false,pending:true});await pending.page.locator('#mcResearchButton').click();assert(await pending.page.locator('[data-research-stop]').isVisible());assert(await pending.page.locator('[data-research-accept]').isDisabled());await pending.page.locator('[data-research-stop]').click();await pending.page.waitForTimeout(200);assert(pending.records.some(r=>r.path==='/api/research/withdraw'));await pending.context.close();
++ // Graph Oracle research logs (2026-12-01): the module reports turns through MCResearch; same production/consent gate.
++ const kgDev=await fixture({demo:true,environment:'dev'});await kgDev.page.waitForTimeout(250);
++ assert.equal(await kgDev.page.evaluate(()=>window.MCResearch.startGraph('burger flavour','chat-1')),null,'development never logs graph turns');
++ assert.equal(kgDev.records.length,0);await kgDev.context.close();
++ const kg=await fixture({demo:true,environment:'prod'});
++ await kg.page.waitForFunction(()=>sessionStorage.getItem('mc_research_consent_v1')==='2026-10-29-demo-v1:yes');await kg.page.waitForTimeout(400);
++ await kg.page.evaluate(()=>{
++  const first=window.MCResearch.startGraph('burger flavour','chat-1');
++  window.MCResearch.finishGraph(first,{status:'clarification',answer:'Which side?\nOptions: a | b',ask_action:'clarify',ask_options:['Maillard and roasted notes','Off-notes'],topic:'burger flavour'});
++  const second=window.MCResearch.startGraph('Maillard and roasted notes','chat-1',{skip:false});
++  window.MCResearch.finishGraph(second,{status:'complete',answer:'Combine [cysteine] with [ribose].',answer_detail:'Detail.',entity_ids:['cysteine','ribose','cysteine'],evidence_count:27,
++   retrieval:'lightrag_query',topic:'roasted notes',search_phrase:'maillard roasted',question_type:'FORMULATION',parameters:[{name:'Target note',value:'roasted',status:'given'}],
++   supplemented:true,supplement_note:'Strecker',map_id:crypto.randomUUID(),map_title:'Roasted',map_stages:{Precursors:['cysteine'],Sauces:['x']},graph_version:'abc'});
++  window.MCResearch.graphFeedback({chatKey:'chat-1',category:'map',rating:'helpful'});
++ });
++ await kg.page.waitForTimeout(400);
++ const kgPosts=kg.records.filter(r=>r.path==='/api/research/kg-chat').map(r=>r.body);
++ assert.deepEqual(kgPosts.map(b=>[b.turn_index,b.status,b.revision]),[[1,'submitted',0],[1,'clarification',1],[2,'submitted',0],[2,'complete',1]]);
++ assert.equal(new Set(kgPosts.map(b=>b.conversation_id)).size,1,'one conversation per graph chat');
++ assert.equal(kgPosts[1].ask_action,'clarify');assert.deepEqual(kgPosts[1].ask_options,['Maillard and roasted notes','Off-notes']);
++ const done=kgPosts[3];
++ assert.deepEqual(done.entity_ids,['cysteine','ribose']);assert.equal(done.evidence_count,27);assert.equal(done.topic,'roasted notes');
++ assert.equal(done.search_phrase,'maillard roasted');assert.equal(done.supplemented,true);assert.deepEqual(done.map_stages,{Precursors:['cysteine']});
++ assert.equal(done.full_chat_consent,true);assert.equal(typeof done.duration_ms,'number');assert.equal(done.answer_detail,'Detail.');
++ const kgFeedback=kg.records.filter(r=>r.path==='/api/research/kg-feedback').map(r=>r.body);
++ assert.equal(kgFeedback.length,1);assert.equal(kgFeedback[0].rating,'helpful');assert.equal(kgFeedback[0].turn_id,done.turn_id);
++ assert.deepEqual(kg.errors,[]);await kg.context.close();
+  console.log(JSON.stringify({source:SOURCE,preConsentNoCollection:true,bodyMaskedBeforeSDK:true,oracleSuccessAndSSEFailures:true,feedbackOnlyFirstParty:true,explicitRating:true,withdrawStopsAndRetries:true,disabledNoCollection:true,unsafeURLSkipsSDK:true,pendingDeletionWhenDisabled:true,freshProviderConsent:true,posthogStrictWhitelist:true,posthogMissingOrBlockedSafe:true,posthogOptoutRaceSafe:true,zeroPageErrors:true}));
+  } finally { await browser.close(); }
+ })().catch(e=>{console.error(e);process.exit(1);});
+-- 
+2.43.0
+

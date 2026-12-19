@@ -1,0 +1,1010 @@
+From 8cc67a3047dc7cd30ba4ef089e251c2cdafad2c9 Mon Sep 17 00:00:00 2001
+From: "Lior Teper (via Claude)" <noreply@anthropic.com>
+Date: Thu, 3 Dec 2026 22:08:53 +0100
+Subject: [PATCH] Per-person audit, mandatory organisation and role, process
+ map hidden on landing, demo profile card switch
+
+- Sign-up pop-up asks for organisation and role; the server refuses a registration without them.
+- Audit trail per person: account events (migration 0042), questions on the team key and Graph Oracle
+  questions logged to the signed-in person; admin-only page /app/internal/user-audit.html (AUDIT_ADMIN_EMAILS).
+- Process map (Oracle panel and Graph Oracle rail) starts hidden; a side tab opens it. Fixes Hide not hiding.
+- New switch sidebar_profile_card (dev off): the hard-coded sample person in the sidebar.
+- Claude link refusal wording no longer suggests a request is waiting for the team.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_016zLrAioD466oRJrYG368aU
+---
+ Release Center/features.json              |  22 +++-
+ app/assets/account-menu.js                |   2 +
+ app/assets/oracle-process-map.js          |   7 +-
+ app/assets/user-landing.js                |  11 +-
+ app/assets/user-profile.js                |   5 +
+ app/internal/user-audit.html              | 151 ++++++++++++++++++++++
+ app/meatcode_mockup.html                  |  11 +-
+ app/modules/graph-oracle.css              |  14 ++
+ app/modules/graph-oracle.html             |   8 +-
+ app/modules/graph-oracle.js               |   9 ++
+ db/migrations/0042_app_audit_log.sql      |  15 +++
+ platform_docs/USER_LANDING_AND_PROFILE.md |  26 +++-
+ server/claude_link.py                     |   2 +-
+ server/graph_oracle.py                    |   6 +
+ server/meatcode_server.py                 |  68 +++++++++-
+ server/usage_log.py                       |   2 +-
+ server/user_accounts.py                   |  85 +++++++++++-
+ tests/accounts_fakes.py                   |  21 +++
+ tests/test_oracle_process_map_wiring.py   |   2 +-
+ tests/test_user_landing_profile.py        | 112 +++++++++++++++-
+ 20 files changed, 554 insertions(+), 25 deletions(-)
+ create mode 100644 app/internal/user-audit.html
+ create mode 100644 db/migrations/0042_app_audit_log.sql
+
+diff --git a/Release Center/features.json b/Release Center/features.json
+index 5220bcc..0f0cc20 100644
+--- a/Release Center/features.json	
++++ b/Release Center/features.json	
+@@ -18,7 +18,7 @@
+       "dev": "boolean — ON in the dev environment.",
+       "prod": "boolean — ON in production."
+     },
+-    "last_updated": "2026-12-03 UTC · Claude (Fable 5.2) · add user_landing, user_profile and ui_refresh (all off in dev and prod until Lior switches them on); preserve every existing switch."
++    "last_updated": "2026-12-03 UTC · Claude (Fable 5.2) · sidebar_profile_card (the demo person card; dev off); user_landing asks for organisation and role. Prev: 2026-12-03 UTC · Claude (Fable 5.2) · add user_landing, user_profile and ui_refresh (all off in dev and prod until Lior switches them on); preserve every existing switch."
+   },
+   "flags": {
+     "new_logo": {
+@@ -499,7 +499,7 @@
+     },
+     "user_landing": {
+       "label": "Sign-up / sign-in pop-up (gate)",
+-      "description": "On entering MeatCODE a pop-up asks the person to register (email, password, password again) or sign in. Until then the platform's API refuses them. Works with or without the Profile switch.",
++      "description": "On entering MeatCODE a pop-up asks the person to register (email, password, password again, organisation, role) or sign in. Until then the platform's API refuses them. Works with or without the Profile switch.",
+       "kind": "feature",
+       "added": "2026-12-03",
+       "status": "preview",
+@@ -510,7 +510,8 @@
+       },
+       "note": "Switch ON locks everyone on that site until they register, the team included. Set ACCOUNTS_DATABASE_URL first so credentials go to the user-accounts Neon branch. On staging anyone past the site password may register; production keeps invitation-only sign-up. No email verification yet. See platform_docs/USER_LANDING_AND_PROFILE.md.",
+       "dev": false,
+-      "prod": false
++      "prod": false,
++      "updated": "2026-12-03"
+     },
+     "user_profile": {
+       "label": "Personal card + profile",
+@@ -541,6 +542,21 @@
+       "note": "ROLLBACK: switch this OFF to return to the previous UI at once. Nothing is deleted; the old styles stay in place underneath.",
+       "dev": false,
+       "prod": false
++    },
++    "sidebar_profile_card": {
++      "label": "Demo profile card (sidebar)",
++      "description": "The sample person card at the bottom of the left sidebar (a hard-coded demo name, role and university). Switch OFF to hide it.",
++      "kind": "feature",
++      "added": "2026-12-03",
++      "status": "placeholder",
++      "where": {
++        "screen": "All screens",
++        "spot": "Bottom of the left sidebar: .user-card.",
++        "file": "app/meatcode_mockup.html"
++      },
++      "note": "Illustrative only: it is not the signed-in person. The real personal card is the Personal card + profile switch. Stays visible when Individual accounts turns it into the account menu.",
++      "dev": false,
++      "prod": true
+     }
+   }
+ }
+diff --git a/app/assets/account-menu.js b/app/assets/account-menu.js
+index 088790a..ce35934 100644
+--- a/app/assets/account-menu.js
++++ b/app/assets/account-menu.js
+@@ -186,6 +186,7 @@
+   /* ── make the card real ─────────────────────────────────────────────── */
+   function personalize(card) {
+     if (card.classList.contains('mc-acct')) return;
++    if (!ME.signed_in && !document.body.classList.contains('ff-sidebar_profile_card')) return;   // team view: the demo person shows only when its switch is on
+     card.classList.add('mc-acct'); card.setAttribute('role', 'button'); card.tabIndex = 0;
+     card.setAttribute('aria-haspopup', 'dialog'); card.setAttribute('aria-expanded', 'false'); card.title = 'Your profile';
+     if (!ME.signed_in) return;                               // team: card keeps its demo text, only the pop-out is added
+@@ -199,6 +200,7 @@
+   function start() {
+     fetch('/api/account/me', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+       if (!d || !d.enabled || !(d.signed_in || d.team)) return;   // accounts off, or neither a person nor the team: leave the product untouched
++      if (d.features && !d.features.accounts) return;             // only the sign-up pop-up / personal card are on: they have their own button, the sidebar card stays as it is
+       ME = d; injectStyle();
+       Array.prototype.forEach.call(document.querySelectorAll('.user-card'), personalize);
+       document.addEventListener('click', function (e) {
+diff --git a/app/assets/oracle-process-map.js b/app/assets/oracle-process-map.js
+index 99d828b..5fa94b9 100644
+--- a/app/assets/oracle-process-map.js
++++ b/app/assets/oracle-process-map.js
+@@ -10,8 +10,10 @@
+   let panel, tab, body, title, note, loaded = false, pending = null, shown = null, serial = 0;
+ 
+   function flagOn() { return document.body.classList.contains('ff-graph_oracle'); }
+-  function isOpen() { try { return localStorage.getItem(OPEN_KEY) !== '0'; } catch (e) { return true; } }
+-  function setOpen(value) { try { localStorage.setItem(OPEN_KEY, value ? '1' : '0'); } catch (e) {} apply(); if (value && pending) load(pending); }
++  // 2026-12-03 · hidden on every landing: the 'Process map' tab at the right edge opens it for this visit (not remembered).
++  let openNow = false;
++  function isOpen() { return openNow; }
++  function setOpen(value) { openNow = !!value; apply(); if (value && pending) load(pending); }
+ 
+   function session() {
+     let id = null;
+@@ -36,6 +38,7 @@
+     own.textContent =
+       '.opm-panel{position:fixed;right:16px;top:84px;bottom:16px;width:286px;z-index:40;display:flex;flex-direction:column;' +
+       'background:var(--bg,#FAF6EF);border:1px solid var(--line,#E5DDD0);border-radius:16px;box-shadow:var(--shadow-lg,0 10px 32px rgba(0,67,64,.12));overflow:hidden}' +
++      '.opm-panel[hidden],.opm-tab[hidden]{display:none !important}' +   /* display:flex above would otherwise beat the hidden attribute */
+       '.opm-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:16px 16px 6px}' +
+       '.opm-eyebrow{font-size:10px;letter-spacing:.14em;font-weight:bold;color:var(--wine,#00736E)}' +
+       '.opm-title{font-size:15px;line-height:1.4;margin:6px 0 0;color:var(--ink,#1A1A1A)}' +
+diff --git a/app/assets/user-landing.js b/app/assets/user-landing.js
+index bed47bf..50a0320 100644
+--- a/app/assets/user-landing.js
++++ b/app/assets/user-landing.js
+@@ -73,6 +73,10 @@
+         mode === 'signup' ? 'At least ' + min + ' characters.' : null));
+       if (mode === 'signup') {
+         form.appendChild(field('Password again', 'password_confirm', 'password', 'new-password'));
++        if (!ME || ME.require_profile !== false) {            // mandatory: the server refuses a registration without them
++          form.appendChild(field('Organisation', 'organization', 'text', 'organization', 'Company, university or institute.'));
++          form.appendChild(field('Role', 'job_title', 'text', 'organization-title', 'For example: food scientist, R&D manager, student.'));
++        }
+         if (invite) form.appendChild(field('Invitation code', 'invite_code', 'text', 'off', 'From the MeatCODE team.'));
+       }
+       var err = el('div', { class: 'err', role: 'alert', 'aria-live': 'assertive' });
+@@ -82,7 +86,7 @@
+       form.addEventListener('submit', function (e) { e.preventDefault(); submit(form, err, go, min); });
+     }
+     box.appendChild(form);
+-    box.appendChild(el('p', { class: 'foot' }, 'Your password is stored only as a one-way hash' + (ME && ME.separate_store ? ', in a database separate from the scientific data.' : '.')));
++    box.appendChild(el('p', { class: 'foot' }, 'Your password is stored only as a one-way hash' + (ME && ME.separate_store ? ', in a database separate from the scientific data.' : '.') + ' Your sessions, questions and answers are saved with your account and can be reviewed by the MeatCODE team.'));
+     var first = form.querySelector('input'); if (first) first.focus();
+   }
+   function submit(form, err, go, min) {
+@@ -94,6 +98,11 @@
+     if (mode === 'signup') {
+       if ((v.password || '').length < min) return bad('password', 'Use a password of at least ' + min + ' characters.');
+       if (v.password !== v.password_confirm) return bad('password_confirm', 'The two passwords do not match.');
++      if (form.querySelector('[name=organization]')) {
++        v.organization = (v.organization || '').trim(); v.job_title = (v.job_title || '').trim();
++        if (v.organization.length < 2) return bad('organization', 'Enter your organisation.');
++        if (v.job_title.length < 2) return bad('job_title', 'Enter your role.');
++      }
+     } else if (!v.password) return bad('password', 'Enter your password.');
+     busy = true; go.disabled = true; err.textContent = '';
+     api(mode === 'signup' ? '/api/account/signup' : '/api/account/login', v).then(function (r) {
+diff --git a/app/assets/user-profile.js b/app/assets/user-profile.js
+index 9be8904..c7c95c3 100644
+--- a/app/assets/user-profile.js
++++ b/app/assets/user-profile.js
+@@ -83,6 +83,11 @@
+     var o = el('button', { type: 'button', class: 'mc-pbtn quiet' }, 'Sign out');
+     o.addEventListener('click', function () { signOut(o); });
+     acts.appendChild(p); acts.appendChild(o); card.appendChild(acts);
++    if (ME && ME.audit_admin) {                                // only for the people named in AUDIT_ADMIN_EMAILS
++      var au = el('a', { class: 'mc-paudit', href: '/app/internal/user-audit.html' }, 'User audit');
++      au.style.cssText = 'display:block;padding:0 16px 14px;font-size:13px;color:var(--mcP)';
++      card.appendChild(au);
++    }
+     document.body.appendChild(card);
+     var r = btn.getBoundingClientRect();
+     card.style.top = Math.round(r.bottom + 8) + 'px';
+diff --git a/app/internal/user-audit.html b/app/internal/user-audit.html
+new file mode 100644
+index 0000000..10691b3
+--- /dev/null
++++ b/app/internal/user-audit.html
+@@ -0,0 +1,151 @@
++<!doctype html>
++<!-- Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · NEW: user audit. One person's sessions, account events and questions, for the people named in AUDIT_ADMIN_EMAILS only (GET /api/admin/audit/users, /api/admin/audit/user?id=). The page holds no data; everyone else gets "not available". -->
++<html lang="en">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width,initial-scale=1">
++<meta name="referrer" content="no-referrer">
++<meta name="robots" content="noindex">
++<title>User audit · MeatCODE</title>
++<style>
++:root{--bg:#f7f8f8;--card:#fff;--ink:#12201f;--dim:#5c6b69;--line:#e1e6e5;--teal:#367b88;--deep:#1f5560;--soft:#e6f1f3;--bad:#a34737}
++*{box-sizing:border-box}
++body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
++header{display:flex;align-items:center;gap:16px;padding:16px 24px;background:var(--card);border-bottom:1px solid var(--line)}
++header h1{font-size:19px;margin:0;font-weight:600}
++header a{margin-left:auto;color:var(--deep)}
++.wrap{display:grid;grid-template-columns:320px minmax(0,1fr);min-height:calc(100vh - 62px)}
++.people{background:var(--card);border-right:1px solid var(--line);padding:16px;overflow:auto}
++.people input{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;font:inherit;margin-bottom:12px}
++.person{display:block;width:100%;text-align:left;min-height:44px;padding:10px 12px;border:1px solid transparent;border-radius:10px;background:none;font:inherit;color:inherit;cursor:pointer}
++.person:hover{background:var(--soft)}
++.person[aria-current=true]{background:var(--soft);border-color:var(--teal)}
++.person b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
++.person span{display:block;color:var(--dim);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
++main{padding:24px;min-width:0}
++.hint{color:var(--dim)}
++.err{color:var(--bad)}
++h2{font-size:22px;margin:0 0 4px}
++h3{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:28px 0 10px;font-weight:600}
++.facts{display:flex;flex-wrap:wrap;gap:8px 24px;color:var(--dim);font-size:14px;margin-top:6px}
++.facts b{color:var(--ink);font-weight:600}
++.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:10px}
++.row{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13.5px;color:var(--dim)}
++.row b{color:var(--ink);font-weight:600}
++.pill{display:inline-block;padding:2px 9px;border-radius:999px;background:var(--soft);color:var(--deep);font-size:12px;font-weight:600}
++.pill.bad{background:#f6e4df;color:var(--bad)}
++.q{margin:8px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
++details{margin-top:8px}
++summary{cursor:pointer;color:var(--deep);min-height:28px}
++details p{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0;color:#2c3a39}
++button.plain{min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);font:inherit;cursor:pointer}
++:focus-visible{outline:3px solid #9fcbd3;outline-offset:2px}
++@media(max-width:800px){.wrap{grid-template-columns:1fr}.people{border-right:0;border-bottom:1px solid var(--line);max-height:40vh}}
++</style>
++</head>
++<body>
++<header><h1>User audit</h1><span class="hint" id="count"></span><a href="/app/meatcode_mockup.html">Back to MeatCODE</a></header>
++<div class="wrap">
++  <aside class="people" aria-label="People"><input id="find" type="search" placeholder="Search name, email, organisation" aria-label="Search people"><div id="list"><p class="hint">Loading…</p></div></aside>
++  <main id="detail" aria-live="polite"><p class="hint">Choose a person to see their sessions and activity.</p></main>
++</div>
++<script>
++(function () {
++  'use strict';
++  var PEOPLE = [], CURRENT = null;
++  function $(id) { return document.getElementById(id); }
++  function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
++  function when(v) { if (!v) return 'never'; var d = new Date(v); return isNaN(d) ? String(v) : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); }
++  function get(url) { return fetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' } }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, json: j }; }); }); }
++  function fact(label, value) { var s = el('span'); s.appendChild(document.createTextNode(label + ' ')); s.appendChild(el('b', null, value)); return s; }
++  var EVENTS = { signup: 'Registered', login: 'Signed in', logout: 'Signed out', password_changed: 'Changed password', profile_updated: 'Updated profile', credentials_set: 'Set email and password', audit_viewed: 'Opened the user audit' };
++  var ROUTES = { '/api/ask': 'Oracle', '/api/graph-oracle/ask': 'Graph Oracle' };
++
++  function drawList() {
++    var q = ($('find').value || '').toLowerCase(), box = $('list'); box.replaceChildren();
++    var shown = PEOPLE.filter(function (p) { return !q || [p.display_name, p.email, p.organization, p.job_title].join(' ').toLowerCase().indexOf(q) >= 0; });
++    if (!shown.length) { box.appendChild(el('p', 'hint', PEOPLE.length ? 'No one matches.' : 'No one has registered yet.')); return; }
++    shown.forEach(function (p) {
++      var b = el('button', 'person'); b.type = 'button';
++      if (CURRENT === p.id) b.setAttribute('aria-current', 'true');
++      b.appendChild(el('b', null, p.display_name || p.email || ('User ' + p.id)));
++      b.appendChild(el('span', null, [p.email, p.organization].filter(Boolean).join(' · ')));
++      b.appendChild(el('span', null, p.requests + ' question' + (p.requests === 1 ? '' : 's') + ' · last sign-in ' + when(p.last_login_at)));
++      b.addEventListener('click', function () { openPerson(p.id); });
++      box.appendChild(b);
++    });
++  }
++
++  function openPerson(id) {
++    CURRENT = id; drawList();
++    var main = $('detail'); main.replaceChildren(el('p', 'hint', 'Loading…'));
++    get('/api/admin/audit/user?id=' + encodeURIComponent(id)).then(function (r) {
++      if (!r.ok) { main.replaceChildren(el('p', 'err', 'Could not load this person. Try again.')); return; }
++      drawPerson(r.json);
++    }).catch(function () { main.replaceChildren(el('p', 'err', 'Could not reach MeatCODE. Try again.')); });
++  }
++
++  function drawPerson(d) {
++    var main = $('detail'), u = d.user; main.replaceChildren();
++    main.appendChild(el('h2', null, u.display_name || u.email || ('User ' + u.id)));
++    var f = el('div', 'facts');
++    if (u.email) f.appendChild(fact('Email', u.email));
++    if (u.organization) f.appendChild(fact('Organisation', u.organization));
++    if (u.job_title) f.appendChild(fact('Role', u.job_title));
++    f.appendChild(fact('Registered', when(u.created_at)));
++    f.appendChild(fact('Last sign-in', when(u.last_login_at)));
++    f.appendChild(fact('Claude', d.claude ? d.claude.status : 'not connected'));
++    if (u.disabled) f.appendChild(el('span', 'pill bad', 'Disabled'));
++    main.appendChild(f);
++
++    main.appendChild(el('h3', null, 'Open sessions (' + d.sessions.length + ')'));
++    if (!d.sessions.length) main.appendChild(el('p', 'hint', 'Not signed in anywhere right now.'));
++    d.sessions.forEach(function (s) {
++      var c = el('div', 'card'), r = el('div', 'row');
++      r.appendChild(fact('Session', s.session_ref)); r.appendChild(fact('Started', when(s.created_at))); r.appendChild(fact('Expires', when(s.expires_at)));
++      c.appendChild(r); if (s.user_agent) c.appendChild(el('div', 'hint', s.user_agent)); main.appendChild(c);
++    });
++
++    main.appendChild(el('h3', null, 'Account events'));
++    if (d.events === null) main.appendChild(el('p', 'hint', 'The event log is not set up on this database yet.'));
++    else if (!d.events.length) main.appendChild(el('p', 'hint', 'No events recorded yet. Events are recorded from the day this log was switched on.'));
++    else d.events.forEach(function (e) {
++      var c = el('div', 'card'), r = el('div', 'row');
++      r.appendChild(el('b', null, EVENTS[e.event] || e.event)); r.appendChild(el('span', null, when(e.created_at)));
++      if (e.session_ref) r.appendChild(fact('Session', e.session_ref));
++      if (e.detail) r.appendChild(el('span', null, e.detail));
++      c.appendChild(r); main.appendChild(c);
++    });
++
++    main.appendChild(el('h3', null, 'Questions and answers (' + d.activity.length + ')'));
++    if (!d.activity.length) main.appendChild(el('p', 'hint', 'Nothing asked yet.'));
++    var lastRef = null, quiet = 0;
++    d.activity.forEach(function (a) {
++      if (!a.input_text && !a.output_text) { quiet++; return; }          // supporting model calls carry no text
++      if (a.session_ref !== lastRef) { lastRef = a.session_ref; main.appendChild(el('p', 'hint', 'Session ' + (a.session_ref || 'unknown'))); }
++      var c = el('div', 'card'), r = el('div', 'row');
++      r.appendChild(el('b', null, ROUTES[a.route] || a.route)); r.appendChild(el('span', null, when(a.created_at)));
++      
++      if (a.input_tokens + a.output_tokens) r.appendChild(el('span', null, (a.input_tokens + a.output_tokens).toLocaleString() + ' tokens'));
++      r.appendChild(el('span', 'pill' + (a.status === 'error' ? ' bad' : ''), a.status === 'error' ? 'Failed' : ({ shared: 'Team key', trial: 'Free trial', user_profile: 'Their Claude' }[a.billed_to] || a.billed_to)));
++      c.appendChild(r);
++      if (a.input_text) c.appendChild(el('p', 'q', a.input_text));
++      if (a.output_text) { var det = el('details'); det.appendChild(el('summary', null, 'Show the answer')); det.appendChild(el('p', null, a.output_text)); c.appendChild(det); }
++      main.appendChild(c);
++    });
++    if (quiet) main.appendChild(el('p', 'hint', quiet + ' supporting model call' + (quiet === 1 ? '' : 's') + ' without text not shown.'));
++  }
++
++  $('find').addEventListener('input', drawList);
++  get('/api/admin/audit/users').then(function (r) {
++    if (!r.ok) {
++      $('list').replaceChildren(el('p', 'hint', 'Not available.'));
++      $('detail').replaceChildren(el('p', 'hint', 'The user audit is open only to MeatCODE administrators who are signed in.'));
++      return;
++    }
++    PEOPLE = r.json.users || []; $('count').textContent = PEOPLE.length + ' registered'; drawList();
++  }).catch(function () { $('list').replaceChildren(el('p', 'err', 'Could not reach MeatCODE.')); });
++})();
++</script>
++</body>
++</html>
+diff --git a/app/meatcode_mockup.html b/app/meatcode_mockup.html
+index 1fcbbf8..b5761be 100644
+--- a/app/meatcode_mockup.html
++++ b/app/meatcode_mockup.html
+@@ -306,6 +306,9 @@ body.ff-backup_center .mc-backup-wrap { display: inline-flex; }
+ }
+ .user-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+ .user-name { font-size: 13px; font-weight: 700; color: var(--ink); }
++/* 2026-12-03 · the demo profile card (hard-coded sample person) shows only when its Release Center switch is on,
++   or when the accounts layer has turned it into a real account menu (.mc-acct). No flash while the page loads. */
++body:not(.ff-sidebar_profile_card) .user-card:not(.mc-acct) { display: none; }
+ .user-role { font-size: 11.5px; color: var(--ink-dim); }
+ .user-org  { font-size: 11px;  color: var(--wine); font-weight: 700; }
+ 
+@@ -10291,10 +10294,10 @@ body:not(.ff-analytics) a[href="/analytics"] {display:none!important}
+ <script src="/app/assets/environment-badge.js" defer></script>
+ <script src="/app/assets/oracle-appearance.js" defer></script>
+ <script src="/app/assets/graph-oracle-nav.js" defer></script>
+-<script src="/app/assets/oracle-process-map.js" defer></script>
+-<script src="/app/assets/account-menu.js" defer></script>
+-<script src="/app/assets/user-landing.js?v=20261203" defer></script>
+-<script src="/app/assets/user-profile.js?v=20261203" defer></script>
++<script src="/app/assets/oracle-process-map.js?v=20261203" defer></script>
++<script src="/app/assets/account-menu.js?v=20261203b" defer></script>
++<script src="/app/assets/user-landing.js?v=20261203b" defer></script>
++<script src="/app/assets/user-profile.js?v=20261203b" defer></script>
+ <script src="/app/assets/ui-refresh.js" defer></script>
+ </body>
+ </html>
+diff --git a/app/modules/graph-oracle.css b/app/modules/graph-oracle.css
+index 7d20e42..3647afc 100644
+--- a/app/modules/graph-oracle.css
++++ b/app/modules/graph-oracle.css
+@@ -14,3 +14,17 @@ html.mc-embed .workspace{height:100vh}
+ .kg-cooking{display:flex;align-items:baseline;gap:9px;padding:4px 0;font-size:15px}.kg-glyph{display:inline-block;width:1.1em;text-align:center;color:var(--brass);font-size:17px}.kg-verb{font-weight:700;color:var(--wine);background:linear-gradient(90deg,var(--wine) 0%,var(--wine) 35%,var(--brass) 50%,var(--wine) 65%,var(--wine) 100%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:kg-shimmer 2.2s linear infinite}.kg-meta{font-size:12.5px;color:var(--ink-faint)}@keyframes kg-shimmer{0%{background-position:110% 0}100%{background-position:-110% 0}}@media (prefers-reduced-motion:reduce){.kg-verb{animation:none;-webkit-text-fill-color:currentColor;background:none}}
+ .message .beyond-note{font-size:12.5px;color:var(--ink-dim);border-left:3px solid var(--brass);padding:4px 0 4px 10px;margin:10px 0 4px;white-space:normal}
+ .message .understood{font-size:12.5px;color:var(--ink-faint);margin:-4px 0 8px;white-space:normal}
++/* 2026-12-03 · process map hidden on landing; a tab at the right edge opens it as a side panel */
++.workspace.map-closed{grid-template-columns:205px minmax(360px,1fr)}
++.workspace.map-closed .map-rail{display:none}
++.map-rail{position:relative}
++.rail-close{position:absolute;top:10px;right:10px;width:44px;height:44px;border:0;border-radius:10px;background:transparent;color:var(--ink-dim);font-size:22px;line-height:1;cursor:pointer}
++.rail-close:hover{background:rgba(0,0,0,.06)}
++.map-tab{display:none;position:fixed;right:0;top:42%;z-index:30;writing-mode:vertical-rl;min-height:132px;min-width:44px;padding:14px 10px;border:1px solid var(--line);border-right:0;border-radius:12px 0 0 12px;background:#fff;color:var(--ink);font:inherit;font-weight:600;letter-spacing:.02em;cursor:pointer;box-shadow:-4px 6px 18px rgba(0,0,0,.08)}
++.workspace.map-closed .map-tab{display:flex;align-items:center;gap:8px}
++.map-tab:hover{background:#f3f7f7}
++.map-tab i{width:9px;height:9px;border-radius:50%;background:#c2452f}
++.map-tab i[hidden]{display:none}
++.map-tab:focus-visible,.rail-close:focus-visible{outline:3px solid #9fcbd3;outline-offset:2px}
++@media(max-width:1050px){.workspace.map-closed{grid-template-columns:160px minmax(320px,1fr)}}
++@media(max-width:800px){.workspace.map-closed{grid-template-columns:minmax(0,1fr)}.map-tab{top:auto;bottom:96px;min-height:104px}}
+diff --git a/app/modules/graph-oracle.html b/app/modules/graph-oracle.html
+index 3b4243e..dadab75 100644
+--- a/app/modules/graph-oracle.html
++++ b/app/modules/graph-oracle.html
+@@ -1,10 +1,12 @@
+ <!doctype html>
++<!-- Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · the process map starts hidden; a "Process map" tab at the right edge opens it as a side panel, × hides it again. -->
+ <!-- Last updated: 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · loads the UI refresh stylesheet and its switch script (new look only when the ui_refresh switch is on; off = previous UI). -->
+ <!-- Last updated: 2026-11-21 · Claude (Sonnet 5.5) · full platform banner (GFI logo, module chips, Dev Area, Dashboard) on the standalone page; ?embed=1 hides it inside the #graphoracle scene. Prior 2026-11-17 · Codex · graph-only Oracle exploration demo. -->
+ <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MeatCODE · Graph Oracle</title><link rel="stylesheet" href="mc-brand.css"><link rel="stylesheet" href="graph-oracle.css"><link rel="stylesheet" href="process-map.css"><script src="mc-bridge.js"></script><link rel="stylesheet" href="/app/assets/ui-refresh.css"></head>
+ <body><!-- Standalone banner only: inside the platform (?embed=1) the platform's own top bar is used instead. -->
+ <header class="topbar" data-mc-standalone><a class="gfi-cobrand" href="https://gfi.org.il" target="_blank" rel="noopener" title="GFI Israel"><img class="gfi-cobrand-logo" src="../assets/gfi_logo.png" alt="GFI Israel"></a><a class="brand" href="/app/meatcode_mockup.html#oracle" title="Go to the Oracle"><span class="brand-logo">M</span><span class="brand-name">MeatCODE</span></a><nav class="domains" aria-label="Modules"><a class="domain" href="/app/meatcode_mockup.html#oracle"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 4h10v7H8l-3 2v-2H3z"/></svg>Oracle</a><a class="domain" href="/app/meatcode_mockup.html#science"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 2h4M6.5 2v4L3 13a1 1 0 0 0 .9 1.5h8.2A1 1 0 0 0 13 13L9.5 6V2"/><path d="M4.6 10h6.8"/></svg>Science</a><a class="domain" href="/app/meatcode_mockup.html#ecosystem"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="5.5" cy="5.5" r="2.2"/><circle cx="11" cy="6.5" r="1.8"/><path d="M1.8 13.5c.6-2.4 2-3.6 3.7-3.6s3.1 1.2 3.7 3.6M9.4 12.6c.4-1.7 1.3-2.6 2.6-2.6 1.2 0 2.1.8 2.6 2.6"/></svg>Ecosystem</a><a class="domain active" href="graph-oracle.html" aria-current="page"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="4" cy="4.5" r="1.8"/><circle cx="12" cy="4" r="1.8"/><circle cx="8" cy="12" r="1.8"/><path d="M5.6 5.2 7 10.4M10.5 5.3 9 10.4M5.8 4.4h4.4"/></svg>Graph Oracle</a></nav><div class="topbar-right"><a class="mc-devarea-btn" href="/app/dev/index.html" title="Dev Area — experimental modules" aria-label="Dev Area — experimental modules"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v6.5L4.5 17.7A2 2 0 0 0 6.2 21h11.6a2 2 0 0 0 1.7-3.3L14 8.5V2"/><path d="M8.5 2h7"/></svg><span>Dev Area</span></a></div></header>
+-<div class="workspace"><aside class="history"><button id="newChat" class="primary">+ New chat</button><h2>Graph conversations</h2><div id="chatList"></div><p class="hint">Each conversation keeps its maps and evidence.</p><details><summary>Connected graph</summary><p id="graphStatus" role="status">Connecting…</p><p class="hint" id="syncStatus" role="status">Checking the graph feedback connection…</p></details></aside>
++<div class="workspace map-closed" id="workspace"><aside class="history"><button id="newChat" class="primary">+ New chat</button><h2>Graph conversations</h2><div id="chatList"></div><p class="hint">Each conversation keeps its maps and evidence.</p><details><summary>Connected graph</summary><p id="graphStatus" role="status">Connecting…</p><p class="hint" id="syncStatus" role="status">Checking the graph feedback connection…</p></details></aside>
+ <main><div class="intro"><span class="eyebrow">EXPLORE THE CONNECTIONS</span><h1>Knowledge Graph Oracle</h1><p>Follow an ingredient through its process, evidence and sensory connections.</p><p id="connection" class="hint" role="status"></p><a id="graphExplorer" class="explorer-link" target="_blank" rel="noopener noreferrer" hidden>Open the full knowledge graph <span aria-hidden="true">↗</span></a></div><div id="messages" aria-live="polite"></div><form id="questionForm"><label for="question">Ask the graph</label><div class="composer"><textarea id="question" rows="2" maxlength="2000" placeholder="How do ingredient precursors connect to meaty aroma?" required></textarea><button class="primary" id="ask" type="submit">Ask ↑</button></div><p id="requestStatus" role="status" class="hint"></p></form></main>
+-<aside class="map-rail" aria-label="Process navigation"><div class="rail-head"><span class="eyebrow">YOUR PROCESS MAP</span><h2 id="mapTitle">Start with an ingredient</h2></div><p id="mapEmpty" class="hint">An ingredient question creates a map automatically when the graph has relevant evidence.</p><div id="stages"></div><div id="mapTools" hidden><p class="hint">Arrows show the exploration order. Scientific relationships appear in the expanded diagrams.</p><button id="mapHelpful">This map is useful</button> <button id="feedbackOpen">Refine this map</button><form id="feedbackForm" hidden><label for="feedback">What should change?</label><textarea id="feedback" rows="3" maxlength="2000" required></textarea><button class="primary" id="revise">Update graph & map</button><p class="hint">Your contribution is recorded as user feedback, with its entity IDs and graph version.</p></form><p id="revision" class="hint"></p></div><h2 class="previous-title">Earlier maps</h2><div id="previousMaps"></div></aside></div>
+-<dialog id="forkDialog"><form id="forkForm"><h2>Continue from this map</h2><p id="forkTitle"></p><label for="forkQuestion">Your question or comment</label><textarea id="forkQuestion" rows="3" maxlength="2000" required></textarea><div class="dialog-actions"><button type="button" id="forkCancel">Cancel</button><button class="primary">Start new chat</button></div></form></dialog><script src="process-map.js"></script><script src="graph-oracle.js?v=20261202b"></script><script src="/app/assets/ui-refresh.js" defer></script></body></html>
++<button type="button" id="mapShow" class="map-tab" aria-controls="mapRail" aria-expanded="false" title="Show the process map"><span>Process map</span><i id="mapDot" hidden aria-hidden="true"></i></button>
++<aside class="map-rail" id="mapRail" aria-label="Process navigation"><button type="button" id="mapHide" class="rail-close" aria-label="Hide the process map" title="Hide the process map">×</button><div class="rail-head"><span class="eyebrow">YOUR PROCESS MAP</span><h2 id="mapTitle">Start with an ingredient</h2></div><p id="mapEmpty" class="hint">An ingredient question creates a map automatically when the graph has relevant evidence.</p><div id="stages"></div><div id="mapTools" hidden><p class="hint">Arrows show the exploration order. Scientific relationships appear in the expanded diagrams.</p><button id="mapHelpful">This map is useful</button> <button id="feedbackOpen">Refine this map</button><form id="feedbackForm" hidden><label for="feedback">What should change?</label><textarea id="feedback" rows="3" maxlength="2000" required></textarea><button class="primary" id="revise">Update graph & map</button><p class="hint">Your contribution is recorded as user feedback, with its entity IDs and graph version.</p></form><p id="revision" class="hint"></p></div><h2 class="previous-title">Earlier maps</h2><div id="previousMaps"></div></aside></div>
++<dialog id="forkDialog"><form id="forkForm"><h2>Continue from this map</h2><p id="forkTitle"></p><label for="forkQuestion">Your question or comment</label><textarea id="forkQuestion" rows="3" maxlength="2000" required></textarea><div class="dialog-actions"><button type="button" id="forkCancel">Cancel</button><button class="primary">Start new chat</button></div></form></dialog><script src="process-map.js"></script><script src="graph-oracle.js?v=20261203"></script><script src="/app/assets/ui-refresh.js" defer></script></body></html>
+diff --git a/app/modules/graph-oracle.js b/app/modules/graph-oracle.js
+index 07b4add..4f269a7 100644
+--- a/app/modules/graph-oracle.js
++++ b/app/modules/graph-oracle.js
+@@ -7,6 +7,7 @@
+   let session = sessionStorage.getItem('mc_graph_session');
+   if (!session) { session = crypto.randomUUID(); sessionStorage.setItem('mc_graph_session', session); }
+   let chats = [], activeId, busy = false, forkMap = null, feedbackRequest = null, viewing = null;
++  let seenMapId = null;                                   // the process map starts hidden; the tab shows a dot when a new map is ready
+   // Session-scoped storage keeps maps tied to their server session capability.
+   try { chats = JSON.parse(sessionStorage.getItem(storeKey) || '[]'); } catch (_) {}
+   function button(text, fn, className) {
+@@ -118,6 +119,8 @@
+     const map = railMap(), latest = currentMap(); $('stages').replaceChildren(); $('previousMaps').replaceChildren();
+     $('mapEmpty').hidden = !!map; $('mapTools').hidden = !map || (latest && map.id !== latest.id);   // refine/feedback act on the current map only
+     $('mapTitle').textContent = map?.title || 'Start with an ingredient';
++    if (map && map.id !== seenMapId && $('workspace')?.classList.contains('map-closed')) $('mapDot').hidden = false;   // a new map is waiting behind the tab
++    if (map && !$('workspace')?.classList.contains('map-closed')) seenMapId = map.id;
+     if (map) {
+       // Shared rail (process-map.js): a step toggles blue, a component opens a short info card in the rail.
+       // The rail follows the conversation but never writes into it.
+@@ -233,6 +236,12 @@
+   }
+   $('questionForm').addEventListener('submit',e=>{e.preventDefault();const q=$('question').value.trim();if(!q||busy)return;$('question').value='';ask(q);});
+   $('newChat').addEventListener('click',()=>newChat());
++  function setMapOpen(open) {
++    $('workspace').classList.toggle('map-closed', !open); $('mapShow').setAttribute('aria-expanded', String(open));
++    if (open) { $('mapDot').hidden = true; seenMapId = (railMap() || {}).id || seenMapId; $('mapHide').focus(); } else $('mapShow').focus();
++  }
++  $('mapShow').addEventListener('click', () => setMapOpen(true));
++  $('mapHide').addEventListener('click', () => setMapOpen(false));
+   $('mapHelpful').addEventListener('click', () => {
+     const map = currentMap();
+     if (!map || busy) return;
+diff --git a/db/migrations/0042_app_audit_log.sql b/db/migrations/0042_app_audit_log.sql
+new file mode 100644
+index 0000000..eb02aff
+--- /dev/null
++++ b/db/migrations/0042_app_audit_log.sql
+@@ -0,0 +1,15 @@
++-- 0042 · 2026-12-03 · Claude (Fable 5.2) · per-person audit trail (sign-up, sign-in, sign-out, profile and password
++-- changes, audit views). Idempotent and additive. Apply to the ACCOUNTS database (Neon branch `user-accounts`:
++-- accounts_dev / accounts_prod) and to any database that still holds accounts. The server tolerates its absence.
++-- Holds no password, token or IP address: `session_ref` is the first 12 hex of the session's stored hash, the same
++-- short id app_usage_log.session_ref carries, so one person's events and questions line up by session.
++CREATE TABLE IF NOT EXISTS app_audit_log (
++    id          BIGSERIAL PRIMARY KEY,
++    user_id     BIGINT      NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
++    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
++    event       TEXT        NOT NULL,
++    session_ref TEXT,
++    user_agent  TEXT,
++    detail      TEXT
++);
++CREATE INDEX IF NOT EXISTS app_audit_log_user_time_idx ON app_audit_log (user_id, created_at DESC);
+diff --git a/platform_docs/USER_LANDING_AND_PROFILE.md b/platform_docs/USER_LANDING_AND_PROFILE.md
+index ce97028..017bf50 100644
+--- a/platform_docs/USER_LANDING_AND_PROFILE.md
++++ b/platform_docs/USER_LANDING_AND_PROFILE.md
+@@ -1,6 +1,6 @@
+ # Sign-up pop-up, personal card + profile, and the new UI
+ 
+-_Last updated: 2026-12-03 17:30 UTC · Claude (Fable 5.2) · first version (built and tested locally; all three switches ship OFF; not verified on staging)_
++_Last updated: 2026-12-03 22:20 UTC · Claude (Fable 5.2) · organisation and role mandatory at sign-up; per-person audit; demo profile card switch; process map starts hidden (built and tested locally, not verified on staging)_
+ 
+ Three independent switches in the Release Center. Each can be turned on or off without the others.
+ 
+@@ -37,7 +37,27 @@ Do step 2 before step 3. If `user_landing` is switched on first, accounts are cr
+ - **Staging:** anyone who has already passed the shared site password can create an account, no invitation needed. The browser is asked for the site password once more on the first sign-up request if it has not sent it.
+ - **Production:** open sign-up never applies. Sign-up stays by invitation (`SIGNUP_MODE` / `SIGNUP_INVITE_CODE`), and the switch is OFF.
+ 
+-Rules: a valid email, a password of at least 10 characters, typed twice and matching. Changing the password needs the current one and signs out the person's other devices.
++Rules: a valid email, a password of at least 10 characters, typed twice and matching, plus **organisation and role (both mandatory** when `user_landing` is on; the server refuses a registration without them). Changing the password needs the current one and signs out the person's other devices.
++
++## Auditing one person
++
++Everything a registered person does under their account is kept in the accounts database and can be read per person:
++
++- **Sessions:** `app_sessions` (open sign-ins: started, expires, browser).
++- **Account events:** `app_audit_log` (migration `0042_app_audit_log.sql`, applied to `accounts_dev` and `accounts_prod` on 2026-12-03): registered, signed in, signed out, profile updated, password changed, audit opened. No password, token or IP address is stored; `session_ref` is a short id that ties events and questions to the same sign-in.
++- **Questions and answers:** `app_usage_log`. From this version a signed-in person's Oracle questions are logged even when the answer runs on the team key (`billed_to = shared`), and each Graph Oracle question is logged with its text (`kind = graph_turn`). People who use the site with the shared password only, without an account, are not logged here.
++
++**Where to look:** `/app/internal/user-audit.html` (also linked as "User audit" in the personal card). It lists everyone registered; choosing a person shows their details, open sessions, account events and questions grouped by session. Opening it is itself recorded.
++
++**Who can open it:** only signed-in people whose email is listed in the environment variable `AUDIT_ADMIN_EMAILS` (comma separated) on that service. Unset means nobody; everyone else gets "not found". Set it in Render (`dev-meatCODE`), then sign in with that email.
++
++The sign-up pop-up tells people that their sessions, questions and answers are saved with their account and can be reviewed by the MeatCODE team.
++
++## Other switches and behaviour added with this
++
++- `sidebar_profile_card` (dev OFF, prod ON): the hard-coded sample person at the bottom of the left sidebar. Off hides it, with no flash while the page loads.
++- The process map (Oracle side panel and the Graph Oracle rail) starts hidden on every landing. A "Process map" tab at the right edge opens it; Hide / × closes it. The choice is not remembered between visits.
++- Claude linking: a refusal now reads "Claude linking isn't working on this site yet…" instead of suggesting a request was sent to the team. Nothing on the MeatCODE side approves or holds a link request; see `CLAUDE_LINKED_BILLING_SETUP.md`, Open risk 1.
+ 
+ ## Known limits
+ 
+@@ -48,4 +68,4 @@ Rules: a valid email, a password of at least 10 characters, typed twice and matc
+ 
+ ## Files
+ 
+-Server: `server/meatcode_server.py` (gate, `/api/account/me|signup|login|logout|profile|password`), `server/user_accounts.py`. Browser: `app/assets/user-landing.js`, `app/assets/user-profile.js`, `app/assets/ui-refresh.css`, `app/assets/ui-refresh.js`. Tests: `tests/test_user_landing_profile.py`, `tests/test_accounts_server.py`, `tests/test_user_accounts.py`, `tests/test_ui_refresh.py`.
++Server: `server/meatcode_server.py` (gate, `/api/account/me|signup|login|logout|profile|password`), `server/user_accounts.py`. Browser: `app/assets/user-landing.js`, `app/assets/user-profile.js`, `app/assets/ui-refresh.css`, `app/assets/ui-refresh.js`. Audit: `app/internal/user-audit.html`, `GET /api/admin/audit/users`, `GET /api/admin/audit/user?id=`. Tests: `tests/test_user_landing_profile.py`, `tests/test_accounts_server.py`, `tests/test_user_accounts.py`, `tests/test_ui_refresh.py`.
+diff --git a/server/claude_link.py b/server/claude_link.py
+index 0221b94..f1d1d46 100644
+--- a/server/claude_link.py
++++ b/server/claude_link.py
+@@ -516,7 +516,7 @@ def begin_link(store, user, env, op_client=None, op_factory=None) -> str:
+     if status != 201 or not body.get("request_uri"):
+         _log_refusal("PAR", status, body, env)
+         store.set_error(user["id"], "par_refused")
+-        raise LinkError("Claude didn't accept the linking request. The MeatCODE team has been notified in the server log.", 502)
++        raise LinkError("Claude linking isn't working on this site yet. It is a setup problem on our side, not your account, and nothing is waiting for approval.", 502)
+     from urllib.parse import urlencode
+     return "%s/oauth/authorize?%s" % (auth_base(env), urlencode(
+         {"client_id": env["CLAUDE_OAUTH_CLIENT_ID"], "request_uri": body["request_uri"]}))
+diff --git a/server/graph_oracle.py b/server/graph_oracle.py
+index 9d9dcbd..844aaaa 100644
+--- a/server/graph_oracle.py
++++ b/server/graph_oracle.py
+@@ -1077,6 +1077,12 @@ def handle(handler, action, client, model):
+             return ''.join(b.text for b in response.content if getattr(b,'type',None)=='text')
+         result=dispatch(action,body,handler.headers.get('X-KG-Session',''),reason)
+         staging_record(handler, action, body, started, result=result)
++        hook = getattr(handler, '_audit_graph_turn', None)       # signed-in person: the question joins their activity log
++        if hook and action == 'ask':
++            try:
++                hook(body, result)
++            except Exception:
++                pass
+         return handler._send_json(result)
+     except ValueError as exc:
+         staging_record(handler, action, body, started, error=('invalid', str(exc)))
+diff --git a/server/meatcode_server.py b/server/meatcode_server.py
+index 0e6a7ff..fb09b23 100644
+--- a/server/meatcode_server.py
++++ b/server/meatcode_server.py
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env python3
+-# Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · accounts can live in their own database (ACCOUNTS_DATABASE_URL, Neon branch user-accounts); two new switches: user_landing (sign-up / sign-in pop-up; the platform API answers 401 sign_in_required without a personal session; staging sign-up is open to people past the site password) and user_profile (personal card + profile: POST /api/account/profile with organisation and role, POST /api/account/password); /api/account/me reports features, open_signup, min_password. Prior: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
++# Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · per-person audit: GET /api/admin/audit/users|user (AUDIT_ADMIN_EMAILS only), signed-in people's questions logged on the team key too (billed_to shared) and Graph Oracle questions with their text; sign-up needs organisation and role when user_landing is on. Prior: 2026-12-03 UTC · Claude (Fable 5.2) · accounts can live in their own database (ACCOUNTS_DATABASE_URL, Neon branch user-accounts); two new switches: user_landing (sign-up / sign-in pop-up; the platform API answers 401 sign_in_required without a personal session; staging sign-up is open to people past the site password) and user_profile (personal card + profile: POST /api/account/profile with organisation and role, POST /api/account/password); /api/account/me reports features, open_signup, min_password. Prior: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
+ #   `crosslinks` = flag `ecosystem_crosslinks` for this environment.
+ # Prev 2026-11-17 20:26 UTC · Codex · Explicit paper access lookup and complete per-source stance accounting.
+ #   `ecosystem_module`): the Ecosystem's people + papers LIVE from Neon via ecosystem.live_people(pg_rows)
+@@ -1168,6 +1168,18 @@ class Handler(SimpleHTTPRequestHandler):
+         Shared-password team (or accounts off): our own client — unchanged. A signed-in individual: ONLY their
+         linked Claude organization; never our key as a fallback."""
+         if not (_accounts_on() and SITE_PASSWORD) or self._basic_ok():
++            # Shared key, unchanged. When the person is ALSO signed in to a personal account (the staging pop-up),
++            # each call is written to their activity log so an admin can audit one person's use. Best effort.
++            try:
++                person = self._session_user() if _accounts_on() else None
++                if person:
++                    route, uid, usage = urlparse(self.path).path, person["id"], _usage_store()
++                    ref = user_accounts.session_ref(self.headers)
++                    return claude_link.BilledClient(client, None, recorder=lambda model, i, o, status, input_text=None,
++                        output_text=None, kind=None: usage.record(uid, route, model, i, o, status, input_text=input_text,
++                        output_text=output_text, kind=kind, billed_to="shared", session_ref=ref))
++            except Exception as e:
++                sys.stderr.write("[accounts] activity log not attached: %s\n" % type(e).__name__)
+             return client
+         user = self._session_user()
+         if not user:
+@@ -1202,6 +1214,21 @@ class Handler(SimpleHTTPRequestHandler):
+             self._send_json({"error": str(e)}, e.status)
+             return None
+ 
++    def _audit_graph_turn(self, body, result):
++        """A Graph Oracle question asked by a signed-in person, in their activity log (the model call itself carries a
++        built prompt, not the question). Whoever pays; kind 'graph_turn' never counts towards the free trial."""
++        if not _accounts_on():
++            return
++        person = self._session_user()
++        if not person:
++            return
++        ask = result.get("ask") if isinstance(result, dict) else None
++        answer = (result.get("answer") if isinstance(result, dict) else None) or (ask or {}).get("question")
++        _usage_store().record(person["id"], "/api/graph-oracle/ask", None, 0, 0, "ok",
++                              input_text=str(body.get("question") or "")[:4000], output_text=str(answer or "") or None,
++                              kind="graph_turn", billed_to="shared" if self._basic_ok() else "user_profile",
++                              session_ref=user_accounts.session_ref(self.headers))
++
+     def _deny(self):
+         self.send_response(401)
+         self.send_header("WWW-Authenticate", 'Basic realm="MeatCODE"')
+@@ -1365,8 +1392,10 @@ class Handler(SimpleHTTPRequestHandler):
+             out["claude_setup"] = {"available": claude_link.configured(os.environ)}     # known to everyone, so /connect can say so up front
+             if not out["claude_setup"]["available"] and (os.environ.get("APP_ENV") or "").lower() != "prod":
+                 out["claude_setup"]["setup_missing"] = claude_link.missing_env(os.environ)   # names only, never on production
++            out["require_profile"] = _landing_on()           # the pop-up asks for organisation and role, and the server insists
+             if user:
+                 out["user"] = user_accounts.public_user(user_accounts.profile_details(users, user))
++                out["audit_admin"] = user_accounts.is_audit_admin(user, os.environ)
+                 try:
+                     out["claude"] = claude_link.public_status(links, user, os.environ)
+                 except Exception as e:
+@@ -1374,6 +1403,37 @@ class Handler(SimpleHTTPRequestHandler):
+                     out["claude"] = {"available": False, "status": "unknown"}
+             self._send_json(out)
+             return True
++        if path in ("/api/admin/audit/users", "/api/admin/audit/user"):
++            # One person's sessions, account events and questions, for the people named in AUDIT_ADMIN_EMAILS only.
++            # Anyone else gets the same 404 as a route that does not exist.
++            user = self._session_user()
++            if not (user and user_accounts.is_audit_admin(user, os.environ)):
++                self._send_json({"error": "not found"}, 404)
++                return True
++            users = _acct_store()[0]
++            try:
++                if path.endswith("/users"):
++                    out = {"users": users.audit_users()}
++                else:
++                    raw = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
++                    out = users.audit_user(int(raw)) if raw.isdigit() else None
++                    if out is None:
++                        self._send_json({"error": "not found"}, 404)
++                        return True
++                user_accounts.audit(users, user["id"], "audit_viewed", user_accounts.session_ref(self.headers), self.headers,
++                                    detail=("user %s" % out["user"]["id"]) if "user" in out else "user list")
++                self.close_connection = True
++                body = json.dumps(out, default=lambda v: v.isoformat() if hasattr(v, "isoformat") else str(v)).encode("utf-8")
++                self.send_response(200)
++                self.send_header("Content-Type", "application/json; charset=utf-8")
++                self.send_header("Cache-Control", "no-store")
++                self.send_header("Content-Length", str(len(body)))
++                self.end_headers()
++                self.wfile.write(body)
++            except Exception as e:
++                sys.stderr.write("[accounts] audit unavailable: %s\n" % type(e).__name__)
++                self._send_json({"error": "audit unavailable"}, 503)
++            return True
+         if path == "/api/account/usage":
+             user = self._session_user()
+             if not user:
+@@ -1432,7 +1492,8 @@ class Handler(SimpleHTTPRequestHandler):
+                     # this address by itself, so ask: it answers from what the person already typed, without a prompt.
+                     return self._deny()
+                 code, obj, cookie = user_accounts.op_signup(users, body, os.environ, self._client_ip(), self.headers,
+-                                                            allow_open=self._open_signup())
++                                                            allow_open=self._open_signup(),
++                                                            require_profile=_landing_on())
+             elif path == "/api/account/login":
+                 code, obj, cookie = user_accounts.op_login(users, body, self._client_ip(), self.headers)
+             elif path == "/api/account/logout":
+@@ -1452,6 +1513,9 @@ class Handler(SimpleHTTPRequestHandler):
+                     return self._send_json({"error": "sign in required"}, 401)
+                 fn = user_accounts.op_update_profile if path.endswith("/profile") else user_accounts.op_set_credentials
+                 code, obj = fn(users, user, body)
++                if code == 200:
++                    user_accounts.audit(users, user["id"], "profile_updated" if path.endswith("/profile") else "credentials_set",
++                                        user_accounts.session_ref(self.headers), self.headers)
+             elif path == "/api/account/password":
+                 user = self._session_user()
+                 if not user:
+diff --git a/server/usage_log.py b/server/usage_log.py
+index 0559ef8..c4d9ca3 100644
+--- a/server/usage_log.py
++++ b/server/usage_log.py
+@@ -105,7 +105,7 @@ class PgUsageStore:
+                 if status != "error":
+                     # a call billed to the person's own org that succeeded proves they have credit: clear the flag
+                     cur.execute("UPDATE claude_connections SET last_used_at=now()" +
+-                                (", needs_credits=FALSE" if billed_to != "trial" else "") + " WHERE user_id=%s", (user_id,))
++                                (", needs_credits=FALSE" if billed_to == "user_profile" else "") + " WHERE user_id=%s", (user_id,))
+             conn.commit()
+         finally:
+             conn.close()
+diff --git a/server/user_accounts.py b/server/user_accounts.py
+index 0d78641..9738ea0 100644
+--- a/server/user_accounts.py
++++ b/server/user_accounts.py
+@@ -175,8 +175,23 @@ def public_user(u) -> dict:
+ 
+ 
+ # ─── operations: each returns (http_status, payload, set_cookie_or_None) ────
+-def op_signup(store, body, env, ip, headers, allow_open=False):
+-    """allow_open: the caller has already decided this request may register without an invitation (the staging
++def _ref(token: str) -> str:
++    """Same short session id as session_ref(), from a token we just issued."""
++    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
++
++
++def audit(store, user_id, event, ref="", headers=None, detail=None):
++    """One line in the person's audit trail (sign-up, sign-in, sign-out, profile and password changes). Best effort:
++    a store without the audit table (migration 0042 not applied) or a database blip never affects the request."""
++    try:
++        store.add_audit(user_id, event, ref or None, ((headers.get("User-Agent") or "")[:200] if headers else None), detail)
++    except Exception:
++        pass
++
++
++def op_signup(store, body, env, ip, headers, allow_open=False, require_profile=False):
++    """require_profile: organisation and role are mandatory (the sign-up pop-up asks for them).
++    allow_open: the caller has already decided this request may register without an invitation (the staging
+     sign-up pop-up, for people who passed the shared site password). Everything else is unchanged."""
+     ok, why = (True, "") if allow_open else signup_allowed(env, body.get("invite_code"))
+     if THROTTLE.blocked("ip:" + ip):
+@@ -192,12 +207,22 @@ def op_signup(store, body, env, ip, headers, allow_open=False):
+         return 400, {"error": "Use a password of at least %d characters." % MIN_PASSWORD}, None
+     if "password_confirm" in body and body.get("password_confirm") != password:
+         return 400, {"error": "The two passwords do not match."}, None
++    organization, job_title = _clean(body.get("organization"), 120) or "", _clean(body.get("job_title"), 80) or ""
++    if require_profile:
++        if not (2 <= len(organization) <= 120):
++            return 400, {"error": "Enter your organisation."}, None
++        if not (2 <= len(job_title) <= 80):
++            return 400, {"error": "Enter your role."}, None
+     if store.get_user_by_email(email):
+         return 409, {"error": "An account with this email already exists — sign in instead."}, None
+     name = (body.get("display_name") or "").strip()[:80] or None
+     user = store.create_user(email, hash_password(password), name)
++    if require_profile:
++        store.set_profile(user["id"], organization, job_title)
++        user = dict(user, organization=organization, job_title=job_title)
+     token = secrets.token_urlsafe(32)
+     store.create_session(_hash_token(token), user["id"], SESSION_DAYS, headers.get("User-Agent", "")[:200])
++    audit(store, user["id"], "signup", _ref(token), headers)
+     return 201, {"ok": True, "user": public_user(user)}, cookie_header(token, headers)
+ 
+ 
+@@ -216,12 +241,19 @@ def op_login(store, body, ip, headers):
+     token = secrets.token_urlsafe(32)
+     store.create_session(_hash_token(token), user["id"], SESSION_DAYS, headers.get("User-Agent", "")[:200])
+     store.touch_login(user["id"])
++    audit(store, user["id"], "login", _ref(token), headers)
+     return 200, {"ok": True, "user": public_user(user)}, cookie_header(token, headers)
+ 
+ 
+ def op_logout(store, headers):
+     token = session_token_from_headers(headers)
+     if token:
++        try:
++            who = store.session_user(_hash_token(token))
++        except Exception:
++            who = None
++        if who:
++            audit(store, who["id"], "logout", _ref(token), headers)
+         store.delete_session(_hash_token(token))
+     return 200, {"ok": True}, cookie_header("", headers, clear=True)
+ 
+@@ -291,6 +323,16 @@ def op_update_profile(store, user, body):
+     return 200, out
+ 
+ 
++def audit_admins(env) -> set:
++    """Emails allowed to open the user audit (AUDIT_ADMIN_EMAILS, comma separated). Empty = nobody."""
++    return {e for e in (normalize_email(x) for x in (env.get("AUDIT_ADMIN_EMAILS") or "").split(",")) if e}
++
++
++def is_audit_admin(user, env) -> bool:
++    email = normalize_email((user or {}).get("email"))
++    return bool(email and email in audit_admins(env))
++
++
+ def op_change_password(store, user, body, ip, headers):
+     """Needs the current password. On success every OTHER session of this person is signed out."""
+     keys = ("ip:" + ip, "pw:%s" % user["id"])
+@@ -312,6 +354,7 @@ def op_change_password(store, user, body, ip, headers):
+     THROTTLE.reset(*keys)
+     store.set_password(user["id"], hash_password(new))
+     store.delete_other_sessions(user["id"], _hash_token(session_token_from_headers(headers) or ""))
++    audit(store, user["id"], "password_changed", session_ref(headers), headers)
+     return 200, {"ok": True}
+ 
+ 
+@@ -382,6 +425,44 @@ class PgStore:
+     def set_profile(self, user_id, organization, job_title):
+         self._run("UPDATE app_users SET organization=%s, job_title=%s WHERE id=%s", (organization, job_title, user_id))
+ 
++    def add_audit(self, user_id, event, ref, user_agent, detail=None):
++        self._run("INSERT INTO app_audit_log (user_id, event, session_ref, user_agent, detail) VALUES (%s,%s,%s,%s,%s)",
++                  (user_id, event[:40], ref, user_agent, (detail or None) and str(detail)[:300]))
++
++    # ── audit views (admin only; see AUDIT_ADMIN_EMAILS) ──
++    def audit_users(self):
++        return self._run(
++            "SELECT u.id, u.email, u.display_name, u.organization, u.job_title, u.disabled, u.created_at, u.last_login_at, "
++            "(SELECT count(*)::int FROM app_sessions s WHERE s.user_id=u.id AND s.expires_at > now()) AS open_sessions, "
++            "(SELECT count(*)::int FROM app_usage_log l WHERE l.user_id=u.id) AS requests, "
++            "(SELECT max(l.created_at) FROM app_usage_log l WHERE l.user_id=u.id) AS last_request_at, "
++            "(SELECT c.status FROM claude_connections c WHERE c.user_id=u.id) AS claude_status "
++            "FROM app_users u ORDER BY u.created_at DESC LIMIT 500", (), "all") or []
++
++    def audit_user(self, user_id, limit=500):
++        user = self._run(
++            "SELECT id, email, display_name, organization, job_title, disabled, claude_only, created_at, last_login_at "
++            "FROM app_users WHERE id=%s", (user_id,), "one")
++        if not user:
++            return None
++        sessions = self._run(
++            "SELECT left(token_hash, 12) AS session_ref, created_at, expires_at, user_agent, pending FROM app_sessions "
++            "WHERE user_id=%s ORDER BY created_at DESC", (user_id,), "all") or []
++        try:
++            events = self._run(
++                "SELECT created_at, event, session_ref, user_agent, detail FROM app_audit_log WHERE user_id=%s "
++                "ORDER BY created_at DESC, id DESC LIMIT %s", (user_id, int(limit)), "all") or []
++        except Exception:                                    # migration 0042 not applied yet
++            events = None
++        activity = self._run(
++            "SELECT created_at, route, kind, model, input_tokens, output_tokens, status, billed_to, session_ref, "
++            "input_text, output_text FROM app_usage_log WHERE user_id=%s ORDER BY created_at DESC, id DESC LIMIT %s",
++            (user_id, int(limit)), "all") or []
++        claude = self._run(
++            "SELECT status, linked_at, last_used_at, last_error, needs_credits FROM claude_connections WHERE user_id=%s",
++            (user_id,), "one")
++        return {"user": user, "sessions": sessions, "events": events, "activity": activity, "claude": claude}
++
+     def profile_fields(self, user_id):
+         return self._run("SELECT organization, job_title, created_at, last_login_at FROM app_users WHERE id=%s",
+                          (user_id,), "one")
+diff --git a/tests/accounts_fakes.py b/tests/accounts_fakes.py
+index 63c7c42..e1da980 100644
+--- a/tests/accounts_fakes.py
++++ b/tests/accounts_fakes.py
+@@ -34,6 +34,27 @@ class MemoryStore:
+     def set_profile(self, user_id, organization, job_title):
+         self.by_id[user_id].update(organization=organization, job_title=job_title)
+ 
++    def add_audit(self, user_id, event, ref, user_agent, detail=None):
++        if not hasattr(self, "audit_rows"):
++            self.audit_rows = []
++        self.audit_rows.append({"user_id": user_id, "event": event, "session_ref": ref, "user_agent": user_agent,
++                                "detail": detail, "created_at": time.time()})
++
++    def audit_users(self):
++        return [{"id": u["id"], "email": u["email"], "display_name": u["display_name"],
++                 "organization": u.get("organization"), "job_title": u.get("job_title"), "requests": 0}
++                for u in self.by_id.values()]
++
++    def audit_user(self, user_id, limit=500):
++        u = self.by_id.get(user_id)
++        if not u:
++            return None
++        usage = getattr(self, "usage", None)
++        return {"user": {k: v for k, v in u.items() if k != "password_hash"},
++                "sessions": [{"session_ref": h[:12]} for h, x in self.sessions.items() if x["user_id"] == user_id],
++                "events": [r for r in reversed(getattr(self, "audit_rows", [])) if r["user_id"] == user_id],
++                "activity": [r for r in reversed(usage.rows if usage else []) if r["user_id"] == user_id], "claude": None}
++
+     def profile_fields(self, user_id):
+         u = self.by_id[user_id]
+         return {k: u.get(k) for k in ("organization", "job_title", "created_at", "last_login_at")}
+diff --git a/tests/test_oracle_process_map_wiring.py b/tests/test_oracle_process_map_wiring.py
+index 8d827dd..2008385 100644
+--- a/tests/test_oracle_process_map_wiring.py
++++ b/tests/test_oracle_process_map_wiring.py
+@@ -30,7 +30,7 @@ class ProcessMapWiringTests(unittest.TestCase):
+         self.assertIn("if (answerNotified || !askedQuestion || !fullText) return;", body)
+ 
+     def test_panel_script_is_loaded_and_listens(self):
+-        self.assertIn('<script src="/app/assets/oracle-process-map.js" defer></script>', PAGE)
++        self.assertIn('<script src="/app/assets/oracle-process-map.js?v=20261203" defer></script>', PAGE)
+         panel = (ROOT / "app" / "assets" / "oracle-process-map.js").read_text(encoding="utf-8")
+         self.assertIn("document.addEventListener('mc:oracle-answer-done'", panel)
+         self.assertIn("'/api/graph-oracle/ask'", panel)
+diff --git a/tests/test_user_landing_profile.py b/tests/test_user_landing_profile.py
+index 313c1e1..4ebea00 100644
+--- a/tests/test_user_landing_profile.py
++++ b/tests/test_user_landing_profile.py
+@@ -1,4 +1,4 @@
+-# Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · sign-up / sign-in pop-up (switch user_landing) and personal card + profile (switch user_profile)
++# Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · organisation and role mandatory at sign-up; per-person audit (events, shared-key activity, admin-only views). Prior: sign-up / sign-in pop-up (switch user_landing) and personal card + profile (switch user_profile)
+ """Drives the real Handler over HTTP with in-memory stores (as tests/test_accounts_server.py does). The two switches
+ are independent of each other and of the original user_accounts layer; with both off nothing changes."""
+ import base64
+@@ -67,7 +67,8 @@ class LandingProfileTests(unittest.TestCase):
+             conn.close()
+ 
+     def register(self, email="lior@example.com", headers=BASIC, **extra):
+-        body = {"email": email, "password": PW, "password_confirm": PW, **extra}
++        body = {"email": email, "password": PW, "password_confirm": PW, "organization": "GFI Israel",
++                "job_title": "Food scientist", **extra}
+         return self.call("POST", "/api/account/signup", body, {**self.origin, **(headers or {})})
+ 
+     def session(self, email="lior@example.com"):
+@@ -188,6 +189,113 @@ class LandingProfileTests(unittest.TestCase):
+         self.assertEqual(status, 403)
+ 
+ 
++class RegistrationFieldsAndAuditTests(LandingProfileTests):
++    """Organisation and role are mandatory in the pop-up's sign-up; every person leaves an audit trail that only the
++    people named in AUDIT_ADMIN_EMAILS can open."""
++
++    def test_sign_up_needs_an_organisation_and_a_role(self):
++        self.assertEqual(self.register(organization="")[1]["error"], "Enter your organisation.")
++        self.assertEqual(self.register(job_title=" ")[1]["error"], "Enter your role.")
++        self.assertEqual(self.register(organization="x" * 121)[0], 400)
++        self.assertEqual(self.users.users, {})                                   # nothing was created by the refusals
++        status, body, _ = self.register()
++        self.assertEqual((status, body["user"]["organization"], body["user"]["job_title"]),
++                         (201, "GFI Israel", "Food scientist"))
++        self.assertTrue(self.call("GET", "/api/account/me", headers=BASIC)[1]["require_profile"])
++
++    def test_sign_up_sign_out_and_sign_in_are_written_to_the_persons_trail(self):
++        cookie = self.session()
++        self.call("POST", "/api/account/logout", {}, {**self.origin, **cookie})
++        self.call("POST", "/api/account/login", {"email": "lior@example.com", "password": PW}, {**self.origin, **BASIC})
++        rows = self.users.audit_rows
++        self.assertEqual([r["event"] for r in rows], ["signup", "logout", "login"])
++        self.assertEqual(rows[0]["session_ref"], rows[1]["session_ref"])         # sign-out closes the session sign-up opened
++        self.assertEqual(len(rows[0]["session_ref"]), 12)
++        self.assertNotIn(PW, json.dumps(rows))
++
++    def test_a_missing_audit_table_never_breaks_sign_up(self):
++        def boom(*a, **k):
++            raise RuntimeError("relation app_audit_log does not exist")
++        self.users.add_audit = boom
++        self.assertEqual(self.register()[0], 201)
++
++    def test_the_audit_is_hidden_from_everyone_but_the_named_admins(self):
++        admin, other = self.session("lior@example.com"), self.session("guest@example.com")
++        for path in ("/api/admin/audit/users", "/api/admin/audit/user?id=1"):
++            self.assertEqual(self.call("GET", path, headers=other)[0], 404, path)          # no admin list configured
++            self.assertEqual(self.call("GET", path, headers=BASIC)[0], 404, path)          # not signed in
++        with patch.dict(os.environ, {"AUDIT_ADMIN_EMAILS": " Lior@Example.com , boss@example.com"}):
++            self.assertEqual(self.call("GET", "/api/admin/audit/users", headers=other)[0], 404)
++            self.assertFalse(self.call("GET", "/api/account/me", headers=other)[1]["audit_admin"])
++            self.assertTrue(self.call("GET", "/api/account/me", headers=admin)[1]["audit_admin"])
++            status, body, hdr = self.call("GET", "/api/admin/audit/users", headers=admin)
++            self.assertEqual((status, sorted(u["email"] for u in body["users"])), (200, ["guest@example.com", "lior@example.com"]))
++            self.assertEqual(hdr["cache-control"], "no-store")
++            status, body, _ = self.call("GET", "/api/admin/audit/user?id=2", headers=admin)
++            self.assertEqual((status, body["user"]["email"], body["events"][0]["event"]), (200, "guest@example.com", "signup"))
++            self.assertNotIn("password_hash", json.dumps(body))
++            self.assertEqual(self.call("GET", "/api/admin/audit/user?id=999", headers=admin)[0], 404)
++            self.assertEqual(self.call("GET", "/api/admin/audit/user?id=abc", headers=admin)[0], 404)
++        self.assertEqual(self.users.audit_rows[-1]["event"], "audit_viewed")       # looking is itself recorded
++
++    def test_questions_on_the_team_key_are_logged_to_the_signed_in_person(self):
++        cookie, usage = self.session(), MemoryUsageStore(self.users, self.links)
++
++        class FakeMessages:
++            def create(self, **kw):
++                return type("R", (), {"usage": type("U", (), {"input_tokens": 7, "output_tokens": 3})(),
++                                      "content": [type("B", (), {"type": "text", "text": "an answer"})()]})()
++        fake = type("C", (), {"messages": FakeMessages()})()
++        seen = {}
++
++        class Probe(server.Handler):
++            def do_GET(inner):
++                if inner.path == "/probe":
++                    llm = inner._resolve_llm()
++                    seen["wrapped"] = llm is not fake
++                    llm.messages.create(model="m", max_tokens=5, messages=[{"role": "user", "content": "why is beef meaty?"}])
++                    return inner._send_json({"ok": True})
++                return server.Handler.do_GET(inner)
++        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Probe)
++        threading.Thread(target=httpd.serve_forever, daemon=True).start()
++        self.addCleanup(httpd.server_close)
++        self.addCleanup(httpd.shutdown)
++        with patch.object(server, "client", fake), patch.object(server, "_usage_store", lambda: usage):
++            for headers, expect in ((cookie, True), (BASIC, False)):               # signed in: logged; team only: untouched
++                conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
++                conn.request("GET", "/probe", headers=headers)
++                self.assertEqual(conn.getresponse().status, 200)
++                conn.close()
++                self.assertEqual(seen["wrapped"], expect)
++        self.assertEqual(len(usage.rows), 1)
++        row = usage.rows[0]
++        self.assertEqual((row["user_id"], row["billed_to"], row["route"], row["input_tokens"], len(row["session_ref"])),
++                         (1, "shared", "/probe", 7, 12))
++        self.assertEqual(row["kind"], "helper")                                   # a plain model call: tokens, no text
++
++    def test_a_graph_oracle_question_is_logged_with_its_text(self):
++        cookie, usage = self.session(), MemoryUsageStore(self.users, self.links)
++
++        class Probe(server.Handler):
++            def do_GET(inner):
++                if inner.path == "/probe":
++                    inner._audit_graph_turn({"question": "what links cysteine to meaty aroma?"}, {"answer": "Thiols."})
++                    return inner._send_json({"ok": True})
++                return server.Handler.do_GET(inner)
++        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Probe)
++        threading.Thread(target=httpd.serve_forever, daemon=True).start()
++        self.addCleanup(httpd.server_close)
++        self.addCleanup(httpd.shutdown)
++        with patch.object(server, "_usage_store", lambda: usage):
++            for headers in (cookie, BASIC):                                        # the team without an account: nothing logged
++                conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
++                conn.request("GET", "/probe", headers=headers)
++                self.assertEqual(conn.getresponse().status, 200)
++                conn.close()
++        self.assertEqual([(r["user_id"], r["kind"], r["input_text"], r["output_text"], r["billed_to"]) for r in usage.rows],
++                         [(1, "graph_turn", "what links cysteine to meaty aroma?", "Thiols.", "shared")])
++
++
+ class ProfileOnlyTests(LandingProfileTests):
+     """Profile switch on, pop-up off: nobody is locked out, and sign-up is not opened."""
+     flags = ("user_profile",)
+-- 
+2.43.0
+

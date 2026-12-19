@@ -15,3 +15,7 @@ This is the initial user-testing instrumentation, not a claim of a full product-
 ## 2026-10-29 extension
 
 Added PostHog EU project325792 for explicit event analysis and a private MeatCODE dashboard over Neon. The native dashboard contains six charts, including Oracle outcomes and latency; the local dashboard refreshes every three seconds. These destinations retain independent anonymous identities. Historical QA used mocked providers and rolled-back database probes; one real consented dev browser verification, if performed, is reported separately. Neither dashboard is evidence of complete user coverage or scientific answer quality.
+
+## 2026-10-30 identity extension
+
+Consented production research now uses one random browser pseudonym across same-origin tabs, while preserving a distinct research session for each tab. The same browser pseudonym is supplied to Microsoft Clarity through its Identify API and stored in Neon as `user_research.sessions.user_ref`; PostHog keeps its separate in-memory page identity. This is browser-level continuity, not an IP-based, account-level, or cross-device claim. Existing pre-change sessions are not retroactively merged.

@@ -1,0 +1,545 @@
+From 9150775986f65803c92ff23f2e1243ca8452e37c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 12 Dec 2026 17:14:24 +0100
+Subject: [PATCH] Oracle uploads: a stored file can be downloaded exactly as it
+ was uploaded
+
+Lior, 12 Dec: the Neon console shows the stored files as {"type":"Buffer",...};
+he wants them in their exact form and downloadable. The files were already
+stored byte for byte (18 of 18 on the dev database match their recorded size
+and sha256); what was missing was a way to get them out.
+
+- GET /api/oracle/uploads/<file_id>/download: the stored bytes, unchanged, as
+  an attachment with the original name and media type, plus X-File-SHA256.
+  Allowed: an admin (the local Release Center, or a signed-in person in
+  AUDIT_ADMIN_EMAILS), or the signed-in person who uploaded the file. Everyone
+  else gets 404, before any file is read. A stored file that no longer matches
+  its recorded size or sha256 is refused, not served.
+- GET /api/admin/uploads: admin-only JSON list, no content. No page.
+- pipeline/download_uploaded_files.py: saves the files to a folder on the Mac,
+  checked against size and sha256; --list, --id, idempotent.
+- oracle_uploads.PgStore.listing / fetch; a signed-in download is written to
+  the person's audit trail (upload_downloaded).
+
+Checked by a separate agent with 20 real files over HTTP (all byte-identical).
+Its findings are fixed here: a name longer than 150 characters lost its
+extension; a caller with no right made the server load the file before the 404;
+the script now names a missing id or settings file instead of exiting 0.
+The first line of each existing file is left alone so this patch keeps applying.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ pipeline/download_uploaded_files.py  | 107 +++++++++++++++
+ server/meatcode_server.py            |  30 +++++
+ server/oracle_uploads.py             | 121 +++++++++++++++++
+ tests/test_oracle_upload_download.py | 188 +++++++++++++++++++++++++++
+ 4 files changed, 446 insertions(+)
+ create mode 100644 pipeline/download_uploaded_files.py
+ create mode 100644 tests/test_oracle_upload_download.py
+
+diff --git a/pipeline/download_uploaded_files.py b/pipeline/download_uploaded_files.py
+new file mode 100644
+index 0000000..a08b949
+--- /dev/null
++++ b/pipeline/download_uploaded_files.py
+@@ -0,0 +1,107 @@
++#!/usr/bin/env python3
++# Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · NEW: saves the files people uploaded in the Oracle to a folder, exactly as they were uploaded.
++"""Download uploaded Oracle files from the database to this Mac, byte for byte.
++
++python3 pipeline/download_uploaded_files.py                       # staging files -> data/uploaded_files/dev/
++python3 pipeline/download_uploaded_files.py --list                # only show what is stored
++python3 pipeline/download_uploaded_files.py --id <file_id>        # one file
++python3 pipeline/download_uploaded_files.py --env-file .env --environment prod --out ~/Downloads/uploads
++
++Read-only on the database. Every file is checked against the size and sha256 recorded when it was uploaded; a file
++that does not match is not written. Names: <date>_<first 8 of the id>_<original name>, so nothing is overwritten.
++The folder data/ is not committed. These are people's own files: keep them private.
++"""
++import argparse
++import hashlib
++import os
++import re
++import sys
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / 'server'))
++import oracle_uploads  # noqa: E402
++
++
++def dotenv(path):
++    out = {}
++    for line in Path(path).read_text(encoding='utf-8', errors='replace').splitlines():
++        if '=' in line and not line.lstrip().startswith('#'):
++            k, v = line.split('=', 1)
++            out[k.strip()] = v.strip().strip('"').strip("'")
++    return out
++
++
++def target_name(row):
++    day = str(row.get('created_at') or '')[:10] or 'undated'
++    return '%s_%s_%s' % (day, str(row['file_id'])[:8], oracle_uploads.attachment_name(row['file_name'], row['file_format']))
++
++
++def save(store, row, environment, folder):
++    """Write one file; returns (path, 'saved' | 'already there' | reason it was not written)."""
++    full = store.fetch(str(row['file_id']), environment)
++    if not full:
++        return None, 'not found'
++    data = full['content']
++    if len(data) != full['size_bytes'] or hashlib.sha256(data).hexdigest() != full['sha256']:
++        return None, 'stored bytes do not match the recorded size or sha256'
++    path = Path(folder) / re.sub(r'[\\/:]+', '_', target_name(row))
++    if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == full['sha256']:
++        return path, 'already there'
++    path.parent.mkdir(parents=True, exist_ok=True)
++    tmp = path.with_name(path.name + '.part')
++    tmp.write_bytes(data)
++    os.replace(tmp, path)
++    return path, 'saved'
++
++
++def main(argv=None, store=None):
++    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    parser.add_argument('--env-file', default=str(ROOT / '.env.dev'))
++    parser.add_argument('--environment', choices=('dev', 'prod'), default='dev')
++    parser.add_argument('--out', default=None, help='folder to save into (default data/uploaded_files/<environment>)')
++    parser.add_argument('--id', action='append', default=[], help='only this file id (repeatable)')
++    parser.add_argument('--list', action='store_true', help='show what is stored and write nothing')
++    args = parser.parse_args(argv)
++    if store is None:
++        if not Path(args.env_file).is_file():
++            print('Settings file not found: %s (use --env-file)' % args.env_file, file=sys.stderr)
++            return 1
++        env = dotenv(args.env_file)
++        url = oracle_uploads.database_url({**env, 'APP_ENV': args.environment})
++        if not url:
++            print('No database address in ' + args.env_file, file=sys.stderr)
++            return 1
++        store = oracle_uploads.PgStore(url)
++    try:
++        rows = store.listing(args.environment, 100000)
++    except Exception as error:                       # connection errors can carry credentials: name the kind only
++        print('The database could not be read: ' + type(error).__name__, file=sys.stderr)
++        return 1
++    if args.id:
++        wanted = {i.lower() for i in args.id}
++        rows = [r for r in rows if str(r['file_id']).lower() in wanted]
++        missing = wanted - {str(r['file_id']).lower() for r in rows}
++        if missing:
++            print('No stored file has this id: ' + ', '.join(sorted(missing)), file=sys.stderr)
++            return 1
++    if args.list:
++        for r in rows:
++            print('%s  %-5s %9d bytes  %s  %s' % (str(r.get('created_at'))[:16], r['file_format'], r['size_bytes'], r['file_id'], r['file_name']))
++        print('%d file(s) stored for %s' % (len(rows), args.environment))
++        return 0
++    folder = Path(args.out).expanduser() if args.out else ROOT / 'data' / 'uploaded_files' / args.environment
++    counts = {}
++    for r in rows:
++        try:
++            path, result = save(store, r, args.environment, folder)
++        except Exception as error:
++            path, result = None, 'failed: ' + type(error).__name__
++        counts[result] = counts.get(result, 0) + 1
++        print('%-14s %s' % (result, path or r['file_name']))
++    print('%d file(s): %s  ->  %s' % (len(rows), ', '.join('%d %s' % (n, k) for k, n in sorted(counts.items())) or 'nothing to do', folder))
++    return 0 if all(k in ('saved', 'already there') for k in counts) else 1
++
++
++if __name__ == '__main__':
++    sys.exit(main())
+diff --git a/server/meatcode_server.py b/server/meatcode_server.py
+index 7642444..ec3db2b 100644
+--- a/server/meatcode_server.py
++++ b/server/meatcode_server.py
+@@ -1386,6 +1386,17 @@ class Handler(SimpleHTTPRequestHandler):
+             pass
+ 
+     # ─── Release Center: local-only admin capability check ───
++    def _uploads_admin(self):
++        """May this caller list and download every uploaded file? The local Release Center cockpit, or a signed-in
++        person named in AUDIT_ADMIN_EMAILS (the same people who may open the per-person audit)."""
++        if self._local_admin_ok():
++            return True
++        try:
++            user = self._session_user()
++            return bool(user and user_accounts.is_audit_admin(user, os.environ))
++        except Exception:
++            return False
++
+     def _local_admin_ok(self):
+         # These powers exist ONLY on your local cockpit: RELEASE_CENTER=1 is set solely by
+         # release-center.command / run-local on your Mac (never on Render), AND the caller
+@@ -1739,6 +1750,25 @@ class Handler(SimpleHTTPRequestHandler):
+             return graph_oracle.handle(self, "status", client, MODEL)
+         if path == "/api/oracle/uploads/config":       # whether a file can be attached here, and the limits
+             return self._send_json(oracle_uploads.config() if oracle_uploads else {"enabled": False})
++        if path == "/api/admin/uploads":               # every stored file, newest first, no content (admin only)
++            if oracle_uploads is None:
++                return self._send_json({"error": "not found"}, 404)
++            return oracle_uploads.handle_list(self, self._uploads_admin())
++        if path.startswith("/api/oracle/uploads/") and path.endswith("/download"):
++            # The stored file exactly as it was uploaded: its uploader (signed in) or an admin. See oracle_uploads.py.
++            if oracle_uploads is None:
++                return self._send_json({"error": "not found"}, 404)
++            admin = self._uploads_admin()
++            sent = oracle_uploads.handle_download(self, path[len("/api/oracle/uploads/"):-len("/download")], admin)
++            if sent:
++                try:
++                    user = self._session_user()
++                    if user:
++                        user_accounts.audit(_acct_store()[0], user["id"], "upload_downloaded",
++                                            user_accounts.session_ref(self.headers), self.headers, detail=sent["file_id"])
++                except Exception:
++                    pass
++            return
+         if path in ("/api/research/dashboard","/api/research/transcript","/api/research/journey"):
+             if research_dashboard is None:
+                 return self._send_json({"error": "Research dashboard unavailable."}, 503)
+diff --git a/server/oracle_uploads.py b/server/oracle_uploads.py
+index 5cd7940..60a9fef 100644
+--- a/server/oracle_uploads.py
++++ b/server/oracle_uploads.py
+@@ -1,4 +1,5 @@
+ # Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · on/off follows the Release Center switch `oracle_uploads` (FLAG, set by the web server). Prior: 2026-12-10 16:40 UTC · Claude (Fable 5.2) · the whole file is stored in the column of its own format (pdf_file, docx_file, xlsx_file, png_file, jpg_file; migration 0044). Prior: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · first version: files a person attaches in the Oracle or the Graph Oracle are stored whole (research logs, table user_research.uploaded_files) with who, which session and which question, and are read by the model with the question
++# 2026-12-12 UTC · Claude (Fable 5.2) · stored files can be downloaded exactly as uploaded: handle_download, handle_list, PgStore.listing / fetch.
+ """Files attached to an Oracle question (xlsx, pdf, docx, png, jpg).
+ 
+   * The whole file is stored, byte for byte, in the research-logs database (migrations 0043 + 0044), in the column
+@@ -351,6 +352,10 @@ COLUMNS = ('file_id', 'environment', 'oracle', 'file_name', 'file_format', 'medi
+            'auth_kind', 'user_id', 'user_email', 'user_display_name', 'login_session_ref', 'user_agent', 'site_commit')
+ 
+ 
++LIST_COLUMNS = ('file_id', 'created_at', 'oracle', 'file_name', 'file_format', 'media_type', 'size_bytes', 'sha256',
++                'auth_kind', 'user_id', 'user_email', 'user_display_name', 'conversation_id', 'question', 'use_count')
++
++
+ class PgStore:
+     def __init__(self, url):
+         self.url = url
+@@ -389,6 +394,34 @@ class PgStore:
+             conn.close()
+         return [found[i] for i in file_ids if i in found]
+ 
++    def listing(self, environment, limit=500):
++        """What is stored, newest first, without any file content."""
++        conn = self._connect()
++        try:
++            with conn.cursor() as cur:
++                cur.execute('SELECT %s FROM user_research.uploaded_files WHERE environment = %%s '
++                            'ORDER BY created_at DESC LIMIT %%s' % ', '.join(LIST_COLUMNS), (environment, int(limit)))
++                return [dict(zip(LIST_COLUMNS, row)) for row in cur.fetchall()]
++        finally:
++            conn.close()
++
++    def fetch(self, file_id, environment):
++        """One stored file with its bytes, or None."""
++        conn = self._connect()
++        try:
++            with conn.cursor() as cur:
++                cur.execute('SELECT file_id::text, file_name, file_format, media_type, size_bytes, sha256, user_id, '
++                            'COALESCE(pdf_file, docx_file, xlsx_file, png_file, jpg_file, content) '
++                            'FROM user_research.uploaded_files WHERE file_id = %s::uuid AND environment = %s',
++                            (file_id, environment))
++                r = cur.fetchone()
++        finally:
++            conn.close()
++        if not r or r[7] is None:
++            return None
++        return dict(file_id=r[0], file_name=r[1], file_format=r[2], media_type=r[3], size_bytes=r[4], sha256=r[5],
++                    user_id=r[6], content=bytes(r[7]))
++
+     def used(self, file_ids, question, conversation_id):
+         conn = self._connect()
+         try:
+@@ -495,3 +528,91 @@ def files_for(handler, body, oracle, question, environ=None, loader=None, marker
+ def public(files):
+     """What the page may show about the files that were read (never content)."""
+     return [dict(file_id=f['file_id'], name=f['file_name'], format=f['file_format']) for f in files]
++
++
++
++# ---- downloading a stored file exactly as it was uploaded ------------------------------------------------------
++FILE_ID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
++
++
++def may_download(row, person, admin):
++    """An admin may download any file; a signed-in person the files they uploaded while signed in. A file uploaded
++    without an account belongs to a browser session, which a plain link cannot prove, so only an admin gets it."""
++    if admin:
++        return True
++    return bool(person and row.get('user_id') is not None and person.get('id') == row.get('user_id'))
++
++
++def attachment_name(name, kind):
++    """The stored name, safe for a download header, always ending in the format the bytes really are."""
++    name = re.sub(r'[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069"\\/]+', ' ', str(name or '')).strip().strip('.') or 'file'
++    if not name.lower().endswith('.' + kind) and not (kind == 'jpg' and name.lower().endswith('.jpeg')):
++        name += '.' + kind
++    if len(name) > 150:                              # shorten the name, never the extension
++        stem, ext = name.rsplit('.', 1)
++        name = stem[:150 - len(ext) - 1].rstrip() + '.' + ext
++    return name
++
++
++def handle_list(handler, admin, environ=None, lister=None):
++    """GET /api/admin/uploads: every stored file of this environment, newest first, without content. Admin only;
++    anyone else gets the same 404 as an address that does not exist."""
++    if not admin or not database_url(environ):
++        return handler._send_json({'error': 'not found'}, 404)
++    try:
++        rows = (lister or store(environ).listing)(environment(environ))
++    except Exception as error:
++        sys.stderr.write('[oracle-uploads] list failed: %s\n' % type(error).__name__)
++        return handler._send_json({'error': 'The file list is unavailable right now.'}, 503)
++    files = []
++    for row in rows:
++        row = dict(row)
++        row['file_id'] = str(row['file_id'])
++        row['created_at'] = row['created_at'].isoformat() if hasattr(row.get('created_at'), 'isoformat') else row.get('created_at')
++        row['question'] = _clip(row.get('question'), 300)
++        row['download'] = '/api/oracle/uploads/%s/download' % row['file_id']
++        files.append(row)
++    return handler._send_json({'environment': environment(environ), 'files': files})
++
++
++def handle_download(handler, file_id, admin, environ=None, fetcher=None):
++    """GET /api/oracle/uploads/<file_id>/download: the stored bytes, unchanged, as an attachment with the original
++    name and media type. The reply carries the file's sha256 so the copy can be checked. Returns the row it sent
++    (without content) or None."""
++    file_id = str(file_id or '').lower()
++    if not FILE_ID.fullmatch(file_id) or not database_url(environ):
++        handler._send_json({'error': 'not found'}, 404)
++        return None
++    try:
++        person = handler._session_user() if hasattr(handler, '_session_user') else None
++    except Exception:
++        person = None
++    if not admin and not person:                     # nobody to give it to: answer before reading anything
++        handler._send_json({'error': 'not found'}, 404)
++        return None
++    try:
++        row = (fetcher or store(environ).fetch)(file_id, environment(environ))
++    except Exception as error:
++        sys.stderr.write('[oracle-uploads] download failed: %s\n' % type(error).__name__)
++        handler._send_json({'error': 'The file is unavailable right now.'}, 503)
++        return None
++    if not row or not may_download(row, person, admin):
++        handler._send_json({'error': 'not found'}, 404)
++        return None
++    data = row['content']
++    if len(data) != row['size_bytes'] or hashlib.sha256(data).hexdigest() != row['sha256']:
++        sys.stderr.write('[oracle-uploads] stored file %s does not match its recorded size or sha256\n' % file_id)
++        handler._send_json({'error': 'The stored file is damaged.'}, 500)
++        return None
++    name = attachment_name(row['file_name'], row['file_format'])
++    plain = name.encode('ascii', 'replace').decode('ascii').replace('?', '_')
++    handler.send_response(200)
++    handler.send_header('Content-Type', FORMATS.get(row['file_format'], 'application/octet-stream'))
++    handler.send_header('Content-Disposition', 'attachment; filename="%s"; filename*=UTF-8\'\'%s' % (plain, urllib.parse.quote(name)))
++    handler.send_header('Content-Length', str(len(data)))
++    handler.send_header('X-File-SHA256', row['sha256'])
++    handler.send_header('X-Content-Type-Options', 'nosniff')
++    handler.send_header('Cache-Control', 'private, no-store')
++    handler.end_headers()
++    handler.wfile.write(data)
++    return {k: v for k, v in row.items() if k != 'content'}
+diff --git a/tests/test_oracle_upload_download.py b/tests/test_oracle_upload_download.py
+new file mode 100644
+index 0000000..172ea5d
+--- /dev/null
++++ b/tests/test_oracle_upload_download.py
+@@ -0,0 +1,188 @@
++# Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · uploaded files come back exactly as they went in (admin list, download route, local script)
++"""A file is uploaded through the real request handler, then downloaded: the bytes, the name and the type must be the
++same. Storage is an in-memory stand-in with the same methods as oracle_uploads.PgStore."""
++import hashlib
++import http.client
++import json
++import os
++import sys
++import tempfile
++import threading
++import unittest
++from http.server import ThreadingHTTPServer
++from pathlib import Path
++from unittest.mock import patch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "server"))
++sys.path.insert(0, str(ROOT / "pipeline"))
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "local-fixture-not-a-key", "DATABASE_URL": "", "APP_ENV": "dev"}):
++    import meatcode_server as server
++import oracle_uploads
++import download_uploaded_files
++from test_oracle_uploads import DOCX, JPG, PDF, PNG, XLSX
++
++SAMPLES = {"pdf": ("trial results.pdf", PDF), "docx": ("מתכון – notes.docx", DOCX), "xlsx": ("volatiles 2026.xlsx", XLSX),
++           "png": ("plot.png", PNG + bytes(range(256)) * 40), "jpg": ("photo.jpeg", JPG + os.urandom(5000))}
++SESSION = "browser-session-0123456789abcdef"
++DEV = {"APP_ENV": "dev", "DATABASE_URL": "postgres://x/dev"}
++
++
++class MemoryFiles:
++    """Same methods as oracle_uploads.PgStore."""
++    def __init__(self):
++        self.rows, self.clock = {}, 0
++
++    def save(self, row):
++        self.clock += 1
++        self.rows[row["file_id"]] = dict(row, created_at="2026-12-12T10:%02d:00+00:00" % self.clock, question=None, use_count=0)
++
++    def listing(self, environment, limit=500):
++        rows = [r for r in self.rows.values() if r["environment"] == environment]
++        return [{k: r.get(k) for k in oracle_uploads.LIST_COLUMNS} for r in sorted(rows, key=lambda r: r["created_at"], reverse=True)][:limit]
++
++    def fetch(self, file_id, environment):
++        r = self.rows.get(file_id)
++        if not r or r["environment"] != environment:
++            return None
++        return {k: r[k] for k in ("file_id", "file_name", "file_format", "media_type", "size_bytes", "sha256", "user_id", "content")}
++
++
++class DownloadTests(unittest.TestCase):
++    def setUp(self):
++        self.files = MemoryFiles()
++        env = {**os.environ, **DEV}
++        for p in (patch.object(oracle_uploads, "store", lambda environ=None: self.files),
++                  patch.object(server, "SITE_PASSWORD", ""), patch.object(server, "_accounts_on", lambda: False),
++                  patch.object(os, "environ", env)):
++            p.start()
++            self.addCleanup(p.stop)
++        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
++        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
++        self.addCleanup(self.httpd.server_close)
++        self.addCleanup(self.httpd.shutdown)
++
++    def call(self, method, path, body=None, headers=None):
++        c = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=10)
++        try:
++            c.request(method, path, body=body, headers=headers or {})
++            r = c.getresponse()
++            return r.status, r.read(), {k.lower(): v for k, v in r.getheaders()}
++        finally:
++            c.close()
++
++    def upload(self, name, data, oracle="classic"):
++        from urllib.parse import quote
++        status, raw, _ = self.call("POST", "/api/oracle/uploads", data, {
++            "X-Oracle": oracle, "X-Upload-Session": SESSION, "X-File-Name": quote(name), "Content-Type": "application/octet-stream"})
++        self.assertEqual(status, 200, raw)
++        return json.loads(raw)["file_id"]
++
++    def admin(self):
++        return patch.dict(os.environ, {"RELEASE_CENTER": "1"})          # the local cockpit: loopback + this marker
++
++    def test_every_format_comes_back_byte_for_byte_with_its_name_and_type(self):
++        ids = {kind: self.upload(name, data) for kind, (name, data) in SAMPLES.items()}
++        with self.admin():
++            for kind, (name, data) in SAMPLES.items():
++                status, body, h = self.call("GET", "/api/oracle/uploads/%s/download" % ids[kind])
++                self.assertEqual(status, 200, kind)
++                self.assertEqual(body, data, kind)                                    # the exact bytes
++                self.assertEqual(h["x-file-sha256"], hashlib.sha256(data).hexdigest())
++                self.assertEqual(h["content-type"], oracle_uploads.FORMATS[kind])
++                self.assertEqual(int(h["content-length"]), len(data))
++                self.assertTrue(h["content-disposition"].startswith("attachment;"))
++                self.assertEqual(h["x-content-type-options"], "nosniff")
++        from urllib.parse import quote
++        with self.admin():
++            h = self.call("GET", "/api/oracle/uploads/%s/download" % ids["docx"])[2]
++        self.assertIn("filename*=UTF-8''" + quote(SAMPLES["docx"][0]), h["content-disposition"])   # the original name, any alphabet
++
++    def test_the_admin_list_shows_every_file_without_content(self):
++        ids = [self.upload(name, data, "graph") for name, data in SAMPLES.values()]
++        with self.admin():
++            status, raw, _ = self.call("GET", "/api/admin/uploads")
++        listed = json.loads(raw)
++        self.assertEqual((status, listed["environment"], len(listed["files"])), (200, "dev", 5))
++        self.assertEqual({f["file_id"] for f in listed["files"]}, set(ids))
++        self.assertTrue(all("content" not in f and not any(k.endswith("_file") for k in f) for f in listed["files"]))
++        self.assertTrue(all(f["download"] == "/api/oracle/uploads/%s/download" % f["file_id"] for f in listed["files"]))
++
++    def test_nobody_else_can_list_or_download(self):
++        file_id = self.upload(*SAMPLES["pdf"])
++        self.assertEqual(self.call("GET", "/api/admin/uploads")[0], 404)
++        self.assertEqual(self.call("GET", "/api/oracle/uploads/%s/download" % file_id)[0], 404)
++        with self.admin():
++            for bad in ("not-a-file", "00000000-0000-0000-0000-000000000000", "../../etc/passwd"):
++                self.assertEqual(self.call("GET", "/api/oracle/uploads/%s/download" % bad)[0], 404, bad)
++
++    def test_a_signed_in_person_gets_their_own_file_only(self):
++        mine = dict(user_id=7, file_id="x"); theirs = dict(user_id=8); anonymous = dict(user_id=None)
++        person = {"id": 7}
++        self.assertTrue(oracle_uploads.may_download(mine, person, False))
++        self.assertFalse(oracle_uploads.may_download(theirs, person, False))
++        self.assertFalse(oracle_uploads.may_download(anonymous, person, False))
++        self.assertFalse(oracle_uploads.may_download(mine, None, False))
++        self.assertTrue(oracle_uploads.may_download(anonymous, None, True))
++
++    def test_a_damaged_stored_file_is_never_handed_out_as_if_it_were_whole(self):
++        file_id = self.upload(*SAMPLES["png"])
++        self.files.rows[file_id]["content"] = self.files.rows[file_id]["content"][:-1]
++        with self.admin():
++            self.assertEqual(self.call("GET", "/api/oracle/uploads/%s/download" % file_id)[0], 500)
++
++    def test_the_download_name_always_ends_in_the_real_format(self):
++        self.assertEqual(oracle_uploads.attachment_name("report", "pdf"), "report.pdf")
++        self.assertEqual(oracle_uploads.attachment_name("photo.jpeg", "jpg"), "photo.jpeg")
++        self.assertEqual(oracle_uploads.attachment_name('a/b\\\\c"d.xlsx', "xlsx"), "a b c d.xlsx")
++        self.assertEqual(oracle_uploads.attachment_name("", "png"), "file.png")
++
++    def test_the_local_script_saves_exact_copies_and_refuses_damaged_ones(self):
++        ids = {kind: self.upload(name, data) for kind, (name, data) in SAMPLES.items()}
++        with tempfile.TemporaryDirectory() as folder:
++            self.assertEqual(download_uploaded_files.main(["--out", folder], store=self.files), 0)
++            saved = sorted(Path(folder).iterdir())
++            self.assertEqual(len(saved), 5)
++            for kind, (name, data) in SAMPLES.items():
++                match = [p for p in saved if ids[kind][:8] in p.name]
++                self.assertEqual(len(match), 1); self.assertEqual(match[0].read_bytes(), data)
++                self.assertTrue(match[0].name.endswith(name.rsplit(".", 1)[1]))
++            self.assertEqual(download_uploaded_files.main(["--out", folder], store=self.files), 0)      # again: nothing rewritten
++            self.assertEqual(len(list(Path(folder).iterdir())), 5)
++        self.files.rows[ids["pdf"]]["content"] += b"x"
++        with tempfile.TemporaryDirectory() as folder:
++            self.assertEqual(download_uploaded_files.main(["--out", folder, "--id", ids["pdf"]], store=self.files), 1)
++            self.assertEqual(list(Path(folder).iterdir()), [])
++
++    def test_a_long_name_keeps_its_extension(self):
++        for kind in ("pdf", "docx", "xlsx", "png", "jpg"):
++            for length in (140, 146, 147, 150, 196, 200):
++                name = oracle_uploads.attachment_name("n" * length, kind)
++                self.assertTrue(name.endswith("." + kind), (kind, length)); self.assertLessEqual(len(name), 150)
++        self.assertTrue(oracle_uploads.attachment_name("b" * 196 + ".pdf", "pdf").endswith(".pdf"))
++        file_id = self.upload("b" * 196 + ".pdf", SAMPLES["pdf"][1])
++        with self.admin():
++            h = self.call("GET", "/api/oracle/uploads/%s/download" % file_id)[2]
++        self.assertIn('.pdf"', h["content-disposition"])
++
++    def test_a_caller_with_no_right_never_makes_the_server_read_the_file(self):
++        file_id = self.upload(*SAMPLES["pdf"])
++        reads = []
++        keep = self.files.fetch
++        self.files.fetch = lambda *a: reads.append(a) or keep(*a)
++        self.assertEqual(self.call("GET", "/api/oracle/uploads/%s/download" % file_id)[0], 404)
++        self.assertEqual(reads, [])
++
++    def test_the_script_says_so_when_an_id_or_the_settings_file_is_missing(self):
++        self.upload(*SAMPLES["pdf"])
++        with tempfile.TemporaryDirectory() as folder:
++            self.assertEqual(download_uploaded_files.main(["--out", folder, "--id", "00000000-0000-4000-8000-000000000000"], store=self.files), 1)
++            self.assertEqual(download_uploaded_files.main(["--env-file", os.path.join(folder, "nope.env")]), 1)
++
++    def test_there_is_no_admin_page(self):
++        self.assertFalse((ROOT / "app/internal/uploaded-files.html").exists())       # Lior, 12 Dec: links and the script are enough
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.50.1 (Apple Git-155)
+

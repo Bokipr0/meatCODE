@@ -1,0 +1,96 @@
+From aecbc64b5ae9d2225ac0540c30c0fbdf89a1a881 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 23:28:11 +0100
+Subject: [PATCH] =?UTF-8?q?Graph=20Oracle:=20a=20signed-in=20person=20whos?=
+ =?UTF-8?q?e=20browser=20no=20longer=20sends=20the=20site=20password=20use?=
+ =?UTF-8?q?s=20the=20team=20key=20while=20per-person=20billing=20(user=5Fa?=
+ =?UTF-8?q?ccounts)=20is=20off=20=E2=80=94=20was=20402=20connect=5Fclaude?=
+ =?UTF-8?q?=20on=20staging?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ server/meatcode_server.py          |  8 ++++++--
+ tests/test_accounts_server.py      |  2 +-
+ tests/test_user_landing_profile.py | 26 ++++++++++++++++++++++++++
+ 3 files changed, 33 insertions(+), 3 deletions(-)
+
+diff --git a/server/meatcode_server.py b/server/meatcode_server.py
+index fb09b23..940f752 100644
+--- a/server/meatcode_server.py
++++ b/server/meatcode_server.py
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env python3
+-# Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · per-person audit: GET /api/admin/audit/users|user (AUDIT_ADMIN_EMAILS only), signed-in people's questions logged on the team key too (billed_to shared) and Graph Oracle questions with their text; sign-up needs organisation and role when user_landing is on. Prior: 2026-12-03 UTC · Claude (Fable 5.2) · accounts can live in their own database (ACCOUNTS_DATABASE_URL, Neon branch user-accounts); two new switches: user_landing (sign-up / sign-in pop-up; the platform API answers 401 sign_in_required without a personal session; staging sign-up is open to people past the site password) and user_profile (personal card + profile: POST /api/account/profile with organisation and role, POST /api/account/password); /api/account/me reports features, open_signup, min_password. Prior: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
++# Last updated: 2026-12-09 UTC · Claude (Opus 5.5) · signed-in person without the site password in the request uses the shared key while user_accounts (per-person billing) is off (was 402 connect_claude on the staging Graph Oracle). Prior: 2026-12-03 UTC · Claude (Fable 5.2) · per-person audit: GET /api/admin/audit/users|user (AUDIT_ADMIN_EMAILS only), signed-in people's questions logged on the team key too (billed_to shared) and Graph Oracle questions with their text; sign-up needs organisation and role when user_landing is on. Prior: 2026-12-03 UTC · Claude (Fable 5.2) · accounts can live in their own database (ACCOUNTS_DATABASE_URL, Neon branch user-accounts); two new switches: user_landing (sign-up / sign-in pop-up; the platform API answers 401 sign_in_required without a personal session; staging sign-up is open to people past the site password) and user_profile (personal card + profile: POST /api/account/profile with organisation and role, POST /api/account/password); /api/account/me reports features, open_signup, min_password. Prior: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
+ #   `crosslinks` = flag `ecosystem_crosslinks` for this environment.
+ # Prev 2026-11-17 20:26 UTC · Codex · Explicit paper access lookup and complete per-source stance accounting.
+ #   `ecosystem_module`): the Ecosystem's people + papers LIVE from Neon via ecosystem.live_people(pg_rows)
+@@ -1167,7 +1167,11 @@ class Handler(SimpleHTTPRequestHandler):
+         """Pick who pays for an LLM call. Returns a client, or None after answering the request itself.
+         Shared-password team (or accounts off): our own client — unchanged. A signed-in individual: ONLY their
+         linked Claude organization; never our key as a fallback."""
+-        if not (_accounts_on() and SITE_PASSWORD) or self._basic_ok():
++        # The per-person billing layer is the `user_accounts` switch. With only the sign-in pop-up / profile on
++        # (staging since 2026-12-03), a signed-in person is a team member whose browser may no longer send the
++        # site password: they stay on the shared key, logged to their name — never asked to connect Claude.
++        billing_off_member = _accounts_on() and not _flag_on("user_accounts") and self._session_user() is not None
++        if not (_accounts_on() and SITE_PASSWORD) or self._basic_ok() or billing_off_member:
+             # Shared key, unchanged. When the person is ALSO signed in to a personal account (the staging pop-up),
+             # each call is written to their activity log so an admin can audit one person's use. Best effort.
+             try:
+diff --git a/tests/test_accounts_server.py b/tests/test_accounts_server.py
+index 071eacd..ed473e5 100644
+--- a/tests/test_accounts_server.py
++++ b/tests/test_accounts_server.py
+@@ -337,7 +337,7 @@ class AccountsServerTests(unittest.TestCase):
+ 
+     def test_ecosystem_and_consensus_routes_also_refuse_unlinked_individuals(self):
+         cookie = self.sign_up()
+-        with patch.object(server, "_flag_on", lambda key: key == "ecosystem_module"), patch.object(server, "ecosystem", object()):
++        with patch.object(server, "_flag_on", lambda key: key in ("ecosystem_module", "user_accounts")), patch.object(server, "ecosystem", object()):   # billing layer stays on
+             self.assertEqual(self.call("POST", "/api/ecosystem/intent", {"q": "x"}, cookie)[0], 402)
+         with patch.object(server, "DATABASE_URL", "postgres://never-contacted"):    # route checks this first; 402 comes before any query
+             self.assertEqual(self.call("GET", "/api/consensus-demo?q=umami", headers=cookie)[0], 402)
+diff --git a/tests/test_user_landing_profile.py b/tests/test_user_landing_profile.py
+index 4ebea00..b04c730 100644
+--- a/tests/test_user_landing_profile.py
++++ b/tests/test_user_landing_profile.py
+@@ -273,6 +273,32 @@ class RegistrationFieldsAndAuditTests(LandingProfileTests):
+                          (1, "shared", "/probe", 7, 12))
+         self.assertEqual(row["kind"], "helper")                                   # a plain model call: tokens, no text
+ 
++    def test_signed_in_without_the_site_password_still_uses_the_team_key_while_billing_is_off(self):
++        # A browser that kept the session cookie but no longer sends Basic credentials (2026-12-09: the staging
++        # Graph Oracle answered 402 connect_claude). With user_accounts off nobody is asked to connect Claude.
++        cookie_only = {"Cookie": self.session()["Cookie"]}
++        usage, seen = MemoryUsageStore(self.users, self.links), {}
++
++        class Probe(server.Handler):
++            def do_GET(inner):
++                if inner.path == "/probe":
++                    seen["llm"] = inner._resolve_llm()
++                    if seen["llm"] is None:
++                        return None
++                    return inner._send_json({"ok": True})
++                return server.Handler.do_GET(inner)
++        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Probe)
++        threading.Thread(target=httpd.serve_forever, daemon=True).start()
++        self.addCleanup(httpd.server_close)
++        self.addCleanup(httpd.shutdown)
++        with patch.object(server, "_usage_store", lambda: usage):
++            conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
++            conn.request("GET", "/probe", headers=cookie_only)
++            status = conn.getresponse().status
++            conn.close()
++        self.assertEqual(status, 200)
++        self.assertIsNotNone(seen["llm"])                                          # shared key, wrapped for the log
++
+     def test_a_graph_oracle_question_is_logged_with_its_text(self):
+         cookie, usage = self.session(), MemoryUsageStore(self.users, self.links)
+ 
+-- 
+2.50.1 (Apple Git-155)
+

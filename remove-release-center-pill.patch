@@ -1,0 +1,41 @@
+From d970d30a5357e45e86f0293157b0c0753c1e873b Mon Sep 17 00:00:00 2001
+From: "Lior Teper (via Claude)" <noreply@anthropic.com>
+Date: Thu, 3 Dec 2026 22:41:56 +0100
+Subject: [PATCH] =?UTF-8?q?Remove=20the=20'Press=20H=20=C2=B7=20Release=20?=
+ =?UTF-8?q?Center'=20pill=20(the=20H=20shortcut=20stays,=20dev=20only)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_016zLrAioD466oRJrYG368aU
+---
+ app/meatcode_mockup.html | 5 +----
+ 1 file changed, 1 insertion(+), 4 deletions(-)
+
+diff --git a/app/meatcode_mockup.html b/app/meatcode_mockup.html
+index 4c47790..6a24c9e 100644
+--- a/app/meatcode_mockup.html
++++ b/app/meatcode_mockup.html
+@@ -9490,9 +9490,6 @@ document.addEventListener('keydown', function(e){
+ </script>
+ <style>
+   /* Release Center in-app overlay — only wired on dev environments. */
+-  #rcHint{ position:fixed; bottom:14px; left:14px; z-index:99998; background:rgba(20,14,16,.82); color:#fff;
+-           font:600 12px -apple-system,BlinkMacSystemFont,sans-serif; padding:6px 11px; border-radius:999px; display:none; }
+-  body.rc-dev #rcHint{ display:block; }
+   #rcOverlay{ position:fixed; inset:0; z-index:99999; display:none; background:rgba(20,14,16,.5); }
+   #rcOverlay.open{ display:block; }
+   #rcPanel{ position:absolute; top:0; right:0; bottom:0; width:min(880px,96vw); background:#fff;
+@@ -9503,7 +9500,7 @@ document.addEventListener('keydown', function(e){
+   #rcBar button{ border:none; background:#f0e9ea; border-radius:8px; padding:6px 11px; cursor:pointer; font-size:13px; color:#5c2130; }
+   #rcFrame{ flex:1; border:none; width:100%; }
+ </style>
+-<div id="rcHint">Press H · Release Center</div>
++<!-- 2026-12-03 · the "Press H · Release Center" pill was removed (Lior). The H shortcut still opens the panel on dev. -->
+ <div id="rcOverlay" aria-hidden="true">
+   <div id="rcPanel" role="dialog" aria-label="Release Center">
+     <div id="rcBar"><span>MeatCODE · Release Center</span><button type="button" id="rcClose">Close (H / Esc)</button></div>
+-- 
+2.43.0
+

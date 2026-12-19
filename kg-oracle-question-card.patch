@@ -1,0 +1,282 @@
+From 39e4e712d61dee9bc41827b0e788cfbd9c112e74 Mon Sep 17 00:00:00 2001
+From: "Lior Teper (via Claude)" <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 19:15:33 +0100
+Subject: [PATCH] Graph Oracle: classic question card, 'what are you looking
+ for?' check, loading animation (staging)
+
+The question step may ask the classic Oracle's clarifying check (options are
+question types, kept as given), also when the graph search finds nothing.
+The page draws questions like the classic Oracle (Quick check, Question n of
+2 max, option pills, Not sure, Just answer) and shows an animated loading
+card with phase labels while the graph is searched and the model reasons;
+the newest card scrolls into view.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_016zLrAioD466oRJrYG368aU
+---
+ app/modules/graph-oracle.css      |  4 ++-
+ app/modules/graph-oracle.js       | 48 ++++++++++++++++++++++++-------
+ server/graph_oracle.py            | 30 ++++++++++---------
+ tests/test_graph_oracle_funnel.py | 35 ++++++++++++++++++----
+ 4 files changed, 87 insertions(+), 30 deletions(-)
+
+diff --git a/app/modules/graph-oracle.css b/app/modules/graph-oracle.css
+index c789923..8bbcf0a 100644
+--- a/app/modules/graph-oracle.css
++++ b/app/modules/graph-oracle.css
+@@ -1,4 +1,4 @@
+-/* Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · folded answer detail (Expand answer). Prior: 2026-11-21 · Claude (Sonnet 5.5) · platform-style top banner (GFI logo + module chips) · Prior 2026-11-17 · Codex · MeatCODE process-navigation demo. */
++/* Last updated: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · classic Oracle question card + loading dots. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · folded answer detail (Expand answer). Prior: 2026-11-21 · Claude (Sonnet 5.5) · platform-style top banner (GFI logo + module chips) · Prior 2026-11-17 · Codex · MeatCODE process-navigation demo. */
+ *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--round);font-size:14px}button,textarea{font:inherit}button,a,summary{touch-action:manipulation}button{cursor:pointer;border:1px solid var(--line-strong);border-radius:22px;background:white;color:var(--wine-deep);padding:10px 15px}button:hover{background:var(--wine-mist)}button:disabled{opacity:.55;cursor:wait}button:focus-visible,a:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid var(--brass);outline-offset:3px}a{color:var(--wine-deep)}.topbar{height:64px;padding:0 28px;display:flex;align-items:center;justify-content:space-between;gap:16px;background:var(--surface);border-bottom:1px solid var(--line)}.gfi-cobrand{display:flex;align-items:center;padding:0 14px 0 0;margin-right:2px;border-right:1px solid var(--line)}.gfi-cobrand-logo{height:34px;width:auto;max-width:130px;display:block}.brand{display:flex;align-items:center;gap:10px;text-decoration:none;white-space:nowrap;margin-right:auto}.brand-logo{width:30px;height:30px;background:var(--wine);color:var(--surface);border-radius:8px;display:grid;place-items:center;font-weight:700;font-size:16px;box-shadow:var(--shadow)}.brand-name{font-weight:700;font-size:19px;color:var(--wine);letter-spacing:.01em}.domains{display:flex;align-items:center;gap:6px;background:var(--bg-deep);padding:5px;border-radius:14px}.domain{display:flex;align-items:center;gap:8px;padding:8px 18px;border-radius:10px;font-size:14px;color:var(--ink-dim);text-decoration:none;white-space:nowrap;transition:.15s}.domain svg{width:16px;height:16px}.domain:hover{background:var(--wine-mist);color:var(--wine)}.domain.active,.domain.active:hover{background:var(--wine);color:var(--surface);font-weight:700;box-shadow:var(--shadow)}.topbar-right{display:flex;align-items:center;gap:10px;flex:1;justify-content:flex-end}.mc-devarea-btn,.mc-dashboard-btn{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;background:var(--bg-deep);border:1px solid transparent;border-radius:10px;font-size:13px;font-weight:700;color:var(--ink-dim);text-decoration:none;white-space:nowrap;transition:.13s}.mc-devarea-btn:hover,.mc-dashboard-btn:hover{background:var(--wine-mist);color:var(--wine);border-color:var(--wine-tint)}.mc-devarea-btn svg,.mc-dashboard-btn svg{width:16px;height:16px;flex-shrink:0}@media(max-width:1100px){.mc-devarea-btn span,.mc-dashboard-btn span,.brand-name{display:none}}@media(max-width:700px){.topbar{height:auto;flex-wrap:wrap;padding:10px 14px}.domains{order:3;width:100%;overflow-x:auto}.topbar-right{flex:0}}small{font-size:10px;letter-spacing:.1em}.workspace{display:grid;grid-template-columns:205px minmax(360px,1fr) 285px;height:calc(100vh - 64px)}.history{background:white;border-right:1px solid var(--line);padding:24px 16px;overflow:auto}.history h2,.previous-title{font-size:12px;text-transform:uppercase;letter-spacing:.1em;margin:28px 0 14px}.history #chatList button{display:block;border:0;text-align:left;width:100%;border-radius:12px;margin:5px 0;color:var(--ink)}.history button[aria-current]{background:var(--wine-mist);color:var(--wine-deep)}.history details{margin-top:30px;line-height:1.6}.primary{background:var(--wine);color:white;border-color:var(--wine)}.primary:hover{background:var(--wine-deep)}main{overflow:auto;padding:40px clamp(20px,4vw,65px) 24px;display:flex;flex-direction:column;gap:22px}.intro{padding:25px 0}.intro h1{font-size:30px;margin:12px 0}.intro p{color:var(--ink-dim);line-height:1.65}.eyebrow{font-size:10px;letter-spacing:.14em;font-weight:bold;color:var(--wine)}.hint{color:var(--ink-dim);font-size:12px;line-height:1.65}.message{padding:22px;border:1px solid var(--line);border-radius:20px;background:white;margin:0 0 18px;line-height:1.7;overflow-wrap:anywhere}.message.user{background:var(--wine-mist);margin-left:12%;color:var(--wine-deep)}.message p{white-space:pre-wrap;margin:5px 0 14px}.message h3{font-size:16px;margin:0 0 12px}.message details{margin-top:14px}.message summary{color:var(--wine);cursor:pointer}.source-record{border-top:1px solid var(--line);padding:10px 0}.source-record code{font-size:11px;word-break:break-all}.source-record p{font-size:12px}.message .chip{padding:6px 10px;font-size:12px;margin:3px}.composer{display:flex;gap:12px;align-items:center;background:white;border:1px solid var(--line-strong);border-radius:24px;padding:13px 16px}textarea{resize:vertical;width:100%;border:1px solid var(--line-strong);border-radius:12px;padding:12px;background:white;color:var(--ink);line-height:1.5}.composer textarea{border:0;resize:none;min-height:55px}.composer button{white-space:nowrap}label{display:block;font-size:12px;color:var(--ink-dim);margin:8px 0}#questionForm{margin-top:auto;position:sticky;bottom:-24px;background:var(--bg);padding-bottom:12px}.map-rail{border-left:1px solid var(--line);padding:28px 22px;overflow:auto}.rail-head h2{font-size:17px;line-height:1.5}.stage{text-align:center;position:relative}.stage>button{width:100%;min-height:49px;border-radius:50%;font-size:13px;padding:12px 10px;background:var(--surface-2)}.stage.active>button{background:var(--wine);color:white;border-color:var(--wine)}.stage .components{display:flex;flex-wrap:wrap;justify-content:center;gap:4px;padding:7px 0}.components button{font-size:11px;padding:5px 9px;max-width:100%;overflow-wrap:anywhere}.arrow{text-align:center;font-size:18px;color:var(--wine-soft);padding:0 0 5px}.stage .empty{font-size:11px;color:var(--ink-faint);padding:6px}.previous-map{margin-bottom:8px}.previous-map summary{cursor:pointer;color:var(--wine-deep);font-size:12px;padding:10px;background:white;border:1px solid var(--line);border-radius:10px}.previous-map button{font-size:11px;margin:8px 0}.diagram{display:flex;flex-direction:column;gap:6px}.diagram button{text-align:left;border-radius:15px;border-color:var(--wine-tint)}.edge{margin:8px 0;border-left:3px solid var(--wine-tint);padding:8px 12px;font-size:12px}.edge .relation-label{font-size:11px;color:var(--ink-dim)}#feedbackForm{margin-top:12px}#feedbackForm button{margin-top:8px;font-size:12px}dialog{border:1px solid var(--line);border-radius:22px;padding:28px;max-width:480px;width:90%;background:var(--bg)}dialog::backdrop{background:#173f4055}.dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}@media(max-width:1050px){.workspace{grid-template-columns:160px minmax(320px,1fr) 245px}.topbar{padding:0 16px}.domain{padding:8px 12px;font-size:12.5px}main{padding:22px}.map-rail{padding:22px 14px}}@media(max-width:800px){.workspace{height:auto;grid-template-columns:minmax(0,1fr)}.history{display:none}.map-rail{grid-row:1;border-bottom:1px solid var(--line)}#stages{display:flex;overflow:auto;gap:8px}.stage{min-width:140px}.arrow{display:none}main{overflow:visible}.intro{padding:8px 0}#questionForm{bottom:0}.map-rail .previous-title{margin-top:15px}}
+ @media(max-width:800px){main{display:block;min-height:0;height:auto}#messages{margin-top:20px}#questionForm{position:static;margin-top:24px}.workspace{min-height:0}.map-rail{max-height:none}.composer{padding:10px}}
+ html.mc-embed .workspace{height:100vh}
+@@ -9,3 +9,5 @@ html.mc-embed .workspace{height:100vh}
+ /* 2026-11-22 · link to the graph's own viewer, beside the node/connection counts */
+ .explorer-link{display:inline-flex;align-items:center;gap:6px;margin-top:6px;padding:8px 14px;border:1px solid var(--wine);border-radius:22px;background:white;color:var(--wine-deep);font-size:13px;font-weight:700;text-decoration:none}.explorer-link:hover{background:var(--wine-mist)}.explorer-link[hidden]{display:none}
+ .message .answer-detail summary{font-weight:700}.message .answer-detail[open] summary{margin-bottom:6px}
++.message.ask .ask-meta{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:8px}.message.ask .ask-label{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--wine)}.message.ask .ask-count{font-size:12px;color:var(--ink-faint)}.message.ask .ask-options{gap:8px;margin:4px 0 10px}.message .ask-opt{min-height:38px;padding:6px 16px;border-radius:999px;border:1.5px solid var(--wine);background:var(--surface);color:var(--wine);font-size:14px;font-weight:700;margin:0}.message .ask-opt:hover:not(:disabled){background:var(--wine);color:#fff}.message .ask-opt.quiet{border-style:dashed;border-color:var(--line-strong);color:var(--ink-dim);font-weight:400}.message .ask-skip{min-height:38px;padding:6px 12px;border:0;background:transparent;color:var(--wine);font-size:14px;font-weight:700}.message .ask-skip:hover{text-decoration:underline;background:transparent}.message .ask-hint{font-size:12.5px;color:var(--ink-faint);margin:0}
++.message.waiting h3{margin-bottom:6px}.oracle-loading{display:flex;gap:6px;align-items:center;color:var(--ink-dim);font-size:13px;padding:4px 0}.oracle-loading .dot{width:7px;height:7px;border-radius:50%;background:var(--wine);animation:kg-pulse 1.4s infinite ease-in-out}.oracle-loading .dot:nth-child(2){animation-delay:.15s}.oracle-loading .dot:nth-child(3){animation-delay:.3s}.oracle-loading .label{margin-left:6px}@keyframes kg-pulse{0%,80%,100%{opacity:.25;transform:scale(.85)}40%{opacity:1;transform:scale(1.1)}}@media (prefers-reduced-motion:reduce){.oracle-loading .dot{animation:none;opacity:.7}}
+diff --git a/app/modules/graph-oracle.js b/app/modules/graph-oracle.js
+index 45c44c5..786390a 100644
+--- a/app/modules/graph-oracle.js
++++ b/app/modules/graph-oracle.js
+@@ -1,4 +1,4 @@
+-/* Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
++/* Last updated: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
+ (() => {
+   'use strict';
+   const $ = id => document.getElementById(id);
+@@ -74,15 +74,18 @@
+       const box = card(entry.kind === 'user' ? 'You' : 'Graph Oracle');
+       if (entry.kind === 'user') box.classList.add('user');
+       box.append(text('p', entry.text));
+-      if (entry.kind === 'ask') {                      // guided question: tap a typical value, type your own, or skip
+-        box.classList.add('ask');
+-        if (entry.why) box.append(text('p', entry.why, 'hint'));
++      if (entry.kind === 'ask') {                      // guided question, drawn like the classic Oracle's card
++        box.classList.add('ask'); box.replaceChildren();
++        const meta = document.createElement('div'); meta.className = 'ask-meta';
++        meta.append(text('span', entry.action === 'clarify' ? 'Quick check' : 'A quick question', 'ask-label'));
++        if (entry.asked) meta.append(text('span', 'Question ' + entry.asked + ' of ' + (entry.max || 2) + ' max', 'ask-count'));
++        box.append(meta, text('p', entry.text));
+         if (entry === current().messages.at(-1)) {     // only the open question is answerable
+           const row = document.createElement('div'); row.className = 'ask-options';
+-          (entry.options || []).forEach(option => row.append(button(option, () => ask(option), 'chip')));
+-          row.append(button('Not sure', () => ask('Not sure'), 'chip'));
+-          row.append(button('Skip questions — answer now', () => ask(entry.question || 'Answer now', true), 'chip skip'));
+-          box.append(row);
++          (entry.options || []).forEach(option => row.append(button(option, () => ask(option), 'ask-opt')));
++          row.append(button('Not sure', () => ask('Not sure'), 'ask-opt quiet'));
++          row.append(button('Just answer →', () => ask(entry.question || 'Just answer with what you have.', true), 'ask-skip'));
++          box.append(row, text('p', 'Or type your own answer below.', 'ask-hint'));
+         }
+         $('messages').append(box); return;
+       }
+@@ -99,6 +102,13 @@
+       if (entry.map) box.append(button('Explore this map', () => { current().messages.push({kind:'diagram',map:entry.map,stage:entry.map.focus}); save(); renderMessages(); }));
+       $('messages').append(box);
+     });
++    if (busy) {                                        // the graph is being searched / the model is reasoning
++      const wait = card('Graph Oracle'); wait.classList.add('waiting'); wait.setAttribute('aria-busy', 'true');
++      const row = document.createElement('div'); row.className = 'oracle-loading';
++      for (let i = 0; i < 3; i++) row.append(document.createElement('span')); row.querySelectorAll('span').forEach(d => d.className = 'dot');
++      row.append(text('span', loadingLabel(), 'label')); wait.append(row);
++      $('messages').append(wait); wait.scrollIntoView({ behavior: 'smooth', block: 'center' });
++    }
+   }
+   function fork(map) { if (busy) return; forkMap = map; $('forkTitle').textContent = map.title; $('forkQuestion').value = ''; $('forkDialog').showModal(); }
+   function renderRail() {
+@@ -136,8 +146,22 @@
+     if (!response.ok) { const e=await response.json().catch(()=>({})); throw Error(e.error || 'Graph request failed ('+response.status+').'); }
+     return response.json();
+   }
++  // Loading phases: what the server is doing, roughly, by elapsed time (one request covers all of it).
++  const PHASES = [[0, 'Searching the knowledge graph…'], [3, 'Reading the evidence…'], [9, 'Reasoning over the records…'],
++                  [25, 'Still working. A large evidence set can take up to a minute…']];
++  let loadingStart = 0, loadingTimer = null;
++  function loadingLabel() {
++    const s = (Date.now() - loadingStart) / 1000; let label = PHASES[0][1];
++    PHASES.forEach(([t, l]) => { if (s >= t) label = l; }); return label;
++  }
++  function startLoading() {
++    loadingStart = Date.now(); clearInterval(loadingTimer);
++    loadingTimer = setInterval(() => { const el = document.querySelector('.message.waiting .label'); if (el) el.textContent = loadingLabel(); }, 1000);
++  }
++  function stopLoading() { clearInterval(loadingTimer); loadingTimer = null; }
+   async function run(action, body, userText) {
+     if (busy) return;
++    startLoading();
+     busy=true; $('ask').disabled=true; $('revise').disabled=true; $('newChat').disabled=true;
+     const chat=current();
+     chat.messages.push({kind:'user',text:userText}); if(chat.title==='New exploration')chat.title=userText.slice(0,55);
+@@ -145,7 +169,8 @@
+     try {
+       const result=await request(action,body);
+       if(result.ask){
+-        chat.messages.push({kind:'ask',text:result.ask.question,options:result.ask.options,why:result.ask.why,question:body.question});
++        chat.messages.push({kind:'ask',text:result.ask.question,options:result.ask.options,why:result.ask.why,question:body.question,
++                            action:result.ask.action,asked:result.ask.asked,max:result.ask.max});
+         $('requestStatus').textContent='One short question first, so the graph is searched for the right thing.';
+         return;
+       }
+@@ -154,7 +179,8 @@
+       if(action==='feedback'){refreshStatus();feedbackRequest=null;$('feedback').value='';$('feedbackForm').hidden=true;}
+       $('requestStatus').textContent=result.map ? 'Answer and process map ready.' : 'Answer ready. No ingredient map was created.';
+     } catch(e){ $('requestStatus').textContent=e.message; }
+-    finally { busy=false; $('ask').disabled=false;$('revise').disabled=false;$('newChat').disabled=false;save();render(); }
++    finally { stopLoading(); busy=false; $('ask').disabled=false;$('revise').disabled=false;$('newChat').disabled=false;save();render();
++      $('messages').lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }   // show the newest card from its top
+   }
+   // The conversation so far, in the shape the guided step reads (same contract as the classic Oracle's /api/ask).
+   function history() {
+@@ -165,7 +191,7 @@
+   function ask(q, skip) {
+     if (!q || busy) return;
+     const map = currentMap(), past = history();          // history BEFORE this turn is added by run()
+-    run('ask', {question:q, map_id:map?.id, guided:true, history:past, skip:!!skip}, skip ? 'Skip questions — answer now' : q);
++    run('ask', {question:q, map_id:map?.id, guided:true, history:past, skip:!!skip}, skip ? 'Just answer' : q);
+   }
+   $('questionForm').addEventListener('submit',e=>{e.preventDefault();const q=$('question').value.trim();if(!q||busy)return;$('question').value='';ask(q);});
+   $('newChat').addEventListener('click',()=>newChat());
+diff --git a/server/graph_oracle.py b/server/graph_oracle.py
+index 9ab8f53..6774db0 100644
+--- a/server/graph_oracle.py
++++ b/server/graph_oracle.py
+@@ -1,4 +1,4 @@
+-# Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
++# Last updated: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
+ """Graph-only Oracle. Feedback augments a provenance-labelled graph overlay.
+ 
+ Two graph sources (read-only):
+@@ -347,15 +347,19 @@ def brief_of(decision):
+ 
+ 
+ GRAPH_ELICIT_RULES = """## Graph evidence (these rules override Step 2 and Step 3 above where they differ)
+-Your answer can use ONLY the knowledge-graph records listed under GRAPH RECORDS FOUND. Ask a question only to choose
+-between branches that these records actually contain.
+-- Ask only when the records split into two or more branches that would change the answer: for example different
++Your answer can use ONLY the knowledge-graph records listed under GRAPH RECORDS FOUND. Two kinds of question are allowed.
++A) action "clarify": when you cannot tell what the user wants (the message is vague, e.g. "give me info" or "tell me
++   about flavour", or two question types are equally likely), ask what they are looking for, like the classic Oracle.
++   The options are 2-4 short type labels, e.g. "Compound lookup", "Formulation help", "Analytical method",
++   "Research landscape", "Research gaps". Greetings and system checks ("hi", "do you work?") are not vague: answer.
++B) action "ask": to choose between branches that these records actually contain.
++- For "ask": ask only when the records split into two or more branches that would change the answer: for example different
+   precursor routes, reactions, process conditions, protein bases or target notes, each backed by records below.
+-- The options must be 2-4 of those branches, written with the entity names exactly as listed. Nothing else.
++- For "ask", the options must be 2-4 of those branches, written with the entity names exactly as listed. Nothing else.
+ - Never ask for a parameter the records cannot tell apart or have no records for. Answer instead; the answer will
+   say what the graph lacks.
+-- Answer now when the question is LOOKUP, FIND or OUT_OF_SCOPE, when the records show a single branch, when the user
+-  skips, or when you have already asked %d questions in this conversation.
++- Answer now when the question is LOOKUP, FIND or OUT_OF_SCOPE, when the records show a single branch and the request is
++  clear, when the user skips, or when you have already asked %d questions in this conversation.
+ - The question: one sentence, plus half a sentence on why the choice matters to the chemistry.""" % GRAPH_MAX_QUESTIONS
+ 
+ 
+@@ -508,8 +512,6 @@ def graph_decision(history, question, skip, prior, call_model):
+         sys.stderr.write('[graph-oracle] funnel search skipped: %s\n' % type(exc).__name__)
+         return None, None
+     reuse = (wanted, selected)
+-    if not selected['nodes']:                           # nothing to choose between: answer (build says so)
+-        return None, reuse
+     try:
+         raw = call_model(graph_decision_prompt(history, question, selected))
+         decision = oracle_guided.parse_decision(raw, history, False)
+@@ -518,10 +520,10 @@ def graph_decision(history, question, skip, prior, call_model):
+         return None, reuse
+     if spent:
+         decision.update(action='answer', question='', options=[])
+-    if decision['action'] != 'answer':
++    if decision['action'] == 'ask':                     # a branch choice: only branches the graph has
+         decision['options'] = graph_options(decision['options'], selected)
+-        if len(decision['options']) < 2:                # not a real branch in the graph: answer instead
+-            decision.update(action='answer', question='', options=[])
++    if decision['action'] != 'answer' and len(decision['options']) < 2:
++        decision.update(action='answer', question='', options=[])   # nothing real to choose between: answer
+     return decision, reuse
+ 
+ 
+@@ -594,8 +596,10 @@ def dispatch(action, body, session, call_model):
+                     sys.stderr.write('[graph-oracle] guided step skipped: %s\n' % type(exc).__name__)
+                     decision = None
+             if decision and decision['action'] in ('ask', 'clarify') and decision['question']:
++                asked = oracle_guided.questions_asked(history) + 1
+                 return dict(ask=dict(question=decision['question'], options=decision['options'], why=decision['why'],
+-                                     intent=decision['intent'], params=decision['params']),
++                                     intent=decision['intent'], params=decision['params'], action=decision['action'],
++                                     asked=asked, max=GRAPH_MAX_QUESTIONS if funnel_on() else oracle_guided.MAX_QUESTIONS),
+                             answer=None, map=None, source='knowledge_graph_only')
+         result = build(question, owner, call_model, prior, brief=brief_of(decision),
+                        retrieval=oracle_guided.retrieval_query(history, question) if history is not None else None,
+diff --git a/tests/test_graph_oracle_funnel.py b/tests/test_graph_oracle_funnel.py
+index bb7f151..d468349 100644
+--- a/tests/test_graph_oracle_funnel.py
++++ b/tests/test_graph_oracle_funnel.py
+@@ -1,4 +1,4 @@
+-# Last updated: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel + short answers in the Graph Oracle
++# Last updated: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · + the classic 'what are you looking for?' check (type options kept, also with no records); ask replies carry action/asked/max. Prior: 2026-12-01 UTC · graph-aware question funnel + short answers in the Graph Oracle
+ """The Graph Oracle searches the graph BEFORE deciding whether to ask; it asks at most 2 questions, only about branches
+ the retrieved records contain (options named from the graph), and answers in the classic Oracle's short style with the
+ supporting detail split off. KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour (test_graph_oracle_guided.py)."""
+@@ -31,6 +31,9 @@ FIXTURE = ('<graphml xmlns="http://graphml.graphdrawing.org/xmlns"><key id="d" a
+ ASK = {"intent": "FORMULATION", "action": "ask", "question": "Which precursor route do you want: cysteine or thiamine?",
+        "options": ["Cysteine", "Thiamine", "Bacon"], "why": "They give different sulfur volatiles.",
+        "params": [{"name": "Target note", "value": "meaty", "status": "given"}]}
++CLARIFY = {"intent": "UNCLEAR", "action": "clarify", "question": "What are you looking for?",
++           "options": ["Compound lookup", "Formulation help", "Analytical method", "Research landscape"],
++           "why": "The request is open.", "params": []}
+ ANSWER_NOW = {"intent": "FORMULATION", "action": "answer", "question": "", "options": [], "why": "Enough is known.",
+               "params": [{"name": "Target note", "value": "meaty", "status": "given"}]}
+ SHORT = "Combine [cysteine] with [ribose] under dry heat. Next step: run a small GC-MS check."
+@@ -85,9 +88,11 @@ class GraphFunnelTests(unittest.TestCase):
+         self.assertIn("- cysteine (precursor)", p)
+         self.assertIn("- thiamine (precursor)", p)
+         self.assertIn("0 of 2", p)
+-        self.assertIn("only to choose", p)
++        self.assertIn("branches that these records actually contain", p)
++        self.assertIn('action "clarify"', p)
+         self.assertIsNone(out["answer"])
+         self.assertEqual(out["ask"]["question"], ASK["question"])
++        self.assertEqual((out["ask"]["action"], out["ask"]["asked"], out["ask"]["max"]), ("ask", 1, 2))
+ 
+     def test_options_are_only_branches_present_in_the_graph(self):
+         out = self.ask({"question": "meaty sulfur notes from cysteine or thiamine", "guided": True, "history": []}, ASK)
+@@ -111,11 +116,31 @@ class GraphFunnelTests(unittest.TestCase):
+         self.assertIn("ask", out)
+         self.assertIn("1 of 2", self.prompts[0])
+ 
+-    def test_no_graph_records_means_no_question(self):
+-        out = self.ask({"question": "zzzz qqqq", "guided": True, "history": []})
+-        self.assertEqual(self.prompts, [])
++    def test_no_graph_records_still_allows_the_what_are_you_looking_for_check(self):
++        out = self.ask({"question": "zzzz qqqq", "guided": True, "history": []}, CLARIFY)
++        self.assertIn("- (no records found)", self.prompts[0])
++        self.assertEqual(out["ask"]["options"], CLARIFY["options"])
++        self.assertEqual(out["ask"]["action"], "clarify")
++
++    def test_no_graph_records_and_a_branch_question_means_answer(self):
++        out = self.ask({"question": "zzzz qqqq", "guided": True, "history": []}, dict(ASK, params=[]))
++        self.assertNotIn("ask", out)
+         self.assertIn("no matching evidence", out["answer"])
+ 
++    def test_clarify_keeps_its_question_type_options(self):
++        out = self.ask({"question": "tell me about cysteine", "guided": True, "history": []}, CLARIFY)
++        self.assertEqual(out["ask"]["options"], ["Compound lookup", "Formulation help", "Analytical method", "Research landscape"])
++
++    def test_clarify_with_fewer_than_two_options_answers(self):
++        out = self.ask({"question": "cysteine", "guided": True, "history": []}, dict(CLARIFY, options=["Compound lookup"]), MAP)
++        self.assertNotIn("ask", out)
++        self.assertEqual(out["answer"], SHORT)
++
++    def test_off_switch_question_reports_the_classic_budget(self):
++        os.environ["KG_ORACLE_GRAPH_FUNNEL"] = "0"
++        out = self.ask({"question": "cysteine", "guided": True, "history": []}, ASK)
++        self.assertEqual(out["ask"]["max"], 3)
++
+     def test_skip_answers_without_the_question_step(self):
+         out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, MAP)
+         self.assertEqual(len(self.prompts), 1)
+-- 
+2.43.0
+

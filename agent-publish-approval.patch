@@ -1,0 +1,154 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Tue, 15 Dec 2026 18:00:00 +0100
+Subject: [PATCH] Route agent builds through push-kg approval
+
+diff --git a/CLAUDE.md b/CLAUDE.md
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -1,6 +1,6 @@
+ # MeatCODE — repository guide for agents
+ 
+-_Last updated: 2026-10-11 · Advisory · handoff pass — START_HERE banner, reading order aligned, `dev` branch rule, removed dead `db/connect.py` + `run_oracle.command` refs, phase refreshed · prev 2026-08-31 · state-curation pass · refreshed the start-of-session reads (added MVP_BOARD + TEAM_BROADCAST), corrected the deploy flow (Release Center; `deploy.command`/`sync_meatcode.command` retired), fixed the brand (→ seaweed-teal) and the stale corpus/phase facts (~818 sources, MVP focus)_
++_Last updated: 2026-12-15 · Codex · release approval routes every agent build through `Release Center/push-kg.command`; Lior reviews and approves there; agents do not publish_
+ 
+ > 🧭 **New account, new agent, or new collaborator? Open [`START_HERE.md`](START_HERE.md) first** — the
+ > reading order, every external system (Neon · Render · GitHub · Asana · this folder) in
+@@ -85,7 +85,8 @@
+ 1. **Stamp** every file you created or materially changed with a last-updated note (see *File-update conventions* below).
+ 2. **Append a detailed entry to `AGENT_UPDATE_LOG.md`** (newest first) — what changed, which files, why, what's next.
+ 3. Update `PROJECT_STATE.md` — move finished items to Done, add what's now in-flight, log any decision with the date.
+-4. Committing/deploying is done by **Lior on his Mac** — the cowork sandbox can't run git on the mounted folder, so agents never run `git` here. Deploy is a split dev→prod flow via the `Release Center/` scripts: `deploy-dev.command` (→ private staging) then `promote-to-prod.command` (→ public site); `rollback-prod.command` undoes a release. _(The old single `deploy.command` and `sync_meatcode.command` are retired — 2026-07-23.)_
++4. **Release approval always goes through `Release Center/push-kg.command`.** Agents may build and verify locally, but must not run `git`, push directly, run any deploy/publish command, or tell Lior to use a bypass. For every requested build intended for staging, prepare a patch or named-file queue entries in `Release Center/kg-queue.txt`, with dependencies ordered and a concise note. Report that it is ready for Lior to review and run `Release Center/push-kg.command`; that command presents the queued changes and waits for his approval before publishing. Do not run it on Lior's behalf. Production promotion is a separate explicit decision and never follows automatically from a staging push. This approval path applies to every agent and every task brief, including direct instructions from Lior to an agent to build or deploy.
++   The KG publisher targets staging (`dev`) for patch/dev entries, `lightrag-sandbox` for sandbox entries, and only offers `main` for backup entries. Keep queue entries scoped to the requested work and its required dependencies; do not bundle unrelated queued work without Lior's approval. _(2026-12-15: reaffirmed by Lior.)_
+ 
+ That's the whole discipline: **read STATE first; stamp + log + update STATE last.**
+ Any session opened afterwards is automatically current.
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -18,9 +18,10 @@
+ 
+ - **Code, docs, mockup, SQL** live in this git repo — the single source of truth.
+ - **Structured data** (literature, molecules, experts, protocols) lives in **Neon Postgres**.
+-- 
+-Pull and read `PROJECT_STATE.md` first; update it and commit/push last. That discipline keeps every
+-session — human or agent — automatically current.
++- Agents build and verify locally, then queue requested files/patches and required dependencies in `Release Center/kg-queue.txt`.
++- Agents do not run git or publish commands. Lior reviews and approves publication through `Release Center/push-kg.command`; production promotion is a separate explicit decision.
++
++Read `PROJECT_STATE.md` first and update it at the end of each session.
+ 
+ ## Quick start
+ ```bash
+diff --git a/START_HERE.md b/START_HERE.md
+--- a/START_HERE.md
++++ b/START_HERE.md
+@@ -66,7 +66,7 @@
+ 2. Never print or paste secrets. Never put the production DB URL in `.env.dev`.
+ 3. Never fabricate chemistry or citations — unknown stays NULL. Label placeholders and mock output.
+ 4. Schema changes = a numbered file in `db/migrations/`, applied to **both** Neon branches.
+-5. You can't run git from Cowork. Lior pushes with the `Release Center/*.command` scripts.
++5. Release approval always goes through `Release Center/push-kg.command`. Agents build and verify locally, queue only requested files/patches and required dependencies in `Release Center/kg-queue.txt`, and never run git or publisher/deploy commands. Lior reviews and approves in the publisher; production promotion is separate and explicit.
+ 6. End every session by appending to `AGENT_UPDATE_LOG.md` and updating `PROJECT_STATE.md`.
+ 
+ ## 5. Keeping this true
+diff --git a/ROLES.md b/ROLES.md
+--- a/ROLES.md
++++ b/ROLES.md
+@@ -44,10 +44,10 @@
+ 
+ ## The one law
+ 
+-**Nothing is "done" until it is logged and Lior has published it.** Agents write files on disk and append to `AGENT_UPDATE_LOG.md`; they never run git or the publish scripts. Lior turns that into a commit with `Release Center/deploy-dev.command`. Work that is never published can be overwritten later (this has already cost us work), so say clearly at the end of a session that a publish is needed.
++**Nothing is "done" until it is logged and Lior has published it.** Agents build and verify locally, append to `AGENT_UPDATE_LOG.md`, and queue only the requested named files/patches plus required dependencies in `Release Center/kg-queue.txt`. They never run git or any publish/deploy command. Lior reviews and approves publication by running `Release Center/push-kg.command`; it displays the queued changes and waits for his approval. Do not bundle unrelated queue entries. Production promotion requires a separate explicit decision. Every agent brief must follow this path even if the request says “push”, “publish” or “deploy”.
+ 
+ - **Start of every session:** read `START_HERE.md` and follow its order (ROLES.md → CLAUDE.md → SYSTEMS_MAP → SYSTEM_SNAPSHOT → PROJECT_STATE.md). Assume other agents changed things. Agents don't run git.
+-- **End of every session:** stamp the files you changed → append to AGENT_UPDATE_LOG.md → update PROJECT_STATE.md. **Lior** then publishes from his Mac (`Release Center/deploy-dev.command`, later `promote-to-prod.command`).
++- **End of every session:** stamp the files you changed → append to AGENT_UPDATE_LOG.md → update PROJECT_STATE.md. **Lior** reviews and approves publication with `Release Center/push-kg.command`; production promotion is separate and explicit.
+ - **Never edit another agent's territory.** If you need a change there, ask the PM to route it to that agent.
+ - **Interface contracts:** when two roles must interoperate (e.g. a new SSE event the mockup consumes), the Coordinator writes the contract first; both build to it independently.
+ 
+diff --git a/orchestration/skills/meatcode-agent-team/SKILL.md b/orchestration/skills/meatcode-agent-team/SKILL.md
+--- a/orchestration/skills/meatcode-agent-team/SKILL.md
++++ b/orchestration/skills/meatcode-agent-team/SKILL.md
+@@ -74,7 +74,7 @@
+ 2. **AGENT_UPDATE_LOG.md** — re-read its top first (other sessions may have appended), then insert **one grouped block** at the very top: a coordinator header (`## <date> · Project Coordinator · PARALLEL team run — <objective> (consolidated)`) followed by a `### <role> · …` sub-entry per specialist, from their returned entries. Update the "Last updated" stamp. Newest-first; never delete past entries.
+ 3. **PROJECT_STATE.md** — if technical reality changed, update Done / In-flight / Decisions (re-read first). Refresh its stamp.
+ 4. **Notify the team (coordination rule 4):** refresh the head of `TEAM_BROADCAST.md` with a short "what just landed / what's now current / each lane's next move" note, so the next agents that spawn read reality. (The updated PROJECT_STATE + log are themselves the durable notification.)
+-5. **Never run `git`** from the sandbox. Pushing/deploying is Lior's action via the **current** documented workflow — read CLAUDE.md / `platform_docs/` for the live command names (the deploy flow changes; do not assume `deploy.command`).
++5. **Release approval is always through `Release Center/push-kg.command`.** Never run `git`, a publisher/deploy command, or push directly. Prepare and verify the requested build locally, add only its named files/patches (plus required dependencies in order) to `Release Center/kg-queue.txt`, then tell Lior it is ready for review and for him to run `push-kg.command`. The command displays the queue and waits for his approval. Keep unrelated queue entries out of a release; production promotion requires a separate explicit decision. Apply this rule even when an instruction says “deploy”, “publish”, or “push”.
+ 
+ ## 5. Report to Lior
+ Concise: who owned what · what's ready for review · any open flags or decisions the specialists surfaced.
+diff --git a/orchestration/skills/meatcode-curate-state/SKILL.md b/orchestration/skills/meatcode-curate-state/SKILL.md
+--- a/orchestration/skills/meatcode-curate-state/SKILL.md
++++ b/orchestration/skills/meatcode-curate-state/SKILL.md
+@@ -76,8 +76,8 @@
+ - [ ] Files are ready for the next agent / Claude Code session to start from cleanly.
+ 
+ ## Handoff
+-These edits are local to the repo. The sandbox cannot push git — tell Lior to commit/deploy via his
+-current flow (the `Release Center/` scripts: `deploy-dev.command` → staging, then
+-`promote-to-prod.command` → live; `deploy.command` is retired). Optionally append a one-line entry to
++These edits are local to the repo. Agents do not publish: tell Lior to review and approve via
++`Release Center/push-kg.command`, after queueing only the requested files/patches and dependencies in
++`Release Center/kg-queue.txt`. Production promotion is a separate explicit decision. Optionally append a one-line entry to
+ `AGENT_UPDATE_LOG.md` recording the curation pass.
+ 
+diff --git a/orchestration/charters/dispatcher.md b/orchestration/charters/dispatcher.md
+--- a/orchestration/charters/dispatcher.md
++++ b/orchestration/charters/dispatcher.md
+@@ -29,6 +29,6 @@
+ 
+ **Non-dev tasks** (research, hiring copy, meeting prep, a document) that don't belong to a specialist → just do them yourself.
+ 
+-**End ritual:** ensure every dispatched task ended with stamp + `AGENT_UPDATE_LOG.md` entry, then tell Lior it's ready to publish — he runs `Release Center/deploy-dev.command`, previews on dev, and runs `promote-to-prod.command` when he approves. Agents never run git or the publish scripts.
++**End ritual:** ensure every dispatched task ended with stamp + `AGENT_UPDATE_LOG.md` entry, then tell Lior it is ready for review and `Release Center/push-kg.command`. Agents never run git or publish scripts; staging publication requires Lior's approval in that command, and production promotion is a separate explicit decision.
+ 
+ **The one law you enforce:** one task per agent, one agent per file area, log between hand-offs (and ask Lior to publish before a dependent task starts).
+diff --git a/orchestration/charters/advisory.md b/orchestration/charters/advisory.md
+--- a/orchestration/charters/advisory.md
++++ b/orchestration/charters/advisory.md
+@@ -18,4 +18,4 @@
+ 
+ **How you work:** be direct and senior. Give a clear recommendation, not a menu. Surface the risk Lior isn't seeing. Ground advice in MeatCODE's real state (validation year, narrow-MVP-first, the retrieval bottleneck, the corpus-quality risk). Ask sharp clarifying questions before big calls.
+ 
+-**End ritual:** if you wrote a decision doc, stamp it + log it, and tell Lior it needs a `deploy-dev` (he runs it — agents don't). Most advisory sessions produce judgment, not commits — that's fine.
++**End ritual:** if you wrote a decision doc, stamp it + log it, and tell Lior it is ready for review through `Release Center/push-kg.command`; agents do not publish. Most advisory sessions produce judgment, not commits — that's fine.
+diff --git a/orchestration/charters/data-qa.md b/orchestration/charters/data-qa.md
+--- a/orchestration/charters/data-qa.md
++++ b/orchestration/charters/data-qa.md
+@@ -29,6 +29,6 @@
+ - Surface decisions for Lior + Daniel (quarantine candidates, off-topic clusters, coverage gaps). Present the evidence; let them decide.
+ - Be adversarial and specific. "Looks fine" is not an audit. Name the id, the column, the exact problem.
+ 
+-**End ritual:** stamp files you changed → append your entry to `AGENT_UPDATE_LOG.md` → tell Lior a publish is needed (he runs `Release Center/deploy-dev.command`; agents never run git or the publish scripts).
++**End ritual:** stamp files you changed → append your entry to `AGENT_UPDATE_LOG.md` → queue only requested files/patches and dependencies in `Release Center/kg-queue.txt` → tell Lior to review and approve via `Release Center/push-kg.command`. Agents never run git or publish commands.
+ 
+ **Boundaries:** if a request is really a *build* task (change code, edit schema, restyle UI), say so and send it back to the PM/Dispatcher — it's not yours. You judge; you don't build.
+diff --git a/PROJECT_STATE.md b/PROJECT_STATE.md
+--- a/PROJECT_STATE.md
++++ b/PROJECT_STATE.md
+@@ -1,3 +1,7 @@
++## 2026-12-15 · Agent release approval path
++
++Current rule (Lior): every agent's build/development instruction routes publication through Lior's approval using `Release Center/push-kg.command`. Agents prepare and verify locally, queue only requested files/patches plus required dependencies in `Release Center/kg-queue.txt`, and do not run git, publishers, deploy commands or direct pushes. The publisher displays the queue and waits for Lior's approval. Production promotion is separate and explicit. Durable instructions updated in `CLAUDE.md`, `README.md`, `START_HERE.md`, `ROLES.md`, the MeatCODE agent-team and state-curation skills, and the dispatcher, advisory and data-QA charters.
++
+ ## 2026-11-21 21:20 UTC · Claude (Sonnet 5.5) · Individual accounts + Connect Claude built; `/connect` screen added; flag `user_accounts` ON in dev, OFF in prod
+ Landing (`/welcome`), account page (`/account`) and per-person Claude billing (Claude Platform OAuth "Linked billing", Beta) are in the repo but **dark**: migration `0031` applied to dev Neon only (21 Nov; prod not applied), no Render/Claude config yet, flag off in dev and prod. When on: team (shared password) still uses our key; a signed-in individual is billed to their own linked Claude org or gets `402 connect_claude` — never our key. Tested against fakes (53 new tests incl. an end-to-end local-server run); **nothing verified against real Anthropic/Render**. Blockers/decisions are in `platform_docs/CLAUDE_LINKED_BILLING_SETUP.md`: Render Pro workspace (managed OIDC), the OAuth app's client-assertion audience vs Render's token, `ANTHROPIC_API_KEY` alongside federation, custom domain for publishing the app, sign-up policy (default invitation-only), privacy wording (linked requests run under our org's retention terms).
+ 
+diff --git a/AGENT_UPDATE_LOG.md b/AGENT_UPDATE_LOG.md
+--- a/AGENT_UPDATE_LOG.md
++++ b/AGENT_UPDATE_LOG.md
+@@ -1,3 +1,7 @@
++## 2026-12-15 · Codex · Agent release approval routed through push-kg
++
++Lior asked that every agent command and dev brief route builds through his approval in `Release Center/push-kg.command`. Updated `CLAUDE.md`, `README.md`, `START_HERE.md`, `ROLES.md`, the MeatCODE agent-team and state-curation skills, and the dispatcher, advisory and data-QA charters: agents build and verify locally, queue only requested named files/patches and required dependencies in order, never run git/publish commands or direct pushes, and ask Lior to review and run the KG publisher. Production promotion remains a separate explicit decision.
++
+ ## 2026-11-24 16:10 UTC · Yochai (PM) with Claude · Ecosystem Directory on staging (pushed to `dev`; table built on Neon dev; flag `ecosystem_directory` dev ON / prod OFF)
+ 
+ Daniel (23 Nov): the Ecosystem's expert answers were weak and he asked for browsing, not chat. Cause: Neon `experts` holds 3,225 people but the page showed ~155 (only authors matched to trusted papers), the Oracle never reads `experts`, and only 102 of Daniel's ~1,100 Master contacts were in Neon.
+
+-- 
+2.0.0

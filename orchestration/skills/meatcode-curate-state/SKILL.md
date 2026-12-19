@@ -76,8 +76,8 @@ dropping one side.
 - [ ] Files are ready for the next agent / Claude Code session to start from cleanly.
 
 ## Handoff
-These edits are local to the repo. The sandbox cannot push git — tell Lior to commit/deploy via his
-current flow (the `Release Center/` scripts: `deploy-dev.command` → staging, then
-`promote-to-prod.command` → live; `deploy.command` is retired). Optionally append a one-line entry to
+These edits are local to the repo. Agents do not publish: tell Lior to review and approve via
+`Release Center/push-kg.command`, after queueing only the requested files/patches and dependencies in
+`Release Center/kg-queue.txt`. Production promotion is a separate explicit decision. Optionally append a one-line entry to
 `AGENT_UPDATE_LOG.md` recording the curation pass.
 

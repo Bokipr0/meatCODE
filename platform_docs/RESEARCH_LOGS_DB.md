@@ -1,0 +1,27 @@
+<!-- Last updated: 2026-12-12 17:55 UTC · Claude (Opus 5.5) · production research branch KEPT and renamed `agent-log-testing` (Lior); deleting the production research branch is on hold (queued tester-code release writes to it; backup taken) · earlier: the staging logs live as a table family INSIDE accounts_dev (user-accounts branch); the superseded dev-branch database research_logs is dropped; the research-logs branch is renamed production-research-only and protected -->
+# Staging research logs — a table family inside `accounts_dev`
+
+Lior (12 Dec 2026): staging accounts and staging research logs should be one family of tables, linked per person. Decision after an interview and a second look: **the family lives in the staging accounts database `accounts_dev`** (Neon project `holy-mode-78356834`, branch `user-accounts`, `br-dawn-wind-alpwsurl`) — the database staging already uses for accounts (`/api/account/me` reports `separate_store: true`; a note sent from staging on 12 Dec 15:56 UTC is in `accounts_dev.app_denver_notes`).
+
+## What is in `accounts_dev` now (built 12 Dec 2026)
+
+| Schema | Tables | State |
+|---|---|---|
+| `public` | `app_users`, `app_sessions`, `claude_connections`, `app_usage_log`, `app_audit_log`, `app_denver_notes` | live, untouched |
+| `user_research` | `sessions`, `events`, `feedback`, `oracle_turns`, `uploaded_files`, `withdrawals`, `clarity_exports` | **new, empty**; same shapes as the dev `neondb` tables (fingerprint 215 items, md5 `4c8747d9…`, identical) |
+| `kg_research` | `oracle_turns`, `events`, `feedback` | **new, empty**; same shapes |
+
+The link (migration `db/migrations/0046_research_logs_user_link.sql`): nullable `user_id` keys (`ON DELETE SET NULL`) on `user_research.sessions` and on the three `kg_research` tables; `user_research.uploaded_files.user_id` is now a real key; `public.link_kg_turns_to_users()` ties staging Graph Oracle turns to people by exact question text within 10 s of the account log; views `public.v_user_activity` (everything one person did; filter on `user_id` / `email`) and `public.v_user_summary`. Tested in a rolled-back transaction on `accounts_dev` itself with throwaway ids (no id counters moved): each person sees only their own items, unknown ids are refused, deleting a person removes their notes and account log but keeps their research rows unlinked.
+
+## Not in this family, on purpose
+
+- **Production research** stays in `research_prod` on the former `research-logs` branch, **renamed `production-research-only` and protected on 12 Dec 2026, then renamed `agent-log-testing` the same day, still protected (Lior: keep it)** (`br-lingering-morning-alh02jz5`; renaming changes no connection string; protection blocks deleting or resetting it by accident). It is pseudonymous (random tester reference, no accounts), consented, backed up nightly, written by the production server, read by dev through `research_prod_reader`. Checked after the change: 25 sessions / 294 events / 68 turns / 24 feedback, unchanged. **Deletion considered 12 Dec, then dropped: Lior decided to KEEP the branch.** a verified backup exists (`~/Documents/MeatCODE-research-prod-backup-2026-12-12/` + `.zip`), but the queued tester-code release (migration 0045, already applied here) writes production research logs to this database, so the branch stays until Lior decides keep vs retire; if retired, publish an optional-research backup script to `main` and remove the GitHub secret `RESEARCH_DATABASE_URL_UNPOOLED` before deleting. It is never linked to accounts (Lior, 10 Dec: production notes stay name-free; per-person logging is dev only). `accounts_prod` gets no research tables. Older docs still say "research-logs": same branch.
+- The first build of this idea, a database `research_logs` on the Neon `dev` branch, held a verified copy of accounts + research rows. It was **dropped on 12 Dec 2026** (Lior's go-ahead) once `accounts_dev` held the family. Its scripts remain in `~/Documents/MeatCODE-research-logs-merge/` (outside the repo; `01`-`06` target the dropped database and are historical; `07` is the one to use).
+
+## Still to do to make the staging logs land here (Lior + code)
+
+1. **Code change.** The staging Graph Oracle log (`server/kg_dev_log.py`) and the file uploads (`database_url()` in the uploads module) write to `DATABASE_URL` (the dev `neondb`), not to `ACCOUNTS_DATABASE_URL`. They must write to the accounts database and fill `user_id`. Until then, new staging logs keep going to dev `neondb`. No accounts switch is needed: `ACCOUNTS_DATABASE_URL` already points at `accounts_dev`.
+2. **Copy the existing rows** right before that patch goes live: `TARGET_URL='<ACCOUNTS_DATABASE_URL>' python3 ~/Documents/MeatCODE-research-logs-merge/07_copy_research_into_accounts.py --confirm` (copies the 18 test uploads, 8 staging questions and 8 events from dev `neondb`, verifies count + checksum per table, relinks; it empties the target's research tables first, so run it only at that moment). Tested against `research_logs`: all tables match, 5 of 8 questions linked (all to user 1; the other 3 predate accounts or failed).
+3. Later, with approval: remove the old copies from dev `neondb` (research schemas, my unused empty `app_denver_notes`).
+
+Open: the accounts databases are **not in the nightly S3 backup** (`accounts_dev` would now also hold staging logs); a restricted writer role for the log schemas that cannot read `password_hash`; SET NULL vs CASCADE for research rows when a person is deleted.

@@ -1,0 +1,190 @@
+From 6ebe17c8a8e470b32236fc20de2be0dfc9822853 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 17:32:21 +0100
+Subject: [PATCH] Oracle uploads: each file is stored in the column of its own
+ format (pdf_file, docx_file, xlsx_file, png_file, jpg_file)
+
+Migration 0044 adds one column per format to user_research.uploaded_files; a row fills exactly the one that matches
+its file_format (checked by the database). The single content column of the first version stays for the rows written
+before, is no longer required and no longer written. Reading takes the format column, then content.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../0044_uploaded_files_format_columns.sql    | 48 +++++++++++++++++++
+ server/oracle_uploads.py                      | 15 ++++--
+ tests/test_oracle_uploads.py                  | 46 +++++++++++++++++-
+ 3 files changed, 102 insertions(+), 7 deletions(-)
+ create mode 100644 db/migrations/0044_uploaded_files_format_columns.sql
+
+diff --git a/db/migrations/0044_uploaded_files_format_columns.sql b/db/migrations/0044_uploaded_files_format_columns.sql
+new file mode 100644
+index 0000000..01d5c0b
+--- /dev/null
++++ b/db/migrations/0044_uploaded_files_format_columns.sql
+@@ -0,0 +1,48 @@
++-- 0044 · 2026-12-10 · Claude (Fable 5.2) · Each uploaded file is stored in the column of its own format.
++-- Lior, 2026-12-10: the full file must sit, in its own format, in a specific column of the table. 0043 kept every file
++-- in one column (content). This adds one column per format; a row fills exactly the one that matches file_format:
++--   pdf_file   the complete .pdf        docx_file  the complete .docx      xlsx_file  the complete .xlsx
++--   png_file   the complete .png        jpg_file   the complete .jpg
++-- Rows stored before this (13 test files on staging) are copied into their column. `content` stays, no longer
++-- required and no longer written: nothing is dropped here. Applies to both research-log databases. Additive only.
++BEGIN;
++SET LOCAL lock_timeout='3s';
++SET LOCAL statement_timeout='60s';
++
++ALTER TABLE user_research.uploaded_files
++ ADD COLUMN IF NOT EXISTS
++ pdf_file bytea,
++ ADD COLUMN IF NOT EXISTS
++ docx_file bytea,
++ ADD COLUMN IF NOT EXISTS
++ xlsx_file bytea,
++ ADD COLUMN IF NOT EXISTS
++ png_file bytea,
++ ADD COLUMN IF NOT EXISTS
++ jpg_file bytea;
++ALTER TABLE user_research.uploaded_files ALTER COLUMN content DROP NOT NULL;
++
++UPDATE user_research.uploaded_files SET
++ pdf_file  = CASE WHEN file_format = 'pdf'  THEN content END,
++ docx_file = CASE WHEN file_format = 'docx' THEN content END,
++ xlsx_file = CASE WHEN file_format = 'xlsx' THEN content END,
++ png_file  = CASE WHEN file_format = 'png'  THEN content END,
++ jpg_file  = CASE WHEN file_format = 'jpg'  THEN content END
++WHERE content IS NOT NULL AND num_nonnulls(pdf_file, docx_file, xlsx_file, png_file, jpg_file) = 0;
++
++DO $one$ BEGIN
++ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'uploaded_files_file_in_its_column') THEN
++  ALTER TABLE user_research.uploaded_files ADD CONSTRAINT uploaded_files_file_in_its_column CHECK (
++   (pdf_file  IS NULL OR file_format = 'pdf')  AND (docx_file IS NULL OR file_format = 'docx') AND
++   (xlsx_file IS NULL OR file_format = 'xlsx') AND (png_file  IS NULL OR file_format = 'png')  AND
++   (jpg_file  IS NULL OR file_format = 'jpg')  AND
++   (content IS NOT NULL OR num_nonnulls(pdf_file, docx_file, xlsx_file, png_file, jpg_file) = 1));
++ END IF;
++END $one$;
++COMMENT ON COLUMN user_research.uploaded_files.pdf_file IS 'The complete original .pdf file (filled only when file_format = pdf).';
++COMMENT ON COLUMN user_research.uploaded_files.docx_file IS 'The complete original .docx file (filled only when file_format = docx).';
++COMMENT ON COLUMN user_research.uploaded_files.xlsx_file IS 'The complete original .xlsx file (filled only when file_format = xlsx).';
++COMMENT ON COLUMN user_research.uploaded_files.png_file IS 'The complete original .png file (filled only when file_format = png).';
++COMMENT ON COLUMN user_research.uploaded_files.jpg_file IS 'The complete original .jpg file (filled only when file_format = jpg).';
++COMMENT ON COLUMN user_research.uploaded_files.content IS 'First version only (before migration 0044): the file, whatever its format. New rows leave it empty; the file is in its format column.';
++COMMIT;
+diff --git a/server/oracle_uploads.py b/server/oracle_uploads.py
+index 015bcac..4e08dbe 100644
+--- a/server/oracle_uploads.py
++++ b/server/oracle_uploads.py
+@@ -1,7 +1,8 @@
+-# Last updated: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · first version: files a person attaches in the Oracle or the Graph Oracle are stored whole (research logs, table user_research.uploaded_files) with who, which session and which question, and are read by the model with the question
++# Last updated: 2026-12-10 16:40 UTC · Claude (Fable 5.2) · the whole file is stored in the column of its own format (pdf_file, docx_file, xlsx_file, png_file, jpg_file; migration 0044). Prior: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · first version: files a person attaches in the Oracle or the Graph Oracle are stored whole (research logs, table user_research.uploaded_files) with who, which session and which question, and are read by the model with the question
+ """Files attached to an Oracle question (xlsx, pdf, docx, png, jpg).
+ 
+-  * The whole file is stored, byte for byte, in the research-logs database (migration 0043), with the person
++  * The whole file is stored, byte for byte, in the research-logs database (migrations 0043 + 0044), in the column
++    of its own format (a PDF in pdf_file, a workbook in xlsx_file, and so on), with the person
+     (account id, email, name, login-session reference - never a password or a token), the browser session, the
+     conversation and the question it was asked with.
+   * The model reads it with the question: a PDF and an image are sent as they are; the text of a Word document and
+@@ -333,8 +334,9 @@ def _clip(value, limit):
+ 
+ 
+ # ---- storage -----------------------------------------------------------------------------------------------------------
++FILE_COLUMNS = tuple(kind + '_file' for kind in ('pdf', 'docx', 'xlsx', 'png', 'jpg'))   # one per format; exactly one is filled
+ COLUMNS = ('file_id', 'environment', 'oracle', 'file_name', 'file_format', 'media_type', 'size_bytes', 'sha256',
+-           'content', 'extracted_text', 'session_id', 'session_key_hash', 'conversation_id', 'research_session_id',
++           *FILE_COLUMNS, 'extracted_text', 'session_id', 'session_key_hash', 'conversation_id', 'research_session_id',
+            'auth_kind', 'user_id', 'user_email', 'user_display_name', 'login_session_ref', 'user_agent', 'site_commit')
+ 
+ 
+@@ -348,7 +350,8 @@ class PgStore:
+ 
+     def save(self, row):
+         import psycopg2
+-        values = [psycopg2.Binary(row[c]) if c == 'content' else row.get(c) for c in COLUMNS]
++        own = row['file_format'] + '_file'              # the whole file goes in the column of its own format
++        values = [(psycopg2.Binary(row['content']) if c == own else None) if c in FILE_COLUMNS else row.get(c) for c in COLUMNS]
+         conn = self._connect()
+         try:
+             with conn.cursor() as cur:
+@@ -363,7 +366,9 @@ class PgStore:
+         conn = self._connect()
+         try:
+             with conn.cursor() as cur:
+-                cur.execute('SELECT file_id::text, file_name, file_format, size_bytes, content, extracted_text '
++                # `content` is the single column the first version used; rows stored then are still read from it
++                cur.execute('SELECT file_id::text, file_name, file_format, size_bytes, '
++                            'COALESCE(pdf_file, docx_file, xlsx_file, png_file, jpg_file, content), extracted_text '
+                             'FROM user_research.uploaded_files WHERE file_id = ANY(%s::uuid[]) AND environment = %s '
+                             'AND (session_key_hash = %s OR (%s::bigint IS NOT NULL AND user_id = %s::bigint))',
+                             (list(file_ids), environment, session_key_hash, user_id, user_id))
+diff --git a/tests/test_oracle_uploads.py b/tests/test_oracle_uploads.py
+index 3c0a817..b901abb 100644
+--- a/tests/test_oracle_uploads.py
++++ b/tests/test_oracle_uploads.py
+@@ -1,4 +1,4 @@
+-# Last updated: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · first version: files attached to an Oracle question are validated by content, stored whole with session + identity, and given to the model
++# Last updated: 2026-12-10 16:40 UTC · Claude (Fable 5.2) · each file is stored in the column of its own format. Prior: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · first version: files attached to an Oracle question are validated by content, stored whole with session + identity, and given to the model
+ """Oracle file uploads (server/oracle_uploads.py + the Graph Oracle wiring). No network, no database."""
+ import io
+ import json
+@@ -193,7 +193,48 @@ class UploadTests(unittest.TestCase):
+         stored = repr({k: v for k, v in row.items() if k != "content"})
+         for secret in ("secret-token", "c2VjcmV0", "never-stored", SESSION):          # no cookie, password, hash or raw session
+             self.assertNotIn(secret, stored)
+-        self.assertEqual(set(row), set(u.COLUMNS))
++        self.assertEqual(set(row), (set(u.COLUMNS) - set(u.FILE_COLUMNS)) | {"content"})
++
++    def test_each_file_is_written_to_the_column_of_its_own_format_and_no_other(self):
++        executed = []
++
++        class Cursor:
++            def __enter__(self): return self
++            def __exit__(self, *a): return False
++            def execute(self, sql, params=None): executed.append((sql, params))
++
++        class Connection:
++            def cursor(self): return Cursor()
++            def commit(self): pass
++            def close(self): pass
++        fake = SimpleNamespace(Binary=lambda data: ("binary", bytes(data)), connect=lambda *a, **k: Connection())
++        with patch.dict(sys.modules, {"psycopg2": fake}):
++            for data, kind in ((PDF, "pdf"), (DOCX, "docx"), (XLSX, "xlsx"), (PNG, "png"), (JPG, "jpg")):
++                (_, _), saved = self.upload(Handler(body=data))
++                u.PgStore("postgres://x/dev").save(saved[0])
++                sql, params = executed[-1]
++                stored = dict(zip(u.COLUMNS, params))
++                self.assertEqual(stored[kind + "_file"], ("binary", data))            # byte for byte, in its own column
++                self.assertEqual([c for c in u.FILE_COLUMNS if stored[c] is not None], [kind + "_file"])
++                self.assertNotIn("content", sql.split("VALUES")[0])
++                self.assertEqual(sql.count("%s"), len(u.COLUMNS))
++
++    def test_files_are_read_back_from_their_format_column_and_older_rows_from_content(self):
++        executed = []
++
++        class Cursor:
++            def __enter__(self): return self
++            def __exit__(self, *a): return False
++            def execute(self, sql, params=None): executed.append(sql)
++            def fetchall(self): return [("id-1", "a.pdf", "pdf", 5, memoryview(PDF), None)]
++
++        class Connection:
++            def cursor(self): return Cursor()
++            def close(self): pass
++        with patch.dict(sys.modules, {"psycopg2": SimpleNamespace(connect=lambda *a, **k: Connection())}):
++            files = u.PgStore("postgres://x/dev").load(["id-1"], "dev", "hash", None)
++        self.assertEqual(files[0]["content"], PDF)
++        self.assertIn("COALESCE(pdf_file, docx_file, xlsx_file, png_file, jpg_file, content)", executed[0])
+ 
+     def test_a_graph_upload_has_the_same_session_id_as_the_staging_question_log(self):
+         (_, _), saved = self.upload(Handler(body=PDF))
+@@ -346,6 +387,7 @@ class GraphOracleFilesTests(unittest.TestCase):
+ class WiringTests(unittest.TestCase):
+     def test_the_migration_creates_every_column_the_server_writes(self):
+         sql = (ROOT / "db/migrations/0043_uploaded_files.sql").read_text()
++        sql += (ROOT / "db/migrations/0044_uploaded_files_format_columns.sql").read_text()
+         for column in u.COLUMNS + ("question", "first_used_at", "last_used_at", "use_count", "created_at"):
+             self.assertRegex(sql, r"\n %s " % column)
+         self.assertIn("user_research.uploaded_files", sql)
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,6 +1,6 @@
 # MeatCODE — repository guide for agents
 
-_Last updated: 2026-10-11 · Advisory · handoff pass — START_HERE banner, reading order aligned, `dev` branch rule, removed dead `db/connect.py` + `run_oracle.command` refs, phase refreshed · prev 2026-08-31 · state-curation pass · refreshed the start-of-session reads (added MVP_BOARD + TEAM_BROADCAST), corrected the deploy flow (Release Center; `deploy.command`/`sync_meatcode.command` retired), fixed the brand (→ seaweed-teal) and the stale corpus/phase facts (~818 sources, MVP focus)_
+_Last updated: 2026-12-15 · Codex · release-approval rule: all agent builds queue through `Release Center/push-kg.command`; Lior approves publication there; no agent runs git/publish commands_
 
 > 🧭 **New account, new agent, or new collaborator? Open [`START_HERE.md`](START_HERE.md) first** — the
 > reading order, every external system (Neon · Render · GitHub · Asana · this folder) in
@@ -85,7 +85,8 @@ meatCODE/
 1. **Stamp** every file you created or materially changed with a last-updated note (see *File-update conventions* below).
 2. **Append a detailed entry to `AGENT_UPDATE_LOG.md`** (newest first) — what changed, which files, why, what's next.
 3. Update `PROJECT_STATE.md` — move finished items to Done, add what's now in-flight, log any decision with the date.
-4. Committing/deploying is done by **Lior on his Mac** — the cowork sandbox can't run git on the mounted folder, so agents never run `git` here. Deploy is a split dev→prod flow via the `Release Center/` scripts: `deploy-dev.command` (→ private staging) then `promote-to-prod.command` (→ public site); `rollback-prod.command` undoes a release. _(The old single `deploy.command` and `sync_meatcode.command` are retired — 2026-07-23.)_
+4. **Release approval always goes through `Release Center/push-kg.command`.** Agents may build and verify locally, but must not run `git`, push directly, run any deploy/publish command, or tell Lior to use a bypass. For every requested build intended for staging, prepare a patch or named-file queue entries in `Release Center/kg-queue.txt`, with dependencies ordered and a concise note. Report that it is ready for Lior to review and run `Release Center/push-kg.command`; that command presents the queued changes and waits for his approval before publishing. Do not run it on Lior's behalf. Production promotion is a separate explicit decision and never follows automatically from a staging push. This approval path applies to every agent and every task brief, including direct instructions from Lior to an agent to build or deploy.
+   The KG publisher targets staging (`dev`) for patch/dev entries, `lightrag-sandbox` for sandbox entries, and only offers `main` for backup entries. Keep queue entries scoped to the requested work and its required dependencies; do not bundle unrelated queued work without Lior's approval. _(2026-12-15: reaffirmed by Lior.)_
 
 That's the whole discipline: **read STATE first; stamp + log + update STATE last.**
 Any session opened afterwards is automatically current.

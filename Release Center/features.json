@@ -1,7 +1,7 @@
 {
   "_schema": {
     "version": 2,
-    "updated": "2026-10-29",
+    "updated": "2026-12-01",
     "doc": "platform_docs/DEV_AREA.md",
     "about": "Registry of every flagged FEATURE and every dev SCREEN. Backward compatible: the server still reads flags.<key>.dev / .prod, and the app still turns each ON flag into a body class ff-<key>. Everything else here is descriptive metadata rendered by the Dev Area hub.",
     "fields": {
@@ -16,26 +16,138 @@
       "url": "screens only — the path the screen is served at.",
       "note": "optional caveat / known issue.",
       "dev": "boolean — ON in the dev environment.",
-      "prod": "boolean — ON in production."
+      "prod": "boolean — ON in production.",
+      "module": "oracle | kg-oracle | science | ecosystem | platform — the module this feature belongs to (see top-level `modules`). The Release Center groups features under their module."
     },
-    "last_updated": "2026-10-28 UTC · Full-Stack · add opt-in user testing flag; preserve every existing switch."
+    "last_updated": "2026-12-12 UTC · Claude (Fable 5.2) · add oracle_uploads (file attachments, a real switch) and mcp_graph_engine (record only); graph_oracle brought up to date (hosted graph, narrowing, cut-off recovery, attachments). Prev: 2026-12-03 UTC · Claude (Fable 5.2) · sidebar_profile_card (the demo person card; dev off); user_landing asks for organisation and role. Prev: 2026-12-03 UTC · Claude (Fable 5.2) · add user_landing, user_profile and ui_refresh (all off in dev and prod until Lior switches them on); preserve every existing switch.",
+    "modules": "Top-level `modules`: the product's module environments, in display order. { label, description, flag, files, api, functions } — `flag`: registry key of the switch that turns the whole module on/off per environment (null = always on, like the Oracle). `files`: the module's own code (paths, folders or globs). `api`: path prefixes of its routes on the main server. `functions`: regex of the function names in server/meatcode_server.py that are its part of that shared file. The Release Center's module buttons read tools and connections FROM THE CODE these point at (server/module_map.py); nothing else is typed in."
+  },
+  "modules": {
+    "oracle": {
+      "label": "Oracle",
+      "description": "Answers with sources.",
+      "flag": null,
+      "files": [
+        "server/oracle_guided.py",
+        "server/oracle_presentation.py",
+        "server/source_fulltext.py",
+        "server/papers_browser.py",
+        "app/assets/oracle-*.js",
+        "app/assets/denver",
+        "app/dev/oracle_redesign.html",
+        "app/dev/papers_browser.html",
+        "pipeline/fetch_source_pdfs.py",
+        "db/migrations/0038_source_pdfs.sql"
+      ],
+      "api": [
+        "/api/ask",
+        "/api/sources",
+        "/api/papers",
+        "/api/papers-browser",
+        "/api/consensus-demo",
+        "/api/molecules",
+        "/api/molecule-suggestions",
+        "/api/templates"
+      ],
+      "functions": "_retrieve_sources|_with_full_text|_public_source_fields|_claims_for_sources|_attach_claims|_consensus_classify|_format_sources_block|_grounding_system_prompt|_handle_guided_ask|_handle_papers_browser|_molecule_detail|_resolve_molecule_id_by_name|_list_templates"
+    },
+    "kg-oracle": {
+      "label": "Knowledge Graph Oracle",
+      "description": "Answers from the knowledge graph.",
+      "flag": "graph_oracle",
+      "files": [
+        "server/graph_oracle.py",
+        "server/lightrag_retrieval.py",
+        "server/graph_feedback_sync.py",
+        "app/modules/graph-oracle.*",
+        "app/modules/process-map.*",
+        "app/assets/graph-oracle-nav.js",
+        "app/dev/knowledge_graph.html",
+        "infra/lightrag-cloud",
+        "infra/kg-intake",
+        "pipeline/grobid"
+      ],
+      "api": [
+        "/api/graph-oracle"
+      ]
+    },
+    "science": {
+      "label": "Science",
+      "description": "Flavor science basics and simulators.",
+      "flag": "science_module",
+      "files": [
+        "app/modules/science.html",
+        "server/reaction_network.py",
+        "server/maillard",
+        "app/dev/research_reaction_network.html",
+        "app/dev/fingerprint.html"
+      ],
+      "api": [
+        "/api/reaction-network",
+        "/api/simulate",
+        "/api/corpus"
+      ],
+      "functions": "_maillard_.*|_handle_simulate_post"
+    },
+    "ecosystem": {
+      "label": "Ecosystem",
+      "description": "People, organisations and the Radar.",
+      "flag": "ecosystem_module",
+      "files": [
+        "app/modules/ecosystem.html",
+        "server/ecosystem*.py",
+        "pipeline/ecosystem",
+        "db/migrations/0037_ecosystem_directory.sql"
+      ],
+      "api": [
+        "/api/ecosystem",
+        "/api/experts",
+        "/api/expert-facets",
+        "/api/companies"
+      ],
+      "functions": "_handle_ecosystem"
+    },
+    "platform": {
+      "label": "Platform and tools",
+      "description": "Accounts, analytics and admin tools.",
+      "flag": null,
+      "files": [
+        "app/release-center.html",
+        "app/dev/index.html",
+        "app/dev/versions.html",
+        "app/dev/compare.html",
+        "app/dev/analytics*.html",
+        "app/welcome.html",
+        "app/account.html",
+        "app/connect.html",
+        "server/user_accounts.py",
+        "server/claude_link.py",
+        "server/usage_log.py",
+        "server/release_jobs.py",
+        "server/research_*.py",
+        "server/user_research.py",
+        "app/assets/account-menu.js",
+        "app/assets/user-research.js",
+        "app/assets/environment-badge.js",
+        "Release Center/*.command",
+        "pipeline/nightly_s3_backup.py"
+      ],
+      "api": [
+        "/api/account",
+        "/api/flags",
+        "/api/release",
+        "/api/research",
+        "/api/backup",
+        "/api/data-backup",
+        "/api/version",
+        "/api/health",
+        "/api/compare",
+        "/api/db-facets"
+      ],
+      "functions": "_handle_account_.*|_release_history|_handle_admin_post.*|_handle_backup_download|_handle_data_backup_download|_resolve_llm|_handle_compare_post|_compare_fields|_flag_on|_accounts_on|load_flags|save_flags"
+    }
   },
   "flags": {
-    "new_logo": {
-      "label": "New logo",
-      "description": "Updated GFI / MeatCODE logo in the top bar.",
-      "kind": "feature",
-      "added": "2026-07-23",
-      "status": "preview",
-      "where": {
-        "screen": "All screens",
-        "spot": "Top bar, far left — the MeatCODE wordmark (.brand-name); adds a 'new' pill after it until the real asset is dropped in.",
-        "file": "app/meatcode_mockup.html"
-      },
-      "note": "Fixed 2026-08-15 (Coordinator): the mockup's CSS said body.ff-new-logo (hyphen) while the flag emits body.ff-new_logo (underscore), so the switch did nothing. Selectors realigned to the flag key — the toggle now works. Still a placeholder treatment until the real logo asset is dropped in.",
-      "dev": true,
-      "prod": false
-    },
     "dev_banner": {
       "label": "Dev banner",
       "description": "Show a 'DEV · staging' ribbon so you never mistake staging for production.",
@@ -49,65 +161,8 @@
       },
       "note": "2026-08-16: the #ffDevBanner element + its CSS were removed from app/meatcode_mockup.html at Lior's request, so this flag is now INERT (nothing renders even when ON). Retire this entry, or re-add the ribbon element if the staging-vs-prod visual signal is wanted back.",
       "dev": true,
-      "prod": false
-    },
-    "inventory": {
-      "label": "Inventory button",
-      "description": "Show the Inventory saved-items button and allow its drawer to open. Hiding it preserves saved items; this is a UI control, not an authorization boundary.",
-      "kind": "feature",
-      "added": "2026-10-29",
-      "status": "live",
-      "where": {
-        "screen": "All screens",
-        "spot": "Top bar Inventory button and saved-items drawer.",
-        "file": "app/meatcode_mockup.html"
-      },
-      "dev": false,
-      "prod": false
-    },
-    "highlight_inventory": {
-      "label": "Highlight Inventory",
-      "description": "Give the Inventory button a colored glow to draw attention to it.",
-      "kind": "feature",
-      "added": "2026-07-23",
-      "status": "live",
-      "where": {
-        "screen": "All screens",
-        "spot": "Top bar, right cluster — the Inventory / Toolbench button (.mc-toolbench-btn) gains a brass ring.",
-        "file": "app/meatcode_mockup.html"
-      },
-      "dev": true,
-      "prod": false
-    },
-    "dev_area": {
-      "label": "Dev Area",
-      "description": "Show the Dev Area button (internal workbench: registry, WIP screens, docs, screen flows). Keep OFF in prod permanently.",
-      "kind": "feature",
-      "added": "2026-08-15",
-      "status": "live",
-      "where": {
-        "screen": "All screens (14 topbars)",
-        "spot": "Top bar, immediately right of the Inventory button — the flask link (.mc-devarea-btn) to /app/dev/index.html.",
-        "file": "app/meatcode_mockup.html"
-      },
-      "note": "Never promote to prod. Individual screens graduate by getting their own flag flipped, not by shipping the Dev Area.",
-      "dev": true,
-      "prod": false
-    },
-    "backup_center": {
-      "label": "Backups button",
-      "description": "Topbar button + dropdown letting anyone with the site password download a repo backup (GET /api/backup) or the actual Neon data (GET /api/data-backup) with one click — for Daniel/Yochai, no raw API URLs to remember.",
-      "kind": "feature",
-      "added": "2026-09-21",
-      "status": "live",
-      "where": {
-        "screen": "All screens (15 topbars)",
-        "spot": "Top bar, immediately right of the Dev Area button — .mc-backup-wrap / .mc-backup-btn.",
-        "file": "app/meatcode_mockup.html + server/meatcode_server.py"
-      },
-      "note": "Set dev:true / prod:false deliberately, same as Dev Area — Lior asked for this to be reachable on staging only for now. To ship it to prod: flip this flag's prod to true here (or in the Release Center admin page), then run promote-to-prod.command. The two download endpoints stay behind the normal site password either way — the flag only controls whether the BUTTON is visible, not whether the endpoints respond.",
-      "dev": true,
-      "prod": false
+      "prod": false,
+      "module": "platform"
     },
     "papers_browser": {
       "label": "Papers browser",
@@ -121,8 +176,9 @@
         "file": "app/meatcode_mockup.html + app/dev/papers_browser.html + server/papers_browser.py + server/meatcode_server.py"
       },
       "note": "Dev-only on purpose (dev:true / prod:false). Backend routes 404 when the flag is off for the environment, so prod exposes nothing until Lior flips prod:true and runs promote-to-prod.command.",
-      "dev": true,
-      "prod": false
+      "dev": false,
+      "prod": false,
+      "module": "oracle"
     },
     "maillard_sim": {
       "label": "Maillard simulator",
@@ -133,28 +189,13 @@
       "where": {
         "screen": "API only — no UI wired yet",
         "spot": "Platform navigation, simulator starter and /api/simulate routes",
-        "file": "server/meatcode_server.py + server/maillard/adapter.py (contract: server/maillard/CONTRACT.md)"
+        "file": "server/meatcode_server.py + server/maillard/adapter.py (contract: server/maillard/CONTRACT.md) + app/meatcode_mockup.html"
       },
       "note": "Runs in MAILLARD_MODE=mock by default — deterministic SYNTHETIC output, every response marked \"mode\":\"mock\" and synthetic:true. The real simulator is a Docker prototype and a Render runtime:python service cannot spawn Docker, so production needs the separate runtime:docker service commented into render.yaml (then MAILLARD_MODE=http). Keep prod false until that service exists.",
       "dev": false,
       "prod": false,
-      "updated": "2026-10-29"
-    },
-    "knowledge_graph": {
-      "label": "Knowledge Graph explorer",
-      "description": "Literature/molecule knowledge-graph explorer, embedded from the standalone KG explorer artifact.",
-      "kind": "screen",
-      "added": "2026-08-15",
-      "status": "preview",
-      "where": {
-        "screen": "Dev Area → Screens",
-        "spot": "'Knowledge Graph' card; the page itself is a full-height iframe of /kg/kg_explorer.html with a fallback message.",
-        "file": "app/dev/knowledge_graph.html"
-      },
-      "destination": "Dev Area only — direction still open in platform_docs/KG_DECISION.md (bridge density is the blocker).",
-      "url": "/app/dev/knowledge_graph.html",
-      "dev": true,
-      "prod": false
+      "updated": "2026-10-29",
+      "module": "science"
     },
     "fingerprint": {
       "label": "Meat Fingerprint",
@@ -170,7 +211,8 @@
       "destination": "Dev Area only for now — proposed landing is a Research tile (MVP board A1); blocked until the fingerprint schema is defined. Lior's call.",
       "url": "/app/dev/fingerprint.html",
       "dev": true,
-      "prod": false
+      "prod": false,
+      "module": "science"
     },
     "analytics": {
       "label": "Analytics zone",
@@ -187,7 +229,8 @@
       "updated": "2026-10-29",
       "url": "/app/dev/analytics.html",
       "dev": false,
-      "prod": false
+      "prod": false,
+      "module": "platform"
     },
     "compare": {
       "label": "Compare screen",
@@ -204,7 +247,8 @@
       "destination": "Oracle answer → 'Compare these two →' handoff (screen-flow Flow 2). Ships behind this flag once the handoff bus lands.",
       "url": "/app/dev/compare.html",
       "dev": true,
-      "prod": false
+      "prod": false,
+      "module": "platform"
     },
     "versions": {
       "label": "Production version history",
@@ -220,7 +264,8 @@
       "destination": "Dev Area only — release machinery is internal and rollback runs from the Mac.",
       "url": "/app/dev/versions.html",
       "dev": true,
-      "prod": false
+      "prod": false,
+      "module": "platform"
     },
     "oracle_redesign": {
       "label": "Oracle redesign (v11 chat)",
@@ -237,7 +282,8 @@
       "destination": "Dev Area only — approved patterns get ported into app/meatcode_mockup.html; the thread itself needs multi-turn retrieval before it graduates.",
       "url": "/app/dev/oracle_redesign.html",
       "dev": true,
-      "prod": true
+      "prod": true,
+      "module": "oracle"
     },
     "analytics_workspace": {
       "label": "Analytics workspace (bring-your-own data)",
@@ -255,7 +301,8 @@
       "url": "/app/dev/analytics_workspace.html",
       "note": "Guided-stepper mockup (method -> upload -> confirm format -> reference -> compare). Figures are generated for demonstration; wiring to real /api/* + a reference-profile source (A1/A3) is the follow-up.",
       "dev": false,
-      "prod": true
+      "prod": true,
+      "module": "platform"
     },
     "research_reaction_network": {
       "label": "Research - reaction network journey",
@@ -272,7 +319,8 @@
       "url": "/app/dev/research_reaction_network.html",
       "note": "UI consumes GET /api/reaction-network?branch=lipid|aqueous (real volatiles from meaty_volatile_library; precursors/reactions/edges are curated skeleton). Distinct from Simulate. Endpoint 404s until deploy-dev -> UI runs on embedded demo until then.",
       "dev": true,
-      "prod": false
+      "prod": false,
+      "module": "science"
     },
     "analytics_module": {
       "label": "Analytics module (legacy navigation switch)",
@@ -290,7 +338,8 @@
       "url": "/analytics",
       "note": "Legacy fallback only: an explicit analytics true or false takes precedence. analytics_workspace only controls its Dev Area listing. Saved local switches reach production after promotion and successful deployment.",
       "dev": false,
-      "prod": true
+      "prod": true,
+      "module": "platform"
     },
     "science_module": {
       "label": "Science module (top nav)",
@@ -308,7 +357,8 @@
       "note": "Static, pre-generated content (per the Science brief). Example-study cards are labelled Illustrative; the flavor-benchmark panel is held back until the TVP rationale exists. Process-flavor path is 'Coming soon'. PROMOTED 2026-10-25: prod ON after Yochai's staging check.",
       "dev": true,
       "prod": true,
-      "updated": "2026-10-25"
+      "updated": "2026-10-25",
+      "module": "science"
     },
     "ecosystem_module": {
       "label": "Ecosystem module (top nav)",
@@ -326,7 +376,8 @@
       "note": "People + papers LIVE from Neon (GET /api/ecosystem/people, SELECT-only, 10-min cache; 155 people / 109 papers on 25 Oct = the 8 Oct snapshot's 153/108 + 2 accented names it had missed). The bundled 8 Oct copy in ecosystem_data.json is only a labelled fallback when Neon is unreachable. Radar = human-reviewed Agent Inbox rows only. Privacy per the 14 Oct decision: no emails, no relevance score/tier, correction/removal link on every card. PROMOTED 2026-10-25: prod ON after Yochai's staging check.",
       "dev": true,
       "prod": true,
-      "updated": "2026-10-25"
+      "updated": "2026-10-25",
+      "module": "ecosystem"
     },
     "oracle_guided": {
       "label": "Guided Oracle (elicitation questions)",
@@ -342,7 +393,8 @@
       "note": "Implements the Oracle elicitation spec (closed 11 Oct). Flag OFF -> /api/ask behaves exactly as before (single-turn, no questions). Retrieval and citations are the existing grounded pipeline, unchanged. PROMOTED 2026-10-25: prod ON after Yochai's staging check.",
       "dev": true,
       "prod": true,
-      "updated": "2026-10-25"
+      "updated": "2026-10-25",
+      "module": "oracle"
     },
     "research_nav_hidden": {
       "label": "Hide Research tab (Science replaces it)",
@@ -357,7 +409,8 @@
       },
       "note": "Yochai, 26 Oct: \"Science module replaces Research (hide, don't delete)\". Requires science_module ON as well, so the nav can never lose both.",
       "dev": true,
-      "prod": true
+      "prod": true,
+      "module": "science"
     },
     "user_testing": {
       "label": "User testing and feedback",
@@ -369,11 +422,12 @@
       "where": {
         "screen": "All product screens",
         "spot": "Research consent and feedback controls; authenticated /api/research/* routes.",
-        "file": "app/assets/user-research.js + server/research_http.py + server/user_research.py"
+        "file": "app/assets/user-research.js + server/research_http.py + server/user_research.py + app/meatcode_mockup.html"
       },
       "note": "Requires the isolated user_research database schema. USER_RESEARCH_ENABLED=false is an emergency capture switch; withdrawal stays available. Clarity loads only after explicit consent.",
       "dev": false,
-      "prod": true
+      "prod": true,
+      "module": "platform"
     },
     "live_testing_dashboard": {
       "label": "Live testing dashboard",
@@ -387,9 +441,313 @@
         "spot": "Research operations",
         "file": "app/internal/research-dashboard.html"
       },
-      "note": "Requires separate research-admin credential. Production reads use a SELECT-only research database role; no shell or deployment commands.",
+      "note": "Controlled by this environment switch for navigation and dashboard routes. Development reuses its authenticated site login; production reads use a SELECT-only research role. No shell or deployment commands.",
+      "dev": true,
+      "prod": false,
+      "module": "platform"
+    },
+    "demo_badge": {
+      "label": "Demo banner",
+      "description": "Small DEMO label beside MeatCODE; independent of collection.",
+      "kind": "feature",
+      "added": "2026-10-29",
+      "status": "live",
+      "where": {
+        "screen": "Oracle",
+        "spot": "Brand and welcome",
+        "file": "app/assets/oracle-appearance.js + app/meatcode_mockup.html"
+      },
+      "dev": true,
+      "prod": true,
+      "module": "oracle"
+    },
+    "meatcode_avatar": {
+      "label": "MeatCODE avatar",
+      "description": "Meaty teal Oracle icon and browser-local image personalization.",
+      "kind": "feature",
+      "added": "2026-10-29",
+      "status": "live",
+      "where": {
+        "screen": "Oracle",
+        "spot": "Brand and welcome",
+        "file": "app/assets/oracle-appearance.js + app/meatcode_mockup.html"
+      },
+      "dev": true,
+      "prod": true,
+      "module": "oracle"
+    },
+    "user_accounts": {
+      "label": "Individual accounts + Connect Claude",
+      "description": "Landing page, individual sign-in and a Connect-your-Claude-organization step, so signed-in people's Oracle questions are billed to their own Claude organization.",
+      "kind": "feature",
+      "added": "2026-11-21",
+      "status": "preview",
+      "where": {
+        "screen": "Landing (/welcome), Connect Claude (/connect) and Account (/account)",
+        "spot": "Root redirect for visitors, /api/account/*, /claude/billing/callback; Oracle billing choice in the ask routes.",
+        "file": "server/user_accounts.py + server/claude_link.py + app/welcome.html + app/account.html"
+      },
+      "note": "Ships dark. Needs migration db/migrations/0031 applied, Render managed OIDC (Pro workspace) and a Claude OAuth app — see platform_docs/CLAUDE_LINKED_BILLING_SETUP.md. Sign-up is invitation-only by default (SIGNUP_MODE / SIGNUP_INVITE_CODE). Signed-in individuals never fall back to the shared Anthropic key.",
+      "dev": false,
+      "prod": false,
+      "module": "platform"
+    },
+    "graph_oracle": {
+      "label": "Knowledge Graph Oracle",
+      "description": "Separate graph Oracle: asks the hosted LightRAG knowledge graph (search by meaning over the whole paper collection), narrows a broad request with up to two short questions per subject, answers in a short reply with expandable detail, and draws five process stages (precursors, reactions, volatiles, descriptors, methods) with evidence by entity ID. Maps can be refined and continued in a new chat.",
+      "kind": "screen",
+      "added": "2026-11-17",
+      "updated": "2026-12-12",
+      "status": "preview",
+      "where": {
+        "screen": "Graph Oracle module — 'Graph Oracle' button in the top nav (in-app #graphoracle scene, iframing /app/modules/graph-oracle.html) and the standalone page with the same banner and GFI logo",
+        "spot": "Nav button after Science/Ecosystem, added by app/assets/graph-oracle-nav.js only when /api/graph-oracle/status reports ready; routes /api/graph-oracle/status|ask|feedback.",
+        "file": "app/meatcode_mockup.html + app/modules/graph-oracle.html + app/modules/graph-oracle.js + app/modules/graph-oracle.css + app/assets/graph-oracle-nav.js + server/graph_oracle.py"
+      },
+      "destination": "On staging for the team. Needs expert scoring of answer quality and Lior's approval before production (platform_docs/GRAPH_ORACLE_DEMO.md).",
+      "url": "/app/modules/graph-oracle.html",
+      "note": "Not gated by these switches: it is available where the server is connected to the hosted graph (KG_ORACLE_REMOTE_URL + key; staging yes, production no). Since 2026-12-09: a new subject gets its own clarifying questions, an answer to a still-broad request takes one stated reading and offers the other directions as buttons, answers have a word limit, and a reply cut off by the model is repaired or asked again instead of failing. Since 2026-12-10: files can be attached (switch oracle_uploads). Feedback is stored as unverified, provenance-labelled graph overlay notes.",
+      "dev": true,
+      "prod": false,
+      "module": "kg-oracle"
+    },
+    "oracle_uploads": {
+      "label": "File attachments in the Oracle and the Graph Oracle",
+      "description": "Attach a PDF, Word (.docx), Excel (.xlsx), PNG or JPG file to a question in either Oracle. The Oracle reads the file with its answer, and the whole file is kept in the research logs with the session, the question and who uploaded it.",
+      "kind": "feature",
+      "added": "2026-12-10",
+      "updated": "2026-12-12",
+      "status": "preview",
+      "where": {
+        "screen": "Oracle (paperclip in the ask box) and Graph Oracle (Attach button in the ask box)",
+        "spot": "A picked file is sent at once to POST /api/oracle/uploads; the next question names it (file_ids). GET /api/oracle/uploads/config tells the pages whether the switch is on.",
+        "file": "server/oracle_uploads.py · server/meatcode_server.py · server/graph_oracle.py · app/meatcode_mockup.html · app/modules/graph-oracle.js · db/migrations/0043 + 0044"
+      },
+      "note": "Up to 10 MB a file (images 4 MB), three files a question. Stored in user_research.uploaded_files, each file in the column of its own format (pdf_file, docx_file, xlsx_file, png_file, jpg_file). Staging files go to the dev database; the production table exists and is empty. Everyone's files are kept (Lior, 2026-12-10), not only consented research sessions; no retention rule yet. Only the browser session that uploaded a file, or the same signed-in person, can ask about it. ORACLE_UPLOADS=0 on a server forces it off whatever this switch says.",
       "dev": true,
       "prod": false
+    },
+    "mcp_graph_engine": {
+      "label": "MCP service: Graph Oracle retrieval",
+      "description": "The invited-collaborator MCP service (ChatGPT connector) searches the knowledge graph with the Graph Oracle's own retrieval: the whole hosted graph, search by meaning, name-match fallback. Before, it matched words on a small demo copy.",
+      "kind": "feature",
+      "added": "2026-12-12",
+      "status": "preview",
+      "where": {
+        "screen": "Not a screen of this site: the separate Render service meatcode-mcp (https://meatcode-mcp.onrender.com), tool search_knowledge_graph",
+        "spot": "Branch codex/private-mcp-pilot. /healthz on that service reports graph_engine (graph_oracle or lexical_demo) and graph_passages.",
+        "file": "server/mcp_pilot/backend.py · server/mcp_pilot/main.py · server/mcp_pilot/hosted.py (MCP branch) · platform_docs/MCP_HOSTED_ACCESS.md"
+      },
+      "note": "Not gated by these switches: it is set on the MCP service itself (KG_ORACLE_REMOTE_URL + key = on; MCP_GRAPH_ENGINE=0 = the earlier demo). The two columns here only record the state: on for the invited pilot, no production counterpart. Source passages (paper text) come with MCP results since 2026-12-12 (Lior's decision, for the invited collaborators); MCP_GRAPH_PASSAGES=0 on that service withholds them. Validated 2026-12-12 against the engine on ten queries: same relations, 99.6-99.8 % same entities.",
+      "dev": true,
+      "prod": false,
+      "updated": "2026-12-12"
+    },
+    "new_logo": {
+      "label": "New logo",
+      "description": "Updated GFI / MeatCODE logo in the top bar.",
+      "kind": "feature",
+      "added": "2026-07-23",
+      "status": "preview",
+      "where": {
+        "screen": "All screens",
+        "spot": "Top bar, far left — the MeatCODE wordmark (.brand-name); adds a 'new' pill after it until the real asset is dropped in.",
+        "file": "app/meatcode_mockup.html"
+      },
+      "note": "Fixed 2026-08-15 (Coordinator): the mockup's CSS said body.ff-new-logo (hyphen) while the flag emits body.ff-new_logo (underscore), so the switch did nothing. Selectors realigned to the flag key — the toggle now works. Still a placeholder treatment until the real logo asset is dropped in.",
+      "dev": false,
+      "prod": false,
+      "module": "platform"
+    },
+    "dev_area": {
+      "label": "Dev Area",
+      "description": "Show the Dev Area button (internal workbench: registry, WIP screens, docs, screen flows). Keep OFF in prod permanently.",
+      "kind": "feature",
+      "added": "2026-08-15",
+      "status": "live",
+      "where": {
+        "screen": "All screens (14 topbars)",
+        "spot": "Top bar, immediately right of the Inventory button — the flask link (.mc-devarea-btn) to /app/dev/index.html.",
+        "file": "app/meatcode_mockup.html"
+      },
+      "note": "Never promote to prod. Individual screens graduate by getting their own flag flipped, not by shipping the Dev Area.",
+      "dev": true,
+      "prod": false,
+      "module": "platform"
+    },
+    "backup_center": {
+      "label": "Backups button",
+      "description": "Topbar button + dropdown letting anyone with the site password download a repo backup (GET /api/backup) or the actual Neon data (GET /api/data-backup) with one click — for Daniel/Yochai, no raw API URLs to remember.",
+      "kind": "feature",
+      "added": "2026-09-21",
+      "status": "live",
+      "where": {
+        "screen": "All screens (15 topbars)",
+        "spot": "Top bar, immediately right of the Dev Area button — .mc-backup-wrap / .mc-backup-btn.",
+        "file": "app/meatcode_mockup.html + server/meatcode_server.py"
+      },
+      "note": "Set dev:true / prod:false deliberately, same as Dev Area — Lior asked for this to be reachable on staging only for now. To ship it to prod: flip this flag's prod to true here (or in the Release Center admin page), then run promote-to-prod.command. The two download endpoints stay behind the normal site password either way — the flag only controls whether the BUTTON is visible, not whether the endpoints respond.",
+      "dev": false,
+      "prod": false,
+      "module": "platform"
+    },
+    "denver": {
+      "label": "Denver (Oracle companion)",
+      "description": "The pixel companion at the right edge of the Oracle screen and his note box. Switch OFF to hide Denver and the fallback note tab.",
+      "kind": "feature",
+      "added": "2026-11-22",
+      "status": "live",
+      "where": {
+        "screen": "Oracle",
+        "spot": "Right edge of the Oracle screen",
+        "file": "app/meatcode_mockup.html"
+      },
+      "dev": true,
+      "prod": true,
+      "module": "oracle"
+    },
+    "knowledge_graph": {
+      "label": "Knowledge Graph explorer",
+      "description": "Literature/molecule knowledge-graph explorer, embedded from the standalone KG explorer artifact.",
+      "kind": "screen",
+      "added": "2026-08-15",
+      "status": "preview",
+      "where": {
+        "screen": "Dev Area → Screens",
+        "spot": "'Knowledge Graph' card; the page itself is a full-height iframe of /kg/kg_explorer.html with a fallback message.",
+        "file": "app/dev/knowledge_graph.html"
+      },
+      "destination": "Dev Area only — direction still open in platform_docs/KG_DECISION.md (bridge density is the blocker).",
+      "url": "/app/dev/knowledge_graph.html",
+      "dev": true,
+      "prod": false,
+      "module": "kg-oracle"
+    },
+    "ecosystem_crosslinks": {
+      "label": "Ecosystem cross-links",
+      "description": "People linked to Radar items: article authors open profiles; event and course sheets show speakers / instructors and people from the host institution; profiles show 'Speaking and teaching'.",
+      "kind": "feature",
+      "added": "2026-11-19",
+      "status": "preview",
+      "where": {
+        "screen": "Ecosystem",
+        "spot": "Radar item sheet (authors, Speakers / Taught by, From <institution>) and the person profile (Speaking and teaching).",
+        "file": "app/modules/ecosystem.html"
+      },
+      "note": "Hila's ask (16 Nov demo). Yochai, 19 Nov: on in staging for a demo to Daniel, off in production until he switches it on. Needs ecosystem_module on.",
+      "dev": true,
+      "prod": false,
+      "module": "ecosystem"
+    },
+    "ecosystem_directory": {
+      "label": "Ecosystem directory",
+      "description": "Browse every person in MeatCODE: type a name, institution or topic and the list narrows as you type; filters for country, sector, topic, institution and papers in the corpus; a profile per person with papers, talks, courses and links (OpenAlex, ORCID, LinkedIn, websites).",
+      "kind": "feature",
+      "added": "2026-11-24",
+      "status": "preview",
+      "where": {
+        "screen": "Ecosystem",
+        "spot": "Top bar 'Directory' section (the landing when on); GET /api/ecosystem/directory reads ecosystem_module.directory_people.",
+        "file": "app/modules/ecosystem.html + server/ecosystem.py + pipeline/ecosystem/build_directory.py"
+      },
+      "note": "Daniel's ask (23 Nov): browsing, not chat. Needs the table built on that environment's Neon branch (build_directory.py) and ecosystem_module on. Yochai, 24 Nov: staging only until Daniel approves listing his contacts.",
+      "dev": true,
+      "prod": false,
+      "module": "ecosystem"
+    },
+    "user_landing": {
+      "label": "Sign-up / sign-in pop-up (gate)",
+      "description": "On entering MeatCODE a pop-up asks the person to register (email, password, password again, organisation, role) or sign in. Until then the platform's API refuses them. Works with or without the Profile switch.",
+      "kind": "feature",
+      "added": "2026-12-03",
+      "status": "preview",
+      "where": {
+        "screen": "All screens",
+        "spot": "Blocking pop-up over the platform until signed in.",
+        "file": "app/assets/user-landing.js · server/meatcode_server.py"
+      },
+      "note": "Switch ON locks everyone on that site until they register, the team included. Set ACCOUNTS_DATABASE_URL first so credentials go to the user-accounts Neon branch. On staging anyone past the site password may register; production keeps invitation-only sign-up. No email verification yet. See platform_docs/USER_LANDING_AND_PROFILE.md.",
+      "dev": true,
+      "prod": false,
+      "module": "platform"
+    },
+    "user_profile": {
+      "label": "Personal card + profile",
+      "description": "An initials button at the right of the top bar opens a personal card (name, email, sign out). Profile lets the person edit name, organisation and role and change the password.",
+      "kind": "feature",
+      "added": "2026-12-03",
+      "status": "preview",
+      "where": {
+        "screen": "All screens",
+        "spot": "Top bar, far right; pop-out card and Profile dialog.",
+        "file": "app/assets/user-profile.js"
+      },
+      "note": "Independent of the pop-up: with the pop-up off, people who are not signed in see a Sign in button instead. Organisation and role need migration 0041 on the accounts database.",
+      "dev": false,
+      "prod": false,
+      "module": "platform"
+    },
+    "ui_refresh": {
+      "label": "New UI (refresh)",
+      "description": "The new look from the design prototype: white background, GFI seaweed buttons, IBM Plex type, new top bar and navigation, chips and cards. Same features and data.",
+      "kind": "feature",
+      "added": "2026-12-03",
+      "status": "preview",
+      "where": {
+        "screen": "All screens and the Science, Ecosystem and Graph Oracle modules",
+        "spot": "Whole interface.",
+        "file": "app/assets/ui-refresh.css · app/assets/ui-refresh.js"
+      },
+      "note": "ROLLBACK: switch this OFF to return to the previous UI at once. Nothing is deleted; the old styles stay in place underneath.",
+      "dev": true,
+      "prod": false,
+      "module": "platform"
+    },
+    "sidebar_profile_card": {
+      "label": "Demo profile card (sidebar)",
+      "description": "The sample person card at the bottom of the left sidebar (a hard-coded demo name, role and university). Switch OFF to hide it.",
+      "kind": "feature",
+      "added": "2026-12-03",
+      "status": "placeholder",
+      "where": {
+        "screen": "All screens",
+        "spot": "Bottom of the left sidebar: .user-card.",
+        "file": "app/meatcode_mockup.html"
+      },
+      "note": "Illustrative only: it is not the signed-in person. The real personal card is the Personal card + profile switch. Stays visible when Individual accounts turns it into the account menu.",
+      "dev": false,
+      "prod": true,
+      "module": "platform"
+    },
+    "inventory": {
+      "label": "Inventory button",
+      "description": "Show the Inventory saved-items button and allow its drawer to open. Hiding it preserves saved items; this is a UI control, not an authorization boundary.",
+      "kind": "feature",
+      "added": "2026-10-29",
+      "status": "live",
+      "where": {
+        "screen": "All screens",
+        "spot": "Top bar Inventory button and saved-items drawer.",
+        "file": "app/meatcode_mockup.html"
+      },
+      "dev": false,
+      "prod": false,
+      "module": "platform"
+    },
+    "highlight_inventory": {
+      "label": "Highlight Inventory",
+      "description": "Give the Inventory button a colored glow to draw attention to it.",
+      "kind": "feature",
+      "added": "2026-07-23",
+      "status": "live",
+      "where": {
+        "screen": "All screens",
+        "spot": "Top bar, right cluster — the Inventory / Toolbench button (.mc-toolbench-btn) gains a brass ring.",
+        "file": "app/meatcode_mockup.html"
+      },
+      "dev": true,
+      "prod": false,
+      "module": "platform"
     }
   }
 }

@@ -1,0 +1,79 @@
+# Current State: reverse-engineered from codebase
+# Scanned: 2026-10-30
+# SDKs: Microsoft Clarity web client + PostHog browser 1.442.0 + first-party Neon API
+
+events:
+  - name: "session.started"
+    status: LIVE
+    locations:
+      - file: "app/assets/user-research.js"
+        line: 165
+    properties: [environment, scene, elapsed_ms]
+    source: frontend
+  - name: "scene.viewed"
+    status: LIVE
+    locations:
+      - file: "app/assets/user-research.js"
+        line: 165
+      - file: "app/assets/user-research.js"
+        line: 281
+    properties: [environment, scene, elapsed_ms]
+    source: frontend
+  - name: "module.clicked"
+    status: LIVE
+    locations:
+      - file: "app/assets/user-research.js"
+        line: 275
+    properties: [environment, scene, elapsed_ms]
+    source: frontend
+  - name: "oracle.submitted"
+    status: LIVE
+    locations:
+      - file: "app/assets/user-research.js"
+        line: 225
+    properties: [environment, scene, elapsed_ms]
+    source: frontend
+  - name: "oracle.completed"
+    status: LIVE
+    locations:
+      - file: "app/assets/user-research.js"
+        line: 263
+    properties: [environment, scene, elapsed_ms, duration_ms, source_count]
+    source: frontend
+  - name: "oracle.failed"
+    status: LIVE
+    locations:
+      - file: "app/assets/user-research.js"
+        line: 263
+    properties: [environment, scene, elapsed_ms, duration_ms, error_code]
+    source: frontend
+  - name: "feedback.submitted"
+    status: LIVE
+    locations:
+      - file: "app/assets/user-research.js"
+        line: 341
+    properties: [environment, scene, elapsed_ms, rating, category]
+    source: frontend
+
+identity:
+  identify_calls:
+    - location: "app/assets/user-research.js:38"
+      destination: "Microsoft Clarity"
+      identifier: "consented random browser UUID from localStorage"
+      traits_set: []
+  first_party:
+    browser_user: "localStorage mc_oracle_history_client_v1; shared by same-origin tabs"
+    session: "sessionStorage mc_research_session_v1; distinct per tab"
+    database_link: "user_research.sessions.user_ref links multiple session_id values"
+  posthog_identity: "random in-memory page identity; person profiles disabled"
+  group_calls: []
+  reset_calls:
+    - location: "app/assets/user-research.js:168"
+      behavior: "stops the current tab session and requests first-party deletion"
+
+patterns:
+  naming_style: "lowercase dot notation"
+  naming_format: "object.action"
+  centralized: true
+  error_handling: "provider and first-party delivery are non-blocking; validation is allow-listed"
+  orphaned_events: 0

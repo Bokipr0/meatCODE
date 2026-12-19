@@ -1,0 +1,521 @@
+From bd1714d56553c45cec3a00ed017496da659473ab Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 00:00:40 +0100
+Subject: [PATCH] Graph Oracle: broad requests are narrowed per subject;
+ shorter answers; a cut-off reply no longer fails
+
+A broad practical request ("make my burger tastier") is narrowed one step per turn (goal, then product). The
+two-question budget belongs to a subject and restarts after each answer. When the questions are used up the
+answer takes one stated reading and the other directions are offered as buttons under it.
+The answer has a hard word limit and is written last in the JSON, so a reply that hits the token limit keeps
+its map fields. Such a reply is repaired and shown (marked as shortened), or asked again once for a shorter
+answer, instead of failing with "incomplete reply".
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ app/modules/graph-oracle.html     |   2 +-
+ app/modules/graph-oracle.js       |  11 +-
+ server/graph_oracle.py            | 168 +++++++++++++++++++++++++++---
+ tests/test_graph_oracle_funnel.py | 123 +++++++++++++++++++++-
+ 4 files changed, 285 insertions(+), 19 deletions(-)
+
+diff --git a/app/modules/graph-oracle.html b/app/modules/graph-oracle.html
+index f9708cf..200edd9 100644
+--- a/app/modules/graph-oracle.html
++++ b/app/modules/graph-oracle.html
+@@ -9,4 +9,4 @@
+ <main><div class="intro"><span class="eyebrow">EXPLORE THE CONNECTIONS</span><h1>Knowledge Graph Oracle</h1><p>Follow an ingredient through its process, evidence and sensory connections.</p><p id="connection" class="hint" role="status"></p><a id="graphExplorer" class="explorer-link" target="_blank" rel="noopener noreferrer" hidden>Open the full knowledge graph <span aria-hidden="true">↗</span></a></div><div id="messages" aria-live="polite"></div><form id="questionForm"><label for="question">Ask the graph</label><div class="composer"><textarea id="question" rows="2" maxlength="2000" placeholder="How do ingredient precursors connect to meaty aroma?" required></textarea><button class="primary" id="ask" type="submit">Ask ↑</button></div><p id="requestStatus" role="status" class="hint"></p></form></main>
+ <button type="button" id="mapShow" class="map-tab" aria-controls="mapRail" aria-expanded="false" title="Show the process map"><span>Process map</span><i id="mapDot" hidden aria-hidden="true"></i></button>
+ <aside class="map-rail" id="mapRail" aria-label="Process navigation"><button type="button" id="mapHide" class="rail-close" aria-label="Hide the process map" title="Hide the process map">×</button><div class="rail-head"><span class="eyebrow">YOUR PROCESS MAP</span><h2 id="mapTitle">Start with an ingredient</h2></div><p id="mapEmpty" class="hint">An ingredient question creates a map automatically when the graph has relevant evidence.</p><div id="stages"></div><div id="mapTools" hidden><p class="hint">Arrows show the exploration order. Scientific relationships appear in the expanded diagrams.</p><button id="mapHelpful">This map is useful</button> <button id="feedbackOpen">Refine this map</button><form id="feedbackForm" hidden><label for="feedback">What should change?</label><textarea id="feedback" rows="3" maxlength="2000" required></textarea><button class="primary" id="revise">Update graph & map</button><p class="hint">Your contribution is recorded as user feedback, with its entity IDs and graph version.</p></form><p id="revision" class="hint"></p></div><h2 class="previous-title">Earlier maps</h2><div id="previousMaps"></div></aside></div>
+-<dialog id="forkDialog"><form id="forkForm"><h2>Continue from this map</h2><p id="forkTitle"></p><label for="forkQuestion">Your question or comment</label><textarea id="forkQuestion" rows="3" maxlength="2000" required></textarea><div class="dialog-actions"><button type="button" id="forkCancel">Cancel</button><button class="primary">Start new chat</button></div></form></dialog><script src="process-map.js"></script><script src="graph-oracle.js?v=20261203b"></script><script src="/app/assets/ui-refresh.js" defer></script></body></html>
++<dialog id="forkDialog"><form id="forkForm"><h2>Continue from this map</h2><p id="forkTitle"></p><label for="forkQuestion">Your question or comment</label><textarea id="forkQuestion" rows="3" maxlength="2000" required></textarea><div class="dialog-actions"><button type="button" id="forkCancel">Cancel</button><button class="primary">Start new chat</button></div></form></dialog><script src="process-map.js"></script><script src="graph-oracle.js?v=20261209a"></script><script src="/app/assets/ui-refresh.js" defer></script></body></html>
+diff --git a/app/modules/graph-oracle.js b/app/modules/graph-oracle.js
+index 67edf13..5004e61 100644
+--- a/app/modules/graph-oracle.js
++++ b/app/modules/graph-oracle.js
+@@ -1,4 +1,4 @@
+-/* Last updated: 2026-12-02 13:20 UTC · Claude (Fable 5.2) · status line says when questions are recorded (staging only). Prior: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · status line shows whichever counts the server reports (hosted graph: entities and papers; it no longer downloads the whole graph, so there is no connection count). Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · research logs: each question, clarification, answer, failure and map feedback is reported to the platform's research module (parent MCResearch.startGraph / finishGraph / graphFeedback), which applies consent and the production-only gate. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · direction question labelled 'Pick a direction'; answers show 'Understood as: <topic>' so a misread interest is visible and can be corrected by typing. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · kitchen-style working animation (spinning glyph + rotating verb: Marinating, Searing, Flipping… + seconds + the real phase); 'Beyond the graph' note when an answer includes knowledge outside the graph. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
++/* Last updated: 2026-12-09 23:30 UTC · Claude (Fable 5.2) · an answer to a broad request shows the narrower directions to tap, and says when the reply was shortened. Prior: 2026-12-02 13:20 UTC · Claude (Fable 5.2) · status line says when questions are recorded (staging only). Prior: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · status line shows whichever counts the server reports (hosted graph: entities and papers; it no longer downloads the whole graph, so there is no connection count). Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · research logs: each question, clarification, answer, failure and map feedback is reported to the platform's research module (parent MCResearch.startGraph / finishGraph / graphFeedback), which applies consent and the production-only gate. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · direction question labelled 'Pick a direction'; answers show 'Understood as: <topic>' so a misread interest is visible and can be corrected by typing. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · kitchen-style working animation (spinning glyph + rotating verb: Marinating, Searing, Flipping… + seconds + the real phase); 'Beyond the graph' note when an answer includes knowledge outside the graph. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
+ (() => {
+   'use strict';
+   const $ = id => document.getElementById(id);
+@@ -98,6 +98,12 @@
+         entry.detail.split(/\n\s*\n/).forEach(part => part.trim() && more.append(text('p', part.trim())));
+         box.append(more);
+       }
++      if (entry.shortened) box.append(text('p', 'This answer was shortened: the full reply ran over its length limit. Ask about one part of it for more detail.', 'beyond-note'));
++      if (entry.directions?.length) {                  // a broad request: the other directions, one tap away
++        const row = document.createElement('div'); row.className = 'ask-options';
++        entry.directions.forEach(option => row.append(button(option, () => ask(option), 'ask-opt')));
++        box.append(text('p', 'Narrow this down:', 'ask-hint'), row);
++      }
+       if (entry.supplemented) box.append(text('p', 'Beyond the graph: statements without a [citation] come from general flavour-chemistry knowledge, not from the graph\'s papers'
+         + (entry.note ? ' (' + entry.note + ').' : '.'), 'beyond-note'));
+       if (entry.evidence?.length) {
+@@ -206,7 +212,8 @@
+         return;
+       }
+       chat.messages.push({kind:'answer',text:result.answer,detail:result.answer_detail||'',evidence:result.evidence,map:result.map,
+-                          supplemented:result.supplemented===true,note:result.supplement_note||'',topic:(result.brief&&result.brief.topic)||''});
++                          supplemented:result.supplemented===true,note:result.supplement_note||'',topic:(result.brief&&result.brief.topic)||'',
++                          shortened:result.shortened===true,directions:Array.isArray(result.directions)?result.directions.slice(0,4):[]});
+       if(result.map){chat.maps.push(result.map);viewing=null;}
+       if (turn) logged(() => log.finishGraph(turn, { status:'complete', answer:result.answer, answer_detail:result.answer_detail,
+         entity_ids:(result.evidence||[]).map(n => n.id), evidence_count:(result.evidence||[]).length, retrieval:result.retrieval,
+diff --git a/server/graph_oracle.py b/server/graph_oracle.py
+index 844aaaa..3acdc7c 100644
+--- a/server/graph_oracle.py
++++ b/server/graph_oracle.py
+@@ -1,4 +1,4 @@
+-# Last updated: 2026-12-02 13:20 UTC · Claude (Fable 5.2) · on the staging server every question and map correction is also recorded (kg_dev_log, dev database); production is unchanged. Prior: 2026-12-02 13:00 UTC · Claude (Fable 5.2) · the graph search no longer waits for LightRAG's own keyword model step (the search text is sent as the keywords), and when the search by meaning does not answer the records are found by entity name instead. Prior: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · hosted graph is no longer downloaded whole (staging ran out of memory at 17,700 entities): evidence is what LightRAG's search returns, status reads a light entity list; one graph read at a time; model-service refusals (no credit, rate limit, overload, timeout) are told in plain words. Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · replies carry brief.search and graph_version so the research log can record what was searched and on which graph. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: no more 'what kind of help?' check; the question step works out what the user is interested in (topic), asks at most 2 questions about the SUBJECT (directions the graph has near the user's words; formulation parameters only for an explicit how-do-I-make request) and writes a clean graph search phrase; retrieval drops filler turns and uses that phrase; the answer prompt answers the stated interest, ignores off-topic records, never opens with what is missing and never uses Next step to ask for more; replies carry brief.topic ('Understood as'). Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · (1) the model reply is read tolerantly (text after the JSON no longer fails the request: 'Extra data' on staging), with plain wording for an unusable reply; (2) the graph is the primary evidence, not a closed set: where it is silent the model completes the answer from established knowledge, uncited and flagged (supplemented + supplement_note, source knowledge_graph_plus_model), also when no record matches; KG_ORACLE_SUPPLEMENT=0 restores graph-only. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
++# Last updated: 2026-12-09 23:30 UTC · Claude (Fable 5.2) · broad requests are narrowed per subject (the question budget restarts after each answer; a forced answer takes one stated reading and offers the other directions), answers have a hard word limit with the answer written last, and a reply cut off at the token limit is repaired or asked again once instead of failing. Prior: 2026-12-02 13:20 UTC · Claude (Fable 5.2) · on the staging server every question and map correction is also recorded (kg_dev_log, dev database); production is unchanged. Prior: 2026-12-02 13:00 UTC · Claude (Fable 5.2) · the graph search no longer waits for LightRAG's own keyword model step (the search text is sent as the keywords), and when the search by meaning does not answer the records are found by entity name instead. Prior: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · hosted graph is no longer downloaded whole (staging ran out of memory at 17,700 entities): evidence is what LightRAG's search returns, status reads a light entity list; one graph read at a time; model-service refusals (no credit, rate limit, overload, timeout) are told in plain words. Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · replies carry brief.search and graph_version so the research log can record what was searched and on which graph. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: no more 'what kind of help?' check; the question step works out what the user is interested in (topic), asks at most 2 questions about the SUBJECT (directions the graph has near the user's words; formulation parameters only for an explicit how-do-I-make request) and writes a clean graph search phrase; retrieval drops filler turns and uses that phrase; the answer prompt answers the stated interest, ignores off-topic records, never opens with what is missing and never uses Next step to ask for more; replies carry brief.topic ('Understood as'). Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · (1) the model reply is read tolerantly (text after the JSON no longer fails the request: 'Extra data' on staging), with plain wording for an unusable reply; (2) the graph is the primary evidence, not a closed set: where it is silent the model completes the answer from established knowledge, uncited and flagged (supplemented + supplement_note, source knowledge_graph_plus_model), also when no record matches; KG_ORACLE_SUPPLEMENT=0 restores graph-only. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
+ """Graph-only Oracle. Feedback augments a provenance-labelled graph overlay.
+ 
+ Two graph sources (read-only):
+@@ -40,6 +40,9 @@ except Exception:
+ GRAPH_MAX_QUESTIONS = 2                # the graph funnel asks less than the classic Oracle (3)
+ SUMMARY_MAX_ITEMS = 40                 # entity names shown to the question step
+ ANSWER_MAX_CHARS = 3000                # short answer + detail, as stored and returned
++ANSWER_MAX_WORDS = 320                 # told to the model: short answer (100) + detail; a longer reply gets cut off
++SALVAGE_MIN_CHARS = 120                # a cut-off reply is used only if at least this much answer text arrived
++DIRECTIONS_MAX = 4                     # narrower follow-ups offered under an answer to a broad subject
+ 
+ 
+ def supplement_on():
+@@ -662,6 +665,101 @@ def parse_model(value):
+     return result
+ 
+ 
++def tidy_end(text):
++    """Text cut in mid-sentence -> the same text up to its last complete sentence (unchanged when none is found)."""
++    text = str(text or '').rstrip()
++    if not text or text[-1] in '.!?)]"\'':
++        return text
++    ends = [text.rfind(mark) + len(mark.rstrip()) for mark in ('. ', '.\n', '? ', '! ', '].', '.)') if mark in text]
++    cut = max(ends, default=0)
++    return text[:cut].rstrip() if cut >= 20 else text       # keep the text as it is when no real sentence precedes the cut
++
++
++def repair_model(value):
++    """A JSON object that stops in mid-reply (token limit) -> the fields that did arrive, or None.
++    The open string and brackets are closed; if that still does not parse, the unfinished last field is dropped."""
++    value = str(value or '')
++    start = value.find('{')
++    if start < 0:
++        return None
++    text, stack, in_string, escaped, commas = value[start:], [], False, False, []
++    for i, ch in enumerate(text):
++        if in_string:
++            if escaped:
++                escaped = False
++            elif ch == '\\':
++                escaped = True
++            elif ch == '"':
++                in_string = False
++        elif ch == '"':
++            in_string = True
++        elif ch in '{[':
++            stack.append('}' if ch == '{' else ']')
++        elif ch in '}]':
++            if stack:
++                stack.pop()
++            if not stack:
++                return None                              # the object is complete: nothing to repair
++        elif ch == ',' and len(stack) == 1:
++            commas.append(i)
++    if not stack:
++        return None
++    body = text
++    if in_string:
++        if escaped:
++            body = body[:-1]
++        body = re.sub(r'\\u[0-9a-fA-F]{0,3}$', '', body) + '"'
++    for candidate in [body] + [text[:i] for i in reversed(commas)]:
++        closed = candidate.rstrip().rstrip(',') + ''.join(reversed(stack if candidate is body else stack[:1]))
++        try:
++            result = json.loads(closed, strict=False)
++        except ValueError:
++            continue
++        if isinstance(result, dict):
++            return result
++    return None
++
++
++RETRY_NOTE = ('\n\nYOUR PREVIOUS REPLY WAS TOO LONG AND WAS CUT OFF BEFORE THE JSON ENDED. Reply again with the same JSON '
++              'keys. This time the answer field is at most 120 words: the short answer only, with its "Next step:", '
++              'and no [[MEATCODE_DETAILS]] section.')
++
++
++def read_answer(raw, call_model, prompt):
++    """The answer reply as (fields, shortened). A reply cut off at the token limit is not a failure: what arrived
++    is used when it holds a usable answer; otherwise the model is asked once more for a shorter one."""
++    try:
++        return parse_model(raw), False
++    except ValueError as error:
++        if not funnel_on() or 'incomplete' not in str(error):
++            raise
++    saved = repair_model(raw)
++    text = str((saved or {}).get('answer') or '').strip()
++    if len(text) >= SALVAGE_MIN_CHARS:
++        sys.stderr.write('[graph-oracle] answer reply cut off (%s); kept the %d characters that arrived\n'
++                         % ('token limit' if getattr(raw, 'cut', False) else 'unfinished JSON', len(text)))
++        short, marker, detail = text.partition(DETAIL_MARKER)
++        saved['answer'] = tidy_end(short) + (marker + tidy_end(detail) if detail.strip() else '') if marker else tidy_end(text)
++        return saved, True
++    sys.stderr.write('[graph-oracle] answer reply cut off before a usable answer; asking once more for a shorter one\n')
++    try:
++        return parse_model(call_model(prompt + RETRY_NOTE)), True
++    except ValueError:
++        raise ValueError('The reasoning model returned an incomplete reply twice. Ask a narrower question, '
++                         'or ask again.') from None
++
++
++def since_last_answer(history):
++    """The turns after the Oracle's last answer. The question budget belongs to a subject, not to the whole
++    conversation: once a subject has been answered, the next one may be narrowed down again."""
++    last = max((i for i, t in enumerate(history) if t['role'] == 'assistant' and t.get('kind') != 'ask'), default=-1)
++    return history[last + 1:]
++
++
++def clean_options(values, limit=DIRECTIONS_MAX):
++    return [str(o).strip()[:40] for o in (values if isinstance(values, list) else []) if str(o).strip()][:limit]
++
++
+ def brief_of(decision):
+     """What the guided questions established, in the shape the answer prompt and the retrieval use."""
+     if not decision:
+@@ -673,6 +771,8 @@ def brief_of(decision):
+         brief['topic'] = decision['topic']
+     if decision.get('search'):
+         brief['search'] = decision['search']
++    if decision.get('reading'):                      # the one reading a still-broad subject is answered for
++        brief['reading'] = decision['reading']
+     return brief
+ 
+ 
+@@ -690,7 +790,8 @@ of help and never ask "what kind of help do you need?" or offer labels such as "
+ ## Step 2 - Ask or answer
+ Answer now (action "answer") when the subject is specific enough to search for: a named compound, reaction, note,
+ ingredient, product or method, or a clear question about one. Most messages with a subject should be answered.
+-Also answer when the user says "just answer" or "not sure", or when you have already asked %d questions.
++Also answer when the user says "just answer" or "not sure", or when you have already asked %d questions about
++this subject. The count restarts after each answer you gave: a new subject gets its own questions.
+ 
+ Ask (action "clarify") only when the subject is open or broad enough that the answer would probably miss what they
+ care about ("burger flavour", "tell me about off-notes", "lets go"):
+@@ -705,6 +806,20 @@ in a product AND has not named the target note. Then ask for the target note (ro
+ fatty...). If the note is known but the protein base is not, you may ask for the protein base. Never ask for pH,
+ process or matrix: the answer shows how they change the result instead.
+ 
++Requests for practical help with no stated goal ("make my burger tastier", "improve the flavour", "what should I
++do") are broad even when the product is named. Do not answer them in general. Narrow them one step per turn, most
++important first:
++1. The goal: which flavour note they want more of, or which problem they want gone (more roasted or grilled, more
++   meaty and savoury, juicier and fattier, an off-note to remove).
++2. The product: what it is made of (beef, a named plant protein, a blend), when the user has not said.
++Build on the conversation: when earlier turns were about a subject (for example the Maillard reaction in burgers),
++offer directions that continue from it before unrelated ones. When this is your last allowed question, ask the one
++whose answer changes the answer most.
++
++When you answer a subject that is still broad (the questions are used up, or the user said "just answer"), do not
++try to cover everything. Choose the single reading the conversation makes most likely and write it in "reading";
++put the other directions the user could take next in "directions".
++
+ Never ask about something the user already said. One question per turn. Reply in the user's language.
+ 
+ ## Step 3 - Write the graph search
+@@ -718,8 +833,10 @@ Reply with ONLY one JSON object and no other text:
+  "intent": "LOOKUP|FORMULATION|METHOD|LANDSCAPE|GAP|FIND|OUT_OF_SCOPE|UNCLEAR",
+  "action": "ask|clarify|answer",
+  "question": "your one-sentence question when action is ask or clarify; empty when answering",
+- "options": ["3-4 short options the user can tap; [] when answering"],
++ "options": ["3-4 short options the user can tap; never \"Not sure\" (the page adds it); [] when answering"],
+  "params": [{"name": "Target note", "value": "roasted beef", "status": "given"}],
++ "reading": "only when action is answer and the subject is still broad: the one reading you will answer, 3-10 words; otherwise empty",
++ "directions": ["only when action is answer and the subject is still broad: 2-4 narrower follow-ups, 2-5 words each; otherwise []"],
+  "why": "one short sentence: why you ask, or why you can answer now"}
+ - params: only what the user stated or clearly implied (Target note, Protein base, Process, pH, Matrix, Analytes,
+   Sample matrix); status "given" or "implied". Do not list parameters the user did not mention. [] is normal."""
+@@ -749,12 +866,12 @@ def graph_decision_prompt(history, question, selected):
+     conv = '\n\n'.join(('USER: ' if t['role'] == 'user' else 'ORACLE (%s): ' % (t.get('kind') or 'answer')) + t['content']
+                         for t in history)
+     conv = (conv + '\n\n' if conv else '') + 'USER: ' + question
+-    n = oracle_guided.questions_asked(history)
++    n = oracle_guided.questions_asked(since_last_answer(history))
+     return '\n\n---\n\n'.join([
+         GRAPH_FUNNEL_RULES, GRAPH_DECISION_FORMAT,
+         '## GRAPH RECORDS FOUND for this conversation\n' + graph_summary(selected),
+         '## CONVERSATION SO FAR (oldest first)\n' + conv,
+-        'Questions you have already asked in this conversation: %d of %d.\nNow write your JSON decision for the last USER message.'
++        'Questions you have already asked about the current subject: %d of %d.\nNow write your JSON decision for the last USER message.'
+         % (n, GRAPH_MAX_QUESTIONS)])
+ 
+ 
+@@ -763,7 +880,8 @@ def split_answer(text):
+     text = str(text or '').strip()
+     short, _, detail = text.partition(DETAIL_MARKER)
+     short, detail = short.strip()[:ANSWER_MAX_CHARS], detail.strip()
+-    return short, detail[:max(0, ANSWER_MAX_CHARS - len(short))]
++    room = max(0, ANSWER_MAX_CHARS - len(short))
++    return short, detail if len(detail) <= room else tidy_end(detail[:room])   # never stop in mid-sentence
+ 
+ 
+ GRAPH_ANSWER_STYLE = (
+@@ -781,7 +899,15 @@ GRAPH_ANSWER_STYLE = (
+     "The answer field must follow this style (the classic MeatCODE Oracle's): " + ANSWER_STYLE +
+     "\nWithin that style: cite entity IDs in square brackets where a record supports the point. "
+     "Only when brief.parameters is not empty, add to the detail after the marker one line in this shape: "
+-    "\"Working from: <the parameters>.\"\n")
++    "\"Working from: <the parameters>.\"\n"
++    "ONE READING. brief.reading, when present, is the single reading of a broad request that you answer: answer "
++    "only that reading, specifically, and name it in the first sentence (for example \"For a more roasted, grilled "
++    "note: ...\"). Do not survey the other readings.\n"
++    "REPLY SIZE AND ORDER. Write the JSON keys in this order: ingredient_question, focus, stages, relation_ids, "
++    "title, same_process, supplemented, supplement_note, answer. The answer comes LAST. The whole answer field is at "
++    "most %d words: the short answer (at most 100 words) plus the detail. A longer reply is cut off and lost, so stop "
++    "at the limit and keep the points that matter most for the user's interest instead of covering everything.\n"
++    % ANSWER_MAX_WORDS)
+ 
+ 
+ CLOSED_RULE = 'Use ONLY the supplied extracted graph records and passages. No model-memory factual additions.'
+@@ -840,7 +966,7 @@ No invented entities or IDs. If graph evidence is missing, say so in a few words
+ When a brief is supplied it states what the user wants and any parameters they gave. Answer for
+ that brief and prefer the records that match it. Never present a guessed parameter value as the user's.
+ ''' + (GRAPH_ANSWER_STYLE if funnel_on() else '') + json.dumps(dict(question=question, brief=brief, prior_map=prior_context, requested_revision=correction, graph=model_graph),ensure_ascii=False)
+-    result = parse_model(call_model(prompt))
++    result, shortened = read_answer(call_model(prompt), call_model, prompt)
+     answer, detail = str(result.get('answer') or '').strip()[:16000], ''
+     if funnel_on():
+         answer, detail = split_answer(answer)
+@@ -873,6 +999,7 @@ that brief and prefer the records that match it. Never present a guessed paramet
+     if funnel_on():
+         out['answer_detail'] = detail
+         out['graph_version'] = version
++        out['shortened'] = shortened                    # the reply ran over its limit; what is shown is complete sentences
+     if supplement_on():                                 # say plainly when the answer goes beyond the graph
+         beyond = result.get('supplemented') is True or not selected['nodes']
+         out['supplemented'] = beyond
+@@ -894,7 +1021,8 @@ def graph_decision(history, question, skip, prior, call_model):
+     Returns (decision or None, (search text, selection) for build() to reuse). Never blocks on a failure."""
+     if skip:
+         return oracle_guided.parse_decision('', history, True), None
+-    spent = oracle_guided.questions_asked(history) >= GRAPH_MAX_QUESTIONS   # still read the parameters, then answer
++    recent = since_last_answer(history)                  # the budget restarts after each answer (a new subject)
++    spent = oracle_guided.questions_asked(recent) >= GRAPH_MAX_QUESTIONS    # still read the parameters, then answer
+     wanted = ' '.join(filter(None, [interest_text(history, question), prior['question'] if prior else '']))
+     try:
+         with LOCK:
+@@ -906,20 +1034,25 @@ def graph_decision(history, question, skip, prior, call_model):
+     reuse = (wanted, selected)
+     try:
+         raw = call_model(graph_decision_prompt(history, question, selected))
+-        decision = oracle_guided.parse_decision(raw, history, False)
++        decision = oracle_guided.parse_decision(raw, recent, False)
+         try:                                            # the two fields the classic parser does not know
+             extra = parse_model(raw)
+         except ValueError:
+             extra = {}
+         decision['topic'] = str(extra.get('topic') or '').strip()[:200]
+         decision['search'] = str(extra.get('search') or '').strip()[:300]
++        decision['reading'] = str(extra.get('reading') or '').strip()[:120]
++        decision['directions'] = clean_options(extra.get('directions'))
+     except Exception as exc:
+         sys.stderr.write('[graph-oracle] guided step skipped: %s\n' % type(exc).__name__)
+         return None, reuse
+     if spent:
+-        decision.update(action='answer', question='', options=[])
++        # Out of questions: what the model still wanted to ask about becomes the directions offered under the answer.
++        decision.update(action='answer', question='', directions=decision['directions'] or clean_options(decision['options']), options=[])
+     if decision['action'] != 'answer' and len(decision['options']) < 2:
+         decision.update(action='answer', question='', options=[])   # nothing real to choose between: answer
++    if decision['action'] != 'answer':
++        decision.update(reading='', directions=[])
+     return decision, reuse
+ 
+ 
+@@ -1002,7 +1135,7 @@ def dispatch(action, body, session, call_model):
+                     sys.stderr.write('[graph-oracle] guided step skipped: %s\n' % type(exc).__name__)
+                     decision = None
+             if decision and decision['action'] in ('ask', 'clarify') and decision['question']:
+-                asked = oracle_guided.questions_asked(history) + 1
++                asked = oracle_guided.questions_asked(since_last_answer(history) if funnel_on() else history) + 1
+                 return dict(ask=dict(question=decision['question'], options=decision['options'], why=decision['why'],
+                                      intent=decision['intent'], params=decision['params'], action=decision['action'],
+                                      topic=decision.get('topic') or '', search=decision.get('search') or '',
+@@ -1018,6 +1151,8 @@ def dispatch(action, body, session, call_model):
+                        preselected=preselected)
+         if decision:
+             result['brief'] = brief_of(decision)
++            if funnel_on() and decision.get('directions'):
++                result['directions'] = decision['directions']   # narrower follow-ups the person can tap
+         return result
+     raise ValueError('Unknown graph Oracle action.')
+ 
+@@ -1058,6 +1193,11 @@ def staging_record(handler, action, body, started, result=None, error=None):
+         pass
+ 
+ 
++class ModelText(str):
++    """The model's reply text; `cut` is True when the reply stopped at the token limit."""
++    cut = False
++
++
+ def handle(handler, action, client, model):
+     started, body = time.time(), {}
+     try:
+@@ -1074,7 +1214,9 @@ def handle(handler, action, client, model):
+             response=client.messages.create(model=os.environ.get('KG_ORACLE_MODEL',model),
+                 max_tokens=int(os.environ.get('KG_ORACLE_MAX_TOKENS') or (2000 if funnel_on() else 3500)),
+                 timeout=60,messages=[{'role':'user','content':prompt}])
+-            return ''.join(b.text for b in response.content if getattr(b,'type',None)=='text')
++            text = ModelText(''.join(b.text for b in response.content if getattr(b,'type',None)=='text'))
++            text.cut = getattr(response, 'stop_reason', None) == 'max_tokens'
++            return text
+         result=dispatch(action,body,handler.headers.get('X-KG-Session',''),reason)
+         staging_record(handler, action, body, started, result=result)
+         hook = getattr(handler, '_audit_graph_turn', None)       # signed-in person: the question joins their activity log
+diff --git a/tests/test_graph_oracle_funnel.py b/tests/test_graph_oracle_funnel.py
+index 281186a..8e3b78f 100644
+--- a/tests/test_graph_oracle_funnel.py
++++ b/tests/test_graph_oracle_funnel.py
+@@ -1,4 +1,4 @@
+-# Last updated: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: subject questions (no type check), topic + search phrase, filler-free retrieval, focused answer rules. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · + tolerant reading of the model reply; + supplementary knowledge beyond the graph (flagged), incl. no-record answers. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · + the classic 'what are you looking for?' check (type options kept, also with no records); ask replies carry action/asked/max. Prior: 2026-12-01 UTC · graph-aware question funnel + short answers in the Graph Oracle
++# Last updated: 2026-12-09 23:30 UTC · Claude (Fable 5.2) · per-subject question budget, one reading + directions for a broad request, word limit with the answer last, cut-off replies repaired or asked again. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: subject questions (no type check), topic + search phrase, filler-free retrieval, focused answer rules. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · + tolerant reading of the model reply; + supplementary knowledge beyond the graph (flagged), incl. no-record answers. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · + the classic 'what are you looking for?' check (type options kept, also with no records); ask replies carry action/asked/max. Prior: 2026-12-01 UTC · graph-aware question funnel + short answers in the Graph Oracle
+ """The Graph Oracle searches the graph BEFORE deciding whether to ask; it asks at most 2 questions, only about branches
+ the retrieved records contain (options named from the graph), and answers in the classic Oracle's short style with the
+ supporting detail split off. KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour (test_graph_oracle_guided.py)."""
+@@ -257,12 +257,129 @@ class GraphFunnelTests(unittest.TestCase):
+         self.assertEqual(out["answer"], "Plain words. Next step: ask again.")
+         self.assertIsNone(out["map"])
+ 
+-    def test_a_cut_off_reply_is_refused_in_plain_words(self):
++    def test_a_reply_cut_off_twice_is_refused_in_plain_words(self):
+         with self.assertRaises(ValueError) as ctx:
+-            self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, '{"answer": "Combine cys')
++            self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True},
++                     '{"answer": "Combine cys', '{"answer": "Combine')
+         self.assertIn("incomplete reply", str(ctx.exception))
++        self.assertIn("narrower question", str(ctx.exception))
+         self.assertNotIn("char", str(ctx.exception))
+ 
++    def test_a_cut_off_reply_with_a_usable_answer_is_kept_not_failed(self):
++        whole = ("Combine [cysteine] with [ribose] under dry heat for a roasted, meaty note. Keep the pH near 5.5. "
++                 "Next step: run a small GC-MS check.\n[[MEATCODE_DETAILS]]\nThe graph links cysteine and ribose. "
++                 "A second point that the reply never finishes because the lim")
++        cut = ('{"ingredient_question": true, "focus": "Precursors", "stages": {"Precursors": ["cysteine", "ribose"]}, '
++               '"relation_ids": ["e1"], "title": "T", "answer": ' + json.dumps(whole)[:-1])
++        out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, cut)
++        self.assertEqual(len(self.prompts), 1)                                    # no second model call was needed
++        self.assertTrue(out["shortened"])
++        self.assertTrue(out["answer"].endswith("GC-MS check."))
++        self.assertEqual(out["answer_detail"], "The graph links cysteine and ribose.")   # the unfinished sentence is dropped
++        self.assertEqual(out["map"]["stages"]["Precursors"], ["cysteine", "ribose"])    # the map fields arrived first
++
++    def test_a_reply_cut_off_before_a_usable_answer_is_asked_again_once(self):
++        out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, '{"answer": "Combine cys', MAP)
++        self.assertEqual(len(self.prompts), 2)
++        self.assertIn("CUT OFF", self.prompts[1])
++        self.assertIn("at most 120 words", self.prompts[1])
++        self.assertEqual(out["answer"], SHORT)
++        self.assertTrue(out["shortened"])
++
++    def test_a_complete_reply_is_not_marked_shortened(self):
++        out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, MAP)
++        self.assertFalse(out["shortened"])
++
++    def test_off_switch_still_refuses_a_cut_off_reply(self):
++        os.environ["KG_ORACLE_GRAPH_FUNNEL"] = "0"
++        with self.assertRaises(ValueError) as ctx:
++            self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, '{"answer": "Combine cys')
++        self.assertIn("incomplete reply", str(ctx.exception))
++
++    def test_repair_keeps_the_fields_that_arrived(self):
++        self.assertIsNone(g.repair_model('{"answer": "whole"}'))                  # complete: nothing to repair
++        self.assertIsNone(g.repair_model("no json here"))
++        got = g.repair_model('{"title": "T", "stages": {"Precursors": ["cysteine", "rib')
++        self.assertEqual(got["title"], "T")
++        got = g.repair_model('{"title": "T", "answer": "A line.\\nSecond \\u00e')    # cut inside an escape
++        self.assertEqual(got["title"], "T")
++        self.assertTrue(got["answer"].startswith("A line."))
++        got = g.repair_model('{"title": "T", "same_process": tr')                 # cut inside a bare value
++        self.assertEqual(got, {"title": "T"})
++
++    def test_answer_prompt_sets_a_word_limit_and_puts_the_answer_last(self):
++        self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, MAP)
++        self.assertIn("at most %d words" % g.ANSWER_MAX_WORDS, self.prompts[0])
++        self.assertIn("The answer comes LAST", self.prompts[0])
++
++    def test_the_stored_detail_never_stops_in_mid_sentence(self):
++        long = dict(MAP, answer=SHORT + "\n[[MEATCODE_DETAILS]]\n" + "A full sentence about the reaction. " * 200)
++        out = self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, long)
++        self.assertLessEqual(len(out["answer"]) + len(out["answer_detail"]), g.ANSWER_MAX_CHARS)
++        self.assertTrue(out["answer_detail"].endswith("reaction."))
++
++    def test_the_model_call_reports_a_reply_that_hit_the_token_limit(self):
++        client = SimpleNamespace(messages=SimpleNamespace(create=lambda **kw: SimpleNamespace(
++            stop_reason="max_tokens", content=[SimpleNamespace(type="text", text="x")])))
++        seen = []
++
++        class H:
++            headers = {"Content-Length": "2", "X-KG-Session": "s" * 40}
++            def _read_json_body(self): return {}
++            def _send_json(self, obj, code=200): pass
++        with patch.object(g, "source_label", lambda: "hosted_lightrag_graph"), \
++             patch.object(g, "dispatch", lambda a, b, s, reason: (seen.append(reason("P")), {"answer": "ok"})[1]):
++            g.handle(H(), "ask", client, "m")
++        self.assertEqual(seen[0], "x")
++        self.assertTrue(seen[0].cut)
++
++    # --- narrowing a broad request ------------------------------------------------------------------------------
++    def test_the_question_budget_restarts_after_an_answer(self):
++        history = self.asks(2) + [{"role": "user", "content": "Cysteine"},
++                                  {"role": "assistant", "kind": "answer", "content": "Combine cysteine with ribose."}]
++        out = self.ask({"question": "can you help me make my burger tastier?", "guided": True, "history": history}, TOPIC)
++        self.assertIn("ask", out)                                                 # a new subject may be narrowed again
++        self.assertEqual(out["ask"]["asked"], 1)
++        self.assertIn("0 of 2", self.prompts[0])
++
++    def test_two_questions_on_the_same_subject_are_still_the_limit(self):
++        history = [{"role": "user", "content": "roasting"}, {"role": "assistant", "kind": "answer", "content": "Done."}] + self.asks(2)
++        out = self.ask({"question": "burger", "guided": True, "history": history}, TOPIC, MAP)
++        self.assertNotIn("ask", out)
++        self.assertIn("2 of 2", self.prompts[0])
++
++    def test_out_of_questions_the_unasked_options_become_directions_under_the_answer(self):
++        out = self.ask({"question": "burger flavour", "guided": True, "history": self.asks(2)}, TOPIC, MAP)
++        self.assertNotIn("ask", out)
++        self.assertEqual(out["directions"], TOPIC["options"])
++
++    def test_a_broad_answer_takes_one_reading_and_offers_the_other_directions(self):
++        decided = dict(ANSWER_NOW, topic="a tastier burger", reading="more roasted, grilled notes",
++                       directions=["Meatier, savoury notes", "Juicier, fattier bite", "x" * 60, "", "Fifth", "Sixth"])
++        out = self.ask({"question": "make my burger tastier", "guided": True, "history": self.asks(2)}, decided, MAP)
++        self.assertEqual(out["brief"]["reading"], "more roasted, grilled notes")
++        self.assertIn('"reading": "more roasted, grilled notes"', self.prompts[1])
++        self.assertIn("ONE READING", self.prompts[1])
++        self.assertEqual(len(out["directions"]), 4)
++        self.assertEqual(len(out["directions"][2]), 40)
++
++    def test_a_specific_answer_carries_no_directions(self):
++        out = self.ask({"question": "cysteine", "guided": True, "history": []}, ANSWER_NOW, MAP)
++        self.assertNotIn("directions", out)
++        self.assertNotIn("reading", out["brief"])
++
++    def test_a_question_card_carries_no_reading_or_directions(self):
++        out = self.ask({"question": "burger flavour", "guided": True, "history": []},
++                       dict(TOPIC, reading="roasted notes", directions=["A b", "C d"]))
++        self.assertIn("ask", out)
++        self.assertNotIn("directions", out)
++
++    def test_question_step_is_told_how_to_narrow_a_practical_request(self):
++        self.ask({"question": "make my burger tastier", "guided": True, "history": []}, TOPIC)
++        self.assertIn("make my burger tastier", self.prompts[0])
++        self.assertIn("The goal: which flavour note", self.prompts[0])
++        self.assertIn('"directions"', self.prompts[0])
++
+     # --- beyond the graph ----------------------------------------------------------------------------------------
+     def test_prompt_makes_the_graph_primary_not_closed(self):
+         self.ask({"question": "cysteine", "guided": True, "history": [], "skip": True}, MAP)
+-- 
+2.50.1 (Apple Git-155)
+

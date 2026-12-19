@@ -1,0 +1,187 @@
+From 2aa563f137ba5c9e29473c22e6dd334ce35906b6 Mon Sep 17 00:00:00 2001
+From: "Lior Teper (via Claude)" <noreply@anthropic.com>
+Date: Thu, 3 Dec 2026 22:36:38 +0100
+Subject: [PATCH] Oracle chats are per person and start blank
+
+No sample chats. The browser store is keyed by the signed-in person, so people sharing a browser never
+see each other's chats; existing chats on a browser go once to the first person who signs in there.
+Graph Oracle conversations are keyed the same way.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_016zLrAioD466oRJrYG368aU
+---
+ app/assets/user-landing.js                |  7 +++-
+ app/assets/user-profile.js                |  1 +
+ app/meatcode_mockup.html                  | 41 ++++++++++++++++++-----
+ app/modules/graph-oracle.html             |  2 +-
+ app/modules/graph-oracle.js               |  3 +-
+ platform_docs/USER_LANDING_AND_PROFILE.md |  4 +++
+ 6 files changed, 46 insertions(+), 12 deletions(-)
+
+diff --git a/app/assets/user-landing.js b/app/assets/user-landing.js
+index 50a0320..4528716 100644
+--- a/app/assets/user-landing.js
++++ b/app/assets/user-landing.js
+@@ -106,7 +106,10 @@
+     } else if (!v.password) return bad('password', 'Enter your password.');
+     busy = true; go.disabled = true; err.textContent = '';
+     api(mode === 'signup' ? '/api/account/signup' : '/api/account/login', v).then(function (r) {
+-      if (r.ok) { go.textContent = 'Opening MeatCODE…'; location.reload(); return; }
++      if (r.ok) {
++        try { if (r.json && r.json.user && r.json.user.id != null) localStorage.setItem('mc_account_uid', String(r.json.user.id)); } catch (e) {}   // this person's own chats from the first paint
++        go.textContent = 'Opening MeatCODE…'; location.reload(); return;
++      }
+       busy = false; go.disabled = false;
+       err.textContent = (r.json && r.json.error) || 'That did not work. Please try again.';
+       if (r.status === 409) { mode = 'login'; draw(); root.querySelector('.err').textContent = 'This email already has an account. Sign in below.'; root.querySelector('[name=email]').value = v.email; }
+@@ -132,6 +135,8 @@
+     api('/api/account/me').then(function (r) {
+       if (!r.ok || !r.json || !r.json.enabled) return;         // accounts off on this server: nothing to do
+       ME = r.json;
++      // Chats are kept per person in this browser: tell the page whose store to show (blank for a new person).
++      try { if (window.mcSetOracleOwner) window.mcSetOracleOwner(ME.signed_in && ME.user ? ME.user.id : ''); } catch (e) {}
+       if (ME.features && ME.features.landing && !ME.signed_in) show();
+     }).catch(function () {});
+   }
+diff --git a/app/assets/user-profile.js b/app/assets/user-profile.js
+index c7c95c3..4c8bbb7 100644
+--- a/app/assets/user-profile.js
++++ b/app/assets/user-profile.js
+@@ -62,6 +62,7 @@
+   function closeCard() { if (card) { card.remove(); card = null; if (anchor) anchor.setAttribute('aria-expanded', 'false'); } }
+   function signOut(btn) {
+     if (btn) btn.disabled = true;
++    try { localStorage.removeItem('mc_account_uid'); } catch (e) {}      // the next person on this browser starts on a blank rail
+     api('/api/account/logout', {}).then(function () { location.reload(); }).catch(function () { location.reload(); });
+   }
+   function openCard(btn) {
+diff --git a/app/meatcode_mockup.html b/app/meatcode_mockup.html
+index b5761be..4c47790 100644
+--- a/app/meatcode_mockup.html
++++ b/app/meatcode_mockup.html
+@@ -5590,11 +5590,32 @@ var oracleActiveId = null;
+ function mcOracleId() {
+   return 'oq-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+ }
+-function mcSeedOracleChats() {
+-  return MC_ORACLE_SEED.map(function (c) {
+-    return { id: c.id, q: c.q, pinned: c.pinned, ts: c.ts };
+-  });
++/* 2026-12-03 · every person starts blank and keeps their own chats in their own browser.
++   - No sample chats: an empty store is an empty rail (the lists show their own "nothing yet" lines).
++   - The store is per signed-in person: mc_oracle_history_v1:u<id>. The id comes from mc_account_uid, which
++     user-landing.js writes after /api/account/me, so two people sharing one browser never see each other's chats.
++     Without an account (shared-password access) the store is the plain key, as before.
++   - A browser that already holds chats under the plain key hands them, once, to the first person who signs in
++     there (the plain key is then removed), so nobody loses their own history and nobody else inherits it. */
++function mcSeedOracleChats() { return []; }
++function mcOracleOwner() { try { return localStorage.getItem('mc_account_uid') || ''; } catch (e) { return ''; } }
++function mcOracleKey() { var o = mcOracleOwner(); return o ? MC_ORACLE_KEY + ':u' + o : MC_ORACLE_KEY; }
++function mcClaimLegacyOracleChats() {
++  try {
++    if (!mcOracleOwner() || localStorage.getItem(mcOracleKey()) !== null) return;
++    var legacy = localStorage.getItem(MC_ORACLE_KEY);
++    if (legacy === null) return;
++    localStorage.setItem(mcOracleKey(), legacy);
++    localStorage.removeItem(MC_ORACLE_KEY);
++  } catch (e) {}
+ }
++window.mcSetOracleOwner = function (uid) {
++  uid = uid ? String(uid) : '';
++  if (uid === mcOracleOwner()) return;
++  try { if (uid) localStorage.setItem('mc_account_uid', uid); else localStorage.removeItem('mc_account_uid'); } catch (e) { return; }
++  oracleChats = mcLoadOracleChats(); oracleActiveId = null;
++  try { renderOracleSidebar(); } catch (e) {}
++};
+ function mcOracleRecent(a, b) { return (b.ts || 0) - (a.ts || 0); }
+ function mcCapOracleChats(list) {
+   var pinned = list.filter(function (c) { return c.pinned; }).sort(mcOracleRecent).slice(0, MC_ORACLE_MAX);
+@@ -5603,7 +5624,8 @@ function mcCapOracleChats(list) {
+ }
+ function mcLoadOracleChats() {
+   var raw = null;
+-  try { raw = localStorage.getItem(MC_ORACLE_KEY); } catch (e) { raw = null; }
++  mcClaimLegacyOracleChats();
++  try { raw = localStorage.getItem(mcOracleKey()); } catch (e) { raw = null; }
+   if (!raw) return mcSeedOracleChats();
+   try {
+     var parsed = JSON.parse(raw);
+@@ -5611,6 +5633,7 @@ function mcLoadOracleChats() {
+     var clean = [];
+     parsed.forEach(function (c) {
+       if (!c || typeof c.q !== 'string' || !c.q.trim()) return;
++      if (/^seed-/.test(String(c.id || '')) && !Array.isArray(c.turns)) return;   // old sample chats that were never opened
+       var row = {
+         id:     String(c.id || mcOracleId()),
+         q:      c.q.trim().slice(0, 300),
+@@ -5643,7 +5666,7 @@ function mcLoadOracleChats() {
+   }
+ }
+ function mcSaveOracleChats() {
+-  try { localStorage.setItem(MC_ORACLE_KEY, JSON.stringify(oracleChats)); }
++  try { localStorage.setItem(mcOracleKey(), JSON.stringify(oracleChats)); }
+   catch (e) { /* private mode: the rail still works for this session, just won't persist */ }
+ }
+ function mcFindOracleChat(id) {
+@@ -8423,7 +8446,7 @@ window.rebuildExpertList = function () {};
+       }
+     } catch (e) {}
+     try {
+-      var raw = localStorage.getItem('mc_oracle_history_v1');
++      var raw = localStorage.getItem(typeof mcOracleKey === 'function' ? mcOracleKey() : 'mc_oracle_history_v1');
+       var arr = raw ? JSON.parse(raw) : [];
+       return Array.isArray(arr) ? arr.filter(function (c) { return c && c.pinned; }) : [];
+     } catch (e) { return []; }
+@@ -10296,8 +10319,8 @@ body:not(.ff-analytics) a[href="/analytics"] {display:none!important}
+ <script src="/app/assets/graph-oracle-nav.js" defer></script>
+ <script src="/app/assets/oracle-process-map.js?v=20261203" defer></script>
+ <script src="/app/assets/account-menu.js?v=20261203b" defer></script>
+-<script src="/app/assets/user-landing.js?v=20261203b" defer></script>
+-<script src="/app/assets/user-profile.js?v=20261203b" defer></script>
++<script src="/app/assets/user-landing.js?v=20261203c" defer></script>
++<script src="/app/assets/user-profile.js?v=20261203c" defer></script>
+ <script src="/app/assets/ui-refresh.js" defer></script>
+ </body>
+ </html>
+diff --git a/app/modules/graph-oracle.html b/app/modules/graph-oracle.html
+index dadab75..f9708cf 100644
+--- a/app/modules/graph-oracle.html
++++ b/app/modules/graph-oracle.html
+@@ -9,4 +9,4 @@
+ <main><div class="intro"><span class="eyebrow">EXPLORE THE CONNECTIONS</span><h1>Knowledge Graph Oracle</h1><p>Follow an ingredient through its process, evidence and sensory connections.</p><p id="connection" class="hint" role="status"></p><a id="graphExplorer" class="explorer-link" target="_blank" rel="noopener noreferrer" hidden>Open the full knowledge graph <span aria-hidden="true">↗</span></a></div><div id="messages" aria-live="polite"></div><form id="questionForm"><label for="question">Ask the graph</label><div class="composer"><textarea id="question" rows="2" maxlength="2000" placeholder="How do ingredient precursors connect to meaty aroma?" required></textarea><button class="primary" id="ask" type="submit">Ask ↑</button></div><p id="requestStatus" role="status" class="hint"></p></form></main>
+ <button type="button" id="mapShow" class="map-tab" aria-controls="mapRail" aria-expanded="false" title="Show the process map"><span>Process map</span><i id="mapDot" hidden aria-hidden="true"></i></button>
+ <aside class="map-rail" id="mapRail" aria-label="Process navigation"><button type="button" id="mapHide" class="rail-close" aria-label="Hide the process map" title="Hide the process map">×</button><div class="rail-head"><span class="eyebrow">YOUR PROCESS MAP</span><h2 id="mapTitle">Start with an ingredient</h2></div><p id="mapEmpty" class="hint">An ingredient question creates a map automatically when the graph has relevant evidence.</p><div id="stages"></div><div id="mapTools" hidden><p class="hint">Arrows show the exploration order. Scientific relationships appear in the expanded diagrams.</p><button id="mapHelpful">This map is useful</button> <button id="feedbackOpen">Refine this map</button><form id="feedbackForm" hidden><label for="feedback">What should change?</label><textarea id="feedback" rows="3" maxlength="2000" required></textarea><button class="primary" id="revise">Update graph & map</button><p class="hint">Your contribution is recorded as user feedback, with its entity IDs and graph version.</p></form><p id="revision" class="hint"></p></div><h2 class="previous-title">Earlier maps</h2><div id="previousMaps"></div></aside></div>
+-<dialog id="forkDialog"><form id="forkForm"><h2>Continue from this map</h2><p id="forkTitle"></p><label for="forkQuestion">Your question or comment</label><textarea id="forkQuestion" rows="3" maxlength="2000" required></textarea><div class="dialog-actions"><button type="button" id="forkCancel">Cancel</button><button class="primary">Start new chat</button></div></form></dialog><script src="process-map.js"></script><script src="graph-oracle.js?v=20261203"></script><script src="/app/assets/ui-refresh.js" defer></script></body></html>
++<dialog id="forkDialog"><form id="forkForm"><h2>Continue from this map</h2><p id="forkTitle"></p><label for="forkQuestion">Your question or comment</label><textarea id="forkQuestion" rows="3" maxlength="2000" required></textarea><div class="dialog-actions"><button type="button" id="forkCancel">Cancel</button><button class="primary">Start new chat</button></div></form></dialog><script src="process-map.js"></script><script src="graph-oracle.js?v=20261203b"></script><script src="/app/assets/ui-refresh.js" defer></script></body></html>
+diff --git a/app/modules/graph-oracle.js b/app/modules/graph-oracle.js
+index 4f269a7..67edf13 100644
+--- a/app/modules/graph-oracle.js
++++ b/app/modules/graph-oracle.js
+@@ -3,7 +3,8 @@
+   'use strict';
+   const $ = id => document.getElementById(id);
+   const stages = ['Precursors', 'Reactions', 'Volatiles', 'Descriptors', 'Methods'];
+-  const storeKey = 'mc_graph_oracle_v1';
++  // Conversations are kept per signed-in person (mc_account_uid, written by the platform page), so two people on one browser tab never share them.
++  const storeKey = 'mc_graph_oracle_v1' + (() => { try { const u = localStorage.getItem('mc_account_uid'); return u ? ':u' + u : ''; } catch (_) { return ''; } })();
+   let session = sessionStorage.getItem('mc_graph_session');
+   if (!session) { session = crypto.randomUUID(); sessionStorage.setItem('mc_graph_session', session); }
+   let chats = [], activeId, busy = false, forkMap = null, feedbackRequest = null, viewing = null;
+diff --git a/platform_docs/USER_LANDING_AND_PROFILE.md b/platform_docs/USER_LANDING_AND_PROFILE.md
+index 017bf50..5f66815 100644
+--- a/platform_docs/USER_LANDING_AND_PROFILE.md
++++ b/platform_docs/USER_LANDING_AND_PROFILE.md
+@@ -59,6 +59,10 @@ The sign-up pop-up tells people that their sessions, questions and answers are s
+ - The process map (Oracle side panel and the Graph Oracle rail) starts hidden on every landing. A "Process map" tab at the right edge opens it; Hide / × closes it. The choice is not remembered between visits.
+ - Claude linking: a refusal now reads "Claude linking isn't working on this site yet…" instead of suggesting a request was sent to the team. Nothing on the MeatCODE side approves or holds a link request; see `CLAUDE_LINKED_BILLING_SETUP.md`, Open risk 1.
+ 
++## Chats belong to each person
++
++Oracle chats (pinned and history) live only in the person's own browser, never on the server. From 2026-12-03 the store is per signed-in person (`mc_oracle_history_v1:u<id>`), there are no sample chats, and a new person starts on a blank rail. Two people sharing one browser do not see each other's chats. A browser that already held chats hands them once to the first person who signs in there. Graph Oracle conversations follow the same rule (per tab, per person). Because chats live in the browser, they do not follow a person to another device.
++
+ ## Known limits
+ 
+ - No email verification and no "forgot password" email yet. A person who forgets the password needs an admin to reset it.
+-- 
+2.43.0
+

@@ -1,0 +1,130 @@
+# Knowledge-graph publish queue. Lior double-clicks Release Center/push-kg.command; it publishes every line below.
+# Agents: add one line per file or patch. Never run git yourselves; never list files that are not yours.
+#
+#   kind | path (from the meatCODE folder) | base | short note (becomes the commit message)
+#
+#   patch    a .patch file in the repo root (git format-patch against origin/dev)   -> dev = staging
+#   dev      a file for dev; base = its git blob on origin/dev                     -> dev = staging
+#   backup   a nightly-backup file; leave base empty                               -> dev, and main if Lior answers y
+#   sandbox  a KG service file; base = its git blob on origin/lightrag-sandbox,
+#            or "new" for a new file                                               -> lightrag-sandbox (services restart)
+#
+# base = the version GitHub held when you started editing (git rev-parse origin/<branch>:<path>). If GitHub holds
+# something else by publish time, that line is not published and stays here; nothing is overwritten.
+
+# ---- done (moved here by push-kg.command) ----
+# 2026-12-15 published to dev 21036ab: patch | feature-user-accounts-off.patch | | Turn off personal Claude billing; signed-in users use the shared MeatCODE AI connection
+# 2026-12-15 published to dev 17e9035: patch   | oracle-source-gate.patch | | Oracle: relevance gate on the fallback retrieval, 0..6 sources instead of always 6 (off-topic and made-up questions no longer get six citations); calibration + audit tool in analysis/oracle_eval/gate_audit.py; ORACLE_MIN_COVERAGE=0 turns it off
+# 2026-12-15 published to dev 17e9035: patch   | oracle-upload-download.patch | | Oracle uploads: a stored file can be downloaded exactly as it was uploaded (admin or its signed-in uploader), plus a local download script; no page
+# 2026-12-15 published to dev 17e9035: patch | research-tester-codes.patch | | Research logs (dev list F1+F2): testers known by a link code (?t=<code>), never by name; answer time, variant and tester code on every Oracle turn; ratings and notes linked to their answer; Oracle events tagged oracle. Apply AFTER oracle-source-gate.patch and oracle-upload-download.patch. DB migration 0045 already applied to research_prod (12 Dec)
+# 2026-12-15 published to dev 17e9035: patch   | oracle-ab-test.patch | | Oracle: blind test of the two Oracles in one Ask box (switch oracle_ab, off until turned on): both engines answer every question, one answer shown, both side by side with a vote after every two answers; welcome pop-up; votes in schema oracle_ab (migration 0046, already applied to the dev database). Apply AFTER the three patches above
+# 2026-12-10 published to dev 6ebe17c (by Claude from a clean clone, on Lior's instruction): patch | oracle-uploads-format-columns.patch | | Oracle uploads: each file is stored in the column of its own format (pdf_file, docx_file, xlsx_file, png_file, jpg_file; migration 0044)
+# 2026-12-10 published: dev 6f50743, main feb202d: backup | pipeline/backup_restore_drill.py | | Restore drill: also checks the PDFs-and-parsed-papers backup (every PDF downloaded and checked against its sha256; the services' files archive restored and every file's content checked); Neon's column option pg_attver is removed before table definitions are restored (with it, plain Postgres lost the table: today 17 of 80 science tables and all 13 LightRAG tables)
+# 2026-12-10 published: dev 6f50743, main feb202d: backup | tests/test_backup_restore_drill.py | |
+# 2026-12-10 published to dev e77b391: patch   | denver-account-notes.patch | | Denver notes: saved per account on staging (table app_denver_notes already in accounts_dev); no name needed on production; H shortcuts removed (Release Center overlay and dev flow bar)
+# 2026-12-10 published to dev 7fec6ef: patch | ui-topbar-labels.patch | | New UI top bar: DEV and DEMO labels come with the page (no pop-in after load), DEMO in the new style, the brand labels no longer slide under the Oracle tab
+# 2026-12-10 published to dev 1e33555: patch   | denver-note-new-look.patch | | New UI: Denver's note box in the new palette; no DEV label beside the name (apply before or after ui-topbar-labels.patch: both orders work)
+# 2026-12-10 published to dev b835a16 (by Claude from a clean clone, on Lior's instruction; not through push-kg.command, which would also have published other sessions' waiting lines): patch | oracle-file-uploads.patch | | Oracle and Graph Oracle: attached files (xlsx, pdf, docx, png, jpg) are stored whole with session and person (user_research.uploaded_files) and read with the answer; staging only
+# 2026-12-10 published to dev 58dc495: patch | kg-oracle-narrow-and-recover.patch | | Graph Oracle: broad requests are narrowed per subject (question budget restarts after each answer; one reading + directions when out of questions); answers have a word limit; a cut-off reply is repaired or asked again instead of failing
+# 2026-12-10 published to dev 58dc495: patch | ui-first-paint.patch | | New UI from the first paint: the platform, Science, Ecosystem and Graph Oracle pages are sent in their final look (switch classes, new-look fonts served by MeatCODE); the previous UI no longer shows while the page loads. Apply AFTER kg-oracle-narrow-and-recover.patch
+# 2026-12-09 published to dev d3f2ad1: patch | kg-oracle-signed-in-team-key.patch | | Graph Oracle on staging: a signed-in person whose browser no longer sends the site password uses the team key while per-person billing (user_accounts) is off (was 402 connect_claude, no answer)
+# 2026-12-08 published to lightrag-sandbox d61ed8a: sandbox | infra/kg-intake/disk_mirror.py | new | Render disks hold nothing of their own: intake and audit mirror every file to Neon (knowledge_graph.service_file) and rebuild an empty disk from it; LightRAG serves from Postgres only (no seed, no file copy, no file fall-back); extraction model claude-haiku-5-5 (session monitor 2)
+# 2026-12-08 published to lightrag-sandbox d61ed8a: sandbox | infra/kg-intake/test_disk_mirror.py | new |
+# 2026-12-08 published to lightrag-sandbox d61ed8a: sandbox | infra/kg-intake/neon_service_files.sql | new |
+# 2026-12-08 published to lightrag-sandbox d61ed8a: sandbox | infra/kg-intake/intake_server.py | 6961886c3d696e657d49c9ebb2c117696c44a6b5 |
+# 2026-12-08 published to lightrag-sandbox d61ed8a: sandbox | infra/kg-intake/test_intake_server.py | 4d19bb6f3083ef4ae0588a2cd1971114515fd73b |
+# 2026-12-08 published to lightrag-sandbox d61ed8a: sandbox | infra/kg-intake/pdf_store.py | af637fe9f1f81872467177f8fc1b7109b15582b8 |
+# 2026-12-08 published to lightrag-sandbox d61ed8a: sandbox | infra/kg-intake/Dockerfile.intake | ea2e066c4e28cca92ad03abaa92e5487cf0872a4 |
+# 2026-12-08 published to lightrag-sandbox d61ed8a: sandbox | infra/kg-intake/entrypoint-intake.sh | 82bdd4d15f232c6c00c753613f960dc033b5aa0b |
+# 2026-12-08 published to lightrag-sandbox d61ed8a: sandbox | infra/kg-audit/audit_server.py | db204173ab08702aca43dd7f2784b8e0407d89b4 |
+# 2026-12-08 published to lightrag-sandbox d61ed8a: sandbox | infra/kg-audit/test_audit_service.py | 4063ecb434b257996c7db8d83fa73742578daa72 |
+# 2026-12-08 published to lightrag-sandbox d61ed8a: sandbox | infra/kg-audit/Dockerfile.audit | 36364a628646c02e5f57290a5942c3a48063ccbd |
+# 2026-12-08 published to lightrag-sandbox d61ed8a: sandbox | infra/lightrag-cloud/render.yaml | aff32010b51f63e77a0069c6c40bbc0c81e158ea |
+# 2026-12-08 published to lightrag-sandbox d61ed8a: sandbox | infra/lightrag-cloud/entrypoint-lightrag.sh | f25885475b41e1a1f43b640a9e689211d69ce9ec |
+# 2026-12-08 published: dev 61c66fe, main 6804725: backup | pipeline/nightly_sources_backup.py | | Sources backup: the services' files come from Neon (pg_dump of knowledge_graph.service_file) instead of the intake export
+# 2026-12-08 published: dev 61c66fe, main 6804725: backup | tests/test_nightly_sources_backup.py | |
+# 2026-12-08 published: dev 61c66fe, main 6804725: backup | .github/workflows/nightly-sources-s3-backup.yml | |
+# 2026-12-08 published: dev 61c66fe, main 6804725: backup | platform_docs/NIGHTLY_S3_BACKUPS.md | |
+# 2026-12-08 published to lightrag-sandbox d61ed8a: sandbox | pipeline/grobid/claims.py | b8f21e3afa7dca918851fb70ffef1d0a019d8041 | Intake claim step on claude-haiku-5-5 (Lior, 9 Dec: ~1/20 of the cost); temperature removed (Haiku 5.5 answers 400 to it)
+# 2026-12-08 published to lightrag-sandbox d61ed8a: sandbox | pipeline/grobid/test_claims.py | new | Claim step tests: Haiku model, no temperature in the request
+# 2026-12-08 published to lightrag-sandbox b101575: sandbox | infra/kg-intake/intake_server.py | 340602c930391bdc40e00986511eeeb54757fe78 | Intake: GET /api/parsed-export (machine key only) streams the worker's GROBID output, claim files, ledger copy and upload records with a sha256 manifest, for the nightly sources backup
+# 2026-12-08 published to lightrag-sandbox b101575: sandbox | infra/kg-intake/test_intake_server.py | 806b396a8e477176c1526a74ff911c2118eac5fa |
+# 2026-12-08 published: dev 9ac6c66, main 29caee2: backup | pipeline/nightly_sources_backup.py | | New nightly job: original PDFs (once each, kept) and the parsed papers to S3; kg-neon-sync disabled on GitHub
+# 2026-12-08 published: dev 9ac6c66, main 29caee2: backup | tests/test_nightly_sources_backup.py | |
+# 2026-12-08 published: dev 9ac6c66, main 29caee2: backup | .github/workflows/nightly-sources-s3-backup.yml | | (every 4 days, same days as the main backup)
+# 2026-12-08 published: dev 9ac6c66, main 29caee2: backup | platform_docs/NIGHTLY_S3_BACKUPS.md | |
+# 2026-12-08 published: dev 9ac6c66, main 29caee2: backup | .github/workflows/nightly-neon-s3-backup.yml | | Backups every 4 days instead of every night (both jobs, same days; manual runs unchanged)
+# 2026-12-08 published: dev 9ac6c66, main 29caee2: backup | tests/test_nightly_s3_backup.py | |
+# 2026-12-04 published: dev cc6970f, main bed682d: backup | pipeline/backup_restore_drill.py | 6e37dc177c1b4ed589076e9700ea4271442d6ce6 | Restore drill: the throwaway database password reaches dropdb/createdb/psql/pg_restore (drill #2 failed on "dropdb failed")
+# 2026-12-04 published: dev cc6970f, main bed682d: backup | tests/test_backup_restore_drill.py | 6407c599361c7a1dd0603fe4e7e5411084aabf58 | Restore drill: test for the above
+# 2026-12-04 published to lightrag-sandbox ed1b969: sandbox | infra/lightrag-cloud/entrypoint-lightrag.sh | f2b8072f6835b7d5cc1a7eefd49f149a7a59e69c | Export helper starts only after LightRAG listens on its own port (Render twice sent the public address to the helper)
+# 2026-12-04 published to lightrag-sandbox 828fc78: sandbox | infra/lightrag-cloud/kg_to_postgres.py | 856728e1deab0199e17ede8872f2f9f0e9477a3e | Copy to Postgres: vectors are reused from LightRAG's own vector files instead of re-embedding everything (copy 8 hit the embedding service's rate limit); the service is called only for texts without a stored vector, with back-off
+# 2026-12-04 published to lightrag-sandbox 0a7f1da: sandbox | infra/lightrag-cloud/entrypoint-lightrag.sh | c700048be10ddb5846346a76196023c33dfc8a21 | Copy to Postgres: a stand-in answers Render's health check on LightRAG's own port while the copy runs (without it Render routed the public address to the export helper and restarted the instance)
+# 2026-12-04 already on lightrag-sandbox: sandbox | infra/lightrag-cloud/entrypoint-lightrag.sh | c700048be10ddb5846346a76196023c33dfc8a21 | Copy to Postgres: a stand-in answers Render's health check on LightRAG's own port while the copy runs (without it Render routed the public address to the export helper and restarted the instance)
+# 2026-12-04 published to lightrag-sandbox ec520d8: sandbox | infra/lightrag-cloud/entrypoint-lightrag.sh | 0525eb043aa19b79afd73de9a5d8cbdc8cee5f4a | Copy to Postgres runs BEFORE LightRAG starts: beside the running server it ran the 2 GB instance out of memory (Render: instance failed, 3 Dec 22:48 UTC)
+# 2026-12-03 published to lightrag-sandbox f8f342d: sandbox | infra/lightrag-cloud/kg_to_postgres.py | d8de69eedf3fef0556a66cbe987d6eab9155288b | Copy to Postgres: a repeat copy removes what the files no longer hold (merged or deleted since); the copy also runs when KG_STORAGE is already set
+# 2026-12-03 published to lightrag-sandbox f8f342d: sandbox | infra/lightrag-cloud/entrypoint-lightrag.sh | fd2a38fdca8e4e281722eb1fd13a5ad57559f8bd |
+# 2026-12-03 published: dev 554ecca, main dae1b85: backup  | pipeline/backup_restore_drill.py | | Restore drill: 120-minute limit (the first drill was cut off at 30), Postgres with pgvector and the vector extension so the knowledge-graph database can be restored
+# 2026-12-03 published: dev 554ecca, main dae1b85: backup  | .github/workflows/backup-restore-drill.yml | |
+# 2026-12-03 published to lightrag-sandbox 328217a: sandbox | infra/kg-audit/audit_server.py | ea65ef6b9787c5b39fe41afd0fdb015789fc69c0 | Graph in Postgres, readers: audit reads LightRAG's Postgres tables (KG_DATABASE_URL); file export answers 409 once LightRAG serves from Postgres; intake relays it
+# 2026-12-03 published to lightrag-sandbox 328217a: sandbox | infra/kg-audit/Dockerfile.audit | 2411e33c6512d51d872a068eaa3f1123ecf58dc1 |
+# 2026-12-03 published to lightrag-sandbox 328217a: sandbox | infra/lightrag-cloud/kg_export.py | 7ac90b278e86e53e849505dd32567fd0370e215f |
+# 2026-12-03 published to lightrag-sandbox 328217a: sandbox | infra/lightrag-cloud/entrypoint-lightrag.sh | acd93ea7c113417bd95803958c15af6a90ff98c3 |
+# 2026-12-03 published to lightrag-sandbox 328217a: sandbox | infra/lightrag-cloud/render.yaml | cce71a21f5db304877b3361fd164be5a795582f4 |
+# 2026-12-03 published to lightrag-sandbox 328217a: sandbox | infra/kg-intake/intake_server.py | 874d5bd41a142c5252ee857b8290336368740967 |
+# 2026-12-03 published to lightrag-sandbox 328217a: sandbox | infra/lightrag-cloud/kg_to_postgres.py | 0a4cf888364b481d56f25e5f899921b4dee67ec1 |
+# 2026-12-03 published: dev 04d9401, main 43d2a9b: backup  | pipeline/nightly_s3_backup.py | | Nightly backup: LightRAG's Postgres database as an optional third archive (KG_LIGHTRAG_DATABASE_URL_UNPOOLED); a retired file export is not a failure when it is dumped
+# 2026-12-03 published: dev 04d9401, main 43d2a9b: backup  | tests/test_nightly_s3_backup.py | |
+# 2026-12-03 published: dev 04d9401, main 43d2a9b: backup  | .github/workflows/nightly-neon-s3-backup.yml | |
+# 2026-12-03 published to dev 22ba94d: patch | remove-release-center-pill.patch | | Remove the 'Press H · Release Center' pill (shortcut stays)
+# 2026-12-03 published to dev 693a809: patch | chats-per-person.patch | | Oracle chats are per person and start blank (no sample chats)
+# 2026-12-03 published to lightrag-sandbox 35ebe2e: sandbox | infra/lightrag-cloud/kg_to_postgres.py | 1e8dd82f72a3d114181b8e718675d01b134ca54a | Copy to Postgres: stores are streamed in small batches (the first live run stopped at the model-answer cache); a copy runs once per value and never repeats after a restart
+# 2026-12-03 published to lightrag-sandbox 35ebe2e: sandbox | infra/lightrag-cloud/entrypoint-lightrag.sh | b6559d3f30bd750d85f002e871defb01be180722 |
+# 2026-12-03 published to dev 1848a42: patch | user-audit-and-landing-fixes.patch | | Per-person audit, mandatory organisation + role, process map hidden on landing, demo profile card switch
+# 2026-12-03 published to dev 6cf0beb: patch | ui-refresh.patch | | UI refresh: new look behind the ui_refresh switch (ships off)
+# 2026-12-03 published to dev 6cf0beb: patch | user-landing-profile.patch | | Sign-up pop-up, personal card + profile, separate accounts database (switches ship off)
+# 2026-12-03 published to lightrag-sandbox 5134e0a: sandbox | infra/lightrag-cloud/kg_to_postgres.py | new | LightRAG: verified copy of the whole workspace into Postgres (Neon) + guarded option to serve from it; off unless set by hand
+# 2026-12-03 published to lightrag-sandbox 5134e0a: sandbox | infra/lightrag-cloud/Dockerfile.lightrag | d847524dd24491bba8641a34c3c0c807650ba987 |
+# 2026-12-03 published to lightrag-sandbox 5134e0a: sandbox | infra/lightrag-cloud/entrypoint-lightrag.sh | 95b4b8705897571ad19ae72c098a58e073db03ab |
+# 2026-12-03 published to lightrag-sandbox 5134e0a: sandbox | infra/lightrag-cloud/render.yaml | 3cc83241709e1da731fa904b963b6a57e13b841d |
+# 2026-12-03 published to lightrag-sandbox 64c6578: sandbox | infra/kg-audit/audit_server.py | new | Knowledge-graph audit service: nightly agent audit, editable proposals table, guarded Apply (new Render service meatcode-kg-audit)
+# 2026-12-03 published to lightrag-sandbox 64c6578: sandbox | infra/kg-audit/audit_agent.py | new |
+# 2026-12-03 published to lightrag-sandbox 64c6578: sandbox | infra/kg-audit/kg_rules.py | new |
+# 2026-12-03 published to lightrag-sandbox 64c6578: sandbox | infra/kg-audit/audit.html | new |
+# 2026-12-03 published to lightrag-sandbox 64c6578: sandbox | infra/kg-audit/Dockerfile.audit | new |
+# 2026-12-03 published to lightrag-sandbox 64c6578: sandbox | infra/kg-audit/test_audit_service.py | new |
+# 2026-12-03 published to lightrag-sandbox 64c6578: sandbox | infra/lightrag-cloud/render.yaml | 8b1dc1b06539dc2a987a827a3ded8ee11ae8ea7b |
+# 2026-12-03 published to dev a2d7b0a: patch   | kg-oracle-staging-log.patch | | Graph Oracle: questions asked on staging are saved for the team (dev database)
+# 2026-12-03 published to lightrag-sandbox 4d0d9a9: sandbox | pipeline/grobid/batch_worker.py | 4dcbad82a9b63e537eea1d113782997dbd289dcf | Intake worker: a paper cut off by a LightRAG restart is resumed automatically (queue stood still since 2 Dec); a refused model call says its HTTP status
+# 2026-12-03 published to lightrag-sandbox 4d0d9a9: sandbox | pipeline/grobid/test_batch_worker.py | 283d4f14b4f79f1c2f3c9e85634efd3702e96c0f |
+# 2026-12-02 published to dev 51a7e7b: patch   | kg-oracle-search-fallback.patch | | Graph Oracle: search no longer waits for LightRAG's keyword model; entity names as the second way
+# 2026-12-02 published to lightrag-sandbox 11a1254: sandbox | infra/kg-intake/intake_server.py | d0fd892e91335ce88b4a8e47ddf566c19a09b07e | Intake: Pause processing / Resume processing button with its endpoints; worker honours a pause before every paper
+# 2026-12-02 published to lightrag-sandbox 11a1254: sandbox | infra/kg-intake/upload.html | 93d0e5bbfc397417f8687d6b02951a4f5e1a0862 |
+# 2026-12-02 published to lightrag-sandbox 11a1254: sandbox | infra/kg-intake/test_intake_server.py | 61d0c973727780a1a0ec00bbcb3e80e6a31d37b6 |
+# 2026-12-02 published to lightrag-sandbox 11a1254: sandbox | pipeline/grobid/batch_worker.py | 9136ec954387882794c212ce22c6d9869884373f |
+# 2026-12-02 published to lightrag-sandbox 11a1254: sandbox | pipeline/grobid/test_batch_worker.py | 69fac1b263deb809f2b6e5641a971e5ad2c471dc |
+# 2026-12-02 published to dev 1f5ad5b: patch   | kg-oracle-lean-graph.patch | | Graph Oracle: no whole-graph download on the server (staging ran out of memory), clear words when the model service refuses
+# 2026-12-02 published to dev e094b41: patch   | kg-research-logs.patch | | Graph Oracle research logs: schema kg_research, capture through the research module
+# 2026-12-01 published to dev 5041440: patch   | kg-oracle-interest-first.patch | | Graph Oracle: interest-first funnel, cleaner graph search, answers that fit the question
+# 2026-12-01 published: dev 78ebd1d, main 951b345: backup  | .github/workflows/kg-neon-sync.yml | | Graph to Neon on its own: hourly check, in-place update of the rows that changed
+# 2026-12-01 published: dev 78ebd1d, main 951b345: backup  | pipeline/kg_neon_sync.py | |
+# 2026-12-01 published: dev 78ebd1d, main 951b345: backup  | tests/test_kg_neon_sync.py | |
+# 2026-12-01 published: dev 78ebd1d, main 951b345: backup  | platform_docs/NIGHTLY_S3_BACKUPS.md | |
+# 2026-12-01 published to dev e9b3d93: patch   | kg-oracle-beyond-graph.patch | | Graph Oracle: tolerant model reply, knowledge beyond the graph (flagged), kitchen-style working animation
+# 2026-12-01 published to lightrag-sandbox 7c5cf73: sandbox | infra/lightrag-cloud/render.yaml | f74953552a7823133c689496ba407b9a085f418e | Blueprint: remove the unused meatcode-lightrag-ollama service
+# 2026-12-01 published to lightrag-sandbox 7c5cf73: sandbox | infra/lightrag-cloud/prompts/entity_type/meatcode_food_science.yml | new | LightRAG: food-science entity types and naming rules (ENTITY_TYPE_PROMPT_FILE)
+# 2026-12-01 published to lightrag-sandbox 7c5cf73: sandbox | infra/lightrag-cloud/Dockerfile.lightrag | 6c5a0a7ce4aef39df8811f961a7996161cc85c32 |
+# 2026-12-01 published to dev be1a98a: patch   | kg-oracle-question-card.patch | | Graph Oracle: classic question card, what-are-you-looking-for check, loading animation
+# 2026-12-01 already on GitHub (dev, main): backup  | .github/workflows/nightly-neon-s3-backup.yml | | Nightly job: Neon tables hold the whole graph (every finished paper, one snapshot); result line on the run page
+# 2026-12-01 already on GitHub (dev, main): backup  | .github/workflows/backup-restore-drill.yml | |
+# 2026-12-01 already on GitHub (dev, main): backup  | pipeline/nightly_s3_backup.py | |
+# 2026-12-01 already on GitHub (dev, main): backup  | pipeline/backup_restore_drill.py | |
+# 2026-12-01 already on GitHub (dev, main): backup  | tests/test_nightly_s3_backup.py | |
+# 2026-12-01 already on GitHub (dev, main): backup  | tests/test_backup_restore_drill.py | |
+# 2026-12-01 already on GitHub (dev, main): backup  | platform_docs/NIGHTLY_S3_BACKUPS.md | |
+# 2026-12-01 already on GitHub (dev, main): backup  | infra/nightly-backup-s3.yaml | |
+# 2026-12-01 already on GitHub (dev, main): backup  | pipeline/kg_neon_sync.py | |
+# 2026-12-01 already on GitHub (dev, main): backup  | tests/test_kg_neon_sync.py | |
+# 2026-12-01 already on GitHub (dev, main): backup  | pipeline/sync_lightrag_to_neon.py | |
+# 2026-12-01 already on GitHub (dev, main): backup  | tests/test_sync_lightrag.py | |
+patch | agent-publish-approval.patch | | Agent instructions: queue builds for Lior's approval through push-kg.command; agents never publish

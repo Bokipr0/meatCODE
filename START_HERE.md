@@ -66,7 +66,7 @@ people [`platform_docs/PEOPLE.md`](platform_docs/PEOPLE.md) · email-derived his
 2. Never print or paste secrets. Never put the production DB URL in `.env.dev`.
 3. Never fabricate chemistry or citations — unknown stays NULL. Label placeholders and mock output.
 4. Schema changes = a numbered file in `db/migrations/`, applied to **both** Neon branches.
-5. You can't run git from Cowork. Lior pushes with the `Release Center/*.command` scripts.
+5. Release approval always goes through `Release Center/push-kg.command`. Agents build and verify locally, queue only requested files/patches and required dependencies in `Release Center/kg-queue.txt`, and never run git or publisher/deploy commands. Lior reviews and approves in the publisher; production promotion is separate and explicit.
 6. End every session by appending to `AGENT_UPDATE_LOG.md` and updating `PROJECT_STATE.md`.
 
 ## 5. Keeping this true

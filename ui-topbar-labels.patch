@@ -1,0 +1,210 @@
+From e3eb6f54739e085de3baa9f7a2ff3e5640437cf1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 15:56:07 +0100
+Subject: [PATCH] New UI top bar: DEV / DEMO labels sent with the page, DEMO in
+ the new style, no overlap
+
+Found on staging's switches after ui-first-paint: the DEV label (environment-badge.js,
+waits for /api/version) and the DEMO label (oracle-appearance.js, waits for /api/flags)
+still appeared after load; DEMO kept the OLD style (the new-look sheet named
+.mc-demo-badge, the element is .mc-demo-label); and the old look's fixed 220px brand
+width let DEV / DEMO / NEW spill under the Oracle tab.
+
+- server: the platform page is sent with the DEV label (staging) and the DEMO label
+  (demo_badge) in every brand name and body.mc-development-site; the scripts already
+  leave a present label alone.
+- oracle-appearance.js: a server-sent page is read from its body classes at once.
+- ui-refresh.css: .mc-demo-label in the new style; the brand keeps its own width; the
+  navigation stays centred while there is room, never slides under the brand, and
+  scrolls inside its pill on a narrow window (no page scroll).
+
+Measured locally with staging's live switches, /api/flags and /api/version held 3 s:
+0 changed pixels between 0.6 s and the end on all four pages apart from Denver's own
+animation; the brand ends before the navigation at 900-1440 px.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ app/assets/oracle-appearance.js |  6 +++--
+ app/assets/ui-refresh.css       | 14 +++++++----
+ server/meatcode_server.py       | 18 ++++++++++++---
+ tests/test_first_paint.py       | 41 ++++++++++++++++++++++++++++++++-
+ 4 files changed, 69 insertions(+), 10 deletions(-)
+
+diff --git a/app/assets/oracle-appearance.js b/app/assets/oracle-appearance.js
+index d67baa1..96c5af3 100644
+--- a/app/assets/oracle-appearance.js
++++ b/app/assets/oracle-appearance.js
+@@ -1,4 +1,4 @@
+-/* Last updated: 2026-10-29 · Codex · Release Center demo/portrait flags and browser-local avatar selection. */
++/* Last updated: 2026-12-10 14:40 UTC · Claude (Opus 5.5) · a page the server sent in its final state (html[data-mc-flags=server]) is read from its body classes at once; the DEMO label and avatar no longer wait for /api/flags · prev 2026-10-29 · Codex · Release Center demo/portrait flags and browser-local avatar selection. */
+ (function(){
+  'use strict';
+  var DEFAULT='/app/assets/meatcode-avatar.jpg',KEY='mc_oracle_avatar_v1',flags={},dialog;
+@@ -33,6 +33,8 @@
+   }dialog.showModal();
+  }
+  var style=document.createElement('style');style.textContent='.topbar .brand-name{display:inline-flex;align-items:center;white-space:nowrap}.mc-demo-label{display:inline-flex;vertical-align:middle;margin-left:8px;padding:3px 7px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface-2);color:var(--wine);font:700 10px/1.2 var(--round,system-ui);letter-spacing:.08em}.mc-avatar-change{width:100%;height:100%;padding:0;border:0;border-radius:50%;overflow:hidden;cursor:pointer;background:var(--wine)}.mc-avatar-change img{display:block;width:100%;height:100%;object-fit:cover}.mc-avatar-change:focus-visible{outline:3px solid var(--wine);outline-offset:4px}#oracle .oracle-empty-state .icon:has(.mc-avatar-change){width:96px;height:96px;overflow:visible}.mc-avatar-dialog{max-width:min(420px,calc(100vw - 32px));padding:26px;border:1px solid var(--line);border-radius:18px;background:var(--surface);color:var(--ink);font:14px/1.5 var(--round,system-ui)}.mc-avatar-dialog button{padding:9px 14px;margin:12px 8px 0 0;border:1px solid var(--line);border-radius:10px;background:var(--wine-mist);color:var(--wine);cursor:pointer}.mc-avatar-dialog input{display:block;margin-top:10px;max-width:100%}';document.head.appendChild(style);
+- fetch('/api/flags',{credentials:'same-origin',cache:'no-store'}).then(function(r){if(!r.ok)throw new Error();return r.json();}).then(function(value){flags=value||{};apply();}).catch(function(){});
++ if(document.documentElement.getAttribute('data-mc-flags')==='server'){   /* sent by the server in its final state: no second request, no late change */
++  var on=function(k){return document.body.classList.contains('ff-'+k);};flags={demo_badge:on('demo_badge'),meatcode_avatar:on('meatcode_avatar')};apply();
++ }else fetch('/api/flags',{credentials:'same-origin',cache:'no-store'}).then(function(r){if(!r.ok)throw new Error();return r.json();}).then(function(value){flags=value||{};apply();}).catch(function(){});
+  var thread=document.getElementById('oracleThread');if(thread)new MutationObserver(function(){apply();}).observe(thread,{childList:true,subtree:true});
+ })();
+diff --git a/app/assets/ui-refresh.css b/app/assets/ui-refresh.css
+index 20b6cf5..7c913e6 100644
+--- a/app/assets/ui-refresh.css
++++ b/app/assets/ui-refresh.css
+@@ -1,4 +1,4 @@
+-/* Last updated: 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · NEW: the refreshed MeatCODE look (white page, GFI Seaweed / Ocean / Oat / Soil / Sun / Sky, IBM Plex Sans + Plex Mono labels, pill navigation, outline and primary buttons, soft chips, flat Oat cards) for the platform page and the Science, Ecosystem and Graph Oracle modules. */
++/* Last updated: 2026-12-10 14:45 UTC · Claude (Opus 5.5) · DEMO label in the new style (.mc-demo-label); top bar: brand and tools keep their width, navigation never slides under the brand · prev 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · NEW: the refreshed MeatCODE look (white page, GFI Seaweed / Ocean / Oat / Soil / Sun / Sky, IBM Plex Sans + Plex Mono labels, pill navigation, outline and primary buttons, soft chips, flat Oat cards) for the platform page and the Science, Ecosystem and Graph Oracle modules. */
+ /* ROLLBACK RULE: every rule in this file is scoped under body.ff-ui_refresh (the class the Release Center flag
+    `ui_refresh` puts on <body>) or html.mc-ui-refresh (set only together with it by ui-refresh.js). Flag off = no
+    rule matches = the previous look, untouched. tests/test_ui_refresh.py enforces the scoping. Presentation only:
+@@ -38,17 +38,23 @@ body.ff-ui_refresh button, body.ff-ui_refresh input, body.ff-ui_refresh textarea
+ 
+ /* ── 2. Top bar: brand left, pill navigation centred, tools and avatar right ─────────────────────────── */
+ body.ff-ui_refresh .topbar {
+-  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px 20px;
++  display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: center; gap: 12px 20px;
+   background: var(--bg); border-bottom: 1px solid var(--line); box-shadow: none;
+ }
+-body.ff-ui_refresh .topbar .brand { justify-self: start; margin-right: 0; }
++body.ff-ui_refresh .topbar .brand { justify-self: start; margin-right: 0; width: auto; flex: none; }   /* the old look fixed it at 220px: its labels spilled under the navigation */
+ body.ff-ui_refresh .topbar .domains { justify-self: center; }
++/* 2026-12-10: the brand (logo, MeatCODE, DEV / DEMO / NEW labels) and the tools on the right always keep their own
++   width; the navigation stays centred while there is room, moves aside when the brand is wide, and scrolls sideways
++   inside its pill on a very narrow window instead of sliding under the brand. */
++body.ff-ui_refresh .topbar .domains { min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
++body.ff-ui_refresh .topbar .domains::-webkit-scrollbar { display: none; }
++body.ff-ui_refresh .topbar .domains .domain { flex: none; }
+ body.ff-ui_refresh .topbar .topbar-right { justify-self: end; width: auto; flex: none; gap: 10px; }
+ body.ff-ui_refresh .brand-name {
+   font-family: var(--round); font-weight: 600; font-size: 20px; letter-spacing: -0.2px; color: var(--ink) !important;
+ }
+ body.ff-ui_refresh .gfi-cobrand { border-right-color: var(--line) !important; }
+-body.ff-ui_refresh .mc-dev-label, body.ff-ui_refresh .brand-name::after, body.ff-ui_refresh .mc-demo-badge {
++body.ff-ui_refresh .mc-dev-label, body.ff-ui_refresh .brand-name::after, body.ff-ui_refresh .mc-demo-badge, body.ff-ui_refresh .mc-demo-label {
+   font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.04em;
+   padding: 3px 7px; border-radius: 4px; border: 0; background: var(--ur-fresh); color: var(--ur-ocean);
+ }
+diff --git a/server/meatcode_server.py b/server/meatcode_server.py
+index 73fa450..7c6d655 100644
+--- a/server/meatcode_server.py
++++ b/server/meatcode_server.py
+@@ -1,5 +1,6 @@
+ #!/usr/bin/env python3
+-# Last updated: 2026-12-10 15:20 UTC · Claude (Fable 5.2) · files attached to an Oracle question: POST /api/oracle/uploads stores the file (oracle_uploads.py), /api/ask reads the named files with the answer.
++# Last updated: 2026-12-10 15:35 UTC · Claude (Opus 5.5) · the platform page is also sent with its DEV label (staging) and DEMO label (demo_badge) in every brand name, so they no longer pop in after load · prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
++# Prev 2026-12-10 15:20 UTC · Claude (Fable 5.2) · files attached to an Oracle question: POST /api/oracle/uploads stores the file (oracle_uploads.py), /api/ask reads the named files with the answer.
+ # Prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
+ # Prev 2026-12-09 UTC · Claude (Opus 5.5) · signed-in person without the site password in the request uses the shared key while user_accounts (per-person billing) is off (was 402 connect_claude on the staging Graph Oracle). Prior: 2026-12-03 UTC · Claude (Fable 5.2) · per-person audit: GET /api/admin/audit/users|user (AUDIT_ADMIN_EMAILS only), signed-in people's questions logged on the team key too (billed_to shared) and Graph Oracle questions with their text; sign-up needs organisation and role when user_landing is on. Prior: 2026-12-03 UTC · Claude (Fable 5.2) · accounts can live in their own database (ACCOUNTS_DATABASE_URL, Neon branch user-accounts); two new switches: user_landing (sign-up / sign-in pop-up; the platform API answers 401 sign_in_required without a personal session; staging sign-up is open to people past the site password) and user_profile (personal card + profile: POST /api/account/profile with organisation and role, POST /api/account/password); /api/account/me reports features, open_signup, min_password. Prior: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
+ #   `crosslinks` = flag `ecosystem_crosslinks` for this environment.
+@@ -682,6 +683,12 @@ OLD_LOOK_FONT_LINES = (b'<link rel="preconnect" href="https://fonts.googleapis.c
+                        b'<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
+                        b'<link href="https://fonts.googleapis.com/css2?family=Varela+Round&display=swap" rel="stylesheet">')
+ _first_paint_cache = {}
++# The labels environment-badge.js (DEV: /api/version says env "dev") and oracle-appearance.js (DEMO: switch demo_badge)
++# add beside every "MeatCODE" brand name; both scripts leave a label that is already there alone.
++DEV_LABEL = ('<span class="mc-dev-label" title="Development site \u00b7 developer settings and testing" '
++             'aria-label="Development site">DEV</span>').encode("utf-8")
++DEMO_LABEL = b'<span class="mc-demo-label" title="MeatCODE demonstration platform">DEMO</span>'
++_BRAND_NAME_RE = re.compile(rb'(<a class="brand-name[^"]*"[^>]*>MeatCODE)(?!<span)')
+ _TAG_RE = {name: re.compile(rb"<" + name.encode() + rb"(\s[^>]*)?>", re.I) for name in ("html", "head", "body")}
+ 
+ 
+@@ -696,7 +703,7 @@ def _add_classes(tag, classes, extra=b""):
+     return tag[:-1] + extra + b">" if extra else tag
+ 
+ 
+-def first_paint_html(raw, flags, page):
++def first_paint_html(raw, flags, page, dev=False):
+     """The page with the switch state it will end up in, applied before the browser paints anything.
+     `flags` = {key: on} for this environment (what GET /api/flags answers). Mirrors the platform's own flag pass
+     (ff-<key> per ON switch; mc-denver-off when Denver is switched off; legacy analytics_module) and ui-refresh.js
+@@ -714,6 +721,8 @@ def first_paint_html(raw, flags, page):
+         body_classes.append("ff-analytics")
+     if flags.get("denver") is False:
+         body_classes.append("mc-denver-off")
++    if dev and page == "platform":
++        body_classes.append("mc-development-site")      # what environment-badge.js adds on the development site
+     ui = bool(flags.get("ui_refresh"))
+     body_tag = _add_classes(m_body.group(0), body_classes, (b' data-ur-page="' + page.encode() + b'"') if ui else b"")
+     html_tag = _add_classes(m_html.group(0), ["mc-ui-refresh"] if ui else [], b' data-mc-flags="server"')
+@@ -729,6 +738,9 @@ def first_paint_html(raw, flags, page):
+     if ui and page == "platform":                  # the old look's font: unused under the new look, and render-blocking
+         for line in OLD_LOOK_FONT_LINES:
+             out = out.replace(line + b"\n", b"", 1)
++    if page == "platform" and (dev or flags.get("demo_badge")):
++        labels = (DEV_LABEL if dev else b"") + (DEMO_LABEL if flags.get("demo_badge") else b"")
++        out = _BRAND_NAME_RE.sub(lambda m: m.group(1) + labels, out)
+     if page == "platform" and flags.get("meatcode_avatar"):
+         m_head = _TAG_RE["head"].search(out)       # the landing icon (see the mockup's first-paint avatar rule)
+         if m_head:
+@@ -1419,7 +1431,7 @@ class Handler(SimpleHTTPRequestHandler):
+             cached = _first_paint_cache.get(path)
+             if not cached or cached[0] != key:
+                 with open(source, "rb") as fh:
+-                    body = first_paint_html(fh.read(), flags, FIRST_PAINT_PAGES[path])
++                    body = first_paint_html(fh.read(), flags, FIRST_PAINT_PAGES[path], dev=(APP_ENV == "dev"))
+                 cached = (key, body, gzip.compress(body, 6), '"fp-' + hashlib.sha256(body).hexdigest()[:32] + '"')
+                 _first_paint_cache[path] = cached
+         except OSError:
+diff --git a/tests/test_first_paint.py b/tests/test_first_paint.py
+index c292785..63460b2 100644
+--- a/tests/test_first_paint.py
++++ b/tests/test_first_paint.py
+@@ -1,4 +1,4 @@
+-# Last updated: 2026-12-10 11:05 UTC · Claude (Opus 5.5) · first version: the interface pages are sent in their final look (Lior: "the new UI must not be an overlay on the original UI; when entering the site the previous UI is noticeable")
++# Last updated: 2026-12-10 14:50 UTC · Claude (Opus 5.5) · + DEV / DEMO labels sent with the page; DEMO in the new style; top bar never lets the brand slide under the navigation · prev 2026-12-10 11:05 UTC · Claude (Opus 5.5) · first version: the interface pages are sent in their final look (Lior: "the new UI must not be an overlay on the original UI; when entering the site the previous UI is noticeable")
+ """The platform page and the Science, Ecosystem and Graph Oracle pages are sent with the switch state already in them,
+ so the browser's first paint is the final look. Before this, the old look showed until GET /api/flags answered
+ (measured locally: 368 ms on the platform page on an 80 ms / 20 Mbps link, longer on staging)."""
+@@ -85,6 +85,45 @@ class FirstPaintHtml(unittest.TestCase):
+             self.assertIn(b"ibm-plex.css", out.split(b"</head>")[0], path)
+ 
+ 
++class BrandLabels(unittest.TestCase):
++    NAME = b'<a class="brand-name mc-home-newchat" href="#oracle" title="Oracle home">MeatCODE</a>'
++    PAGE2 = PAGE.replace(b"<p>x</p>", NAME + NAME)
++
++    def test_dev_and_demo_labels_are_in_every_brand_name_on_staging(self):
++        out = server.first_paint_html(self.PAGE2, {"ui_refresh": True, "demo_badge": True}, "platform", dev=True)
++        self.assertEqual(out.count(b'>MeatCODE<span class="mc-dev-label"'), 2)
++        self.assertEqual(out.count(b'class="mc-demo-label"'), 2)
++        self.assertLess(out.index(b"mc-dev-label"), out.index(b"mc-demo-label"))        # DEV, then DEMO
++        self.assertIn("mc-development-site", tag(out, "body"))
++        self.assertIn("Development site \u00b7 developer".encode("utf-8"), out)
++        again = server.first_paint_html(out, {"demo_badge": True}, "platform", dev=True)
++        self.assertEqual(again.count(b'class="mc-dev-label"'), 2)                       # never doubled
++
++    def test_production_and_other_pages_get_no_dev_label(self):
++        prod = server.first_paint_html(self.PAGE2, {"demo_badge": False}, "platform", dev=False)
++        self.assertNotIn(b"mc-dev-label", prod); self.assertNotIn(b"mc-demo-label", prod)
++        self.assertNotIn("mc-development-site", tag(prod, "body"))
++        self.assertNotIn(b"mc-dev-label", server.first_paint_html(self.PAGE2, {}, "science", dev=True))
++
++    def test_the_real_platform_page_has_one_label_pair_per_top_bar(self):
++        raw = (ROOT / "app" / "meatcode_mockup.html").read_bytes()
++        bars = raw.count(b'<a class="brand-name')
++        out = server.first_paint_html(raw, {"ui_refresh": True, "demo_badge": True}, "platform", dev=True)
++        self.assertGreater(bars, 0)
++        self.assertEqual(out.count(b'class="mc-dev-label"'), bars)
++        self.assertEqual(out.count(b'class="mc-demo-label"'), bars)
++
++    def test_scripts_and_styles_follow_the_server_sent_labels(self):
++        js = (ROOT / "app" / "assets" / "oracle-appearance.js").read_text()
++        branch = js[js.index("getAttribute('data-mc-flags')==='server'"):]
++        self.assertLess(branch.index("apply();"), branch.index("fetch('/api/flags'"))  # no wait for the request
++        self.assertIn("if(brand.querySelector('.mc-dev-label'))return;", (ROOT / "app" / "assets" / "environment-badge.js").read_text())
++        css = (ROOT / "app" / "assets" / "ui-refresh.css").read_text()
++        self.assertIn("body.ff-ui_refresh .mc-demo-label", css)                              # DEMO in the new style
++        self.assertIn("body.ff-ui_refresh .topbar .brand { justify-self: start; margin-right: 0; width: auto;", css)
++        self.assertIn("grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr)", css)
++
++
+ class FirstPaintHttp(unittest.TestCase):
+     def setUp(self):
+         self.flags = {"ui_refresh": {"dev": True, "prod": False}, "denver": {"dev": False, "prod": True}}
+-- 
+2.50.1 (Apple Git-155)
+

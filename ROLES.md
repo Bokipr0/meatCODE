@@ -44,7 +44,7 @@ Ownership is **by files on disk**, and territories are **disjoint**. An agent ed
 
 ## The one law
 
-**Nothing is "done" until it is logged and Lior has published it.** Agents write files on disk and append to `AGENT_UPDATE_LOG.md`; they never run git or the publish scripts. Lior turns that into a commit with `Release Center/deploy-dev.command`. Work that is never published can be overwritten later (this has already cost us work), so say clearly at the end of a session that a publish is needed.
+**Nothing is "done" until it is logged and Lior has published it.** Agents build and verify locally, append to `AGENT_UPDATE_LOG.md`, and queue only the requested named files/patches plus required dependencies in `Release Center/kg-queue.txt`. They never run git or any publish/deploy command. Lior reviews and approves publication by running `Release Center/push-kg.command`; it displays the queued changes and waits for his approval. Do not bundle unrelated queue entries. Production promotion requires a separate explicit decision. Every agent brief must follow this path even if the request says “push”, “publish” or “deploy”.
 
 - **Start of every session:** read `START_HERE.md` and follow its order (ROLES.md → CLAUDE.md → SYSTEMS_MAP → SYSTEM_SNAPSHOT → PROJECT_STATE.md). Assume other agents changed things. Agents don't run git.
 - **End of every session:** stamp the files you changed → append to AGENT_UPDATE_LOG.md → update PROJECT_STATE.md. **Lior** then publishes from his Mac (`Release Center/deploy-dev.command`, later `promote-to-prod.command`).

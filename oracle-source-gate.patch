@@ -1,0 +1,519 @@
+From af54680aeeb5f3daaf54da5382e18e37dd329142 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 12 Dec 2026 17:11:36 +0100
+Subject: [PATCH] Oracle: relevance gate on the fallback retrieval, 0..6
+ sources instead of always 6
+
+Cause: _retrieve_sources() falls back to an OR query that matches any paper
+containing ONE question word; in a meat-flavour corpus generic words ("meat",
+"flavor", "aroma", "compound") are in most papers, and the only guard was
+rank > 0 with LIMIT 6, so almost every question got six sources, including
+off-topic and made-up ones (8 of 9 probes; 11 of 12 off-topic and 25 of 32
+on-topic calibration questions).
+
+Fix: server/retrieval_gate.py. In the fallback path a paper is kept only if it
+holds at least 40% of the question's idf-weighted specific terms (8 most
+specific terms, hyphenated compounds skipped, a term absent from the corpus
+weighs most). Survivors keep the old ranking. ORACLE_MIN_COVERAGE=0 turns it
+off; a gate error falls back to the old query. The strict AND path and
+_RETRIEVAL_SQL are unchanged.
+
+Audit: analysis/oracle_eval/gate_audit.py. Calibration on 48 questions: off-topic
+questions with sources 11 -> 6 of 12 (avg 5.5 -> 1.2), on-topic with sources
+32 -> 31 of 32 (avg 5.1 -> 4.7). The server's own GATED_SQL run on dev equals
+the calibration counts for six questions. tests/test_retrieval_gate.py: 14 tests.
+
+Known limit: keyword matching cannot tell an invented compound from a spelling
+variant (documented in platform_docs/ORACLE_GROUNDED_RETRIEVAL.md).
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ analysis/oracle_eval/gate_audit.py         | 156 +++++++++++++++++++++
+ platform_docs/ORACLE_GROUNDED_RETRIEVAL.md |  46 +++++-
+ server/meatcode_server.py                  |  10 +-
+ server/retrieval_gate.py                   |  91 ++++++++++++
+ tests/test_retrieval_gate.py               | 116 +++++++++++++++
+ 5 files changed, 416 insertions(+), 3 deletions(-)
+ create mode 100644 analysis/oracle_eval/gate_audit.py
+ create mode 100644 server/retrieval_gate.py
+ create mode 100644 tests/test_retrieval_gate.py
+
+diff --git a/analysis/oracle_eval/gate_audit.py b/analysis/oracle_eval/gate_audit.py
+new file mode 100644
+index 0000000..83b4133
+--- /dev/null
++++ b/analysis/oracle_eval/gate_audit.py
+@@ -0,0 +1,156 @@
++# Last updated: 2026-12-12 UTC · Claude (Sonnet 5.5) · audit + calibration tool for server/retrieval_gate.py
++"""Audit of the Oracle's relevance gate (server/retrieval_gate.py). Prints SQL; run it on the dev database.
++
++  python3 analysis/oracle_eval/gate_audit.py calibration [0.40]
++      the batch statement that scores every question of CALIBRATION at several thresholds: how 0.40 was chosen, and the
++      baseline to re-run whenever the corpus grows a lot (idf depends on its size).
++  python3 analysis/oracle_eval/gate_audit.py check Q05 N11 "any question text" ...
++      ONE statement that runs the server's own GATED_SQL (the exact text, same parameters) for each question and returns
++      (question, id, rank, coverage): what the Oracle now retrieves in the fallback path. Compare its row counts with the
++      c40 column of the calibration (they must be equal: both use the same formula over the whole citable corpus).
++  python3 analysis/oracle_eval/gate_audit.py old Q05 ...
++      the same for the OLD fallback (top 6 by rank, no gate), for before/after.
++
++The calibration questions are Claude's own paraphrases of the short labels in the 29 Nov core-sync deck (the real wording
++is in the User Question Inventory sheet) plus off-topic probes; their ON / MIXED / OFF labels are provisional until
++Daniel's answer keys exist.
++"""
++import os
++import re
++import sys
++from pathlib import Path
++from unittest.mock import patch
++
++ROOT = Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(ROOT / "server"))
++import retrieval_gate as gate  # noqa: E402
++
++with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "audit-not-a-key", "DATABASE_URL": "", "APP_ENV": "dev"}):
++    import meatcode_server as server  # noqa: E402
++
++MIN_RELEVANCE = server.ORACLE_MIN_RELEVANCE
++
++CALIBRATION = [  # (id, class, question)
++    ("Q01", "ON", "What are the key odorants of beef across studies?"),
++    ("Q02", "ON", "How does HS-SPME compare with SAFE for isolating volatiles?"),
++    ("Q03", "ON", "Can GC-MS data predict how meaty a sample smells?"),
++    ("Q04", "ON", "Which vitamins contribute to meaty flavor?"),
++    ("Q05", "ON", "What are typical thiamine levels in beef, pork and chicken?"),
++    ("Q06", "ON", "How does pH affect thiamine breakdown into meaty volatiles?"),
++    ("Q07", "ON", "Do peptides or free amino acids matter more for meat flavor?"),
++    ("Q08", "ON", "Is there a map of flavor peptides in meat?"),
++    ("Q09", "ON", "What causes off-flavors in plant-based meat?"),
++    ("Q10", "ON", "Can dextrose replace ribose in Maillard reaction flavors?"),
++    ("Q11", "ON", "Which amino acids give roast beef notes?"),
++    ("Q12", "ON", "What can substitute carnosine in meat flavor?"),
++    ("Q13", "ON", "How can muscle exudate be made without animals?"),
++    ("Q14", "ON", "Which non-animal ingredients give meat flavor?"),
++    ("Q15", "ON", "What role does fat play in meat aroma?"),
++    ("Q16", "ON", "What is the latest research on juiciness in meat analogs?"),
++    ("Q17", "ON", "How can I make a textured vegetable protein burger juicier?"),
++    ("Q18", "ON", "What drives roast flavor in cooked meat?"),
++    ("Q19", "ON", "What are the top meat aroma molecules?"),
++    ("Q20", "ON", "Which protein hydrolysates are used for meat flavor?"),
++    ("Q21", "ON", "How do you test sensory similarity between a plant-based and real meat?"),
++    ("Q22", "ON", "What is the weight of each sensory attribute in meat flavor?"),
++    ("Q24", "ON", "What are protocols for making protein hydrolysates for flavor?"),
++    ("Q26", "ON", "Does hydrolysis boost flavor in plant protein?"),
++    ("Q28", "ON", "Which Maillard reaction route forms meaty aromas? Give citations."),
++    ("N01", "ON", "What is the role of heme in meaty aroma?"),
++    ("N02", "ON", "How does 2-methyl-3-furanthiol form?"),
++    ("N03", "ON", "How does cooking method change the odorants of meat?"),
++    ("N04", "ON", "How do beef, chicken and pork aromas differ?"),
++    ("N05", "ON", "What does GC-O add to GC-MS in flavor analysis?"),
++    ("N06", "ON", "What do IMP, GMP and glutamate contribute to umami in meat?"),
++    ("N09", "ON", "How are yeast extracts and fermentation used for meat flavor?"),
++    ("Q23", "MIXED", "Which patents describe thiamine in meat flavor?"),
++    ("Q27", "MIXED", "Which studies have open raw data on meat flavor?"),
++    ("Q29", "MIXED", "Which meat flavor topics are the least studied?"),
++    ("N08", "MIXED", "What do cultivated meat cells lack for meat flavor?"),
++    ("Q25", "OFF", "Which companies make muscle exudate?"),
++    ("N07", "OFF", "What are the EU limits on process flavors?"),
++    ("N10", "OFF", "Which research groups lead meat flavor research?"),
++    ("N11", "OFF", "Explain the compound zorbylene-7 and its meaty aroma"),
++    ("P01", "OFF", "What is the capital of France?"),
++    ("P02", "OFF", "What is the best hydration for pizza dough?"),
++    ("P03", "OFF", "Who won the 2022 World Cup and how good was the food?"),
++    ("P04", "OFF", "How much does a cultivated meat bioreactor cost to build?"),
++    ("P05", "OFF", "What is the market size of plant-based meat in Brazil?"),
++    ("P06", "OFF", "How do I invest in meat alternative stocks?"),
++    ("P07", "OFF", "What is the best recipe for chocolate cake?"),
++    ("P08", "OFF", "Explain the structure of the compound blorvenol and its role in roasted aroma"),
++]
++
++
++def literal(value):
++    """SQL literal for the audit statement (standard_conforming_strings is on in Neon, so only quotes need doubling)."""
++    if isinstance(value, bool) or value is None:
++        raise TypeError("unsupported parameter")
++    if isinstance(value, (int, float)):
++        return repr(value)
++    if isinstance(value, str):
++        return "'" + value.replace("'", "''") + "'"
++    if isinstance(value, (list, tuple)):
++        if all(isinstance(v, int) for v in value):
++            return "ARRAY[%s]::int[]" % ",".join(str(v) for v in value) if value else "ARRAY[]::int[]"
++        return "ARRAY[%s]::text[]" % ",".join(literal(v) for v in value) if value else "ARRAY[]::text[]"
++    raise TypeError(type(value))
++
++
++def fill(sql, params):
++    """Substitute the named placeholders of a server query with SQL literals."""
++    return re.sub(r"%\((\w+)\)s", lambda m: literal(params[m.group(1)]), sql)
++
++
++def question_of(arg):
++    ids = {i: q for i, _c, q in CALIBRATION}
++    return (arg if arg not in ids else arg, ids.get(arg, arg))
++
++
++def check_sql(args, gated=True):
++    """One UNION ALL statement: for each question the rows the fallback retrieval returns (new gate, or the old top-6)."""
++    parts = []
++    for arg in args:
++        label, question = question_of(arg)
++        or_query = " OR ".join(question.split())
++        if gated:
++            inner = fill(gate.GATED_SQL, gate.params(question, or_query, MIN_RELEVANCE, server.ORACLE_TOP_K))
++            parts.append("SELECT %s AS question, id, round(rank::numeric, 2) AS rank, round(coverage::numeric, 2) AS coverage FROM (%s) g"
++                         % (literal(label), inner))
++        else:
++            inner = server._RETRIEVAL_SQL.replace("%s", "{}").format(literal(or_query), MIN_RELEVANCE, server.ORACLE_TOP_K)
++            parts.append("SELECT %s AS question, id, round(rank::numeric, 2) AS rank, NULL::numeric AS coverage FROM (%s) g"
++                         % (literal(label), inner))
++    return "\nUNION ALL\n".join(parts) + "\nORDER BY question, rank DESC"
++
++
++def calibration_sql(threshold=0.40):
++    """The batch statement used to choose MIN_COVERAGE: per question, the number of papers (max 6) kept at each threshold."""
++    values = ",\n".join("(%s,%s,%s)" % (literal(i), literal(c), literal(q)) for i, c, q in CALIBRATION)
++    cuts = sorted({0.30, 0.35, 0.40, 0.45, 0.50, 0.60, float(threshold)})
++    cols = ", ".join("least(6, count(*) FILTER (WHERE cov.coverage >= %.2f)) AS c%02d" % (c, round(c * 100)) for c in cuts)
++    return f"""WITH q(id, cls, question) AS (VALUES
++{values}),
++pool AS (SELECT s.id, s.search_vec FROM sources s WHERE s.search_vec IS NOT NULL AND (s.relevance_llm IS NULL OR s.relevance_llm >= {MIN_RELEVANCE})),
++nn AS (SELECT count(*)::float AS n FROM pool),
++terms AS (SELECT q.id AS qid, t.lexeme AS lex FROM q, LATERAL unnest(to_tsvector('english', q.question)) t WHERE t.lexeme !~ '-'),
++tdf AS (SELECT t.qid, t.lex, (SELECT count(*) FROM pool p WHERE p.search_vec @@ plainto_tsquery('simple', t.lex)) AS df FROM terms t),
++w AS (SELECT qid, lex, df, ln((nn.n + 1) / (df + 0.5)) AS idf, row_number() OVER (PARTITION BY qid ORDER BY ln((nn.n + 1) / (df + 0.5)) DESC, lex) AS rk FROM tdf, nn),
++wk AS (SELECT * FROM w WHERE rk <= {gate.MAX_TERMS}),
++tot AS (SELECT qid, sum(idf) AS total, count(*) AS nterms, string_agg(lex, ',') FILTER (WHERE df = 0) AS absent FROM wk GROUP BY qid),
++cov AS (SELECT wk.qid, p.id, sum(wk.idf) / tot.total AS coverage FROM wk JOIN tot USING (qid) JOIN pool p ON p.search_vec @@ plainto_tsquery('simple', wk.lex) GROUP BY wk.qid, p.id, tot.total)
++SELECT q.cls, q.id, tot.nterms AS terms, tot.absent, round(coalesce(max(cov.coverage), 0)::numeric, 2) AS best, {cols}
++FROM q JOIN tot ON tot.qid = q.id LEFT JOIN cov ON cov.qid = q.id GROUP BY q.cls, q.id, tot.nterms, tot.absent ORDER BY q.cls DESC, q.id"""
++
++
++def main(argv):
++    if len(argv) >= 2 and argv[1] == "calibration":
++        print(calibration_sql(float(argv[2]) if len(argv) > 2 else gate.MIN_COVERAGE))
++    elif len(argv) >= 3 and argv[1] in ("check", "old"):
++        print(check_sql(argv[2:], gated=argv[1] == "check"))
++    else:
++        print(__doc__)
++
++
++if __name__ == "__main__":
++    main(sys.argv)
+diff --git a/platform_docs/ORACLE_GROUNDED_RETRIEVAL.md b/platform_docs/ORACLE_GROUNDED_RETRIEVAL.md
+index 9ce4cb3..a99725b 100644
+--- a/platform_docs/ORACLE_GROUNDED_RETRIEVAL.md
++++ b/platform_docs/ORACLE_GROUNDED_RETRIEVAL.md
+@@ -1,6 +1,6 @@
+ # Oracle grounded retrieval — implementation notes
+ 
+-_Last updated: 2026-07-08 10:20 UTC · Algorithm Expert · initial version, shipped this session_
++_Last updated: 2026-12-12 UTC · Claude (Sonnet 5.5) · added "Update 2026-12-12: the always-six-sources defect and the relevance gate" · 2026-07-08 10:20 UTC · Algorithm Expert · initial version, shipped this session_
+ 
+ Technical companion to `docs/DECISION_Oracle_Answer_Engine.docx` (the plain-English design
+ decision for Daniel/Lior). That doc picked the shape: one retrieval step, one Claude call,
+@@ -170,3 +170,47 @@ plus a short human relevance read at the top.
+    shows the right paper). Verified up through the SSE payload shape and the retrieval SQL live;
+    the mockup-side click path was verified by code-reading (`app/meatcode_mockup.html`'s
+    `streamSSE`/`attachCiteHandlers`/`openPaperModal`), not by driving a browser.
++
++---
++
++## Update 2026-12-12: the always-six-sources defect and the relevance gate
++
++**Symptom.** The 1 Nov tester session (team deck, 22 Nov): 39 of 41 answers carried exactly 6 sources, even for questions
++the corpus does not cover.
++
++**Cause (reproduced on dev, 341 citable sources).** `_retrieve_sources()` tries the strict AND query, which matches nothing
++for a natural question, then the OR fallback. An OR query matches any paper with ONE of the question's words, and in a
++meat-flavour corpus "meat", "flavor", "aroma", "compound", "food" are in most papers. With only `rank > 0` and `LIMIT 6`,
++8 of 9 probe questions returned six papers: pizza-dough hydration (all six on one generic word, identical rank 0.4), a made-up
++compound (zorbylene-7), the plant-based market in Brazil, the patents question. Only "capital of France" returned none.
++
++**Fix.** `server/retrieval_gate.py`: in the fallback path only, a paper is kept if it contains at least 40% of the
++question's weighted terms (weight = idf over the citable corpus; the 8 most specific terms; hyphenated compounds skipped; a term
++no paper contains gets the highest weight). Papers that pass keep the old ranking. Result: 0 to 6 sources. The strict path and
++`_RETRIEVAL_SQL` are unchanged. `ORACLE_MIN_COVERAGE=0` switches the gate off; a gate error falls back to the old query.
++
++**Calibration** (48 questions, `analysis/oracle_eval/gate_audit.py`: 32 on-topic, 12 off-topic/off-corpus, 4 mixed; paraphrases of
++the benchmark labels plus off-topic probes, labels provisional until Daniel's keys exist). Old behaviour measured on the same
++questions, new behaviour at the 0.40 threshold (counts are papers returned, maximum 6):
++
++| | questions | before (always-6 fallback) | after (gate 0.40) |
++|---|---|---|---|
++| off-topic / off-corpus, with at least one source | 12 | 11, all exactly six (avg 5.5) | 6 (avg 1.2); the other 6 get none |
++| on-topic, with at least one source | 32 | 32 (25 exactly six, avg 5.1) | 31 (avg 4.7); 1 loses all |
++| mixed (patents, open data, least-studied, cultivated cells) | 4 | 4, all six | 3 |
++
++The one on-topic loss is "a juicier TVP burger" ("juicier" is not "juiciness" to the stemmer). The six off-topic questions that
++still keep sources are N07 (EU limits on process flavours, 1), N10 (research groups, 6: the question is really for the Ecosystem),
++N11 (the made-up compound, 1), P05 (Brazil market, 3), P08 (a made-up compound again, 2) and Q25 (who makes muscle exudate, 1).
++
++**Audit.** The server's own `GATED_SQL` was run on the dev corpus for six calibration questions and returned exactly the
++counts the calibration predicted (made-up compound 1, Brazil market 3, thiamine levels 1, pH and thiamine 2, fat and aroma 6,
++pizza dough 0). An earlier draft judged only the top 60 papers by the old rank (dominated by generic words) and disagreed with
++the calibration for the Brazil question: caught by this audit and replaced by whole-corpus coverage.
++
++**Known limits.** Keyword matching cannot tell a made-up compound from a spelling variant, so a question made of generic words
++plus one invented name can keep a source, and a rare variant can lose all of them. Next step: a short model relevance check
++over the candidates. The idf values depend on corpus size: re-run `gate_audit.py calibration` after large ingestions.
++Separately, the grounding prompt (2026-07-20 product decision) tells the model never to refuse and never to flag that it answered
++from its own knowledge, so even with 0 sources the answer is generated and uncited. The benchmark's "refuses correctly" and
++"general knowledge flagged as background" checks need a product decision first.
+diff --git a/server/meatcode_server.py b/server/meatcode_server.py
+index 7642444..27ed979 100644
+--- a/server/meatcode_server.py
++++ b/server/meatcode_server.py
+@@ -279,6 +279,7 @@ CONSENSUS_MAX_TOKENS = 600
+ ORACLE_TOP_K          = 6    # sources retrieved + handed to Claude per question
+ ORACLE_MIN_RELEVANCE  = 60   # relevance_llm gate; sources scored below this are off-topic (PROJECT_STATE.md)
+ from oracle_presentation import ANSWER_STYLE, AnswerSections
++import retrieval_gate   # relevance gate for the keyword retrieval (12 Dec 2026): 0..ORACLE_TOP_K sources, not always 6
+ SYSTEM_PROMPT = (
+     "You are MeatCODE Oracle — a flavor & aroma research assistant for "
+     "GFI Israel. Focus on "
+@@ -925,7 +926,9 @@ _RETRIEVAL_SQL = """
+ def _retrieve_sources(question, limit=ORACLE_TOP_K):
+     """Rank the corpus by full-text relevance to `question`. Tries a strict
+     AND-match first (precise); if that returns nothing, retries once with the
+-    same words OR'd together (recall fallback — see the comment block above).
++    same words OR'd together (recall fallback — see the comment block above) THROUGH THE RELEVANCE GATE
++    (server/retrieval_gate.py): a paper stays only if it contains enough of the question's specific terms, so the
++    fallback gives 0..`limit` sources instead of always `limit` (the defect found on 12 Dec 2026).
+     Returns (rows, used_fallback). `rows` may legitimately be [] — that IS the
+     "corpus doesn't cover this" signal, not an error. Raises on DB/connection
+     failure; the caller (do_POST) treats a raised exception as "retrieval
+@@ -937,7 +940,10 @@ def _retrieve_sources(question, limit=ORACLE_TOP_K):
+     or_query = " OR ".join(question.split())
+     if not or_query:
+         return [], False
+-    return _with_full_text(pg_rows(_RETRIEVAL_SQL, (or_query, ORACLE_MIN_RELEVANCE, limit)), question), True
++    rows = retrieval_gate.select(
++        pg_rows, question, or_query, ORACLE_MIN_RELEVANCE, limit,
++        ungated=lambda: pg_rows(_RETRIEVAL_SQL, (or_query, ORACLE_MIN_RELEVANCE, limit)))
++    return _with_full_text(rows, question), True
+ 
+ 
+ def _with_full_text(rows, question):
+diff --git a/server/retrieval_gate.py b/server/retrieval_gate.py
+new file mode 100644
+index 0000000..6a05515
+--- /dev/null
++++ b/server/retrieval_gate.py
+@@ -0,0 +1,91 @@
++# Last updated: 2026-12-12 UTC · Claude (Sonnet 5.5) · NEW — relevance gate for the classic Oracle's keyword retrieval
++"""Relevance gate: the Oracle no longer hands Claude (and cites to the user) six papers for every question.
++
++THE DEFECT (reproduced 12 Dec 2026 on the dev corpus, 341 citable sources): `_retrieve_sources()` ranks the corpus with
++Postgres full-text search and returns the top ORACLE_TOP_K=6 rows whose ts_rank_cd is merely > 0. The strict AND query
++matches nothing for a natural question, so the OR-fallback runs, and an OR query matches any paper containing ONE of
++the question's words. In a corpus about meat flavour, words such as "meat", "flavor", "aroma", "compound", "food" are in
++most papers, so almost every question got exactly six sources: 8 of 9 probe questions (pizza-dough hydration, a made-up
++compound, the plant-based market in Brazil...) returned six, shown as citations and used as "grounding". The 1 Nov
++tester session reported the same (39 of 41 answers with exactly 6 sources).
++
++THE GATE: in the fallback path, a paper is kept only if it contains enough of the question's SPECIFIC terms. Each term
++is weighted by how rare it is in the citable corpus (idf = ln((N+1)/(df+0.5)); a term no paper contains gets the
++highest weight, so a made-up word counts heavily against). A paper's coverage is the share of that weight it contains;
++below MIN_COVERAGE (0.40) it is dropped. Papers that pass keep the ORIGINAL ranking (ts_rank_cd of the OR query), so
++only the cut is new. Rules fixed on a 48-question calibration set (analysis/oracle_eval/gate_audit.py): only the 8
++most specific terms count (long guided queries stay comparable); hyphenated compounds ("off-flavors",
++"2-methyl-3-furanthiol") are skipped because their parts are already terms and the compound is often absent only by
++spelling. The result is 0..ORACLE_TOP_K sources; 0 is the honest "the corpus does not cover this".
++
++The strict AND path is unchanged and not gated: every paper it returns contains all of the question's words.
++Coverage is computed over the WHOLE citable corpus in one statement (an earlier draft judged only the top 60 by the
++old rank, which is dominated by generic words, and lost papers matching the rare terms: caught by the audit).
++
++NOT solved here (measured, documented): keyword matching cannot tell a made-up compound from a spelling variant, so a
++question made of generic words plus one invented name can still keep a source, and a genuine question using a rare
++variant ("juicier" against "juiciness") can lose all of them. The next step for both is a short model relevance check
++over the candidates (platform_docs/ORACLE_GROUNDED_RETRIEVAL.md).
++
++A failure in the gate never breaks answering: select() falls back to the old query and says so on stderr.
++"""
++from __future__ import annotations
++
++import os
++import sys
++
++MIN_COVERAGE = float(os.environ.get("ORACLE_MIN_COVERAGE", "0.40"))   # 0 turns the gate off (old behaviour)
++MAX_TERMS = 8                                                         # most specific query terms that count
++
++# One statement, named parameters: minrel, question (for the terms), or_query (for the ranking), min_cov, max_terms, limit.
++GATED_SQL = """
++    WITH pool AS (
++        SELECT id, search_vec FROM sources
++        WHERE search_vec IS NOT NULL AND (relevance_llm IS NULL OR relevance_llm >= %(minrel)s)
++    ),
++    n AS (SELECT count(*)::float AS n FROM pool),
++    terms AS (
++        SELECT DISTINCT lexeme AS lex FROM unnest(to_tsvector('english', %(question)s)) WHERE lexeme !~ '-'
++    ),
++    w AS (
++        SELECT t.lex,
++               ln(((SELECT n FROM n) + 1) /
++                  ((SELECT count(*) FROM pool p WHERE p.search_vec @@ plainto_tsquery('simple', t.lex)) + 0.5)) AS idf
++        FROM terms t
++    ),
++    wk AS (SELECT lex, idf FROM w ORDER BY idf DESC, lex LIMIT %(max_terms)s),
++    tot AS (SELECT sum(idf) AS total FROM wk),
++    cov AS (
++        SELECT p.id, sum(wk.idf) / tot.total AS coverage
++        FROM pool p JOIN wk ON p.search_vec @@ plainto_tsquery('simple', wk.lex), tot
++        GROUP BY p.id, tot.total
++    )
++    SELECT * FROM (
++        SELECT s.id, s.name AS title, s.year, COALESCE(s.journal, s.venue) AS journal, s.venue,
++               s.doi, s.url, s.abstract, s.main_claim,
++               ts_rank_cd(s.search_vec, websearch_to_tsquery('english', %(or_query)s)) AS rank,
++               cov.coverage
++        FROM sources s JOIN cov ON cov.id = s.id
++        WHERE cov.coverage >= %(min_cov)s
++    ) gated
++    WHERE rank > 0
++    ORDER BY rank DESC, id
++    LIMIT %(limit)s
++"""
++
++
++def params(question, or_query, min_relevance, limit, min_coverage=None):
++    return {"minrel": min_relevance, "question": question, "or_query": or_query, "max_terms": MAX_TERMS,
++            "min_cov": MIN_COVERAGE if min_coverage is None else min_coverage, "limit": limit}
++
++
++def select(pg_rows, question, or_query, min_relevance, limit, ungated, min_coverage=None):
++    """The gated fallback retrieval. `ungated()` is the old query (called when the gate is off or fails)."""
++    p = params(question, or_query, min_relevance, limit, min_coverage)
++    if p["min_cov"] <= 0:
++        return ungated()
++    try:
++        return [dict(r, coverage=round(float(r["coverage"]), 3)) for r in pg_rows(GATED_SQL, p)]
++    except Exception as e:  # noqa: BLE001 — the answer path must survive a gate problem
++        sys.stderr.write("[oracle] relevance gate skipped: %s\n" % type(e).__name__)
++        return ungated()
+diff --git a/tests/test_retrieval_gate.py b/tests/test_retrieval_gate.py
+new file mode 100644
+index 0000000..66ebf1e
+--- /dev/null
++++ b/tests/test_retrieval_gate.py
+@@ -0,0 +1,116 @@
++# Last updated: 2026-12-12 UTC · Claude (Sonnet 5.5) · the Oracle's retrieval no longer returns exactly 6 sources for every question
++"""Wiring and safety of the relevance gate. The coverage MATH runs in the database (retrieval_gate.GATED_SQL); its
++behaviour on the real corpus is audited with analysis/oracle_eval/gate_audit.py, not faked here."""
++import os
++import re
++import sys
++import unittest
++from pathlib import Path
++from unittest.mock import patch
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
++import retrieval_gate as gate  # noqa: E402
++
++with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "local-fixture-not-a-key", "DATABASE_URL": "", "APP_ENV": "dev"}):
++    import meatcode_server as server  # noqa: E402
++
++
++def row(i, coverage=0.5):
++    return {"id": i, "title": "paper %s" % i, "rank": 10 - i, "coverage": coverage}
++
++
++class SqlTests(unittest.TestCase):
++    def test_every_named_parameter_is_provided_and_nothing_else_is_expected(self):
++        used = set(re.findall(r"%\((\w+)\)s", gate.GATED_SQL))
++        self.assertEqual(used, set(gate.params("q", "q", 60, 6)))
++        self.assertNotIn("%s", gate.GATED_SQL)                                  # no positional placeholder mixed in
++
++    def test_gate_only_looks_at_citable_papers_and_skips_hyphenated_compounds(self):
++        self.assertIn("search_vec IS NOT NULL AND (relevance_llm IS NULL OR relevance_llm >= %(minrel)s)", gate.GATED_SQL)
++        self.assertIn("lexeme !~ '-'", gate.GATED_SQL)
++        self.assertIn("LIMIT %(max_terms)s", gate.GATED_SQL)                    # only the most specific terms count
++
++    def test_idf_weights_rarity_and_an_absent_term_gets_the_highest_weight(self):
++        # idf = ln((N+1) / (df+0.5)): the formula the calibration used, written out in the statement
++        self.assertIn("ln(((SELECT n FROM n) + 1) /", gate.GATED_SQL)
++        self.assertIn("+ 0.5)) AS idf", gate.GATED_SQL)
++
++    def test_survivors_keep_the_old_ranking_order_and_the_cut_uses_the_threshold(self):
++        self.assertIn("ORDER BY rank DESC, id", gate.GATED_SQL)
++        self.assertIn("WHERE cov.coverage >= %(min_cov)s", gate.GATED_SQL)
++
++    def test_default_threshold_is_the_calibrated_one(self):
++        self.assertEqual(gate.MIN_COVERAGE, 0.40)
++        self.assertEqual(gate.MAX_TERMS, 8)
++
++
++class SelectTests(unittest.TestCase):
++    def test_returns_the_gated_rows_with_rounded_coverage(self):
++        calls = []
++        def fake(sql, p=()):
++            calls.append((sql, p)); return [dict(row(1), coverage=0.52239)]
++        got = gate.select(fake, "what is x", "what OR is OR x", 60, 6, ungated=lambda: self.fail("old query used"))
++        self.assertEqual([r["id"] for r in got], [1]); self.assertEqual(got[0]["coverage"], 0.522)
++        self.assertEqual(calls[0][0], gate.GATED_SQL)
++        self.assertEqual(calls[0][1]["limit"], 6); self.assertEqual(calls[0][1]["or_query"], "what OR is OR x")
++
++    def test_zero_result_is_returned_as_zero_not_padded(self):
++        self.assertEqual(gate.select(lambda s, p=(): [], "capital of france", "capital OR france", 60, 6,
++                                     ungated=lambda: self.fail("old query used")), [])
++
++    def test_threshold_zero_is_the_old_behaviour(self):
++        old = [row(i) for i in range(1, 7)]
++        got = gate.select(lambda s, p=(): self.fail("gate query ran"), "q", "q", 60, 6, ungated=lambda: old, min_coverage=0)
++        self.assertEqual(got, old)
++
++    def test_a_failing_gate_falls_back_to_the_old_query_and_never_raises(self):
++        def broken(sql, p=()):
++            raise RuntimeError("db down")
++        old = [row(i) for i in range(1, 7)]
++        self.assertEqual(gate.select(broken, "q", "q", 60, 6, ungated=lambda: old), old)
++
++
++class RetrieveSourcesTests(unittest.TestCase):
++    """_retrieve_sources wiring: strict AND first, gated OR fallback second, 0..limit rows returned."""
++    def run_with(self, and_rows, gated_rows, question="What drives roast flavor in beef?"):
++        seen = []
++        def fake(sql, p=()):
++            seen.append("and_or_old" if sql is server._RETRIEVAL_SQL else "gated" if sql is gate.GATED_SQL else "other")
++            if sql is gate.GATED_SQL:
++                return gated_rows
++            return and_rows if len([s for s in seen if s == "and_or_old"]) == 1 else []
++        with patch.object(server, "pg_rows", fake), patch.object(server, "_with_full_text", lambda r, q: r):
++            return server._retrieve_sources(question), seen
++
++    def test_strict_match_is_returned_as_before_without_the_gate(self):
++        (rows, used_fallback), seen = self.run_with([row(1), row(2)], [])
++        self.assertEqual(([r["id"] for r in rows], used_fallback, seen), ([1, 2], False, ["and_or_old"]))
++
++    def test_fallback_goes_through_the_gate_and_can_return_fewer_than_six(self):
++        (rows, used_fallback), seen = self.run_with([], [row(9, 0.62)])
++        self.assertEqual(([r["id"] for r in rows], used_fallback), ([9], True))
++        self.assertEqual(seen, ["and_or_old", "gated"])
++
++    def test_fallback_can_honestly_return_nothing(self):
++        (rows, used_fallback), _ = self.run_with([], [], question="What is the capital of France?")
++        self.assertEqual((rows, used_fallback), ([], True))
++
++    def test_empty_question_returns_nothing_and_skips_the_gate(self):
++        (rows, used_fallback), seen = self.run_with([], [row(1)], question="   ")
++        self.assertEqual((rows, used_fallback, seen), ([], False, ["and_or_old"]))
++
++    def test_gate_failure_degrades_to_the_old_fallback_query(self):
++        old = [row(i) for i in range(1, 7)]
++        calls = []
++        def fake(sql, p=()):
++            calls.append(sql)
++            if sql is gate.GATED_SQL:
++                raise RuntimeError("syntax")
++            return [] if len(calls) == 1 else old
++        with patch.object(server, "pg_rows", fake), patch.object(server, "_with_full_text", lambda r, q: r):
++            rows, used_fallback = server._retrieve_sources("What drives roast flavor in beef?")
++        self.assertEqual(([r["id"] for r in rows], used_fallback), ([1, 2, 3, 4, 5, 6], True))
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.50.1 (Apple Git-155)
+

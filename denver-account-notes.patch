@@ -1,0 +1,487 @@
+From 1df88762215b178c968ebf73bd6f1ade61b3ee1b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 17:01:35 +0100
+Subject: [PATCH] Denver notes: per account on staging, no name needed on
+ production; H shortcuts removed
+
+Lior, 10 Dec.
+
+Staging (signed-in people):
+- POST /api/account/denver-note (same-origin JSON, session required, APP_ENV=dev
+  only; 404 elsewhere; the shared site password alone gets 401) stores the note
+  with the person's account id, session ref and chat id.
+- user_accounts.op_denver_note + PgStore.add_note; table app_denver_notes
+  (migration 0044, accounts database; already created in accounts_dev).
+- denver-oracle.js: with no research session the note goes to the account route.
+
+Production (research log):
+- a consenting session can send a note WITHOUT entering a name: the name check is
+  removed from user-research.js (noteContext, submitNote) and from
+  user_research._write_note. Consent, withdrawal and the text limits are unchanged;
+  a session that gave a name keeps it on its notes.
+
+Keyboard:
+- pressing H in the platform no longer opens or closes the Release Center overlay,
+  and no longer hides or shows the dev flow bar (meatcode_mockup.html). Esc and the
+  Close button still close the overlay; the flow bar keeps its own controls.
+
+Bundle rebuilt (version 20261210-notesnoname). Tests: test_denver_account_notes.py
+(new), test_denver_notes.py (name lookup removed), test_denver_new_look.py.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ app/assets/denver/denver-oracle.js      |  17 +++-
+ app/assets/denver/oracle-companion.js   |  17 +++-
+ app/assets/user-research.js             |   6 +-
+ app/meatcode_mockup.html                |  21 ++---
+ db/migrations/0044_app_denver_notes.sql |  15 ++++
+ server/meatcode_server.py               |   9 ++
+ server/user_accounts.py                 |  23 +++++
+ server/user_research.py                 |   4 +-
+ tests/accounts_fakes.py                 |   5 ++
+ tests/test_denver_account_notes.py      | 112 ++++++++++++++++++++++++
+ tests/test_denver_new_look.py           |   2 +-
+ tests/test_denver_notes.py              |  16 ++--
+ 12 files changed, 220 insertions(+), 27 deletions(-)
+ create mode 100644 db/migrations/0044_app_denver_notes.sql
+ create mode 100644 tests/test_denver_account_notes.py
+
+diff --git a/app/assets/denver/denver-oracle.js b/app/assets/denver/denver-oracle.js
+index aa8ca2f..46a955c 100644
+--- a/app/assets/denver/denver-oracle.js
++++ b/app/assets/denver/denver-oracle.js
+@@ -98,7 +98,22 @@
+  pet.addEventListener('denver:note',function(e){
+   if(pending)return;
+   if(!context)context=newContext();
+-  if(!window.MCResearch || !context){pet.setSubmission('error','Notes can be saved after entering your name in the production demo. Your text is still here.');return;}
++  if(!window.MCResearch || !context){
++   // No research session here (staging, or production before a name was given). A signed-in person's note is saved
++   // with their account instead; the server offers this on staging only and answers 401/404 everywhere else.
++   pending=true;pet.setSubmission('pending','Saving your note…');
++   fetch('/api/account/denver-note',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
++     body:JSON.stringify({text:e.detail.text,chat_id:typeof window.oracleActiveId==='string'?window.oracleActiveId:null})})
++    .then(function(res){return res.json().catch(function(){return {};}).then(function(j){return {status:res.status,ok:res.ok&&j&&j.ok===true};});})
++    .then(function(r){
++      if(r.ok){pet.input.value='';pet.setSubmission('success','Thank you. Your note was saved to your account.');}
++      else if(r.status===401)pet.setSubmission('error','Sign in to save a note. Your text is still here.');
++      else if(r.status===404)pet.setSubmission('error','Notes cannot be saved on this site right now. Your text is still here.');
++      else pet.setSubmission('error','Your note could not be saved. Your text is still here—please try again.');
++    }).catch(function(){pet.setSubmission('error','Your note could not be saved. Your text is still here—please try again.');})
++    .finally(function(){pending=false;});
++   return;
++  }
+   pending=true;pet.setSubmission('pending','Saving your note…');
+   MCResearch.submitNote(e.detail.text,context).then(function(){pet.input.value='';context=null;pet.setSubmission('success','Thank you. Your note was saved to this session.');}).catch(function(){pet.setSubmission('error','Your note could not be saved. Your text is still here—please try again.');}).finally(function(){pending=false;});
+  });
+diff --git a/app/assets/denver/oracle-companion.js b/app/assets/denver/oracle-companion.js
+index 0c0d3a9..113ba9c 100644
+--- a/app/assets/denver/oracle-companion.js
++++ b/app/assets/denver/oracle-companion.js
+@@ -483,7 +483,22 @@ customElements.define('denver-companion',DenverCompanion);
+  pet.addEventListener('denver:note',function(e){
+   if(pending)return;
+   if(!context)context=newContext();
+-  if(!window.MCResearch || !context){pet.setSubmission('error','Notes can be saved after entering your name in the production demo. Your text is still here.');return;}
++  if(!window.MCResearch || !context){
++   // No research session here (staging, or production before a name was given). A signed-in person's note is saved
++   // with their account instead; the server offers this on staging only and answers 401/404 everywhere else.
++   pending=true;pet.setSubmission('pending','Saving your note…');
++   fetch('/api/account/denver-note',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
++     body:JSON.stringify({text:e.detail.text,chat_id:typeof window.oracleActiveId==='string'?window.oracleActiveId:null})})
++    .then(function(res){return res.json().catch(function(){return {};}).then(function(j){return {status:res.status,ok:res.ok&&j&&j.ok===true};});})
++    .then(function(r){
++      if(r.ok){pet.input.value='';pet.setSubmission('success','Thank you. Your note was saved to your account.');}
++      else if(r.status===401)pet.setSubmission('error','Sign in to save a note. Your text is still here.');
++      else if(r.status===404)pet.setSubmission('error','Notes cannot be saved on this site right now. Your text is still here.');
++      else pet.setSubmission('error','Your note could not be saved. Your text is still here—please try again.');
++    }).catch(function(){pet.setSubmission('error','Your note could not be saved. Your text is still here—please try again.');})
++    .finally(function(){pending=false;});
++   return;
++  }
+   pending=true;pet.setSubmission('pending','Saving your note…');
+   MCResearch.submitNote(e.detail.text,context).then(function(){pet.input.value='';context=null;pet.setSubmission('success','Thank you. Your note was saved to this session.');}).catch(function(){pet.setSubmission('error','Your note could not be saved. Your text is still here—please try again.');}).finally(function(){pending=false;});
+  });
+diff --git a/app/assets/user-research.js b/app/assets/user-research.js
+index 2ba01b8..21a6634 100644
+--- a/app/assets/user-research.js
++++ b/app/assets/user-research.js
+@@ -414,7 +414,7 @@
+     event(code ? 'oracle.failed' : 'oracle.completed', properties);
+   }
+   function noteContext(chatKey){
+-    if(!permitted() || !journey || !journey.tester_label)return null;
++    if(!permitted() || !journey)return null;   // 2026-12-10 · Lior: a note needs consent, not a name
+     var conversation=conversations[String(chatKey||'active')];
+     return {id:uuid(),session:session,generation:generation,opened_elapsed_ms:elapsed(),
+       turn_id:conversation&&validUUID(conversation.last_turn_id)?conversation.last_turn_id:null,
+@@ -422,8 +422,8 @@
+       anchor_event_id:validUUID(journey.last_event_id)?journey.last_event_id:null};
+   }
+   function submitNote(text,context){
+-    if(!permitted() || !journey || !journey.tester_label || !context || context.session!==session || context.generation!==generation)
+-      return Promise.reject(new Error('Notes can be saved in an active, named production demo session.'));
++    if(!permitted() || !journey || !context || context.session!==session || context.generation!==generation)
++      return Promise.reject(new Error('Notes can be saved in an active production demo session.'));
+     text=String(text||'').trim();if(!text || text.length>2000)return Promise.reject(new Error('Write a note of up to 2,000 characters.'));
+     if(context.submittedText && context.submittedText!==text)context.id=uuid();
+     context.submittedText=text;
+diff --git a/app/meatcode_mockup.html b/app/meatcode_mockup.html
+index 5142b90..5c20bd1 100644
+--- a/app/meatcode_mockup.html
++++ b/app/meatcode_mockup.html
+@@ -4799,7 +4799,7 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
+ </div>
+ 
+ 
+-<!-- dev-only scene-nav. Click × or press H to hide for screenshots. -->
++<!-- dev-only scene-nav. Click × to hide for screenshots. -->
+ <nav class="dev-nav" id="devNav">
+   <a href="#onboarding">1 · Onboarding</a>
+   <a href="#onboarding-refine">1b · Refine</a>
+@@ -4812,7 +4812,7 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
+   <a href="#toolbench">8 · Toolbench</a>
+   <a href="#toolbench-tools">8b · Tools</a>
+   <a href="#simulate">9 · Simulate</a>
+-  <span class="dev-close" id="devClose" title="Hide flow bar (or press H)">×</span>
++  <span class="dev-close" id="devClose" title="Hide flow bar">×</span>
+ </nav>
+ <span class="dev-show-tab" id="devShowTab">show flow bar (H)</span>
+ 
+@@ -4871,11 +4871,7 @@ function setNavVisible(visible) {
+ }
+ document.getElementById('devClose').addEventListener('click', function(){ setNavVisible(false); });
+ devShow.addEventListener('click', function(){ setNavVisible(true); });
+-document.addEventListener('keydown', function(e){
+-  if (e.key === 'h' || e.key === 'H') {
+-    setNavVisible(devNav.style.display === 'none');
+-  }
+-});
++// 2026-12-10 · Lior: pressing H no longer hides or shows the flow bar. Use its × and the "show" control.
+ // restore previous choice or honor ?clean=1
+ var hidden = false;
+ try { hidden = localStorage.getItem('reaktzia_nav_hidden') === '1'; } catch(e){}
+@@ -9568,15 +9564,15 @@ document.addEventListener('keydown', function(e){
+   #rcBar button{ border:none; background:#f0e9ea; border-radius:8px; padding:6px 11px; cursor:pointer; font-size:13px; color:#5c2130; }
+   #rcFrame{ flex:1; border:none; width:100%; }
+ </style>
+-<!-- 2026-12-03 · the "Press H · Release Center" pill was removed (Lior). The H shortcut still opens the panel on dev. -->
++<!-- 2026-12-10 · the H shortcut was removed too (Lior). 2026-12-03 · the "Press H · Release Center" pill was removed (Lior). -->
+ <div id="rcOverlay" aria-hidden="true">
+   <div id="rcPanel" role="dialog" aria-label="Release Center">
+-    <div id="rcBar"><span>MeatCODE · Release Center</span><button type="button" id="rcClose">Close (H / Esc)</button></div>
++    <div id="rcBar"><span>MeatCODE · Release Center</span><button type="button" id="rcClose">Close (Esc)</button></div>
+     <iframe id="rcFrame" title="Release Center"></iframe>
+   </div>
+ </div>
+ <script>
+-/* In-app Release Center: press H (on dev only) to open/close the control panel as an overlay. */
++/* In-app Release Center overlay (dev only). No keyboard shortcut opens it since 2026-12-10. */
+ (function(){
+   function enable(){
+     document.body.classList.add('rc-dev');
+@@ -9590,7 +9586,8 @@ document.addEventListener('keydown', function(e){
+       if(e.key==='Escape'){ close(); return; }
+       var t=e.target, tag=(t&&t.tagName||'').toLowerCase();
+       var typing = tag==='input'||tag==='textarea'||(t&&t.isContentEditable);
+-      if((e.key==='h'||e.key==='H') && !typing && !e.metaKey && !e.ctrlKey && !e.altKey){ e.preventDefault(); toggle(); }
++      // 2026-12-10 · Lior: pressing H no longer opens or closes the Release Center. It is opened on the Mac with
++      // release-center.command; Esc and the Close button still close this panel if something else opened it.
+     });
+   }
+   try{
+@@ -10360,7 +10357,7 @@ document.addEventListener('keydown', function(e){
+ </script>
+ <script src="/app/assets/oracle-evidence.js?v=20261117-sources" defer></script>
+ <script src="/app/assets/oracle-answer.js?v=20261118-compact" defer></script>
+-<script src="/app/assets/denver/oracle-companion.js?v=20261210-newlook" defer></script>
++<script src="/app/assets/denver/oracle-companion.js?v=20261210-notesnoname" defer></script>
+ <script src="/app/assets/user-research.js?v=20261201-kg-logs" defer></script>
+ <style>
+ /* 2026-10-29: release switches govern navigation, starters and deep links. */
+diff --git a/db/migrations/0044_app_denver_notes.sql b/db/migrations/0044_app_denver_notes.sql
+new file mode 100644
+index 0000000..b0eeae7
+--- /dev/null
++++ b/db/migrations/0044_app_denver_notes.sql
+@@ -0,0 +1,15 @@
++-- 0044 · 2026-12-10 UTC · Claude (Fable 5.2) · notes signed-in people send from Denver's box on STAGING.
++-- Lior's decision (10 Dec 2026): save Denver notes for signed-in users, on dev only. Production is unchanged: there a
++-- note goes to user_research.feedback for a named, consenting demo session. Idempotent and additive.
++-- Apply to the ACCOUNTS database used by staging (Neon branch `user-accounts`, database accounts_dev), or to the dev
++-- database while accounts still live there. Deleting a person deletes their notes.
++CREATE TABLE IF NOT EXISTS app_denver_notes (
++    id          BIGSERIAL PRIMARY KEY,
++    user_id     BIGINT      NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
++    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
++    note        TEXT        NOT NULL CHECK (char_length(note) BETWEEN 1 AND 2000),
++    session_ref TEXT,
++    chat_id     TEXT,
++    user_agent  TEXT
++);
++CREATE INDEX IF NOT EXISTS app_denver_notes_user_time_idx ON app_denver_notes (user_id, created_at DESC);
+diff --git a/server/meatcode_server.py b/server/meatcode_server.py
+index 7c6d655..af871b6 100644
+--- a/server/meatcode_server.py
++++ b/server/meatcode_server.py
+@@ -1646,6 +1646,15 @@ class Handler(SimpleHTTPRequestHandler):
+                 if code == 200:
+                     user_accounts.audit(users, user["id"], "profile_updated" if path.endswith("/profile") else "credentials_set",
+                                         user_accounts.session_ref(self.headers), self.headers)
++            elif path == "/api/account/denver-note":
++                # Denver's note box for signed-in people. Staging only (Lior, 10 Dec 2026): on production notes keep
++                # going to the research log of a named, consenting demo session and this address does not exist.
++                if APP_ENV != "dev":
++                    return self._send_json({"error": "not found"}, 404)
++                user = self._session_user()
++                if not user:
++                    return self._send_json({"error": "sign in required"}, 401)
++                code, obj = user_accounts.op_denver_note(users, user, body, self.headers)
+             elif path == "/api/account/password":
+                 user = self._session_user()
+                 if not user:
+diff --git a/server/user_accounts.py b/server/user_accounts.py
+index 9738ea0..e3eaa7c 100644
+--- a/server/user_accounts.py
++++ b/server/user_accounts.py
+@@ -189,6 +189,24 @@ def audit(store, user_id, event, ref="", headers=None, detail=None):
+         pass
+ 
+ 
++NOTE_MAX = 2000
++
++
++def op_denver_note(store, user, body, headers):
++    """A signed-in person's note from Denver's box (staging only; the server decides where this route exists).
++    Stored with their account id. Returns (status, payload)."""
++    text = body.get("text")
++    if not isinstance(text, str) or not text.strip():
++        return 400, {"error": "Write a note first."}
++    text = text.strip()
++    if len(text) > NOTE_MAX or any(ord(c) < 32 and c not in "\n\r\t" for c in text):
++        return 400, {"error": "A note can hold up to %d characters." % NOTE_MAX}
++    chat = body.get("chat_id")
++    chat = chat.strip()[:80] if isinstance(chat, str) and chat.strip() else None
++    store.add_note(user["id"], text, session_ref(headers) or None, chat, ((headers.get("User-Agent") or "")[:200] or None))
++    return 200, {"ok": True}
++
++
+ def op_signup(store, body, env, ip, headers, allow_open=False, require_profile=False):
+     """require_profile: organisation and role are mandatory (the sign-up pop-up asks for them).
+     allow_open: the caller has already decided this request may register without an invitation (the staging
+@@ -429,6 +447,11 @@ class PgStore:
+         self._run("INSERT INTO app_audit_log (user_id, event, session_ref, user_agent, detail) VALUES (%s,%s,%s,%s,%s)",
+                   (user_id, event[:40], ref, user_agent, (detail or None) and str(detail)[:300]))
+ 
++    def add_note(self, user_id, text, ref, chat_id, user_agent):
++        # app_denver_notes (migration 0044): one row per note a signed-in person sends from Denver's box on staging.
++        self._run("INSERT INTO app_denver_notes (user_id, note, session_ref, chat_id, user_agent) VALUES (%s,%s,%s,%s,%s)",
++                  (user_id, text, ref, chat_id, user_agent))
++
+     # ── audit views (admin only; see AUDIT_ADMIN_EMAILS) ──
+     def audit_users(self):
+         return self._run(
+diff --git a/server/user_research.py b/server/user_research.py
+index 821d3d7..92adaa5 100644
+--- a/server/user_research.py
++++ b/server/user_research.py
+@@ -291,8 +291,8 @@ def validate_note(payload):
+ 
+ def _write_note(cur,environment,sid,note,identity,version):
+     _session(cur,environment,sid,identity,version)
+-    cur.execute('SELECT tester_label FROM user_research.sessions WHERE session_id=%s AND environment=%s',(sid,environment))
+-    if not cur.fetchone()[0]:raise InputError('Name this session first.')
++    # 2026-12-10 · Lior: a note no longer needs a name. The session's consent (checked by _session above) is enough;
++    # a session that did give a name keeps it, so its notes still read as that person's.
+     cur.execute('SELECT session_id,comment,source FROM user_research.feedback WHERE event_id=%s AND environment=%s',(note['event_id'],environment))
+     previous=cur.fetchone()
+     if previous:
+diff --git a/tests/accounts_fakes.py b/tests/accounts_fakes.py
+index e1da980..8e5f460 100644
+--- a/tests/accounts_fakes.py
++++ b/tests/accounts_fakes.py
+@@ -34,6 +34,11 @@ class MemoryStore:
+     def set_profile(self, user_id, organization, job_title):
+         self.by_id[user_id].update(organization=organization, job_title=job_title)
+ 
++    def add_note(self, user_id, text, ref, chat_id, user_agent):
++        if not hasattr(self, "notes"):
++            self.notes = []
++        self.notes.append({"user_id": user_id, "note": text, "session_ref": ref, "chat_id": chat_id, "user_agent": user_agent})
++
+     def add_audit(self, user_id, event, ref, user_agent, detail=None):
+         if not hasattr(self, "audit_rows"):
+             self.audit_rows = []
+diff --git a/tests/test_denver_account_notes.py b/tests/test_denver_account_notes.py
+new file mode 100644
+index 0000000..b4194e9
+--- /dev/null
++++ b/tests/test_denver_account_notes.py
+@@ -0,0 +1,112 @@
++# Last updated: 2026-12-10 UTC · Claude (Fable 5.2) · Denver notes for signed-in people on staging (POST /api/account/denver-note)
++"""Over the real Handler with fake stores, like test_accounts_server: who may save a note, where, and what is stored."""
++import os
++import subprocess
++import sys
++import unittest
++from pathlib import Path
++from unittest.mock import patch
++
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++import test_accounts_server as base            # its harness (real server, fake stores); only this file's tests run here
++import user_accounts
++
++server = base.server
++ROOT = Path(__file__).resolve().parents[1]
++
++
++class DenverAccountNoteTests(unittest.TestCase):
++    setUp = base.AccountsServerTests.setUp
++    call = base.AccountsServerTests.call
++    sign_up = base.AccountsServerTests.sign_up
++
++    def origin(self):
++        return {"Origin": "http://127.0.0.1:%d" % self.port}
++
++    def note(self, body, headers=None):
++        return self.call("POST", "/api/account/denver-note", body, {**self.origin(), **(headers or {})})[:2]
++
++    def test_each_signed_in_person_gets_their_own_notes(self):
++        with patch.object(server, "APP_ENV", "dev"):
++            a, b = self.sign_up("a@example.com"), self.sign_up("b@example.com")
++            self.assertEqual(self.note({"text": "  The sources list is long.  ", "chat_id": "oq-1"}, a), (200, {"ok": True}))
++            self.assertEqual(self.note({"text": "Second note from A"}, a)[0], 200)
++            self.assertEqual(self.note({"text": "B liked the process map"}, b)[0], 200)
++        ids = {u["email"]: u["id"] for u in self.users.by_id.values()}
++        mine = [(n["user_id"], n["note"], n["chat_id"]) for n in self.users.notes]
++        self.assertEqual(mine, [(ids["a@example.com"], "The sources list is long.", "oq-1"),
++                                (ids["a@example.com"], "Second note from A", None),
++                                (ids["b@example.com"], "B liked the process map", None)])
++        self.assertTrue(all(n["session_ref"] and len(n["session_ref"]) == 12 for n in self.users.notes))
++        self.assertEqual(len({n["session_ref"] for n in self.users.notes}), 2)          # one session per person
++
++    def test_without_a_session_nothing_is_saved(self):
++        with patch.object(server, "APP_ENV", "dev"):
++            self.assertEqual(self.note({"text": "anonymous"})[0], 401)
++            self.assertEqual(self.note({"text": "team password only"}, base.BASIC)[0], 401)   # the shared password is not a person
++        self.assertFalse(getattr(self.users, "notes", []))
++
++    def test_production_does_not_have_this_address(self):
++        with patch.object(server, "APP_ENV", "dev"):
++            a = self.sign_up()
++        with patch.object(server, "APP_ENV", "prod"):
++            self.assertEqual(self.note({"text": "should not be stored"}, a)[0], 404)
++        self.assertFalse(getattr(self.users, "notes", []))
++
++    def test_bad_notes_and_foreign_origins_are_refused(self):
++        with patch.object(server, "APP_ENV", "dev"):
++            a = self.sign_up()
++            for body in ({}, {"text": ""}, {"text": "   "}, {"text": 5}, {"text": "x" * 2001}, {"text": "bad\x00char"}):
++                self.assertEqual(self.note(body, a)[0], 400, body)
++            status, _, _ = self.call("POST", "/api/account/denver-note", {"text": "hi"}, {**a, "Origin": "https://evil.example"})
++            self.assertEqual(status, 403)
++            self.assertEqual(self.note({"text": "x" * 2000}, a)[0], 200)                  # the limit itself is fine
++        self.assertEqual(len(self.users.notes), 1)
++
++    def test_the_page_falls_back_to_the_account_and_the_table_exists(self):
++        js = (ROOT / "app/assets/denver/denver-oracle.js").read_text(encoding="utf-8")
++        self.assertIn("fetch('/api/account/denver-note'", js)
++        self.assertIn("Your note was saved to your account.", js)
++        self.assertIn("MCResearch.submitNote(e.detail.text,context)", js)                 # the production research path is untouched
++        self.assertEqual(subprocess.run([sys.executable, str(ROOT / "pipeline/build_denver_companion.py"), "--check"]).returncode, 0)
++        sql = (ROOT / "db/migrations/0044_app_denver_notes.sql").read_text(encoding="utf-8")
++        self.assertIn("REFERENCES app_users(id) ON DELETE CASCADE", sql)
++        self.assertIn("INSERT INTO app_denver_notes (user_id, note, session_ref, chat_id, user_agent)",
++                      (ROOT / "server/user_accounts.py").read_text(encoding="utf-8"))
++
++
++class NotesWithoutANameTests(unittest.TestCase):
++    """Production (Lior, 10 Dec 2026): a consenting visitor can send a note without entering a name."""
++
++    def test_the_server_no_longer_asks_for_a_name(self):
++        py = (ROOT / "server/user_research.py").read_text(encoding="utf-8")
++        body = py.split("def _write_note(")[1].split("\ndef ")[0]
++        self.assertNotIn("Name this session first", py)
++        self.assertNotIn("tester_label", body)
++        self.assertIn("_session(cur,environment,sid,identity,version)", body)          # consent and withdrawal are still enforced
++
++    def test_the_page_no_longer_asks_for_a_name(self):
++        js = (ROOT / "app/assets/user-research.js").read_text(encoding="utf-8")
++        note = js.split("function noteContext(")[1].split("function current(")[0] if "function current(" in js.split("function noteContext(")[1] else js.split("function noteContext(")[1][:2500]
++        self.assertNotIn("journey.tester_label ||", note); self.assertNotIn("!journey.tester_label", note)
++        self.assertIn("if(!permitted() || !journey)return null;", note)                 # still only in a consenting production session
++        self.assertNotIn("entering your name", (ROOT / "app/assets/denver/denver-oracle.js").read_text(encoding="utf-8"))
++
++
++class ReleaseCenterShortcutTests(unittest.TestCase):
++    def test_pressing_h_does_not_open_the_release_center(self):
++        page = (ROOT / "app/meatcode_mockup.html").read_text(encoding="utf-8")
++        block = page.split('<div id="rcOverlay"')[1].split("</script>")[0]
++        self.assertNotIn("e.key==='h'", block); self.assertNotIn("toggle();", block)
++        self.assertIn("if(e.key==='Escape'){ close(); return; }", block)                # Esc still closes it
++        self.assertIn("Close (Esc)", block)
++
++    def test_pressing_h_does_nothing_anywhere_on_the_platform_page(self):
++        page = (ROOT / "app/meatcode_mockup.html").read_text(encoding="utf-8")
++        self.assertNotRegex(page, r"e\.key\s*===?\s*['\"][hH]['\"]")              # no H key handler left (flow bar or Release Center)
++        self.assertNotIn("press H", page)
++        self.assertIn("document.getElementById('devClose').addEventListener('click'", page)   # the flow bar's own controls remain
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_denver_new_look.py b/tests/test_denver_new_look.py
+index c895230..4841308 100644
+--- a/tests/test_denver_new_look.py
++++ b/tests/test_denver_new_look.py
+@@ -24,7 +24,7 @@ class DenverNewLookTests(unittest.TestCase):
+         self.assertEqual(subprocess.run([sys.executable, str(ROOT / "pipeline/build_denver_companion.py"), "--check"]).returncode, 0)
+         self.assertIn(":host([ui-refresh]) .paper{", BUNDLE)
+         page = (ROOT / "app/meatcode_mockup.html").read_text(encoding="utf-8")
+-        self.assertIn("oracle-companion.js?v=20261210-newlook", page)
++        self.assertRegex(page, r"oracle-companion\.js\?v=20261210-[a-z]+")
+ 
+     def test_the_dev_label_is_hidden_in_the_new_look_only(self):
+         css = (ROOT / "app/assets/ui-refresh.css").read_text(encoding="utf-8")
+diff --git a/tests/test_denver_notes.py b/tests/test_denver_notes.py
+index 370f7ed..6841d6b 100644
+--- a/tests/test_denver_notes.py
++++ b/tests/test_denver_notes.py
+@@ -1,4 +1,5 @@
+ # Updated 2026-10-31 · Denver notes: validation, ownership, missing context and retries.
++# Updated 2026-12-10 UTC · Claude (Fable 5.2) · a note no longer needs a name (no tester_label lookup).
+ from pathlib import Path
+ import sys, unittest, uuid, json
+ from unittest.mock import patch
+@@ -17,20 +18,21 @@ class NoteTests(unittest.TestCase):
+    result=research._write_note(cur,'prod',sid,note,identity,p['consent_version'])
+   return result,cur
+  def test_owned_anchors_are_saved_without_inventing_a_rating(self):
+-  p=payload();r,c=self.write(p,[('Alex',),None,(p['session_id'],p['conversation_id'],2),(p['session_id'],'oracle.completed')])
++  p=payload();r,c=self.write(p,[None,(p['session_id'],p['conversation_id'],2),(p['session_id'],'oracle.completed')])
+   self.assertTrue(r['ok']);sql,args=c.calls[-1];self.assertIn("NULL,'other'",sql)
+   context=json.loads(args[-1]);self.assertEqual(context['turn_id'],p['turn_id']);self.assertEqual(context['anchor_event_id'],p['anchor_event_id']);self.assertEqual(context['opened_elapsed_ms'],1500)
+  def test_missing_context_saves_note_but_never_claims_a_link(self):
+-  p=payload();r,c=self.write(p,[('Alex',),None,None,None]);context=json.loads(c.calls[-1][1][-1]);self.assertEqual(context['turn_status'],'unavailable');self.assertNotIn('turn_id',context);self.assertEqual(context['event_status'],'unavailable')
++  p=payload();r,c=self.write(p,[None,None,None]);context=json.loads(c.calls[-1][1][-1]);self.assertEqual(context['turn_status'],'unavailable');self.assertNotIn('turn_id',context);self.assertEqual(context['event_status'],'unavailable')
+  def test_cross_session_turn_and_event_are_rejected(self):
+   p=payload()
+-  for rows in [[('Alex',),None,(uid(),p['conversation_id'],1)],[('Alex',),None,(p['session_id'],p['conversation_id'],1),(uid(),'scene.viewed')]]:
++  for rows in [[None,(uid(),p['conversation_id'],1)],[None,(p['session_id'],p['conversation_id'],1),(uid(),'scene.viewed')]]:
+    with self.assertRaises(research.InputError):self.write(p,rows)
+  def test_retry_is_idempotent_and_cannot_replace_text(self):
+-  p=payload();r,c=self.write(p,[('Alex',),(p['session_id'],'My note','denver')]);self.assertTrue(r['duplicate']);self.assertFalse(any('INSERT' in q for q,a in c.calls))
+-  with self.assertRaises(research.InputError):self.write(p,[('Alex',),(p['session_id'],'different','denver')])
+- def test_name_and_bounded_text_are_required(self):
+-  with self.assertRaises(research.InputError):self.write(payload(),[(None,)])
++  p=payload();r,c=self.write(p,[(p['session_id'],'My note','denver')]);self.assertTrue(r['duplicate']);self.assertFalse(any('INSERT' in q for q,a in c.calls))
++  with self.assertRaises(research.InputError):self.write(p,[(p['session_id'],'different','denver')])
++ def test_a_note_needs_no_name_but_bounded_text_is_required(self):
++  # 2026-12-10 · Lior: a consenting session may send a note without entering a name; nothing asks for tester_label.
++  p=payload();del p['tester_label'];r,c=self.write(p,[None,None,None]);self.assertTrue(r['ok']);self.assertFalse(any('tester_label' in q for q,a in c.calls));self.assertTrue(any('INSERT' in q for q,a in c.calls))
+   for text in ['', ' ', 'x'*2001, 'bad\x00text', 4]:
+    p=payload();p['comment']=text
+    with self.assertRaises(research.InputError):research.validate_note(p)
+-- 
+2.50.1 (Apple Git-155)
+

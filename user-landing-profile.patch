@@ -1,0 +1,1146 @@
+From abd8a2e1ad8cdda4971508b5b2098a17b6b34908 Mon Sep 17 00:00:00 2001
+From: "Lior Teper (via Claude)" <noreply@anthropic.com>
+Date: Thu, 3 Dec 2026 18:23:29 +0100
+Subject: [PATCH] Sign-up pop-up, personal card + profile, separate accounts
+ database (switches ship off)
+
+Three independent Release Center switches, all off in dev and prod:
+user_landing (blocking sign-up / sign-in pop-up and server gate),
+user_profile (initials button, pop-out card, profile dialog),
+ui_refresh (new look; off = rollback).
+ACCOUNTS_DATABASE_URL points accounts at the Neon user-accounts branch.
+Migration 0041 adds organisation and role.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_016zLrAioD466oRJrYG368aU
+---
+ Release Center/features.json               |  47 +++-
+ app/assets/user-landing.js                 | 131 ++++++++++
+ app/assets/user-profile.js                 | 192 +++++++++++++++
+ app/meatcode_mockup.html                   |   2 +
+ db/migrations/0041_user_profile_fields.sql |   9 +
+ platform_docs/USER_LANDING_AND_PROFILE.md  |  51 ++++
+ server/meatcode_server.py                  |  82 ++++++-
+ server/user_accounts.py                    |  94 +++++++-
+ tests/accounts_fakes.py                    |  17 ++
+ tests/test_accounts_server.py              |   8 +-
+ tests/test_user_landing_profile.py         | 264 +++++++++++++++++++++
+ 11 files changed, 876 insertions(+), 21 deletions(-)
+ create mode 100644 app/assets/user-landing.js
+ create mode 100644 app/assets/user-profile.js
+ create mode 100644 db/migrations/0041_user_profile_fields.sql
+ create mode 100644 platform_docs/USER_LANDING_AND_PROFILE.md
+ create mode 100644 tests/test_user_landing_profile.py
+
+diff --git a/Release Center/features.json b/Release Center/features.json
+index 002db7d..5220bcc 100644
+--- a/Release Center/features.json	
++++ b/Release Center/features.json	
+@@ -18,7 +18,7 @@
+       "dev": "boolean — ON in the dev environment.",
+       "prod": "boolean — ON in production."
+     },
+-    "last_updated": "2026-11-24 UTC · Yochai (PM) with Claude · add ecosystem_directory flag (dev on, prod off); preserve every existing switch."
++    "last_updated": "2026-12-03 UTC · Claude (Fable 5.2) · add user_landing, user_profile and ui_refresh (all off in dev and prod until Lior switches them on); preserve every existing switch."
+   },
+   "flags": {
+     "new_logo": {
+@@ -496,6 +496,51 @@
+       "note": "Only an explicit OFF hides Denver (a registry without this entry keeps him visible). Reload the page after switching.",
+       "dev": true,
+       "prod": true
++    },
++    "user_landing": {
++      "label": "Sign-up / sign-in pop-up (gate)",
++      "description": "On entering MeatCODE a pop-up asks the person to register (email, password, password again) or sign in. Until then the platform's API refuses them. Works with or without the Profile switch.",
++      "kind": "feature",
++      "added": "2026-12-03",
++      "status": "preview",
++      "where": {
++        "screen": "All screens",
++        "spot": "Blocking pop-up over the platform until signed in.",
++        "file": "app/assets/user-landing.js · server/meatcode_server.py"
++      },
++      "note": "Switch ON locks everyone on that site until they register, the team included. Set ACCOUNTS_DATABASE_URL first so credentials go to the user-accounts Neon branch. On staging anyone past the site password may register; production keeps invitation-only sign-up. No email verification yet. See platform_docs/USER_LANDING_AND_PROFILE.md.",
++      "dev": false,
++      "prod": false
++    },
++    "user_profile": {
++      "label": "Personal card + profile",
++      "description": "An initials button at the right of the top bar opens a personal card (name, email, sign out). Profile lets the person edit name, organisation and role and change the password.",
++      "kind": "feature",
++      "added": "2026-12-03",
++      "status": "preview",
++      "where": {
++        "screen": "All screens",
++        "spot": "Top bar, far right; pop-out card and Profile dialog.",
++        "file": "app/assets/user-profile.js"
++      },
++      "note": "Independent of the pop-up: with the pop-up off, people who are not signed in see a Sign in button instead. Organisation and role need migration 0041 on the accounts database.",
++      "dev": false,
++      "prod": false
++    },
++    "ui_refresh": {
++      "label": "New UI (refresh)",
++      "description": "The new look from the design prototype: white background, GFI seaweed buttons, IBM Plex type, new top bar and navigation, chips and cards. Same features and data.",
++      "kind": "feature",
++      "added": "2026-12-03",
++      "status": "preview",
++      "where": {
++        "screen": "All screens and the Science, Ecosystem and Graph Oracle modules",
++        "spot": "Whole interface.",
++        "file": "app/assets/ui-refresh.css · app/assets/ui-refresh.js"
++      },
++      "note": "ROLLBACK: switch this OFF to return to the previous UI at once. Nothing is deleted; the old styles stay in place underneath.",
++      "dev": false,
++      "prod": false
+     }
+   }
+ }
+diff --git a/app/assets/user-landing.js b/app/assets/user-landing.js
+new file mode 100644
+index 0000000..bed47bf
+--- /dev/null
++++ b/app/assets/user-landing.js
+@@ -0,0 +1,131 @@
++/* Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · NEW: sign-up / sign-in pop-up that gates the platform (Release Center switch `user_landing`). Shown on entering MeatCODE until the person has registered (email, password, password again) or signed in. The server enforces the same rule on its API; this is the door, not the lock. */
++(function () {
++  'use strict';
++  if (window.MCLanding) return;
++  var ME = null, mode = 'signup', busy = false, root = null;
++
++  function el(tag, attrs, text) {
++    var e = document.createElement(tag);
++    Object.keys(attrs || {}).forEach(function (k) { if (k === 'class') e.className = attrs[k]; else e.setAttribute(k, attrs[k]); });
++    if (text != null) e.textContent = text;
++    return e;
++  }
++  function api(path, body) {
++    return fetch(path, { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin',
++      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
++      body: body === undefined ? undefined : JSON.stringify(body) })
++      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, json: j }; }); });
++  }
++  function style() {
++    if (document.getElementById('mc-landing-style')) return;
++    var s = el('style', { id: 'mc-landing-style' });
++    s.textContent =
++      '#mcLanding{--mcA:var(--wine,#00736E);--mcAd:var(--wine-deep,#005955);position:fixed;inset:0;z-index:2147483600;display:grid;place-items:center;padding:16px;background:rgba(15,23,24,.55);backdrop-filter:blur(3px);font:15px/1.5 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;color:#111}' +
++      'body.ff-ui_refresh #mcLanding{--mcA:#367b88;--mcAd:#265b64}' +
++      '#mcLanding *{box-sizing:border-box}' +
++      '#mcLanding .box{width:min(440px,100%);max-height:calc(100vh - 32px);overflow:auto;background:#fff;border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.3);padding:26px 26px 22px;display:flex;flex-direction:column;gap:14px}' +
++      '#mcLanding .eyebrow{font:500 11px/1 "IBM Plex Mono",ui-monospace,monospace;letter-spacing:.1em;color:var(--mcA)}' +
++      '#mcLanding h2{margin:0;font-size:24px;font-weight:600;letter-spacing:-.4px;line-height:1.15}' +
++      '#mcLanding p{margin:0;color:#4a4a4a}' +
++      '#mcLanding .tabs{display:flex;gap:4px;padding:4px;background:#f3f3f3;border-radius:12px}' +
++      '#mcLanding .tabs button{flex:1;min-height:40px;border:0;border-radius:9px;background:transparent;color:#4a4a4a;font:inherit;cursor:pointer}' +
++      '#mcLanding .tabs button[aria-selected=true]{background:#fff;color:#111;font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.15)}' +
++      '#mcLanding form{display:flex;flex-direction:column;gap:12px}' +
++      '#mcLanding label{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600;color:#333}' +
++      '#mcLanding input{min-height:44px;padding:0 14px;border:1.5px solid #cfd6d6;border-radius:10px;font:inherit;font-weight:400;color:#111;background:#fff}' +
++      '#mcLanding input:focus-visible,#mcLanding button:focus-visible{outline:3px solid var(--mcA);outline-offset:2px}' +
++      '#mcLanding input[aria-invalid=true]{border-color:#a8573a}' +
++      '#mcLanding .hint{font-size:12.5px;font-weight:400;color:#5c5c5c}' +
++      '#mcLanding .go{min-height:46px;border:0;border-radius:10px;background:var(--mcA);color:#fff;font:inherit;font-weight:600;cursor:pointer}' +
++      '#mcLanding .go:hover{background:var(--mcAd)}#mcLanding .go[disabled]{opacity:.6;cursor:progress}' +
++      '#mcLanding .err{min-height:20px;color:#a8573a;font-size:13.5px;font-weight:600}' +
++      '#mcLanding .foot{font-size:12.5px;color:#5c5c5c}' +
++      '@media (prefers-reduced-motion:no-preference){#mcLanding .box{animation:mcLandIn .25s ease}}@keyframes mcLandIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}';
++    document.head.appendChild(s);
++  }
++  function field(labelText, name, type, auto, hint) {
++    var l = el('label'); l.appendChild(document.createTextNode(labelText));
++    var i = el('input', { name: name, type: type, autocomplete: auto, required: 'required' });
++    l.appendChild(i);
++    if (hint) l.appendChild(el('span', { class: 'hint' }, hint));
++    return l;
++  }
++  function draw() {
++    var min = (ME && ME.min_password) || 10, invite = !(ME && ME.open_signup) && ME && ME.signup_mode === 'invite';
++    var closed = !(ME && ME.open_signup) && ME && ME.signup_mode === 'closed';
++    var box = root.querySelector('.box'); box.textContent = '';
++    box.appendChild(el('span', { class: 'eyebrow' }, 'MEATCODE'));
++    box.appendChild(el('h2', { id: 'mcLandingTitle' }, mode === 'signup' ? 'Create your account' : 'Welcome back'));
++    box.appendChild(el('p', null, mode === 'signup' ? 'Register once to use MeatCODE. Your history and saved items then belong to you.' : 'Sign in to continue to MeatCODE.'));
++    var tabs = el('div', { class: 'tabs', role: 'tablist' });
++    [['signup', 'Create account'], ['login', 'Sign in']].forEach(function (t) {
++      var b = el('button', { type: 'button', role: 'tab', 'aria-selected': String(mode === t[0]) }, t[1]);
++      b.addEventListener('click', function () { if (!busy) { mode = t[0]; draw(); } });
++      tabs.appendChild(b);
++    });
++    box.appendChild(tabs);
++    var form = el('form', { novalidate: 'novalidate' });
++    if (mode === 'signup' && closed) {
++      form.appendChild(el('p', null, 'Registration is closed on this site. If you already have an account, sign in.'));
++    } else {
++      form.appendChild(field('Email', 'email', 'email', mode === 'signup' ? 'email' : 'username'));
++      form.appendChild(field('Password', 'password', 'password', mode === 'signup' ? 'new-password' : 'current-password',
++        mode === 'signup' ? 'At least ' + min + ' characters.' : null));
++      if (mode === 'signup') {
++        form.appendChild(field('Password again', 'password_confirm', 'password', 'new-password'));
++        if (invite) form.appendChild(field('Invitation code', 'invite_code', 'text', 'off', 'From the MeatCODE team.'));
++      }
++      var err = el('div', { class: 'err', role: 'alert', 'aria-live': 'assertive' });
++      form.appendChild(err);
++      var go = el('button', { class: 'go', type: 'submit' }, mode === 'signup' ? 'Create account' : 'Sign in');
++      form.appendChild(go);
++      form.addEventListener('submit', function (e) { e.preventDefault(); submit(form, err, go, min); });
++    }
++    box.appendChild(form);
++    box.appendChild(el('p', { class: 'foot' }, 'Your password is stored only as a one-way hash' + (ME && ME.separate_store ? ', in a database separate from the scientific data.' : '.')));
++    var first = form.querySelector('input'); if (first) first.focus();
++  }
++  function submit(form, err, go, min) {
++    if (busy) return;
++    var v = {}; form.querySelectorAll('input').forEach(function (i) { v[i.name] = i.value; i.removeAttribute('aria-invalid'); });
++    function bad(name, text) { var i = form.querySelector('[name=' + name + ']'); if (i) { i.setAttribute('aria-invalid', 'true'); i.focus(); } err.textContent = text; }
++    v.email = (v.email || '').trim();
++    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) return bad('email', 'Enter a valid email address.');
++    if (mode === 'signup') {
++      if ((v.password || '').length < min) return bad('password', 'Use a password of at least ' + min + ' characters.');
++      if (v.password !== v.password_confirm) return bad('password_confirm', 'The two passwords do not match.');
++    } else if (!v.password) return bad('password', 'Enter your password.');
++    busy = true; go.disabled = true; err.textContent = '';
++    api(mode === 'signup' ? '/api/account/signup' : '/api/account/login', v).then(function (r) {
++      if (r.ok) { go.textContent = 'Opening MeatCODE…'; location.reload(); return; }
++      busy = false; go.disabled = false;
++      err.textContent = (r.json && r.json.error) || 'That did not work. Please try again.';
++      if (r.status === 409) { mode = 'login'; draw(); root.querySelector('.err').textContent = 'This email already has an account. Sign in below.'; root.querySelector('[name=email]').value = v.email; }
++    }).catch(function () { busy = false; go.disabled = false; err.textContent = 'Could not reach MeatCODE. Check your connection and try again.'; });
++  }
++  function show() {
++    if (root) return;
++    style();
++    root = el('div', { id: 'mcLanding', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'mcLandingTitle' });
++    root.appendChild(el('div', { class: 'box' }));
++    Array.prototype.forEach.call(document.body.children, function (c) { if (c.tagName !== 'SCRIPT' && c.tagName !== 'STYLE') { c.setAttribute('inert', ''); c.setAttribute('data-mc-landing-inert', ''); } });
++    document.body.appendChild(root);
++    document.body.classList.add('mc-landing-open');
++    root.addEventListener('keydown', function (e) {           // keep the keyboard inside; there is no way to dismiss
++      if (e.key !== 'Tab') return;
++      var f = root.querySelectorAll('button,input'); if (!f.length) return;
++      if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
++      else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
++    });
++    draw();
++  }
++  function start() {
++    api('/api/account/me').then(function (r) {
++      if (!r.ok || !r.json || !r.json.enabled) return;         // accounts off on this server: nothing to do
++      ME = r.json;
++      if (ME.features && ME.features.landing && !ME.signed_in) show();
++    }).catch(function () {});
++  }
++  window.MCLanding = Object.freeze({ open: function () { if (ME) show(); } });
++  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
++})();
+diff --git a/app/assets/user-profile.js b/app/assets/user-profile.js
+new file mode 100644
+index 0000000..9be8904
+--- /dev/null
++++ b/app/assets/user-profile.js
+@@ -0,0 +1,192 @@
++/* Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · NEW: personal card and profile (Release Center switch `user_profile`). An initials button at the right of the top bar opens a pop-out card (who you are, sign out); "Profile" opens a dialog to edit name, organisation and role and to change the password. Separate from the sign-up pop-up (user-landing.js): either can be on without the other. */
++(function () {
++  'use strict';
++  if (window.MCProfile) return;
++  var ME = null, card = null, dialog = null, anchor = null;
++
++  function el(tag, attrs, text) {
++    var e = document.createElement(tag);
++    Object.keys(attrs || {}).forEach(function (k) { if (k === 'class') e.className = attrs[k]; else e.setAttribute(k, attrs[k]); });
++    if (text != null) e.textContent = text;
++    return e;
++  }
++  function api(path, body) {
++    return fetch(path, { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin',
++      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
++      body: body === undefined ? undefined : JSON.stringify(body) })
++      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, json: j }; }); });
++  }
++  function initials(name) {
++    var p = String(name || '?').trim().split(/[\s._-]+/).filter(Boolean);
++    return ((p[0] || '?')[0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase();
++  }
++  function since(iso) {
++    var d = new Date(iso); if (isNaN(d)) return '';
++    return d.toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
++  }
++  function style() {
++    if (document.getElementById('mc-profile-style')) return;
++    var s = el('style', { id: 'mc-profile-style' });
++    s.textContent =
++      ':root{--mcP:var(--wine,#00736E);--mcPd:var(--wine-deep,#005955);--mcPs:#E0F0EE}body.ff-ui_refresh{--mcP:#367b88;--mcPd:#265b64;--mcPs:#dbedf0}' +
++      '.mc-profile-btn{flex:none;width:36px;height:36px;border-radius:999px;border:0;background:var(--mcPd);color:#fff;font:600 12.5px/1 "IBM Plex Sans",system-ui,sans-serif;display:inline-grid;place-items:center;cursor:pointer;margin-left:6px;letter-spacing:.02em}' +
++      '.mc-profile-btn:hover{background:var(--mcP)}.mc-profile-btn:focus-visible{outline:3px solid var(--mcP);outline-offset:2px}' +
++      '.mc-profile-btn.signin{width:auto;padding:0 14px;background:#fff;color:var(--mcP);border:1.5px solid var(--mcP);font-size:13.5px}' +
++      '.mc-profile-card{position:fixed;z-index:2147483200;width:300px;max-width:calc(100vw - 24px);background:#fff;color:#111;border:1px solid #e4e4e4;border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,.2);font:14px/1.45 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}' +
++      '.mc-profile-card *,.mc-profile-dialog *{box-sizing:border-box}' +
++      '.mc-profile-card .who{display:flex;gap:12px;align-items:center;padding:16px}' +
++      '.mc-profile-card .av,.mc-profile-dialog .av{flex:none;width:46px;height:46px;border-radius:999px;background:var(--mcPs);color:var(--mcPd);display:grid;place-items:center;font-weight:600}' +
++      '.mc-profile-card .nm{font-weight:600;font-size:15.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
++      '.mc-profile-card .sub{color:#5c5c5c;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
++      '.mc-profile-card .meta{padding:0 16px 12px;color:#5c5c5c;font:500 11px/1.5 "IBM Plex Mono",ui-monospace,monospace;letter-spacing:.06em}' +
++      '.mc-profile-card .acts{display:flex;gap:8px;padding:12px 16px 16px;border-top:1px solid #eee}' +
++      '.mc-pbtn{flex:1;min-height:40px;padding:0 14px;border-radius:10px;border:1.5px solid var(--mcP);background:#fff;color:var(--mcP);font:inherit;font-weight:600;cursor:pointer}' +
++      '.mc-pbtn.pri{background:var(--mcP);color:#fff}.mc-pbtn.pri:hover{background:var(--mcPd)}.mc-pbtn.quiet{border-color:#d0d0d0;color:#4a4a4a}' +
++      '.mc-pbtn:focus-visible,.mc-profile-dialog input:focus-visible{outline:3px solid var(--mcP);outline-offset:2px}.mc-pbtn[disabled]{opacity:.6;cursor:progress}' +
++      '.mc-profile-dialog{border:0;border-radius:16px;padding:0;width:min(520px,calc(100vw - 24px));max-height:calc(100vh - 24px);color:#111;font:15px/1.5 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;box-shadow:0 24px 60px rgba(0,0,0,.3)}' +
++      '.mc-profile-dialog::backdrop{background:rgba(15,23,24,.5)}' +
++      '.mc-profile-dialog .head{display:flex;align-items:center;gap:14px;padding:20px 22px;border-bottom:1px solid #eee}' +
++      '.mc-profile-dialog h2{margin:0;font-size:21px;font-weight:600;letter-spacing:-.3px}.mc-profile-dialog h3{margin:0 0 2px;font-size:15px;font-weight:600}' +
++      '.mc-profile-dialog .x{margin-left:auto;width:40px;height:40px;border-radius:10px;border:1px solid #e4e4e4;background:#fff;font-size:20px;cursor:pointer}' +
++      '.mc-profile-dialog form{display:flex;flex-direction:column;gap:12px;padding:18px 22px;border-bottom:1px solid #eee}' +
++      '.mc-profile-dialog label{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600;color:#333}' +
++      '.mc-profile-dialog input{min-height:42px;padding:0 12px;border:1.5px solid #cfd6d6;border-radius:10px;font:inherit;font-weight:400;color:#111;background:#fff}' +
++      '.mc-profile-dialog input[readonly]{background:#f6f6f6;color:#5c5c5c}' +
++      '.mc-profile-dialog .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:520px){.mc-profile-dialog .row{grid-template-columns:1fr}}' +
++      '.mc-profile-dialog .msg{min-height:20px;font-size:13.5px;font-weight:600}.mc-profile-dialog .msg.ok{color:#1e6b3a}.mc-profile-dialog .msg.err{color:#a8573a}' +
++      '.mc-profile-dialog .foot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 22px}.mc-profile-dialog .note{font-size:12.5px;color:#5c5c5c}' +
++      '.mc-profile-dialog .mc-pbtn{flex:none}';
++    document.head.appendChild(s);
++  }
++  function user() { return (ME && ME.user) || {}; }
++  function closeCard() { if (card) { card.remove(); card = null; if (anchor) anchor.setAttribute('aria-expanded', 'false'); } }
++  function signOut(btn) {
++    if (btn) btn.disabled = true;
++    api('/api/account/logout', {}).then(function () { location.reload(); }).catch(function () { location.reload(); });
++  }
++  function openCard(btn) {
++    if (card) { closeCard(); return; }
++    var u = user(); anchor = btn;
++    card = el('div', { class: 'mc-profile-card', role: 'dialog', 'aria-label': 'Your account' });
++    var who = el('div', { class: 'who' });
++    who.appendChild(el('span', { class: 'av', 'aria-hidden': 'true' }, initials(u.display_name || u.email)));
++    var t = el('div', { style: 'min-width:0' });
++    t.appendChild(el('div', { class: 'nm' }, u.display_name || 'Your account'));
++    if (u.email) t.appendChild(el('div', { class: 'sub' }, u.email));
++    var line = [u.job_title, u.organization].filter(Boolean).join(' · ');
++    if (line) t.appendChild(el('div', { class: 'sub' }, line));
++    who.appendChild(t); card.appendChild(who);
++    if (u.created_at) card.appendChild(el('div', { class: 'meta' }, 'MEMBER SINCE ' + since(u.created_at).toUpperCase()));
++    var acts = el('div', { class: 'acts' });
++    var p = el('button', { type: 'button', class: 'mc-pbtn pri' }, 'Profile');
++    p.addEventListener('click', function () { closeCard(); openProfile(); });
++    var o = el('button', { type: 'button', class: 'mc-pbtn quiet' }, 'Sign out');
++    o.addEventListener('click', function () { signOut(o); });
++    acts.appendChild(p); acts.appendChild(o); card.appendChild(acts);
++    document.body.appendChild(card);
++    var r = btn.getBoundingClientRect();
++    card.style.top = Math.round(r.bottom + 8) + 'px';
++    card.style.left = Math.max(12, Math.round(Math.min(r.right - 300, window.innerWidth - 312))) + 'px';
++    btn.setAttribute('aria-expanded', 'true');
++    p.focus();
++  }
++  function input(labelText, name, type, value, extra) {
++    var l = el('label'); l.appendChild(document.createTextNode(labelText));
++    var i = el('input', Object.assign({ name: name, type: type }, extra || {})); if (value) i.value = value;
++    l.appendChild(i); return l;
++  }
++  function send(form, path, msg, btn, okText, after) {
++    var body = {}; form.querySelectorAll('input:not([readonly])').forEach(function (i) { body[i.name] = i.value; });
++    msg.className = 'msg'; msg.textContent = ''; btn.disabled = true;
++    api(path, body).then(function (r) {
++      btn.disabled = false;
++      if (!r.ok) { msg.className = 'msg err'; msg.textContent = (r.json && r.json.error) || 'That did not work. Please try again.'; return; }
++      msg.className = 'msg ok'; msg.textContent = okText; if (after) after(r.json, body);
++    }).catch(function () { btn.disabled = false; msg.className = 'msg err'; msg.textContent = 'Could not reach MeatCODE. Try again.'; });
++  }
++  function openProfile() {
++    var u = user();
++    if (dialog) dialog.remove();
++    dialog = el('dialog', { class: 'mc-profile-dialog', 'aria-labelledby': 'mcProfileTitle' });
++    var head = el('div', { class: 'head' });
++    head.appendChild(el('span', { class: 'av', 'aria-hidden': 'true' }, initials(u.display_name || u.email)));
++    head.appendChild(el('h2', { id: 'mcProfileTitle' }, 'Your profile'));
++    var x = el('button', { type: 'button', class: 'x', 'aria-label': 'Close profile' }, '×');
++    x.addEventListener('click', function () { dialog.close(); });
++    head.appendChild(x); dialog.appendChild(head);
++
++    var f1 = el('form', { novalidate: 'novalidate' });
++    f1.appendChild(el('h3', null, 'About you'));
++    f1.appendChild(input('Name', 'display_name', 'text', u.display_name, { maxlength: '80', autocomplete: 'name', required: 'required' }));
++    if (u.email) f1.appendChild(input('Email (used to sign in)', 'email_shown', 'email', u.email, { readonly: 'readonly' }));
++    var row = el('div', { class: 'row' });
++    row.appendChild(input('Organisation', 'organization', 'text', u.organization, { maxlength: '120', autocomplete: 'organization' }));
++    row.appendChild(input('Role', 'job_title', 'text', u.job_title, { maxlength: '80', autocomplete: 'organization-title' }));
++    f1.appendChild(row);
++    var m1 = el('div', { class: 'msg', role: 'status' }), b1 = el('button', { type: 'submit', class: 'mc-pbtn pri' }, 'Save');
++    f1.appendChild(m1); f1.appendChild(b1);
++    f1.addEventListener('submit', function (e) {
++      e.preventDefault();
++      send(f1, '/api/account/profile', m1, b1, 'Saved.', function (json, body) {
++        ME.user.display_name = json.display_name; ME.user.organization = body.organization; ME.user.job_title = body.job_title; mount();
++      });
++    });
++    dialog.appendChild(f1);
++
++    if (u.has_credentials) {
++      var min = (ME && ME.min_password) || 10;
++      var f2 = el('form', { novalidate: 'novalidate' });
++      f2.appendChild(el('h3', null, 'Change password'));
++      f2.appendChild(input('Current password', 'current_password', 'password', '', { autocomplete: 'current-password', required: 'required' }));
++      var row2 = el('div', { class: 'row' });
++      row2.appendChild(input('New password (' + min + '+ characters)', 'new_password', 'password', '', { autocomplete: 'new-password', required: 'required' }));
++      row2.appendChild(input('New password again', 'new_password_confirm', 'password', '', { autocomplete: 'new-password', required: 'required' }));
++      f2.appendChild(row2);
++      var m2 = el('div', { class: 'msg', role: 'status' }), b2 = el('button', { type: 'submit', class: 'mc-pbtn' }, 'Change password');
++      f2.appendChild(m2); f2.appendChild(b2);
++      f2.addEventListener('submit', function (e) {
++        e.preventDefault();
++        var a = f2.querySelector('[name=new_password]').value, c = f2.querySelector('[name=new_password_confirm]').value;
++        if (a !== c) { m2.className = 'msg err'; m2.textContent = 'The two passwords do not match.'; return; }
++        send(f2, '/api/account/password', m2, b2, 'Password changed. Other devices were signed out.', function () { f2.reset(); });
++      });
++      dialog.appendChild(f2);
++    }
++    var foot = el('div', { class: 'foot' });
++    foot.appendChild(el('span', { class: 'note' }, u.created_at ? 'Member since ' + since(u.created_at) + '.' : ''));
++    var out = el('button', { type: 'button', class: 'mc-pbtn quiet' }, 'Sign out');
++    out.addEventListener('click', function () { signOut(out); });
++    foot.appendChild(out); dialog.appendChild(foot);
++    document.body.appendChild(dialog);
++    dialog.addEventListener('close', function () { dialog.remove(); dialog = null; });
++    dialog.showModal();
++  }
++  function mount() {
++    document.querySelectorAll('.mc-profile-btn').forEach(function (b) { b.remove(); });
++    var bars = document.querySelectorAll('.topbar-right');
++    bars.forEach(function (bar) {
++      var b;
++      if (ME.signed_in) {
++        var u = user();
++        b = el('button', { type: 'button', class: 'mc-profile-btn', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
++          'aria-label': 'Your account: ' + (u.display_name || u.email || ''), title: u.display_name || u.email || 'Your account' }, initials(u.display_name || u.email));
++        b.addEventListener('click', function (e) { e.stopPropagation(); openCard(b); });
++      } else {
++        b = el('a', { class: 'mc-profile-btn signin', href: '/login' }, 'Sign in');
++        if (window.MCLanding && ME.features && ME.features.landing) b.addEventListener('click', function (e) { e.preventDefault(); window.MCLanding.open(); });
++      }
++      bar.appendChild(b);
++    });
++  }
++  function start() {
++    api('/api/account/me').then(function (r) {
++      if (!r.ok || !r.json || !r.json.enabled || !(r.json.features && r.json.features.profile)) return;
++      ME = r.json; style(); mount();
++      document.addEventListener('click', function (e) { if (card && !card.contains(e.target)) closeCard(); });
++      document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && card) { closeCard(); if (anchor) anchor.focus(); } });
++      window.addEventListener('resize', closeCard);
++    }).catch(function () {});
++  }
++  window.MCProfile = Object.freeze({ open: function () { if (ME && ME.signed_in) openProfile(); } });
++  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
++})();
+diff --git a/app/meatcode_mockup.html b/app/meatcode_mockup.html
+index 179b48e..1fcbbf8 100644
+--- a/app/meatcode_mockup.html
++++ b/app/meatcode_mockup.html
+@@ -10293,6 +10293,8 @@ body:not(.ff-analytics) a[href="/analytics"] {display:none!important}
+ <script src="/app/assets/graph-oracle-nav.js" defer></script>
+ <script src="/app/assets/oracle-process-map.js" defer></script>
+ <script src="/app/assets/account-menu.js" defer></script>
++<script src="/app/assets/user-landing.js?v=20261203" defer></script>
++<script src="/app/assets/user-profile.js?v=20261203" defer></script>
+ <script src="/app/assets/ui-refresh.js" defer></script>
+ </body>
+ </html>
+diff --git a/db/migrations/0041_user_profile_fields.sql b/db/migrations/0041_user_profile_fields.sql
+new file mode 100644
+index 0000000..d54da1c
+--- /dev/null
++++ b/db/migrations/0041_user_profile_fields.sql
+@@ -0,0 +1,9 @@
++-- 0041 · 2026-12-03 · Claude (Fable 5.2) · profile fields for the personal card + profile (switch `user_profile`).
++-- Idempotent and additive. Apply to the ACCOUNTS database (Neon branch `user-accounts`: accounts_dev / accounts_prod),
++-- after 0031, 0032, 0033, 0034 and 0035 on a fresh database. The server tolerates its absence (the card then shows
++-- name and email only). No credential is touched: passwords stay scrypt hashes, session tokens SHA-256 hashes.
++ALTER TABLE app_users ADD COLUMN IF NOT EXISTS organization TEXT;
++ALTER TABLE app_users ADD COLUMN IF NOT EXISTS job_title    TEXT;
++ALTER TABLE app_users DROP CONSTRAINT IF EXISTS app_users_profile_lengths;
++ALTER TABLE app_users ADD CONSTRAINT app_users_profile_lengths
++    CHECK (char_length(coalesce(organization, '')) <= 120 AND char_length(coalesce(job_title, '')) <= 80);
+diff --git a/platform_docs/USER_LANDING_AND_PROFILE.md b/platform_docs/USER_LANDING_AND_PROFILE.md
+new file mode 100644
+index 0000000..ce97028
+--- /dev/null
++++ b/platform_docs/USER_LANDING_AND_PROFILE.md
+@@ -0,0 +1,51 @@
++# Sign-up pop-up, personal card + profile, and the new UI
++
++_Last updated: 2026-12-03 17:30 UTC · Claude (Fable 5.2) · first version (built and tested locally; all three switches ship OFF; not verified on staging)_
++
++Three independent switches in the Release Center. Each can be turned on or off without the others.
++
++| Switch | What it does when ON | When OFF |
++| --- | --- | --- |
++| `user_landing` | On entering MeatCODE a pop-up asks the person to create an account (email, password, password again) or sign in. Until then the platform's API answers `401 sign_in_required`. | No pop-up, no gate. |
++| `user_profile` | An initials button at the right of the top bar opens a personal card (name, email, role, organisation, member since, sign out). "Profile" opens a dialog to edit name, organisation and role and to change the password. Signed-out people see a "Sign in" button. | No button, no card. |
++| `ui_refresh` | The new look from the design prototype on every screen and in the Science, Ecosystem and Graph Oracle modules. | **Rollback:** the previous UI, at once. The old styles are never removed; the new look is one extra stylesheet scoped under `body.ff-ui_refresh`. |
++
++The older `user_accounts` switch (the `/welcome` page and Claude linking) is unchanged and separate.
++
++## Where credentials are stored
++
++Neon project `holy-mode-78356834`, branch **`user-accounts`** (`br-dawn-wind-alpwsurl`), created from `dev` on 2026-12-03. Two databases, schema applied, both empty:
++
++- `accounts_dev` for staging
++- `accounts_prod` for production (not connected to anything)
++
++Tables: `app_users`, `app_sessions`, `claude_connections`, `app_usage_log` (migrations 0031 to 0035, plus `0041_user_profile_fields.sql` for organisation and role). Passwords are stored only as scrypt hashes and session tokens only as SHA-256 hashes; no password is ever stored or logged in readable form.
++
++The server uses this database when the environment variable `ACCOUNTS_DATABASE_URL` is set. Without it, accounts fall back to the main `DATABASE_URL`, as before.
++
++## Turning it on (staging)
++
++1. In the Neon console, open branch `user-accounts`, database `accounts_dev`, copy the connection string.
++2. In Render, service `dev-meatCODE`, Environment: add `ACCOUNTS_DATABASE_URL` with that string and save (Render redeploys). Lior does this himself; an agent never handles the string.
++3. In the Release Center switch on `user_profile` first, check the initials button, then `user_landing`.
++4. `ui_refresh` can be switched on or off at any time, independently.
++
++Do step 2 before step 3. If `user_landing` is switched on first, accounts are created in the main dev database instead of the dedicated branch.
++
++## Who can register
++
++- **Staging:** anyone who has already passed the shared site password can create an account, no invitation needed. The browser is asked for the site password once more on the first sign-up request if it has not sent it.
++- **Production:** open sign-up never applies. Sign-up stays by invitation (`SIGNUP_MODE` / `SIGNUP_INVITE_CODE`), and the switch is OFF.
++
++Rules: a valid email, a password of at least 10 characters, typed twice and matching. Changing the password needs the current one and signs out the person's other devices.
++
++## Known limits
++
++- No email verification and no "forgot password" email yet. A person who forgets the password needs an admin to reset it.
++- Switching `user_landing` on locks everyone on that site until they register, the team included.
++- Test accounts that already exist in the main dev database are not copied to the new branch.
++- With `ui_refresh` on, the DEV and DEMO badges in the top bar can occasionally swap order (an older timing issue between two scripts); the new look has no BETA pill; the Papers screen and smaller scenes get the new colours and top bar only.
++
++## Files
++
++Server: `server/meatcode_server.py` (gate, `/api/account/me|signup|login|logout|profile|password`), `server/user_accounts.py`. Browser: `app/assets/user-landing.js`, `app/assets/user-profile.js`, `app/assets/ui-refresh.css`, `app/assets/ui-refresh.js`. Tests: `tests/test_user_landing_profile.py`, `tests/test_accounts_server.py`, `tests/test_user_accounts.py`, `tests/test_ui_refresh.py`.
+diff --git a/server/meatcode_server.py b/server/meatcode_server.py
+index 6ae2262..0e6a7ff 100644
+--- a/server/meatcode_server.py
++++ b/server/meatcode_server.py
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env python3
+-# Last updated: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
++# Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · accounts can live in their own database (ACCOUNTS_DATABASE_URL, Neon branch user-accounts); two new switches: user_landing (sign-up / sign-in pop-up; the platform API answers 401 sign_in_required without a personal session; staging sign-up is open to people past the site password) and user_profile (personal card + profile: POST /api/account/profile with organisation and role, POST /api/account/password); /api/account/me reports features, open_signup, min_password. Prior: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
+ #   `crosslinks` = flag `ecosystem_crosslinks` for this environment.
+ # Prev 2026-11-17 20:26 UTC · Codex · Explicit paper access lookup and complete per-source stance accounting.
+ #   `ecosystem_module`): the Ecosystem's people + papers LIVE from Neon via ecosystem.live_people(pg_rows)
+@@ -667,10 +667,25 @@ def _flag_on(key):
+ 
+ 
+ # ─── Individual accounts + Claude linked billing (flag `user_accounts`) ───
++# Where account records live. ACCOUNTS_DATABASE_URL points at the dedicated Neon branch `user-accounts`
++# (credentials, sessions, Claude links, usage log: never in the scientific database). Unset: the old behaviour,
++# the same database as DATABASE_URL.
++ACCOUNTS_DATABASE_URL = (os.environ.get("ACCOUNTS_DATABASE_URL") or "").strip() or DATABASE_URL
++ACCOUNT_FLAGS = ("user_accounts", "user_landing", "user_profile")
++# With the sign-in gate on, these still answer without a personal session (the gate itself, switches, health).
++_LANDING_OPEN = ("/api/account/", "/api/flags", "/api/version", "/api/health", "/api/research/", "/api/release")
++
++
+ def _accounts_on():
+-    """Live only when the flag is on AND the modules and database are present; otherwise the site behaves exactly
+-    as before (one shared password, our own API key)."""
+-    return bool(user_accounts and claude_link and DATABASE_URL and _flag_on("user_accounts"))
++    """Live only when one of the account switches is on AND the modules and database are present; otherwise the
++    site behaves exactly as before (one shared password, our own API key).
++    user_accounts = the original layer (welcome page, Connect Claude); user_landing = the sign-up / sign-in pop-up
++    that gates the platform; user_profile = the personal card and profile. Each can be on without the others."""
++    return bool(user_accounts and claude_link and ACCOUNTS_DATABASE_URL and any(_flag_on(k) for k in ACCOUNT_FLAGS))
++
++
++def _landing_on():
++    return _accounts_on() and _flag_on("user_landing")
+ 
+ 
+ _acct_cache = {}
+@@ -680,8 +695,8 @@ _acct_lock = threading.Lock()
+ def _acct_store():
+     with _acct_lock:
+         if "users" not in _acct_cache:
+-            _acct_cache["users"] = user_accounts.PgStore(DATABASE_URL)
+-            _acct_cache["links"] = claude_link.PgLinkStore(DATABASE_URL)
++            _acct_cache["users"] = user_accounts.PgStore(ACCOUNTS_DATABASE_URL)
++            _acct_cache["links"] = claude_link.PgLinkStore(ACCOUNTS_DATABASE_URL)
+         return _acct_cache["users"], _acct_cache["links"]
+ 
+ 
+@@ -697,7 +712,7 @@ def _usage_store():
+     """Per-user usage log (metadata only) behind the profile pop-out."""
+     with _acct_lock:
+         if "usage" not in _acct_cache:
+-            _acct_cache["usage"] = usage_log.PgUsageStore(DATABASE_URL)
++            _acct_cache["usage"] = usage_log.PgUsageStore(ACCOUNTS_DATABASE_URL)
+         return _acct_cache["usage"]
+ 
+ 
+@@ -1296,10 +1311,28 @@ class Handler(SimpleHTTPRequestHandler):
+         fwd = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+         return fwd or (self.client_address[0] if self.client_address else "unknown")
+ 
++    def _open_signup(self):
++        """The sign-up pop-up (switch user_landing) may register people without an invitation ONLY outside
++        production and only for a request that already passed the shared site password (or a local run with no
++        site password). Production keeps SIGNUP_MODE (invitation by default)."""
++        return bool(_flag_on("user_landing") and APP_ENV != "prod" and (self._basic_ok() or not SITE_PASSWORD))
++
++    def _open_signup_site(self):
++        """This SITE lets the pop-up register people without an invitation (staging / local, never production)."""
++        return bool(_flag_on("user_landing") and APP_ENV != "prod")
++
++    def _landing_blocks(self, path):
++        """Sign-in gate (switch user_landing): the platform's own API answers only to a signed-in person."""
++        if not _landing_on() or not path.startswith("/api/") or path.startswith(_LANDING_OPEN):
++            return False
++        if self._local_admin_ok():
++            return False
++        return self._session_user() is None
++
+     def _handle_account_get(self, path):
+         """Landing + account pages, GET /api/account/me and the Claude approval callback. These work BEFORE the
+         shared-password gate (a new person has no password). Returns True when it answered the request."""
+-        if path in ("/", ""):
++        if path in ("/", "") and _flag_on("user_accounts"):   # only the original layer has a welcome page; the pop-up lives in the app
+             self._redirect("/welcome")               # the landing page is the front door for EVERYONE (the team has its
+             return True                              # own "Open MeatCODE" button on it) — not only visitors without a login
+         if path == "/app/assets/gfi_logo.png":        # public brand asset: the pre-sign-in pages show it
+@@ -1324,11 +1357,16 @@ class Handler(SimpleHTTPRequestHandler):
+             user = self._session_user()
+             out = {"enabled": True, "signed_in": bool(user), "signup_mode": user_accounts.signup_mode(os.environ),
+                    "team": self._basic_ok()}           # shared-password team member: the landing page offers "Open MeatCODE"
++            out["features"] = {"landing": _flag_on("user_landing"), "profile": _flag_on("user_profile"),
++                               "accounts": _flag_on("user_accounts")}
++            out["open_signup"] = self._open_signup_site()   # the pop-up registers without an invitation (site password is asked at sign-up)
++            out["min_password"] = user_accounts.MIN_PASSWORD
++            out["separate_store"] = bool(ACCOUNTS_DATABASE_URL and ACCOUNTS_DATABASE_URL != DATABASE_URL)   # credentials outside the scientific database
+             out["claude_setup"] = {"available": claude_link.configured(os.environ)}     # known to everyone, so /connect can say so up front
+             if not out["claude_setup"]["available"] and (os.environ.get("APP_ENV") or "").lower() != "prod":
+                 out["claude_setup"]["setup_missing"] = claude_link.missing_env(os.environ)   # names only, never on production
+             if user:
+-                out["user"] = user_accounts.public_user(user)
++                out["user"] = user_accounts.public_user(user_accounts.profile_details(users, user))
+                 try:
+                     out["claude"] = claude_link.public_status(links, user, os.environ)
+                 except Exception as e:
+@@ -1389,7 +1427,12 @@ class Handler(SimpleHTTPRequestHandler):
+         cookie = None
+         try:
+             if path == "/api/account/signup":
+-                code, obj, cookie = user_accounts.op_signup(users, body, os.environ, self._client_ip(), self.headers)
++                if self._open_signup_site() and SITE_PASSWORD and not self._basic_ok() and not body.get("invite_code"):
++                    # Open sign-up is only for people who know the site password. A browser does not attach it to
++                    # this address by itself, so ask: it answers from what the person already typed, without a prompt.
++                    return self._deny()
++                code, obj, cookie = user_accounts.op_signup(users, body, os.environ, self._client_ip(), self.headers,
++                                                            allow_open=self._open_signup())
+             elif path == "/api/account/login":
+                 code, obj, cookie = user_accounts.op_login(users, body, self._client_ip(), self.headers)
+             elif path == "/api/account/logout":
+@@ -1407,8 +1450,13 @@ class Handler(SimpleHTTPRequestHandler):
+                 user = self._session_user()           # a real session only (the Claude link has completed)
+                 if not user:
+                     return self._send_json({"error": "sign in required"}, 401)
+-                fn = user_accounts.op_set_name if path.endswith("/profile") else user_accounts.op_set_credentials
++                fn = user_accounts.op_update_profile if path.endswith("/profile") else user_accounts.op_set_credentials
+                 code, obj = fn(users, user, body)
++            elif path == "/api/account/password":
++                user = self._session_user()
++                if not user:
++                    return self._send_json({"error": "sign in required"}, 401)
++                code, obj = user_accounts.op_change_password(users, user, body, self._client_ip(), self.headers)
+             elif path == "/api/account/claude/unlink":
+                 user = self._session_user()
+                 if not user:
+@@ -2948,18 +2996,28 @@ if user_accounts is not None and claude_link is not None:
+             return True
+         return _accounts_on() and self._session_user() is not None
+ 
++    def _sign_in_required(self):
++        self.close_connection = True
++        return self._send_json({"error": "sign_in_required", "message": "Sign in to use MeatCODE."}, 401)
++
+     def _do_GET_with_accounts(self):
+-        if _accounts_on() and self._handle_account_get(urlparse(self.path).path):
++        path = urlparse(self.path).path
++        if _accounts_on() and self._handle_account_get(path):
+             return                                  # landing / account pages, /api/account/me, Claude callback
++        if self._authorized() and self._landing_blocks(path):
++            return self._sign_in_required()         # past the site password but no personal sign-in yet
+         return _plain_do_GET(self)
+ 
+     def _do_POST_with_accounts(self):
+         path = urlparse(self.path).path
+         if _accounts_on() and path.startswith("/api/account/"):
+             return self._handle_account_post(path)  # sign-up / login / logout / Claude link — self-authenticating
++        if self._authorized() and self._landing_blocks(path):
++            return self._sign_in_required()
+         return _plain_do_POST(self)
+ 
+     Handler._basic_ok = _basic_ok
++    Handler._sign_in_required = _sign_in_required
+     Handler._authorized = _authorized_or_session
+     Handler.do_GET = _do_GET_with_accounts
+     Handler.do_POST = _do_POST_with_accounts
+diff --git a/server/user_accounts.py b/server/user_accounts.py
+index 3b7833e..0d78641 100644
+--- a/server/user_accounts.py
++++ b/server/user_accounts.py
+@@ -1,4 +1,4 @@
+-# Last updated: 2026-11-21 UTC · Claude (Sonnet 5.5) · Claude-first profiles (start with the Claude link; name + optional credentials afterwards; pending sessions are not sign-ins). Prior: NEW — individual user accounts (signup / login / sessions) for the `user_accounts` flag
++# Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · sign-up checks the repeated password and can be opened by the caller (staging pop-up); profile fields (organisation, role), change password, sign out everywhere else. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · Claude-first profiles (start with the Claude link; name + optional credentials afterwards; pending sessions are not sign-ins). Prior: NEW — individual user accounts (signup / login / sessions) for the `user_accounts` flag
+ """Individual MeatCODE user accounts.
+ 
+ Why this exists: the site is gated by ONE shared password (SITE_PASSWORD, HTTP Basic). To let each person
+@@ -162,14 +162,23 @@ def public_user(u) -> dict:
+     email = u.get("email")
+     name = u.get("display_name") or (email.split("@")[0] if email else "")
+     claude_only = bool(u.get("claude_only"))
+-    return {"id": u["id"], "email": email, "display_name": name, "claude_only": claude_only,
+-            "has_credentials": bool(email),                          # can sign in with email + password
+-            "needs_name": claude_only and not (u.get("display_name") or "").strip()}
++    out = {"id": u["id"], "email": email, "display_name": name, "claude_only": claude_only,
++           "has_credentials": bool(email),                          # can sign in with email + password
++           "needs_name": claude_only and not (u.get("display_name") or "").strip()}
++    for key in ("organization", "job_title"):                       # profile fields (migration 0041); absent before it
++        if u.get(key):
++            out[key] = u[key]
++    for key in ("created_at", "last_login_at"):
++        if u.get(key) is not None:
++            out[key] = u[key].isoformat() if hasattr(u[key], "isoformat") else str(u[key])
++    return out
+ 
+ 
+ # ─── operations: each returns (http_status, payload, set_cookie_or_None) ────
+-def op_signup(store, body, env, ip, headers):
+-    ok, why = signup_allowed(env, body.get("invite_code"))
++def op_signup(store, body, env, ip, headers, allow_open=False):
++    """allow_open: the caller has already decided this request may register without an invitation (the staging
++    sign-up pop-up, for people who passed the shared site password). Everything else is unchanged."""
++    ok, why = (True, "") if allow_open else signup_allowed(env, body.get("invite_code"))
+     if THROTTLE.blocked("ip:" + ip):
+         return 429, {"error": "Too many attempts. Try again in a few minutes."}, None
+     if not ok:
+@@ -181,6 +190,8 @@ def op_signup(store, body, env, ip, headers):
+         return 400, {"error": "Enter a valid email address."}, None
+     if not isinstance(password, str) or len(password) < MIN_PASSWORD or len(password) > MAX_PASSWORD:
+         return 400, {"error": "Use a password of at least %d characters." % MIN_PASSWORD}, None
++    if "password_confirm" in body and body.get("password_confirm") != password:
++        return 400, {"error": "The two passwords do not match."}, None
+     if store.get_user_by_email(email):
+         return 409, {"error": "An account with this email already exists — sign in instead."}, None
+     name = (body.get("display_name") or "").strip()[:80] or None
+@@ -259,6 +270,60 @@ def op_set_name(store, user, body):
+     return 200, {"ok": True, "display_name": name}
+ 
+ 
++def _clean(value, limit):
++    text = " ".join(str(value or "").split())
++    return None if any(ord(c) < 32 for c in text) or len(text) > limit else text
++
++
++def op_update_profile(store, user, body):
++    """Name (required) plus optional organisation and role. A body with only display_name behaves as op_set_name."""
++    name = _clean(body.get("display_name"), 80)
++    if name is None or len(name) < 2:
++        return 400, {"error": "Enter a name between 2 and 80 characters."}
++    store.set_display_name(user["id"], name)
++    out = {"ok": True, "display_name": name}
++    if "organization" in body or "job_title" in body:
++        organization, job_title = _clean(body.get("organization"), 120), _clean(body.get("job_title"), 80)
++        if organization is None or job_title is None:
++            return 400, {"error": "Organisation is limited to 120 characters and role to 80."}
++        store.set_profile(user["id"], organization or None, job_title or None)
++        out.update(organization=organization, job_title=job_title)
++    return 200, out
++
++
++def op_change_password(store, user, body, ip, headers):
++    """Needs the current password. On success every OTHER session of this person is signed out."""
++    keys = ("ip:" + ip, "pw:%s" % user["id"])
++    if THROTTLE.blocked(*keys):
++        return 429, {"error": "Too many attempts. Try again in a few minutes."}
++    current, new = body.get("current_password") or "", body.get("new_password") or ""
++    stored = store.password_hash(user["id"])
++    if not stored:
++        return 409, {"error": "This profile has no password yet. Add an email and password first."}
++    if not isinstance(current, str) or len(current) > MAX_PASSWORD or not verify_password(current, stored):
++        THROTTLE.fail(*keys)
++        return 401, {"error": "The current password is incorrect."}
++    if not isinstance(new, str) or len(new) < MIN_PASSWORD or len(new) > MAX_PASSWORD:
++        return 400, {"error": "Use a password of at least %d characters." % MIN_PASSWORD}
++    if body.get("new_password_confirm") != new:
++        return 400, {"error": "The two passwords do not match."}
++    if new == current:
++        return 400, {"error": "Choose a password different from the current one."}
++    THROTTLE.reset(*keys)
++    store.set_password(user["id"], hash_password(new))
++    store.delete_other_sessions(user["id"], _hash_token(session_token_from_headers(headers) or ""))
++    return 200, {"ok": True}
++
++
++def profile_details(store, user):
++    """The user plus the profile fields, tolerant of a database that has not had migration 0041 yet."""
++    try:
++        extra = store.profile_fields(user["id"]) or {}
++    except Exception:
++        extra = {}
++    return {**user, **extra}
++
++
+ def op_set_credentials(store, user, body):
+     """A Claude-only profile can add email + password so it can sign in from another device."""
+     if user.get("email"):
+@@ -314,6 +379,23 @@ class PgStore:
+     def set_display_name(self, user_id, name):
+         self._run("UPDATE app_users SET display_name=%s WHERE id=%s", (name, user_id))
+ 
++    def set_profile(self, user_id, organization, job_title):
++        self._run("UPDATE app_users SET organization=%s, job_title=%s WHERE id=%s", (organization, job_title, user_id))
++
++    def profile_fields(self, user_id):
++        return self._run("SELECT organization, job_title, created_at, last_login_at FROM app_users WHERE id=%s",
++                         (user_id,), "one")
++
++    def password_hash(self, user_id):
++        row = self._run("SELECT password_hash FROM app_users WHERE id=%s", (user_id,), "one")
++        return (row or {}).get("password_hash")
++
++    def set_password(self, user_id, password_hash):
++        self._run("UPDATE app_users SET password_hash=%s WHERE id=%s", (password_hash, user_id))
++
++    def delete_other_sessions(self, user_id, keep_token_hash):
++        self._run("DELETE FROM app_sessions WHERE user_id=%s AND token_hash<>%s", (user_id, keep_token_hash))
++
+     def set_credentials(self, user_id, email, password_hash):
+         """False when the email is taken (unique index) — never raises for that."""
+         import psycopg2
+diff --git a/tests/accounts_fakes.py b/tests/accounts_fakes.py
+index 58516df..63c7c42 100644
+--- a/tests/accounts_fakes.py
++++ b/tests/accounts_fakes.py
+@@ -31,6 +31,23 @@ class MemoryStore:
+     def set_display_name(self, user_id, name):
+         self.by_id[user_id]["display_name"] = name
+ 
++    def set_profile(self, user_id, organization, job_title):
++        self.by_id[user_id].update(organization=organization, job_title=job_title)
++
++    def profile_fields(self, user_id):
++        u = self.by_id[user_id]
++        return {k: u.get(k) for k in ("organization", "job_title", "created_at", "last_login_at")}
++
++    def password_hash(self, user_id):
++        return self.by_id[user_id].get("password_hash")
++
++    def set_password(self, user_id, password_hash):
++        self.by_id[user_id]["password_hash"] = password_hash
++
++    def delete_other_sessions(self, user_id, keep_token_hash):
++        for key in [k for k, s in self.sessions.items() if s["user_id"] == user_id and k != keep_token_hash]:
++            del self.sessions[key]
++
+     def set_credentials(self, user_id, email, password_hash):
+         u = self.by_id[user_id]
+         if email.lower() in self.users or u["email"]:
+diff --git a/tests/test_accounts_server.py b/tests/test_accounts_server.py
+index c78edb2..071eacd 100644
+--- a/tests/test_accounts_server.py
++++ b/tests/test_accounts_server.py
+@@ -82,6 +82,7 @@ class AccountsServerTests(unittest.TestCase):
+         env = {**os.environ, **ENV, "ANTHROPIC_IDENTITY_TOKEN_FILE": token}
+         patches = [
+             patch.object(server, "_accounts_on", lambda: True),
++            patch.object(server, "_flag_on", lambda key: key == "user_accounts"),   # the original layer only; the pop-up and profile have their own tests
+             patch.object(server, "_acct_store", lambda: (self.users, self.links)),
+             patch.object(server, "_usage_store", lambda: self.usage),
+             patch.object(server, "SITE_PASSWORD", "team-pw"),
+@@ -153,8 +154,11 @@ class AccountsServerTests(unittest.TestCase):
+         base = claude_link.OIDC_PATH
+         for path in (base + "/.well-known/openid-configuration", base + "/jwks.json"):
+             self.assertEqual(self.call("GET", path)[0], 404, path)            # off by default: nothing is published
+-        from cryptography.hazmat.primitives import serialization
+-        from cryptography.hazmat.primitives.asymmetric import rsa
++        try:                                                                  # optional package: absent on some machines
++            from cryptography.hazmat.primitives import serialization
++            from cryptography.hazmat.primitives.asymmetric import rsa
++        except ImportError:
++            self.skipTest("needs the 'cryptography' package")
+         pem = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+         with patch.dict(os.environ, {"CLAUDE_OAUTH_ISSUER": "https://site.test" + base, "CLAUDE_OAUTH_SIGNING_KEY_PEM": pem}):
+diff --git a/tests/test_user_landing_profile.py b/tests/test_user_landing_profile.py
+new file mode 100644
+index 0000000..313c1e1
+--- /dev/null
++++ b/tests/test_user_landing_profile.py
+@@ -0,0 +1,264 @@
++# Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · sign-up / sign-in pop-up (switch user_landing) and personal card + profile (switch user_profile)
++"""Drives the real Handler over HTTP with in-memory stores (as tests/test_accounts_server.py does). The two switches
++are independent of each other and of the original user_accounts layer; with both off nothing changes."""
++import base64
++import http.client
++import json
++import os
++import sys
++import threading
++import unittest
++from http.server import ThreadingHTTPServer
++from pathlib import Path
++from unittest.mock import patch
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "local-fixture-not-a-key", "DATABASE_URL": "", "APP_ENV": "dev"}):
++    import meatcode_server as server
++import user_accounts
++from accounts_fakes import MemoryLinkStore, MemoryStore, MemoryUsageStore
++
++BASIC = {"Authorization": "Basic " + base64.b64encode(b"meatcode:team-pw").decode()}
++PW = "correct horse battery"
++
++
++class LandingProfileTests(unittest.TestCase):
++    flags = ("user_landing", "user_profile")
++    app_env = "dev"
++
++    def setUp(self):
++        user_accounts.THROTTLE.reset(*list(user_accounts.THROTTLE._hits))
++        self.users, self.links = MemoryStore(), MemoryLinkStore()
++        env = {**os.environ, "SIGNUP_MODE": "invite", "SIGNUP_INVITE_CODE": "seaweed", "APP_ENV": self.app_env}
++        for p in (patch.object(server, "ACCOUNTS_DATABASE_URL", "memory"),
++                  patch.object(server, "_flag_on", lambda key: key in self.flags),
++                  patch.object(server, "_acct_store", lambda: (self.users, self.links)),
++                  patch.object(server, "_usage_store", lambda: MemoryUsageStore(self.users, self.links)),
++                  patch.object(server, "SITE_PASSWORD", "team-pw"),
++                  patch.object(server, "APP_ENV", self.app_env),
++                  patch.object(server, "DATABASE_URL", ""),
++                  patch.object(os, "environ", env)):
++            p.start()
++            self.addCleanup(p.stop)
++        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
++        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
++        self.addCleanup(self.httpd.server_close)
++        self.addCleanup(self.httpd.shutdown)
++        self.port = self.httpd.server_address[1]
++        self.origin = {"Origin": "http://127.0.0.1:%d" % self.port}
++
++    def call(self, method, path, body=None, headers=None):
++        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
++        try:
++            h = dict(headers or {})
++            data = None
++            if body is not None:
++                data, h = json.dumps(body), {"Content-Type": "application/json", **h}
++            conn.request(method, path, body=data, headers=h)
++            r = conn.getresponse()
++            raw = r.read().decode("utf-8", "replace")
++            try:
++                parsed = json.loads(raw)
++            except ValueError:
++                parsed = raw
++            return r.status, parsed, {k.lower(): v for k, v in r.getheaders()}
++        finally:
++            conn.close()
++
++    def register(self, email="lior@example.com", headers=BASIC, **extra):
++        body = {"email": email, "password": PW, "password_confirm": PW, **extra}
++        return self.call("POST", "/api/account/signup", body, {**self.origin, **(headers or {})})
++
++    def session(self, email="lior@example.com"):
++        status, body, hdr = self.register(email)
++        self.assertEqual(status, 201, body)
++        return {**BASIC, "Cookie": hdr["set-cookie"].split(";")[0]}
++
++    # ── the pop-up's sign-up ──────────────────────────────────────────────────
++    def test_me_tells_the_page_which_features_are_on_and_that_sign_up_is_open_on_staging(self):
++        status, me, _ = self.call("GET", "/api/account/me", headers=BASIC)
++        self.assertEqual(status, 200)
++        self.assertEqual(me["features"], {"landing": True, "profile": True, "accounts": False})
++        self.assertTrue(me["open_signup"])
++        self.assertFalse(me["signed_in"])
++        self.assertEqual(me["min_password"], user_accounts.MIN_PASSWORD)
++
++    def test_someone_past_the_site_password_registers_without_an_invitation(self):
++        status, body, hdr = self.register()
++        self.assertEqual(status, 201, body)
++        self.assertIn("mc_session=", hdr["set-cookie"])
++        self.assertIn("HttpOnly", hdr["set-cookie"])
++        stored = self.users.users["lior@example.com"]["password_hash"]
++        self.assertTrue(stored.startswith("scrypt$"))                     # never the password itself
++        self.assertNotIn(PW, json.dumps(self.users.users, default=str))
++
++    def test_the_repeated_password_must_match(self):
++        status, body, _ = self.register(password_confirm="correct horse batterx")
++        self.assertEqual((status, body["error"]), (400, "The two passwords do not match."))
++        self.assertEqual(self.users.users, {})
++
++    def test_short_password_bad_email_and_duplicates_are_refused(self):
++        self.assertEqual(self.register(email="a@example.com", password="short", password_confirm="short")[0], 400)
++        self.assertEqual(self.register(email="not-an-email")[0], 400)
++        self.assertEqual(self.register()[0], 201)
++        self.assertEqual(self.register()[0], 409)
++
++    def test_without_the_site_password_sign_up_still_needs_an_invitation(self):
++        status, _, hdr = self.register(headers=None)                      # no site password, no invitation:
++        self.assertEqual(status, 401)                                     # the browser is asked for the site password
++        self.assertIn("Basic", hdr.get("www-authenticate", ""))
++        self.assertEqual(self.users.users, {})
++        self.assertEqual(self.register(headers=None, invite_code="seaweed")[0], 201)   # an invitation still works
++
++    def test_sign_in_with_the_registered_email_and_password(self):
++        self.register()
++        bad = self.call("POST", "/api/account/login", {"email": "lior@example.com", "password": "wrong password!"}, {**self.origin, **BASIC})
++        self.assertEqual(bad[0], 401)
++        good = self.call("POST", "/api/account/login", {"email": "LIOR@example.com", "password": PW}, {**self.origin, **BASIC})
++        self.assertEqual(good[0], 200)
++        self.assertIn("mc_session=", good[2]["set-cookie"])
++
++    # ── the gate ──────────────────────────────────────────────────────────────
++    def test_the_platform_api_refuses_until_the_person_has_signed_in(self):
++        for method, path in (("GET", "/api/experts"), ("GET", "/api/corpus"), ("POST", "/api/ask"), ("GET", "/api/graph-oracle/status")):
++            status, body, _ = self.call(method, path, {} if method == "POST" else None, {**BASIC, **self.origin})
++            self.assertEqual((status, body.get("error")), (401, "sign_in_required"), path)
++        cookie = self.session()
++        for method, path in (("GET", "/api/experts"), ("GET", "/api/graph-oracle/status")):
++            status, body, _ = self.call(method, path, headers=cookie)
++            self.assertFalse(status == 401 and isinstance(body, dict) and body.get("error") == "sign_in_required", path)
++
++    def test_the_gate_leaves_its_own_door_the_switches_and_health_open(self):
++        for path in ("/api/account/me", "/api/flags", "/api/version"):
++            status, body, _ = self.call("GET", path, headers=BASIC)
++            self.assertEqual(status, 200, path)
++
++    def test_the_site_password_is_still_asked_first(self):
++        status, _, hdr = self.call("GET", "/api/experts")
++        self.assertEqual(status, 401)
++        self.assertIn("Basic", hdr.get("www-authenticate", ""))
++
++    def test_signing_out_closes_the_gate_again(self):
++        cookie = self.session()
++        self.assertEqual(self.call("POST", "/api/account/logout", {}, {**cookie, **self.origin})[0], 200)
++        status, body, _ = self.call("GET", "/api/experts", headers=cookie)
++        self.assertEqual((status, body.get("error")), (401, "sign_in_required"))
++
++    def test_no_welcome_redirect_from_these_switches(self):
++        status, _, hdr = self.call("GET", "/", headers=BASIC)
++        self.assertFalse(status == 302 and hdr.get("location") == "/welcome")
++
++    # ── the profile ───────────────────────────────────────────────────────────
++    def test_profile_shows_and_saves_name_organisation_and_role(self):
++        cookie = self.session()
++        status, body, _ = self.call("POST", "/api/account/profile",
++                                    {"display_name": " Lior  Teper ", "organization": "GFI Israel", "job_title": "Researcher"}, {**cookie, **self.origin})
++        self.assertEqual((status, body["display_name"]), (200, "Lior Teper"))
++        user = self.call("GET", "/api/account/me", headers=cookie)[1]["user"]
++        self.assertEqual((user["display_name"], user["organization"], user["job_title"], user["email"]),
++                         ("Lior Teper", "GFI Israel", "Researcher", "lior@example.com"))
++        self.assertNotIn("password_hash", user)
++        self.assertEqual(self.call("POST", "/api/account/profile", {"display_name": "L", "organization": ""}, {**cookie, **self.origin})[0], 400)
++        self.assertEqual(self.call("POST", "/api/account/profile", {"display_name": "Lior", "organization": "x" * 121}, {**cookie, **self.origin})[0], 400)
++
++    def test_profile_and_password_need_a_sign_in(self):
++        for path in ("/api/account/profile", "/api/account/password"):
++            self.assertEqual(self.call("POST", path, {"display_name": "Someone"}, {**BASIC, **self.origin})[0], 401)
++
++    def test_changing_the_password_needs_the_current_one_and_signs_other_devices_out(self):
++        here = self.session()
++        other = self.call("POST", "/api/account/login", {"email": "lior@example.com", "password": PW}, {**self.origin, **BASIC})
++        other_cookie = {**BASIC, "Cookie": other[2]["set-cookie"].split(";")[0]}
++        new = "a brand new passphrase"
++        post = lambda body: self.call("POST", "/api/account/password", body, {**here, **self.origin})
++        self.assertEqual(post({"current_password": "nope nope nope", "new_password": new, "new_password_confirm": new})[0], 401)
++        self.assertEqual(post({"current_password": PW, "new_password": new, "new_password_confirm": new + "x"})[0], 400)
++        self.assertEqual(post({"current_password": PW, "new_password": "short", "new_password_confirm": "short"})[0], 400)
++        self.assertEqual(post({"current_password": PW, "new_password": PW, "new_password_confirm": PW})[0], 400)
++        self.assertEqual(post({"current_password": PW, "new_password": new, "new_password_confirm": new})[0], 200)
++        self.assertTrue(self.call("GET", "/api/account/me", headers=here)[1]["signed_in"])          # this device stays in
++        self.assertFalse(self.call("GET", "/api/account/me", headers=other_cookie)[1]["signed_in"])  # the other is out
++        self.assertEqual(self.call("POST", "/api/account/login", {"email": "lior@example.com", "password": PW}, {**self.origin, **BASIC})[0], 401)
++        self.assertEqual(self.call("POST", "/api/account/login", {"email": "lior@example.com", "password": new}, {**self.origin, **BASIC})[0], 200)
++
++    def test_account_posts_refuse_other_origins(self):
++        status, _, _ = self.call("POST", "/api/account/signup", {"email": "x@example.com", "password": PW, "password_confirm": PW},
++                                 {**BASIC, "Origin": "https://evil.example"})
++        self.assertEqual(status, 403)
++
++
++class ProfileOnlyTests(LandingProfileTests):
++    """Profile switch on, pop-up off: nobody is locked out, and sign-up is not opened."""
++    flags = ("user_profile",)
++
++    def test_me_tells_the_page_which_features_are_on_and_that_sign_up_is_open_on_staging(self):
++        me = self.call("GET", "/api/account/me", headers=BASIC)[1]
++        self.assertEqual(me["features"], {"landing": False, "profile": True, "accounts": False})
++        self.assertFalse(me["open_signup"])
++
++    def register(self, email="lior@example.com", headers=BASIC, **extra):
++        extra.setdefault("invite_code", "seaweed")                        # without the pop-up, sign-up keeps its invitation
++        return super().register(email, headers, **extra)
++
++    def test_someone_past_the_site_password_registers_without_an_invitation(self):
++        status, _, _ = self.call("POST", "/api/account/signup", {"email": "n@example.com", "password": PW, "password_confirm": PW}, {**self.origin, **BASIC})
++        self.assertEqual(status, 403)
++
++    def test_without_the_site_password_sign_up_still_needs_an_invitation(self):
++        self.assertEqual(self.call("POST", "/api/account/signup", {"email": "n@example.com", "password": PW}, self.origin)[0], 403)
++
++    def test_the_platform_api_refuses_until_the_person_has_signed_in(self):
++        status, body, _ = self.call("GET", "/api/experts", headers=BASIC)      # team password alone still works
++        self.assertFalse(status == 401 and isinstance(body, dict) and body.get("error") == "sign_in_required")
++
++    def test_signing_out_closes_the_gate_again(self):
++        pass                                                              # there is no gate in this mode
++
++
++class ProductionSignUpTests(LandingProfileTests):
++    """In production the pop-up never opens registration by itself: the invitation rule stays."""
++    app_env = "prod"
++
++    def register(self, email="lior@example.com", headers=BASIC, **extra):
++        extra.setdefault("invite_code", "seaweed")
++        return super().register(email, headers, **extra)
++
++    def test_me_tells_the_page_which_features_are_on_and_that_sign_up_is_open_on_staging(self):
++        self.assertFalse(self.call("GET", "/api/account/me", headers=BASIC)[1]["open_signup"])
++
++    def test_someone_past_the_site_password_registers_without_an_invitation(self):
++        status, _, _ = self.call("POST", "/api/account/signup", {"email": "n@example.com", "password": PW, "password_confirm": PW}, {**self.origin, **BASIC})
++        self.assertEqual(status, 403)
++
++    def test_without_the_site_password_sign_up_still_needs_an_invitation(self):
++        self.assertEqual(self.call("POST", "/api/account/signup", {"email": "n@example.com", "password": PW}, self.origin)[0], 403)
++
++
++class SwitchesOffTests(unittest.TestCase):
++    def test_all_three_new_switches_ship_off_and_the_ui_rollback_is_described(self):
++        flags = json.loads(Path("Release Center/features.json").read_text())["flags"]
++        for key in ("user_landing", "user_profile", "ui_refresh"):
++            self.assertEqual((flags[key]["dev"], flags[key]["prod"]), (False, False), key)
++        self.assertIn("ROLLBACK", flags["ui_refresh"]["note"])
++
++    def test_accounts_stay_off_when_no_account_switch_is_on(self):
++        with patch.object(server, "ACCOUNTS_DATABASE_URL", "memory"), patch.object(server, "_flag_on", lambda key: False):
++            self.assertFalse(server._accounts_on())
++            self.assertFalse(server._landing_on())
++
++    def test_the_accounts_database_can_be_separate_from_the_scientific_one(self):
++        self.assertTrue(hasattr(server, "ACCOUNTS_DATABASE_URL"))
++        src = Path("server/meatcode_server.py").read_text()
++        self.assertIn("user_accounts.PgStore(ACCOUNTS_DATABASE_URL)", src)
++        self.assertIn("claude_link.PgLinkStore(ACCOUNTS_DATABASE_URL)", src)
++        self.assertIn("usage_log.PgUsageStore(ACCOUNTS_DATABASE_URL)", src)
++
++    def test_the_platform_page_loads_both_scripts(self):
++        page = Path("app/meatcode_mockup.html").read_text()
++        self.assertEqual(page.count("/app/assets/user-landing.js"), 1)
++        self.assertEqual(page.count("/app/assets/user-profile.js"), 1)
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.43.0
+

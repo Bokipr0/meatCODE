@@ -35,23 +35,30 @@ def main(dry_run: bool = False) -> None:
 
     # 2) upsert each taxonomy topic by slug
     ins = upd = 0
-    for r in load():
+    for r in sorted(load(), key=lambda row: row.get("topic_level", 0)):
         slug, name, branch = r["topic_slug"], r["topic_name"], r["branch"]
         level = r.get("topic_level")
+        parent_id = branch_ids[branch]
+        if r.get("parent_slug"):
+            cur.execute("select id from topics where slug=%s", (r["parent_slug"],))
+            parent = cur.fetchone()
+            if parent is None:
+                raise ValueError("Missing taxonomy parent: " + r["parent_slug"])
+            parent_id = parent[0]
         cur.execute("select id from topics where slug = %s", (slug,))
         row = cur.fetchone()
         if row:
             cur.execute(
                 "update topics set name=%s, root_branch=%s, level=%s, "
                 "parent_id=coalesce(parent_id,%s) where slug=%s",
-                (name, branch, level, branch_ids[branch], slug),
+                (name, branch, level, parent_id, slug),
             )
             upd += 1
         else:
             cur.execute(
                 "insert into topics(slug,name,parent_id,root_branch,level) "
                 "values(%s,%s,%s,%s,%s)",
-                (slug, name, branch_ids[branch], branch, level),
+                (slug, name, parent_id, branch, level),
             )
             ins += 1
 

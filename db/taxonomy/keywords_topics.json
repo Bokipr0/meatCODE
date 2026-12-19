@@ -726,5 +726,77 @@
     "topic_slug": "thermal",
     "topic_name": "Thermal",
     "topic_level": 2
+  },
+  {
+    "keyword": "Thiamine meat aroma Maillard reaction",
+    "branch": "flavor_chemistry",
+    "priority": "HIGH",
+    "topic_slug": "thiamine",
+    "topic_name": "Thiamine",
+    "topic_level": 4,
+    "parent_slug": "vitamins"
+  },
+  {
+    "keyword": "Glutathione meat aroma Maillard reaction",
+    "branch": "flavor_chemistry",
+    "priority": "HIGH",
+    "topic_slug": "glutathione",
+    "topic_name": "Glutathione",
+    "topic_level": 4,
+    "parent_slug": "peptide"
+  },
+  {
+    "keyword": "Meat volatile formation reaction mechanisms",
+    "branch": "flavor_chemistry",
+    "priority": "HIGH",
+    "topic_slug": "reaction_mechanisms",
+    "topic_name": "Volatile formation mechanisms",
+    "topic_level": 3,
+    "parent_slug": "maillard"
+  },
+  {
+    "keyword": "Meat aroma Maillard reaction conditions",
+    "branch": "flavor_chemistry",
+    "priority": "HIGH",
+    "topic_slug": "reaction_conditions",
+    "topic_name": "Reaction conditions",
+    "topic_level": 3,
+    "parent_slug": "maillard"
+  },
+  {
+    "keyword": "pH effects meat aroma formation",
+    "branch": "flavor_chemistry",
+    "priority": "HIGH",
+    "topic_slug": "reaction_ph",
+    "topic_name": "pH effects",
+    "topic_level": 4,
+    "parent_slug": "reaction_conditions"
+  },
+  {
+    "keyword": "Water activity meat aroma formation",
+    "branch": "flavor_chemistry",
+    "priority": "HIGH",
+    "topic_slug": "reaction_water_activity",
+    "topic_name": "Water activity effects",
+    "topic_level": 4,
+    "parent_slug": "reaction_conditions"
+  },
+  {
+    "keyword": "Temperature effects meat aroma formation",
+    "branch": "flavor_chemistry",
+    "priority": "HIGH",
+    "topic_slug": "reaction_temperature",
+    "topic_name": "Temperature effects",
+    "topic_level": 4,
+    "parent_slug": "reaction_conditions"
+  },
+  {
+    "keyword": "Reaction time meat aroma formation",
+    "branch": "flavor_chemistry",
+    "priority": "HIGH",
+    "topic_slug": "reaction_time",
+    "topic_name": "Reaction time effects",
+    "topic_level": 4,
+    "parent_slug": "reaction_conditions"
   }
 ]

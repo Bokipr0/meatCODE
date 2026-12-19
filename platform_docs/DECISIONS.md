@@ -50,3 +50,7 @@ Sources: **Gmail** (thread subject), **Asana** (task/status), **Repo** (file), *
 - Open-source licence (code, data, model, knowledge layer) — Daniel · 2026-10-31
 - Experimental Platform status — Daniel · 2026-10-14
 - Research corpus counts gated to `relevance_llm ≥ 60`? — Lior (repo `MVP_BOARD.md` #9)
+
+## Deferred improvements
+
+- **2026-10-31 · Oracle quality-review agent — low priority, deferred by Lior.** Keep in future plans only; no implementation or activation now. Candidate approach: a separate model reviews approximately one in five eligible production answers against the user input, supplied evidence and final response, with feedback linked to the conversation in Neon and the private dashboard. Native Claude Advisor during generation is an alternative to evaluate later. Reviews would propose changes for benchmark testing rather than automatically modify production. Full private internal reasoning is not assumed accessible. Source: Lior’s instruction in the Build chat, “keep this in the plans — not too important for now.”

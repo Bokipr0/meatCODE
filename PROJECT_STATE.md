@@ -1,4 +1,383 @@
+## 2026-12-17 UTC · Claude (Sonnet 5.5, advisory 2) · Benchmark pipeline plan added to the brief (section 6D, D20)
+
+Decided by Lior: DeepSeek (open weights) is the single judge for every parameter, no human in the loop (extends D18); Test 2 weights follow Daniel's stated reasons and the question types. In the brief: which of the 39 parameters is computed by code (7), judge plus code (10) or judge only (22) and what each needs (Langfuse data, corpus text, answer key, persona prompt, run grouping); draft weights by 7 question types (PROPOSED, Daniel to confirm); judge rules and acceptance checks (thresholds PROPOSED); build list mapped to WP1–WP8. Nothing built; no queue entry. Open: DeepSeek version, mode and host; Daniel's confirmation of tags and weights; whether an app comparison (ChatGPT, Gemini app, NotebookLM, Perplexity) is run separately; the reason MCP was dropped. See the brief's section 6D.6.
+
+## 2026-12-17 UTC · Claude (Sonnet 5.5, advisory) · Benchmark run design settled; brief updated (`platform_docs/BENCHMARK_DEV_BRIEF.md`, section 6C, D13–D22)
+
+First benchmark run: 3 MeatCODE cells (Classic Oracle on the full and on the partial corpus, Graph Oracle; Sonnet 5.5 at high effort) + 10 model cells (5 models x 2 levels run WITHOUT the Oracles and without any curated data, on their own web search) = 13 cells x 10 questions x 1 repetition = 130 answers, one static persona prompt, one open-weight judge with two passes and no human, two tests (equal weights, Daniel's weights), about 45 USD. The aim is to show that MeatCODE beats existing models. Memory (M1) is parked. Nothing built; no queue entry. Open: the 10 questions, persona prompt facts, Daniel's weights and keys, judge model, vendor keys with search tools, the win rule and the claim wording, how parameters that need corpus text apply to the model cells. See the brief's section 13 items 13–23.
+
+First benchmark run is 10 questions × 30 cells (5 models × 2 levels × 3 evidence sources; the Sonnet 5.5 high cells are the three Oracle engines) × 1 repetition = 300 answers, one static persona prompt, one open-weight judge with two passes and no human, two tests (equal weights, Daniel's weights), about 64 USD. Both Oracles move to `claude-sonnet-5-5` at high effort in benchmark mode only. Memory (M1) is parked. Nothing built; no queue entry. Open: the 10 questions, persona prompt facts, Daniel's weights and keys, judge model, vendor keys, frozen-evidence choice for the Oracle cells. See the brief's section 13 items 13–20.
+
+## 2026-12-15 · Agent release approval path
+
+Current rule (Lior): every agent's build/development instruction routes publication through Lior's approval using `Release Center/push-kg.command`. Agents prepare and verify locally, queue only requested files/patches plus required dependencies in `Release Center/kg-queue.txt`, and do not run git, publishers, deploy commands or direct pushes. The publisher displays the queue and waits for Lior's approval. Production promotion is separate and explicit. Durable instructions updated in `CLAUDE.md`, `README.md`, `START_HERE.md`, `ROLES.md`, the MeatCODE agent-team and state-curation skills, and the dispatcher, advisory and data-QA charters.
+
+## 2026-12-12 UTC · Claude (Sonnet 5.5) · A/B context brief for the dev agent written: `platform_docs/AB_TEST_DEV_BRIEF.md` (no code)
+
+Lior asked for the blind A/B design to be written down and a memory pointer saved. The brief covers: Lior's idea (both Oracles in one environment, tester blind to the engine, votes on the preferred answer), decisions so far (no MCP; Oracle tab and Graph Oracle tab merge into one module; dev scope never chosen), the current state (Graph Oracle on staging only; no tester code, turn-level variant/duration or feedback-to-turn link in the logs, VERIFY), the proposed design (one entry, paired about 30% and single about 70%, deterministic assignment, blinding rules, vote record fields, frozen shared corpus for the first round), the analysis plan (win rate with intervals, about 85 decisive votes for 65/35 and about 195 for 60/40, position and style checks, preference versus the benchmark scorecard on a sample, no peeking, no percentage labels), evidence from other products with sources, links to the benchmark brief, pitfalls, eight open items, the later fit-percentage idea, and work packages AB1-AB7. Saved a memory pointer outside the repo (`meatcode-benchmark-ab-project.md` plus a line in MEMORY.md) so a new session finds both briefs, the parameter workbook and the queued gate patch. No code written.
+
+## 2026-12-12 UTC · Claude (Sonnet 5.5) · Benchmark parameter menu: `platform_docs/BENCHMARK_PARAMETERS_DRAFT.xlsx` (binary file, logged only)
+
+Lior asked for an Excel document of the benchmark parameters in three sheets (Quantitative, Qualitative, Style), each with two tables (pass/fail and 1-100 scoring), with a column to mark which parameters to check and the way each is checked, because the exact parameters are not decided. 39 candidate parameters (13 per sheet; 31 suggested Core, 8 Optional), each with: what it checks, how we check it, checked by (code / LLM judge / human sample), inputs, applies to, pass rule or 1-100 rubric with 20/60/100 anchors, origin (brief T1-T9, rules B1-B13, decks A/B, or Claude suggestion), effort, suggestion, a Yes/No/Maybe dropdown and a notes column; a counter row per sheet. The nine tests of the brief map to QN-B1, QN-B2, QN-B3, QL-B1, QN-B5, QL-B2, QL-B3, QL-B5, QL-B6. Pointer added in section 7 of `BENCHMARK_DEV_BRIEF.md`. Built with openpyxl; checked for structure, dropdowns and counters, not rendered visually (no LibreOffice here). Next: Lior marks the sheet, then sections 7 and 9 of the brief are rewritten from the selection. No code written.
+
+## 2026-12-12 UTC · Claude (Sonnet 5.5) · Benchmark brief: single persona/memory and rules from Yochai's decks (D11, D12, 6A.1, Appendix A)
+
+Interview with Lior. Persona: one — the plant-based formulation scientist (chosen because ~12 of the 31 real questions come from three internal formulators, so memory is relevant to many questions). Memory: large and structured (persona, answer preferences, communication semantics, the user's own word ontology, big project context, earlier user questions only) with one deliberate boundary-test element (a fictitious commercial ingredient), drafted by Claude from the inventory and anonymised. Rules, decided by Lior and derived from the two Yochai decks: when the corpus does not cover a question say so + next steps, flagged background only for general science and never about named products/companies/patents/compounds; one-line 'We read this as...' naming any remembered context; paraphrase only; memory may shape tone, emphasis, ranking and query wording but never the corpus or the facts. `platform_docs/BENCHMARK_DEV_BRIEF.md`: D11, D12, new subsection 6A.1 (13 rules with deck sources and status), Appendix A (draft P1/M1), updated open items 9-10. The UX-answers Google Doc linked in the deck was not among the links sent and was not read. No code written.
+
+## 2026-12-12 17:55 UTC · Claude (Opus 5.5) · Production research branch KEPT, renamed `agent-log-testing` (was `production-research-only`); deletion dropped
+
+- Lior asked for it ("capture is off, delete it"), but the queued F1/F2 tester-code release (migration 0045 already on `research_prod`) writes production research logs there. Backup taken and restore-tested (`~/Documents/MeatCODE-research-prod-backup-2026-12-12/`); branch kept, protected. Decision (Lior, 12 Dec): keep it; only the name changed (still protected, same branch id `br-lingering-morning-alh02jz5`, same connection strings). Only if it is ever retired: publish an optional-research backup script to `main` and remove the GitHub secret first (the 4-day job runs from `main`).
+
+## 2026-12-12 18:10 UTC · Claude (Opus 5.5) · Staging logs table family built inside `accounts_dev` (empty, linked per person); `research_logs` database superseded
+
+- Staging accounts DB confirmed = `accounts_dev`. Schemas `user_research` + `kg_research` + link migration 0046 + views are in it; existing data copies at switch time via `07_copy_research_into_accounts.py`. Needs a server patch (`kg_dev_log`, uploads → `ACCOUNTS_DATABASE_URL`, fill `user_id`). `research-logs` branch renamed `production-research-only` and protected (18:35 UTC); superseded `research_logs` database dropped. See `platform_docs/RESEARCH_LOGS_DB.md`.
+
+## 2026-12-12 UTC · Claude (Sonnet 5.5) · Benchmark brief updated: Langfuse manages prompts, audit and reasoning logs (D10)
+
+Lior asked that the brief state that the Langfuse prompt-management tool is connected and manages the audit and the logs of the reasoning process for each answer in the benchmark matrix. `platform_docs/BENCHMARK_DEV_BRIEF.md`: decision D10 and a new section 6B (prompts as versioned managed prompts pinned to one label; one trace per answer with the run record as metadata; reasoning shown as ordered observations: retrieval steps, model calls, reasoning summary where produced, final answer; judge calls traced and T1-T9 attached as scores; sessions per run; rules: tracing must not change behaviour, every answer traced, completeness check, private export so the benchmark does not depend on Langfuse alone, data-handling and anonymisation). Marked VERIFY: the repo has no Langfuse code or env as of 12 Dec, the 8 Dec log says no Langfuse keys were on the Mac and the 9 Dec entry removed the earlier skills import, so the connection, host, keys and access must be confirmed by the dev agent. Also added to preflight, system-level checks, run record, open item 11 and work package WP6. No code written.
+
+## 2026-12-12 UTC · Claude (Sonnet 5.5) · Benchmark brief updated: agent brief + memory/persona condition (D9)
+
+Lior asked that the scheme state that the agent retrieval model is given a prompt with rules, context and boundaries, and that every engine is tested without memory/user persona (C0) and with memory + persona (C1). `platform_docs/BENCHMARK_DEV_BRIEF.md` (now 215 lines): new decision D9; section 3 lists where a model is called in each pipeline and which memory/persona mechanisms already exist (VERIFY); new section 6A (the shared agent brief: role, allowed evidence, citation, coverage, own-knowledge, reporting, scope/boundary, format and context-use rules; the C0/C1 context block; proposed fixtures; the run matrix of 12 answers per question; why traps run under C1); new tests T8 (context used appropriately) and T9 (boundaries hold under context); run record, stats (paired C1-vs-C0 effect), pitfalls (real statelessness, identical injection, context leaking into facts), open items 9-10 and a new work package WP6. No code written.
+
+## 2026-12-12 UTC · Claude (Sonnet 5.5) · Benchmark context brief for the dev agent written (no code): `platform_docs/BENCHMARK_DEV_BRIEF.md`
+
+Lior's instruction: the job is to reason and create context for the dev agent, not to develop. The brief records: the decisions of 12 Dec (no MCP/Neco; one-module merge later; corpus = the papers the KG Oracle used, added to the classic corpus and both Oracles tested only on them; questions = the inventory's answerable ones plus 8-10 traps; benchmark-only prompt; production model Sonnet 4.6 for both; full text where open-access else abstract), the two systems as they stand, measured corpus facts (graph 271 documents / 266 processed; 233 map to a DOI; 172 in `sources`, 61 not; 77 in the classic citable pool, 74 with open-access full text; classic pool 341 of 840), what the corpus decision implies (map the graph's real document set to DOIs, add the 61 missing papers to a benchmark copy, bypass the relevance filter, rights check of the 61, same files but different parsed text, freeze the corpus and pause audit/intake/PDF fetching), the 42-row question inventory (31 High, 9 Medium, 2 Low; 8 trap candidates; the KG-answerable selection was never marked), the 7-step scheme, the seven binary tests T1-T7 with system-level checks, the run record, proposed scoring/statistics/decision rules, pitfalls (always-six-sources defect and its queued patch, July prompt rule vs T4/T7, guided/funnel layers, LightRAG LLM cache, graph supplements, temperature, latency), access notes, a later blind-A/B note, nine open items for Lior and six candidate work packages (not decided). Marked PROPOSED where Lior has not approved, VERIFY where the current dev code was not read. Nothing else changed in this step. Still queued and unpublished from earlier in the day: `oracle-source-gate.patch` (regenerated on dev a6cb0f2, applies cleanly).
+
+## 2026-12-12 16:40 UTC · Claude (Opus 5.5) · Dev list audit: stage 1 (F1 logging, F2 tester codes) built + queued; research_prod migrated (0045)
+
+- Dev list (Google Doc) audited: no item was complete. F1+F2 now built (research-tester-codes.patch, queued after the two other Oracle patches), gate passed locally, migration 0045 live on research_prod.
+- Decision (Lior, 12 Dec): the 20 Jul grounding rule stays — F7's prompt work and F12's "not covered" lines are out of scope.
+- Next: F3 variant switch + F5 inline feedback (stage 2), then F4 benchmark runner (needs Yochai/Daniel's questions + rubric). F6 is with the Sonnet session (source gate queued).
+
+## 2026-12-12 17:15 UTC · Claude (Opus 5.5) · `research_logs` database built on the dev branch (staging accounts + research logs, linked per person)
+
+- Verified copy of `accounts_dev` + dev research schemas; link migration 0046; views `v_user_activity` / `v_user_summary`. **Nothing points at it yet.** Switching needs `ACCOUNTS_DATABASE_URL` (Lior, Render) **and** a code change so `kg_dev_log` / uploads write to it and fill `user_id`. Details: `platform_docs/RESEARCH_LOGS_DB.md`. Staging's accounts database = `accounts_dev` (confirmed).
+
+## 2026-12-12 17:45 UTC · Claude (Opus 5.5) · `app_denver_notes` (migration 0044) now exists on dev `neondb`
+
+- Applied at Lior's request; empty. Still to apply if staging uses a separate accounts database (`ACCOUNTS_DATABASE_URL`). Production untouched.
+
+## 2026-12-12 UTC · Claude (Sonnet 5.5) · "Always exactly 6 sources" defect: cause found, reproduced, fixed and audited — BUILT + queued (oracle-source-gate.patch), not published
+
+Lior's request after the benchmark review (decks of 22 and 29 Nov: "39 of 41 answers carried exactly 6 sources"). **Cause** (read in `server/meatcode_server.py` on dev 6ebe17c, reproduced with read-only SQL on the dev corpus, 341 citable sources): `_retrieve_sources()` tries the strict AND query (matches nothing for a natural question), then an OR fallback that matches any paper containing ONE question word; in a meat-flavour corpus "meat", "flavor", "aroma", "compound", "food" are in most papers, and the only guard was `rank > 0` with `LIMIT 6`. Probe: 8 of 9 questions got six sources (pizza-dough hydration: six papers on one generic word at identical rank 0.4; a made-up compound; plant-based market in Brazil; patents); only "capital of France" got none. Measured on the 48-question calibration set the old fallback returned six for 11 of 12 off-topic questions and for 25 of 32 on-topic ones. **Fix:** new `server/retrieval_gate.py` (GATED_SQL): in the fallback only, keep a paper if it holds at least 40% of the question's idf-weighted specific terms (8 most specific terms, hyphenated compounds skipped, absent terms weigh most); survivors keep the old ranking; 0..6 sources. `ORACLE_MIN_COVERAGE=0` switches it off; a gate error falls back to the old query. **Result** (calibration SQL, same formula): off-topic questions with sources 11 -> 6 of 12 (avg 5.5 -> 1.2), on-topic with sources 32 -> 31 of 32 (avg 5.1 -> 4.7). **Audit:** the server's own GATED_SQL, run on dev for six questions, equals the calibration counts exactly (made-up compound 1, Brazil 3, thiamine levels 1, pH+thiamine 2, fat+aroma 6, pizza 0). The audit also caught a flaw in my first draft (judging only the top 60 by the old rank lost papers that match the rare terms) and it was replaced. Files: server/retrieval_gate.py (new), server/meatcode_server.py (`_retrieve_sources`), tests/test_retrieval_gate.py (14 tests), analysis/oracle_eval/gate_audit.py (calibration + check tool), platform_docs/ORACLE_GROUNDED_RETRIEVAL.md. **Not solved (documented):** keyword matching cannot tell an invented compound from a spelling variant (N11 still keeps 1 source; "a juicier TVP burger" loses all) — next step is a short model relevance check; idf depends on corpus size, re-run the calibration after big ingestions. **Product decision needed:** the grounding prompt (20 Jul 2026) tells the model never to refuse and never to flag own-knowledge answers, so even with 0 sources an answer is generated; the benchmark's "refuses correctly (80%)" and "general knowledge flagged as background" checks cannot pass until that rule changes (at least for the benchmark). Pre-existing, unrelated: analysis/rag_eval/test_lightrag_demo.py::test_no_score_cutoff_in_all_three_retrieval_queries already fails on dev (it expects no relevance_llm in the classic SQL). Not pushed, not deployed.
+
+## 2026-12-12 17:20 UTC · Claude (Opus 5.5) · Denver note box: Oracle button removed, loud "Note sent ✓" confirmation (not yet published)
+
+- Product note box has no "Use as an Oracle question" button; success/error/saving show a highlighted banner and the Send button confirms "Note sent ✓". Bundle rebuilt, version `20261212-notefeedback`, 17 Denver tests pass. Waiting on Lior: `deploy-dev.command`.
+- Per-user storage proven in a rolled-back transaction on dev Neon (own notes only, length limits, cascade on user delete). **Open:** `app_denver_notes` (migration 0044_app_denver_notes) is not applied to dev/accounts yet, so staging notes would fail to save until it is; migration number 0044 is used twice (also uploaded_files_format_columns).
+
+## 2026-12-11 15:58 UTC · Claude (Opus 5.5) · Account migration package ready (`agent migration/meatcode-migration-2026-12-11.zip`)
+
+- One zip carries the project to a new Claude account: Project instructions, refreshed memory seed, the 4 claude.ai Project docs, 10 skills, Docs exports, scheduled-task prompts, ontology, history and the working folder (no secrets, no data/). Steps: 00_START_HERE.md inside it.
+- Live production counts (11 Dec, Neon): 840 sources, 319 pass the >=60 gate, 799 molecules, 3,225 experts, 23 source-molecule links, 120 topics.
+- Open: SYSTEM_SNAPSHOT.md dates from 11 Oct (run `Release Center/refresh-handoff.command`); 41 iCloud cloud-only files were unreadable to agents until downloaded.
+
+## 2026-12-10 15:30 UTC · Claude (Fable 5.2) · Oracle + Graph Oracle file uploads LIVE on staging (dev b835a16); Graph Oracle narrowing + cut-off recovery LIVE on staging (01f39ae)
+
+- **File uploads (staging only):** a person can attach xlsx / pdf / docx / png / jpg in either Oracle. The whole file is stored in `user_research.uploaded_files` (migration 0043) with session, conversation, question and identity, and the Oracle reads it with the answer. Module `server/oracle_uploads.py`; switch: on where APP_ENV=dev, `ORACLE_UPLOADS` overrides. Table exists in the staging database (branch dev / neondb) and, empty, in production's research database (research-logs / research_prod). **Decision (Lior, 2026-12-10):** keep everyone's files, not only consented research sessions; production stays off.
+- **Verified:** tests + a full run of this code against the staging database and the real model (all five formats, both Oracles). **Not verified:** a click-through on the staging site itself (needs the site password).
+- **Open:** production switch-on, a retention rule for stored files, linking classic uploads to the research session id.
+- **Graph Oracle:** broad requests are narrowed per subject, answers have a word limit, a cut-off reply is repaired or asked again (kg-oracle-narrow-and-recover.patch).
+
+## 2026-12-10 11:27 UTC · Claude (Opus 5.5) · New UI shows from the first paint (queued: ui-first-paint.patch)
+
+- The previous UI no longer shows while a page loads: the server sends the platform and module pages with the switch state (and the new look's fonts) already in them. Waiting on Lior: push-kg.command. Open: d3/topojson/xlsx block the first paint on a first visit (speed, not looks).
+
+## 2026-12-08 22:40 UTC · Claude (Opus 5.5) · Render disks become scratch: everything mirrored to Neon (queued)
+
+- Intake and audit disks mirror every file to Neon `knowledge_graph.service_file` (table live in Neon) and rebuild an empty disk from it; intake's unfinished PDFs come back from `pdf_source`. LightRAG starts from Postgres only. The S3 sources job dumps the mirror table. Details: `platform_docs/NIGHTLY_S3_BACKUPS.md` § "Render disks hold nothing of their own".
+- Waiting on Lior: publish (push-kg.command), set `KG_FILES_DATABASE_URL` on meatcode-kg-audit. Then verify, then decide on removing the three disks.
+
+## 2026-12-08 22:40 UTC · Claude (Opus 5.5) · Backups: PDFs and parsed papers get their own nightly S3 job (queued); hourly graph-to-Neon sync disabled
+
+- **Schedule (22:55, Lior):** both S3 backup jobs run every 4th day (9, 13, 17 Dec…, same days for both), not nightly; queued with the rest.
+- **Disabled** GitHub workflow "Knowledge graph to Neon" (obsolete since LightRAG serves from Postgres; nothing read its mirror tables).
+- **Gap found:** the original PDFs (`neondb`.knowledge_graph.pdf_source on kg-lightrag) and the intake worker's output on its Render disk (GROBID TEI/body text, claim files, ledger, upload records) were in no backup. Chunks, vectors and the graph were already covered (database `lightrag` → `knowledge_graph.dump`).
+- **New (in kg-queue, awaiting push-kg.command):** `.github/workflows/nightly-sources-s3-backup.yml` + `pipeline/nightly_sources_backup.py`, and intake endpoint `GET /api/parsed-export`. PDFs stored once each under `meatcode/pdfs/` (kept), parsed papers nightly under `nightly/YYYY-MM-DD/`. No new secrets. See `platform_docs/NIGHTLY_S3_BACKUPS.md`.
+- **Next:** publish (sandbox + backup lines, y for main), then a manual first run to verify. Open: the audit service's proposals are not backed up; the restore drill doesn't check the new files.
+
+## 2026-12-01 14:05 UTC · Claude (Opus 5.5) · Intake stores every original PDF in Neon (kg-lightrag) before parsing — code LIVE on lightrag-sandbox (5854a55); Render env var pending
+
+Lior's request. Neon branch `kg-lightrag` (br-crimson-fog-alm2s63w): new schema `kg_intake`, table `pdf_source` (sha256 PK, file_name, uploader, rights, size_bytes, pdf bytea, received_at, stored_at; size/hash checks) and login role `kg_intake_writer` (INSERT + SELECT of sha256/size/stored_at only; cannot read PDF bytes, update or delete — verified with a rolled-back insert). Applied by `infra/kg-intake/setup_pdf_store.py` (SQL in `neon_pdf_source.sql`); the writer's connection string is in git-ignored `infra/lightrag-cloud/.env.pdfstore` (0600, never printed; check_private.sh now scans it). Code: `infra/kg-intake/pdf_store.py` — the upload handler stores the PDF in Neon BEFORE moving it into the inbox (so before the worker can parse it); a Neon failure never refuses an upload; a background sync (start + every 5 min, sooner after a failure) stores anything missing, which also backfills the 63 PDFs already received; `/api/status` reports `pdf_store` and the page summary shows "originals in Neon N of M". Dockerfile installs psycopg2-binary; render.yaml declares KG_PDF_DATABASE_URL (sync:false). Tests: test_pdf_store.py 5/5; test_intake_server.py 12/13 (only the existing BrokenPipe error).
+Push history: Lior's push-sandbox.command run at 14:44 CET (06dab40) carried this work but mirrored a local intake_server.py/upload.html older than another session's c1e01e1 (review list, /api/papers/<sha>/pdf|text), dropping it; 5854a55 restores c1e01e1 with the Neon copy on top (pushed from a temp worktree, privacy check OK, no paper in flight). Lesson: push-sandbox.command rsyncs the whole local folder — the local copy must hold the branch tip first.
+NOT yet active: Render has no KG_PDF_DATABASE_URL, so storage is off (configured=false). Lior: run data/tmp-push/copy-pdfstore-url.command, add the variable on meatcode-kg-intake, save and deploy; then the sync fills the table. Storage: branch limit 5 GB (180 MB used before this); 528 more papers will need watching.
+
+## 2026-11-30 · Claude (Sonnet 5.5) · KG intake page: name mandatory, Rights section removed, "last activity" in hours (built + tested, push pending)
+
+Lior's request on the meatcode-kg-intake page. `infra/kg-intake/upload.html`: "Last activity" now reads "N min ago" under an hour and "N.N hours ago" after (was "2293 min ago"); Your name is required (marked, focused and refused client-side before any file is sent); Rights dropdown removed. `intake_server.py`: PUT /api/upload now returns 400 "Enter your name before uploading." when the uploader name is empty (no fallback to the login name; refusal audited as `no_name`); the Rights header is optional — absent is stored as empty, a script that sends one must still use a known value. Tests: `test_name_is_mandatory`, `test_rights_choice_is_optional` added; 11 of 12 pass; `test_not_pdf_and_too_big` errors with a client-side BrokenPipe when the server rejects a 1 MB body early — the same error occurs on the unmodified deployed copy (branch lightrag-sandbox), so it is not from this change. Trade-off recorded: uploads no longer carry an open-access / rights-cleared declaration; only the page's note ("Only open-access or rights-cleared papers") remains. Not deployed: needs `data/tmp-push/push-sandbox.command` (a push restarts the intake service; the worker resumes from its ledger).
+
+## 2026-11-22 02:40 UTC · Claude (Fable 5.2) · Cloud KG stack live; one-off scripts removed
+
+Four Render services live (LightRAG with page login, bge-m3, GROBID, intake); Graph Oracle code + UI fix on dev (bb23a56), staging reads the hosted graph via env vars. Current reference: `infra/lightrag-cloud/README.md`. Open: first governed upload, verify_replica against live, Graph Oracle check on staging, embeddings decision, production (needs approval).
+
+## 2026-11-22 00:30 UTC · Claude (Fable 5.2) · Cloud KG stack live on Render (4 services); first governed upload pending
+
+Live: meatcode-lightrag (seeded), meatcode-lightrag-ollama, meatcode-grobid (private), meatcode-kg-intake (keyed upload page, rights gate, guarded worker). Auth checked on both public services. Pending: first open-access test upload end to end, verify_replica log, Graph Oracle code to dev + staging env vars + flag.
+
+## 2026-11-22 00:10 UTC · Claude (Opus 5.5) · Cloud GROBID + intake built, awaiting push
+
+LightRAG sandbox live on Render (seed loaded). Cloud intake (private GROBID 4 GB + keyed upload service with rights gate and the existing guarded worker) built and unit-tested; deploy = Lior's push (Blueprint auto-creates 2 paid services, ≈ $92/mo) + secrets via copy-intake-secrets.command. Graph Oracle hosted-source code still only local (not on dev).
+
+## 2026-11-21 22:55 UTC · Claude (Opus 5.5) · LightRAG sandbox deployed but crashlooping on seed 403 (fix ready, push pending); Graph Oracle hosted-source support built
+
+Render services exist (meatcode-lightrag + private ollama, Standard). First deploy failed on the seed download (403); entrypoint hardened; Lior double-clicks `data/lightrag-cloud/push-lightrag-sandbox.command`. Graph Oracle reads the hosted graph when KG_ORACLE_REMOTE_URL/KEY are set (21 tests pass; not live-verified). Open decision: embeddings (Claude has none; Voyage = re-ingest).
+
+## 2026-11-21 21:58 UTC · Claude (Opus 5.5) · LightRAG cloud sandbox — Neon KG branch live, Render pending
+
+Neon branch `kg-lightrag` (`br-crimson-fog-alm2s63w`, child of dev) created with pgvector + NOLOGIN least-privilege role/schema `lightrag_kg`; private bucket `lightrag-seed` on it (seed upload pending). Push+upload script `data/lightrag-cloud/publish-lightrag-sandbox.command` awaits Lior. Render services not created. Repo is PUBLIC on GitHub. Detail: AGENT_UPDATE_LOG top entry, `infra/lightrag-cloud/HANDOFF.md`.
+
+## 2026-11-21 23:40 UTC · Claude (Sonnet 5.5) · Knowledge Graph Oracle is now a module with the full platform banner + GFI logo
+
+Lior's request (the Graph Oracle page had a bare header, no GFI logo and no module buttons). (1) `app/meatcode_mockup.html`: new `#graphoracle` scene (same topbar as Science/Ecosystem — GFI co-brand logo, module chips, Dev Area, backup, Dashboard — iframing `/app/modules/graph-oracle.html?embed=1`), nav-category mapping so its chip lights up, and the scene added to the full-width canvas rule. (2) `app/assets/graph-oracle-nav.js`: now inserts a proper "Graph Oracle" chip (icon, after Ecosystem) that opens `#graphoracle`; still appears only when `/api/graph-oracle/status` is ready. (3) `app/modules/graph-oracle.html/.css`: standalone page now carries the same banner (GFI logo, MeatCODE mark, Oracle · Science · Ecosystem · Graph Oracle chips, Dev Area, Dashboard); `?embed=1` hides it inside the platform (loads `mc-bridge.js`). (4) `Release Center/features.json` `graph_oracle` entry lists the new files. Checked with headless Chrome against the local server (standalone page and `#graphoracle` scene, chip active). Not tested: phone widths beyond the CSS rules, or Render. No Neon/data/flag-behaviour changes.
+
+## 2026-11-21 21:34 UTC · Claude (Sonnet 5.5) · LightRAG cloud sandbox — built locally, NOT provisioned
+
+In flight: hosting the local LightRAG graph (separate from the Neon-backed production Oracle) as an authenticated two-service Render sandbox (`standard` plans: LightRAG + private bge-m3 Ollama, disk-backed), with a later Neon-backed re-ingested workspace (new branch `kg-lightrag`, Phase 4). Baseline frozen at `data/backups/lightrag-baseline-20261121/` (7,579 nodes / 10,284 edges); `kgctl` and `verify_replica.py` verified against a real LightRAG 1.5.7 replica; hosted GROBID worker wiring has tests. Blocked on: Render + Neon API keys (`infra/lightrag-cloud/.env.cloud`), Lior pushing the infra paths to GitHub, the rights decision for the publisher-derived seed archive, and the Neon project ID/dev branch name. Decision: Neon cannot host LightRAG (stores state only); Render container first, Neon by re-ingestion, never in-place conversion. Detail: `infra/lightrag-cloud/README.md`, `HANDOFF.md`, `reports/LightRAG cloud deployment.md`.
+
+## 2026-11-21 23:10 UTC · Claude (Sonnet 5.5) · Knowledge Graph Oracle restored to the Release Center registry
+
+Lior's request (the module was not visible in the Release Center). The implementation already existed (`app/modules/graph-oracle.{html,js,css}`, `server/graph_oracle.py`, `/api/graph-oracle/*`) but had no `Release Center/features.json` entry. Added `graph_oracle` (kind screen, status preview, dev false, prod false) with all four files in `where.file`; verified through the running local `/api/flags/all`. Note recorded on the card: the switches do not gate this module — it is available only where `KG_ORACLE_GRAPH_PATH` points to a local LightRAG export (local demo; staging/production not ready). Registry entries only; no code, Neon, Render or flag-behaviour changes. The older `knowledge_graph` (KG explorer), `dev_area`, `new_logo` and `backup_center` entries were already absent before this change and were left as they are.
+
+## 2026-11-21 21:08 UTC · Codex · Expert–organization links backfilled in production and development Neon
+
+Added and ran the guarded, idempotent `scripts/imports/link_experts_to_organizations.py` against both scientific Neon environments. Production now links 2,896/3,225 experts to 703 organizations; development links 2,804/3,129 to 663. The run inserted 591 production and 551 development organization records without overwriting existing metadata or populated expert fields. It held 329 production / 325 development experts whose affiliation data is missing, noisy, long, multi-organization or not safely classifiable; CSV review queues are under ignored `data/verification/expert-org-backfill-20261121/`. Verification found zero dangling links and repeat previews plan zero changes. New organization metadata is explicitly marked as requiring verification. No schema, application, Render or deployment change; the script still needs Lior publication.
+
+## 2026-11-21 21:20 UTC · Claude (Sonnet 5.5) · Individual accounts + Connect Claude built, flag `user_accounts` OFF
+Landing (`/welcome`), account page (`/account`) and per-person Claude billing (Claude Platform OAuth "Linked billing", Beta) are in the repo but **dark**: migration `0031` applied to dev Neon only (21 Nov; prod not applied), no Render/Claude config yet, flag off in dev and prod. When on: team (shared password) still uses our key; a signed-in individual is billed to their own linked Claude org or gets `402 connect_claude` — never our key. Tested against fakes (53 new tests incl. an end-to-end local-server run); **nothing verified against real Anthropic/Render**. Blockers/decisions are in `platform_docs/CLAUDE_LINKED_BILLING_SETUP.md`: Render Pro workspace (managed OIDC), the OAuth app's client-assertion audience vs Render's token, `ANTHROPIC_API_KEY` alongside federation, custom domain for publishing the app, sign-up policy (default invitation-only), privacy wording (linked requests run under our org's retention terms).
+
+## 2026-11-21 21:20 UTC · Claude (Sonnet 5.5) · Individual accounts + Connect Claude built; `/connect` screen added; flag `user_accounts` ON in dev, OFF in prod
+Landing (`/welcome`), account page (`/account`) and per-person Claude billing (Claude Platform OAuth "Linked billing", Beta) are in the repo but **dark**: migration `0031` applied to dev Neon only (21 Nov; prod not applied), no Render/Claude config yet, flag off in dev and prod. When on: team (shared password) still uses our key; a signed-in individual is billed to their own linked Claude org or gets `402 connect_claude` — never our key. Tested against fakes (53 new tests incl. an end-to-end local-server run); **nothing verified against real Anthropic/Render**. Blockers/decisions are in `platform_docs/CLAUDE_LINKED_BILLING_SETUP.md`: Render Pro workspace (managed OIDC), the OAuth app's client-assertion audience vs Render's token, `ANTHROPIC_API_KEY` alongside federation, custom domain for publishing the app, sign-up policy (default invitation-only), privacy wording (linked requests run under our org's retention terms).
+
+## 2026-11-19 10:58 UTC · Yochai (PM) with Claude · Ecosystem cross-links on staging behind flag `ecosystem_crosslinks` (dev ON / prod OFF)
+
+**In flight:** waiting on Yochai's staging check and a demo to Daniel. Production stays off until Yochai flips
+`ecosystem_crosslinks.prod`, so Lior's routine promotions publish the code without showing it.
+
+## 2026-11-19 10:47 UTC · Yochai (PM) with Claude · Ecosystem cross-links built, on branch yochai/entity-links (not deployed)
+
+**In flight:** people ↔ Radar links in `app/modules/ecosystem.html` (Hila's ask, 16 Nov).
+- Article authors link to profiles.
+- Event and course sheets show their speakers and instructors from the new Agent Inbox column "Speakers / instructors", plus people from the organiser's or provider's institution.
+- Profiles show "Speaking and teaching".
+
+`server/ecosystem_inbox.py` publishes that column as optional. Tests pass, and the page was browser-checked against a local stand-in server. Waiting on merge to `dev` → staging → promote.
+
+**Decision (19 Nov, Yochai):** links are computed in the page from public fields only. "Database people involved" (Master contacts) is never published. There is no links table until reviewers need to confirm or override matches.
+
+**Data gap:** no speakers are filled yet; the agent's first fill run is 25 Nov. Today no approved event or course is hosted by an institution that has People. Details in AGENT_UPDATE_LOG.
+
+## 2026-11-18 09:10 UTC · Codex · Compact Oracle sources and visible next steps live
+
+Implemented Lior’s accepted specification in source38c1cda4f7eb916ea72c829e343c3157f4511792 on codex/oracle-compact-sources. Two source cards initially (existing retrieval order), remaining cards controlled by the same Expand answer / Show less disclosure; each complete card is a native publisher link or one metadata fallback button, without underlining or separate Details/PDF button. Existing consensus colors/counts retained. Normal and guided instructions now require Next step in the visible brief before the detail marker; removed the contradictory guided last-paragraph/Follow-ups instruction. Older explicit Next step paragraphs move into the brief without changing stored text or inventing a recommendation; actions crossing the legacy word cap stay whole. JS tests, six offline Python tests, compilation,19 inline-script parses and real local browser checks passed:2→6→2 sources, independent turns, prose-free detail, replay, full-card padding hit targets and no underlines/PDF controls. Screenshot data/verification/oracle-compact-sources-20261118/collapsed-local-fixture.jpg uses sample data. Dev dep-dbumlfgu01pc73f6ae10 and prod dep-dbumm2ivcj2c738v7k4g terminal live, exact source/health200 confirmed, release-window error-level logs empty. Scoped canonical merge preserved unrelated local graph/chat-state work. No schema, retrieval, Denver, capture, flags, credentials or MCP changes; live model/PDF checks remain skipped. Details platform_docs/ORACLE_COMPACT_SOURCES.md.
+
+## 2026-11-18 · Codex · Graph Oracle feedback now synchronizes to native LightRAG
+
+Resumed the graph demo at Lior’s request. Added server/graph_feedback_sync.py and eight sync regressions, integrated its durable background outbox with graph_oracle, and exposed native sync status in the module UI. Each contribution is an unverified, uniquely identified MEATCODE_FEEDBACK node with low-weight annotation connections to its actual entity IDs. Writes use the running LightRAG 1.5.7 graph API, which persists graph and vector updates. The writer verifies the graph directory and pipeline idle state, retries offline/busy/partial failures, and materializes private Markdown provenance pages for Wiki use. Original scientific nodes stay out of its edit targets. Feedback nodes/edges are excluded from scientific process-stage selection and internal sync metadata is excluded from model context. Configured loopback writer in .env.dev and launcher.
+
+Sixteen graph tests plus six existing presentation tests pass. Separate temporary LightRAG instance verified actual graph/vector writes and retry idempotency with synthetic records, then stopped. No synthetic records added to the scientific graph. Browser regression passed. Real local preview restarted on port18806 and reports native index sync enabled. No code publication, deployment or Neon changes. A distinct LLM Wiki application was not present in the supplied local folder; compatible Markdown feedback pages are stored under the graph's private state directory.
+
+## 2026-11-17 20:32 UTC · Codex · Oracle evidence access, complete consensus and Denver placement live
+
+Released cc9abdaf82bec147b424697648b347cafb6ef541 on isolated codex/oracle-evidence-access. Native publisher/DOI links on full source titles and known citations; modal Details/PDF with explicit open-PDF check, safe URLs, cached metadata fallback and higher stacking. Fixed agree/support mismatch; counts derive from per-source rows for all displayed sources, with Supports/ Opposes/Neutral colors and explicit Not assessed for missing/invalid results. Saved bibliography/assessment metadata retains links/colors on new-history replay. Removed Try next, related-molecule requests and answer cross-links; kept Expand answer and source controls. Denver note/rating/idle panels below character, reserved desktop space and compact-screen flow. Six Python tests, JS checks, two existing SSE regressions,19 inline scripts, bundle consistency and local browser checks passed, including PDF fixture download and zero automatic PDF lookups. Neon read confirmed source315 DOI10.1016/j.foodres.2025.118315; exact publisher link in platform_docs/ORACLE_EVIDENCE_ACCESS.md. Lior skipped live Unpaywall test after review rejection; no live PDF or Claude quality claim. Dev dep-dbubhprbc2fs73a425u0 and prod dep-dbubibou01pc73enpeh0 terminal live, exact version and health200 on both; release-window error-level logs empty. Canonical scoped merge preserves unrelated local code. No schema, capture, flags, retrieval or hosted MCP changes.
+
+## 2026-11-17 · Codex · Separate graph Oracle local demo built and real reasoning verified
+
+Added authenticated /api/graph-oracle/status, ask and feedback routes, separate app/modules/graph-oracle page, connected-graph product navigation and Dev Area experiment cards. The module reads the explicitly authorized local /Users/lior/LightRAG GraphML export (5,101 entities / 6,240 edges), with no Neon retrieval. Ingredient answers produce five stages with up to three validated entity IDs per stage, evidence-linked expansions, previous-map snapshots and contextual new-chat forks. Versioned feedback nodes/annotation edges in a private graph overlay inform subsequent retrieval and map regeneration; original LightRAG/Wiki index ingestion remains an integration gap. Browser data is tab-session scoped, server maps use session capabilities and durable external JSON state. This is a demo, not production research-log attribution.
+
+Eight graph backend tests, six existing answer-presentation tests and synthetic browser flows passed. Actual graph loading/search passed. Initial model call returned 401. Lior explicitly approved selected extracted graph evidence to Anthropic and supplied a replacement key, then authorized updating both local MeatCODE .env.dev and LightRAG .env. Updated the primary model credential in each (0600), restarted the local demo, and verified a real Sonnet answer with an 11-entity / 10-connection map. Scientific answer quality still needs expert scoring. No publish/deploy. Local launcher Release Center/demo-graph-oracle.command and implementation limits in platform_docs/GRAPH_ORACLE_DEMO.md.
+
+## 2026-11-17 15:35 UTC · Codex · Oracle short answers and expansion live
+
+Implemented Lior’s explicit request in website source7081ab48021eb3dbd053824bcc535f4c897d36e0. Shared style asks for a practical 2–4-sentence opening (≤100 words), essential qualifications visible, optional supporting detail behind Expand answer / Show less. Standard and guided SSE paths strip the internal separator and emit an additive boundary; guided parameter recap follows the short answer. Native disclosure preserves keyboard focus/open state during streaming; plain answer and optional boundary survive local history replay (12k per-turn cap). No extra model call on expansion. Four Python tests, JS cases, two existing SSE regressions, 19 inline-script parsing, and local browser checks passed, including citations, short/legacy responses, slow streams and 5,443-character replay. Lior explicitly skipped the live Claude style test; no measured answer-quality improvement claimed. Dev dep-dbu76hajnfac73e69c5g and prod dep-dbu77q5bedkc73f6b4ig are terminal live; public version confirmed exact source and health200 on both (configuration checks only). Scoped source also merged into canonical, preserving unrelated local turn-state/sync edits. Retrieval, model selection, schema, flags, production research data and separately hosted MCP unchanged. Details platform_docs/ORACLE_SHORT_ANSWER.md; labeled fixture images under data/verification/oracle-short-answer-20261117/.
+
+## 2026-11-17 14:45 UTC · Codex · Development-priority PDF retained as reference only
+
+Lior shared the 11-page “MeatCODE dev list for Lior: features, priorities, DoD” for memory/evidence, with specific tasks to follow. Preserved exact PDF, page-delimited extraction, SHA-256 manifest and a page-indexed reference under platform_docs/intake/2026-11-17_dev_priorities/. Main direction: measurement and expert blind baseline before a frozen tester-fix build; later use-case choice. Captured evidence as source-reported, not live-audited facts. Flagged overview/body ID drift, undefined F17, graph 20-paper claim vs dated three-paper MCP snapshot, and reconciliation with production-only logging, existing identity and prior relevance-threshold direction. No implementation, priorities approval, tasks, schema/data changes, deployment, publication or messages. Await specific user tasks. Source hash f9019bc3e1986156abfbf8db69c68231195dd5774e798bbd44a9e23c4909c9b0.
+
+## 2026-11-16 21:47 UTC · Codex · Hosted invited MCP verified; collaborator emails sent
+
+User completed emailed-code sign-in and explicitly approved the ChatGPT conversation/memory disclosure after automatic review paused the Connect action. Observed MeatCODE research plugin plugin_asdk_app_6afb78301cd881919eeef93bbb884dc7 with owner OAuth account connected to the exact Render MCP URL. Fresh ChatGPT smoke passed search (880/144), fetch (missing summary 880 disclosed), graph (3 seeds/2 neighbors, source275, extracted_demo/indirect relevance stated). Sent authorized setup invitations through Gmail to Yochai contractor+Gmail and Daniel GFI; both confirmed SENT. No collaborator acceptance claimed. Runtime remains eb8e50f on separate Starter/Frankfurt service; scientific readers restricted, website deployments/research logs unchanged. Twelve focused tests passed. Updated MCP_HOSTED_ACCESS.md and private invitation audit. Next: collaborator acceptance and controlled same-model answer-quality evaluation.
+
+## 2026-11-16 21:40 UTC · Codex · Hosted invited MCP deployed; authentication handoff pending
+
+Created Render meatcode-mcp on Starter in Frankfurt from isolated codex/private-mcp-pilot branch eb8e50f; deploy dep-dbtfk049v7es73agd9gg verified live and HTTPS health exact revision. Enabled managed Neon Auth on production neondb; configured hosted login/consent/resource, trusted origin, email verification and localhost off. Added separate column-scoped scientific roles on prod/dev, with read-only defaults and independent secrets; live retrieval passed and forbidden raw abstracts/writes denied. Auth checks reject wrong issuer/audience/expiry/signature/scope and uninvited/unverified identity. Eleven tests passed. User approved Yochai gmail and Daniel GFI address, then added Yochai contractor GFI address; all three configured plus owner. Browser owner OTP request succeeded; user must complete code entry. Authenticated hosted ChatGPT smoke and collaborator invitation emails pending. Source copied to canonical folder; website main/dev and research-log cache unchanged. Details platform_docs/MCP_HOSTED_ACCESS.md.
+
+## 2026-11-16 12:17 UTC · Codex · Private MeatCODE MCP connected in ChatGPT
+
+User entered the one-day runtime key through the hidden launcher prompt. Verified loopback health/ready HTTP 200, created and connected the private personal-workspace plugin, and completed a ChatGPT literature/source-summary/demo-graph smoke test. Response returned paper IDs 880/867/137 with DOI links, disclosed missing summary 880 and labeled extracted_demo graph relationships with source/chunk references and limited relevance. UI work duration 29 seconds is not a benchmark. Details: platform_docs/MCP_PRIVATE_PILOT.md. Existing Render website unchanged; keep local tunnel Terminal open.
+
+## 2026-11-03 · Bei Wang paper curation
+
+Imported Bei Wang/WUR paper list from paper for MeatCODE.docx: 26 citations / 24 unique DOI works, 22 new and 2 existing on both Neon branches. Collection bei-wang-wur-2026-11-03 and owner-priority-important tags, pending-validation provenance, metadata-based source_topics. Eight additive focus nodes added to local canonical JSON and both DB taxonomies. Delivered collapsible 120-node taxonomy tree, keyword JSON, review queue and ZIP with two verified PDFs and an explicit 22-item access-problems report. Existing relevance scores/decisions preserved. Canonical JSON and sync script changes remain local; no platform deployment performed.
+
+## 2026-11-01 · Denver visibility
+
+Oracle includes Denver’s pixel portrait directly in its initial HTML. A native note editor remains usable when the animation asset fails. The ordered kit is compiled with pipeline/build_denver_companion.py. A wider desktop peek and the first-frame handoff passed screenshot-pixel checks in WebKit during a guided turn and Chromium on mobile. A simulated missing bundle retained visible Denver and saved a session-linked note. Release 1750a38 verified healthy on staging and production.
+
+## 2026-11-01 · Denver answer ratings
+
+Denver now asks “How good is this answer?” on each even-numbered, nonempty completed answer in the named research session. Migration 0030 stores the ordinal on the Oracle turn in research_prod. Ratings use the feedback log with exact session, turn, conversation, timestamp and answer number. Retried writes are idempotent. Skip stores no rating. Browser and isolated PostgreSQL tests covered second/fourth cadence, new sessions, invalid owners, failed and clarification turns, retries and withdrawal. Production and staging verified at 4f697f2 with health 200.
+
+## 2026-11-01 · Reviewed Ecosystem sheet
+
+The private MeatCODE DB Agent Inbox supplies 14 experts to People and 6 events, 5 courses, 27 news/articles and 7 ecosystem items to Radar. The 2026-11-01 Google edition matched the Excel export on all 59 reviewed IDs (50 Approved plus 9 Merged). Migration 0029 creates a private snapshot on the dev and production neondb branches. Render serves it through its password- and flag-gated inbox API. Both branches verified the same digest. Daily 08:00 Codex Google Drive sync is active (sync-reviewed-meatcode-ecosystem-sheet). Private source data is not copied into Git. Published revision 9bca1bd was verified live with Ecosystem enabled.
+
+## 2026-11-01 · Denver attention and introduction
+
+Denver’s welcome types “I’m Denver, your meaty companion. What’s your name?” Both the card and the Oracle edge companion track the pointer. On the visible Oracle page, 20 seconds away from Denver closes his eyes and 90 seconds offers a dismissible shortcut to his note. An open note or welcome suspends the edge idle behavior. Isolated Chromium fixtures checked rendered eye movement, timer boundaries, draft retention, dismissal, name binding and mobile. Revision 79d4a41 verified healthy on staging and production.
+
+## 2026-11-01 · Denver welcome
+
+Denver now greets each new Oracle demo session from the top edge of its name card. The supplied sprite kit's portrait peek faces the name input. The greeting types progressively and appears immediately for reduced motion. Named tabs skip the introduction on reload. Staging and production both served 4b51bcd with healthy responses. Browser fixtures verified typing, accessible description, mobile fit, failed saves, session isolation and the note handoff.
+
+## 2026-10-31 · Denver research storage
+
+Denver uses four active research tables: sessions, events, oracle_turns and feedback. Migration 0028 on the dedicated production research database keeps a withdrawn session anonymous and rejects late writes. Neither withdrawals nor clarity_exports is required for intake or clean installs. Existing archives were not dropped. The name is the tester’s self-reported label for this particular tab session.
+
+Isolated PostgreSQL tests covered a clean four-table install, repeated migration, preservation of older withdrawal markers across a rolling upgrade, named-note/event linkage, repeat delivery, late requests and the 90-day deletion-marker boundary. No synthetic production records were submitted. Release 4cdb2ae is live on staging and production; both public version/health checks passed.
+
+## 2026-10-31 · Codex · Persistent Denver edge companion and research notes
+
+Implemented actual Denver viewport companion on Oracle, not just the welcome image. It remains
+visible for previously named sessions; uses supplied pixel rig/motions, a transparent host and
+pointer pass-through, with hover/tap/keyboard note opening and reduced-motion support.
+`/api/research/note` stores unrated first-party feedback linked to the immutable named session,
+server submission time, opening/submission elapsed times and server-validated available
+conversation/turn/event anchors. Missing context is explicit; foreign-session anchors rejected.
+Failed saves retain drafts and retry IDs; success only after server ACK. Notes show in the private
+dashboard with name/session and exact available anchors. Separate Oracle action prepares a draft
+without overwriting another draft or automatically sending it. Real request lifecycle drives states.
+
+Migrations0026 (feedback source/context and nullable rating constrained to notes) and0027
+(production-only checks) applied. During this task withdrawals/clarity_exports were missing AGAIN
+after the earlier verified repair; restored idempotently using0025, then verified six production
+checks. User was asked whether concurrent cleanup is running; no answer required for UI progress.
+No synthetic production research rows were written. Superseded by migration 0028: neither archive is required by current intake.
+
+Validation:86 backend tests with7 live-only skips; full existing Oracle capture browser suite;
+focused local and scoped-release Denver tests (visible existing session, mobile, keyboard,
+reduced motion, draft handoff, note failures/retry/context); dashboard note display/escaping.
+Live sourceca9a5dc52d5a0c8d8a9b55bb1ef6d0b94d946d1e on both dev and main.
+Staging dep-dbj01le417fc73acm9ng and production dep-dbj02mrbc2fs73ctrasg live; production
+/api/version exact revision and /api/health200 verified. Seven actual dashboard queries passed
+through the production reader in a read-only transaction. Authenticated production note submission
+was not seeded; browser submission flows used intercepted fixtures.
+Unrelated local browser/history changes remain unpublished. See DENVER_CHARACTER_KIT.md.
+
+## 2026-10-31 · Codex · Denver kit received and naming corrected
+
+Received /Users/lior/Downloads/denver-character-kit.zip; preserved all 13 files in
+UI-UX Designer/character-kit/2026-10-31-denver/denver-kit/. Reviewed the full guide,
+manifest, HTML guide/example, JS rig/motions/component and visual references.
+Denver is the canonical name; “01 / Soft” was an earlier variation label, not his name.
+Kit supplies a 96×96 original rig, 16 motions, 128 sampled poses, transparent front/edge
+art, GIF, personality/voice and a reusable component. It has no storage/network integration.
+
+Welcome now uses supplied Denver front art, visible “Hi… I’m Denver.” and only the required
+name input. Session binding/ACK behavior retained; isolated browser fixture passed including
+retry, reload, duplicate tabs, same names, chat linkage and mobile. Scoped source17663cc8;
+production verified live:17663cc8d24f40eee9c7e42788cbd5e6fc327984,
+Render dep-dbivo4bncjis73d20170; /api/version and /api/health 200. No research schema/capture-policy changes in this correction.
+
+See platform_docs/DENVER_CHARACTER_KIT.md for the review and remaining integration contract:
+transparent actual-edge host, pointer pass-through, reduced motion, note ACK lifecycle,
+separate research-note vs Oracle handoff, exact event/turn anchors. The preview component
+is NOT yet mounted or wired in production; the supplied final kit is no longer pending receipt.
+
+## 2026-10-31 · Codex · Oracle names bound to individual research sessions
+
+Implemented name-only Soft welcome for production demo Oracle, durable server acknowledgement,
+retry on failure, reload persistence and Web Lock isolation for duplicated tabs. The existing
+sessions.tester_label is immutable per session; identical names stay separate. Dashboard joins
+show the same safe session reference beside names across journeys, events and feedback. Names
+remain first-party. Release is scoped to remote ca8709b; unrelated local Oracle-history/browser
+identity work remains unpublished. Source a50feceb plus repair record 7307cea.
+
+Live schema preflight found feedback/withdrawals/clarity_exports missing in research-logs /
+research_prod. Migration 0025 restored those legacy dependencies additively after a rolled-back
+dry run. Existing 3 sessions, 147 events and 4 Oracle turns preserved; writer/reader privileges
+and joins verified. No synthetic production rows. The previously documented research_dev DB
+is now absent; production-only intake remains enforced. Missing historical records cannot be
+reconstructed. Scientific data untouched.
+
+Validation: 81 backend tests (7 live-only skips), full local and scoped-release Oracle Chromium
+fixtures, focused name/retry/reload/duplicate-tab/mobile fixture, dashboard escaping and session
+reference browser fixture. Full designer animation/hover-note kit and exact note-to-turn anchors
+are still pending. See platform_docs/SESSION_NAMES.md. Production live: 7307cea63695e221476f2d7844125d6bd73c9683; Render dep-dbiugctg1s2s73fd0efg.
+Production /api/version and /api/health returned 200; Dashboard OFF prod / ON dev.
+Authenticated hosted form submission was not seeded; browser submission flow was tested with
+intercepted fixtures and live database schema/role checks verified separately.
+
+## 2026-10-29 22:51 UTC · Codex · Red patty character kit — concept assets
+
+Created UI-UX Designer/character-kit/2026-10-29-patty with a transparent hero,
+character artboard (four views, five expressions, hide/peek/anticipate/jump/settle),
+animation handoff, full built-in image-generation prompts, and a ZIP package.
+User reference: Cut the Rope Magic appeal and supplied screen-edge peeking image.
+Hero RGBA transparency checked; board visually reviewed. This is flattened concept
+art, not a rig or production animation. No platform integration or deployment.
+Future motion work can use the documented state transitions and layer hierarchy.
+
 # PROJECT_STATE — MeatCODE
+
+## 2026-10-29 · Codex · Two additional icon styles — design alternatives only
+
+Generated geometric-emblem and organic-ink variants in the same light ivory/teal meat-and-molecule
+scope. Saved app/assets/meatcode-icon-geometric.png and app/assets/meatcode-icon-organic.png.
+Prompts in platform_docs/ORACLE_V2_NOTES.md; built-in image generator used. Inspected both outputs.
+No code, production asset reference, Release Center flag, commit or deployment changed.
+
+
+## 2026-10-29 · Codex · Light line-art avatar revision
+
+User requested a light-themed, minimal line-art meat icon. Generated an ivory/seaweed-teal steak
+outline joining molecular nodes with the built-in image tool; master app/assets/meatcode-avatar-line-art.png,
+optimized default app/assets/meatcode-avatar.jpg. Image-only sourcec36810226c50fc2902c1e61233d9378f531be58f;
+blob428894b0ca89b6cd18c7dab5ed575caa4a61e54a verified. Existing avatar chooser/reset browser fixture
+passed; no new code/settings/capture changes. Staging dep-dbhskk7avr4c73d3dfb0 verified live, then main
+fast-forwarded to the same revision. Production dep-dbhsl9nf3r2c7383cr2g is live; /api/version verified c36810226c50. Personal browser
+uploads are preserved. Prompt and asset details in platform_docs/ORACLE_V2_NOTES.md.
+
+
+## 2026-10-29 · Codex · Word v2 notes implemented and live on production
+
+Applied Sweet Memories/v2 notes.docx: shorter Oracle welcome, Curated/Responsive/Human Validated
+cards with single-line qualified subtext, new generated seaweed-teal/meat molecular avatar,
+click-to-change browser-local PNG/JPEG/WebP image with reset, passive Demo testing footer, separate
+Testing settings preserving privacy/exclusion controls, DEMO brand label controlled by demo_badge,
+avatar controlled by meatcode_avatar, circular delete revealing cross on hover/focus/touch.
+Capture policy and database unchanged. Original generated icon is not an official GFI logo.
+Built-in image generation; optimized asset app/assets/meatcode-avatar.jpg, checksum verified.
+Source2c833239 tested on dev then fast-forwarded main. Render dev dep-dbhrj9h42hec73btr8f0,
+prod dep-dbhrk1h42hec73btsi80. Both live endpoints now2c8332398501; demo/avatar ON on both,
+Dashboard OFF prod/ON dev. V2 Chromium fixture passed;4 dashboard flag tests;55 backend tests
+(3 live-only skips). No model invocation/research query. Authenticated hosted UI not exercised.
+Details/prompt: platform_docs/ORACLE_V2_NOTES.md; private audit data/verification/oracle-v2-2026-10-29.json.
+
+
+## 2026-10-29 21:03 UTC · Codex · Dashboard / Release Center synchronization — live
+
+User confirmed My Workspace for Render. Narrow fix18c83412 was deployed to dev, then fast-forwarded
+to main after staging verification. Render dev dep-dbhr7g29lscs738s1cmg and prod
+ dep-dbhr8mfb9u1s73cmp480 are live. Both /api/version endpoints report18c83412ae8c; production
+live_testing_dashboard=false, development=true. Navigation/card visibility and dashboard
+page/HEAD/read-only APIs now honor that flag. Capture policy, retained research data and credentials
+are unchanged. Routing/backend/browser fixtures passed; no authenticated hosted dashboard request
+was performed because local site credentials were unavailable. Runtime revision and flags verified.
+Details: platform_docs/DASHBOARD_FLAG_SYNC.md; ignored data/verification/dashboard-flag-sync-2026-10-29.json.
+
+
+## 2026-10-29 · Codex · Dashboard flag enforcement — staged, not yet live
+
+Fixed unconditional topbar Dashboard links and unguarded dashboard routes. Current environment's
+live_testing_dashboard now gates the button, Dev Area card, HTML/HEAD and dashboard/read-only APIs.
+Registry remains dev ON / prod OFF; production collection and retention are unaffected.
+Four routing tests, research backend tests and browser ON/OFF fixture passed. Scoped source commit
+18c83412ae8c6d354127850040af754f36d50e39 pushed to dev using lease-protected GitHub API; no unrelated
+files published. Staging runtime remains old d52c422; production promotion pending staging deploy.
+Render workspace confirmation requested per connector requirement. See platform_docs/DASHBOARD_FLAG_SYNC.md.
+
 
 ## 2026-10-29 · Project Coordinator · Production-only log cache and internal/browser controls — live
 
@@ -906,3 +1285,157 @@ Lior's 19 open Asana tasks and the evidence for each are in `ASANA_SNAPSHOT.md` 
 - **2026-10-12 13:00** — Yochai meets Prof. Yoav Ram (TAU, Sherman 328); Lior invited. Ram hasn't replied to Lior's 2026-10-05 email.
 - **Next 2 weeks** — Daniel scheduling: WUR simulator-validation meeting (Pablo, Prof. Fogliano, Bei Wang) and an AKA Foods Atlas pilot call.
 - **Weekly Core Sync** — Sundays 12:30 (Yochai, Daniel; Lior optional).
+
+
+## 2026-10-29 · Codex · Three pixel mascot concepts
+
+User steered from detailed 3D kit to simple 8/16-bit Meat Boy-inspired exploration.
+Created UI-UX Designer/character-kit/2026-10-29-pixel/three-directions.png with
+Block, Round, Wild; prompt and status in sibling README.md. Recommended Round;
+await user selection for iterative refinement. Concept art only; no deployment.
+
+
+## 2026-10-29 · Codex · Round mascot widened
+
+User chose Round. Created three wider/plumper proportion variants in
+UI-UX Designer/character-kit/2026-10-29-pixel/round-wide-variants.png; prompt in
+ROUND-ITERATION.md. Await preference for refinement; no production changes.
+
+
+## 2026-10-30 · Codex · Extra Chonky patty treatments
+
+User selected C / Extra Chonky. Generated Seared, Marbled, Grilled surface
+treatments in UI-UX Designer/character-kit/2026-10-29-pixel/chonky-patty-treatments.png.
+Prompt in PATTY-TREATMENTS.md. Original preserved; no production changes.
+
+
+## 2026-10-30 · Codex · Grilled mascot refinement
+
+User chose C3 / Grilled. Saved stronger sear and intersecting grill-mark concept at
+UI-UX Designer/character-kit/2026-10-29-pixel/grilled-patty-v2.png, with prompt in
+GRILLED-V2.md. Visually reviewed; earlier versions retained. No production changes.
+
+
+## 2026-10-30 · Codex · C3 overall design refinements
+
+User preferred original C3 over heavier grilling. Created Soft, Curious, Bold
+variants in UI-UX Designer/character-kit/2026-10-29-pixel/c3-character-refinements.png.
+Prompt/status in C3-REFINEMENTS.md. Await selection; no production changes.
+
+
+## 2026-10-30 · Codex · Soft pixel character kit
+
+User selected 01 / Soft and requested its kit. Created
+UI-UX Designer/character-kit/2026-10-30-soft with artboard (four views, five
+expressions, six edge states), transparent neutral PNG, motion/design handoff,
+full prompts and verified ZIP. PNG alpha verified. Concept artwork, not a rig
+or aligned animation atlas. Selected Soft supersedes prior 3D/heavy-sear
+directions. No platform integration or deployment; prior designs preserved.
+
+
+## 2026-10-30 · Codex · Soft working motion kit and peeking prototype
+
+Created UI-UX Designer/character-kit/2026-10-30-soft-motion: deterministic
+96x64 pixel rig, ten motion clips, real viewport-edge peek/hop/wave/retreat,
+left/right controls, scrubbing and speed controls. Exports: ten transparent
+atlases with timing/edge-placement manifests, ten GIFs, full peeking GIF,
+self-contained offline preview and ZIP. Local Chromium checks passed for hover,
+sustained entry, retreat, cancellation, Escape, disabled state, left mirroring,
+reduced motion and responsive layout; every frame checked for border clipping.
+Sprite is an editable redraw of selected Soft, not exact generated-raster extraction.
+No production integration, flags, analytics, GitHub or deployment changed.
+
+
+## 2026-10-30 · Codex · Three screen-edge handhold peeks
+
+Extended Soft motion kit with grip_lean, grip_pull and grip_shy. Fingers anchor
+to the viewport while the body translates/tilts; body retreats before fingers
+release. Added peek-style selector and made one-hand lean the default live
+interaction. Original hop remains selectable. Rebuilt self-contained preview,
+13 transparent atlases/manifests and GIFs, and current ZIP; prior ZIP preserved
+as v1. Local Chromium verified all original behaviors plus new grips, hover
+hold/release and reduced-motion still pose. Three pose previews inspected.
+Files: UI-UX Designer/character-kit/2026-10-30-soft-motion/. No production changes.
+
+
+## 2026-10-30 · Codex · Cute mitten hand refinement
+
+Replaced segmented fingers on all three edge-holding poses with single rounded
+pixel mitten hands, preserving anchored contact and existing motion timing.
+Updated preview copy and motion notes; refreshed atlases, GIFs and kit package.
+Files: UI-UX Designer/character-kit/2026-10-30-soft-motion/. No production changes.
+
+
+## 2026-10-30 · Codex · Three full-body peeking mechanisms
+
+Added A sideways lean (~69-degree turn), B full-body swing with visible feet,
+and C low crouch/rise. Mitten handholds remain viewport anchored. Added a
+synchronized comparison with individual live-edge launch buttons, and exported
+three-peeking-tests.gif. Expanded kit to 16 atlases/manifests/GIFs. Local Chromium
+checks passed, including all six grip variants and frame-boundary checks; three
+new silhouettes visually inspected. Refreshed offline preview and ZIP.
+Location: UI-UX Designer/character-kit/2026-10-30-soft-motion/. No production change.
+
+## 2026-10-30 · Oracle history persistence
+
+Oracle product history now has a canonical server layer separate from research telemetry:
+`product_history.browser_clients`, `oracle_conversations`, and `oracle_turns` on both scientific
+Neon environments. A private browser UUID is hashed before storage; the raw token never enters
+Neon. New questions, full completed answers, source IDs, titles and pin state sync while the
+existing localStorage history remains a bounded offline/UI mirror. Removing a sidebar entry
+archives the canonical conversation instead of erasing its turns. `user_research` behavior is
+unchanged and receives full chat text only under its existing explicit/demo research policy.
+
+
+## 2026-10-30 · Codex · Corrected edge-parallel peeking composition
+
+User rejected rotation/swing variants. Rebuilt default A/B/C with a dedicated
+side-peeking drawing: vertical patty slice partly occluded by the viewport,
+stacked eyes beside the edge and a mitten below. No rotation or visible feet.
+Existing IDs retained, labels changed to Reference peek / Closer look / Shy
+double-take. Updated comparison, source, exports, README and offline preview.
+Chromium suite and canvas boundary checks passed; corrected A pose visually
+reviewed. Source: UI-UX Designer/character-kit/2026-10-30-soft-motion/.
+No production change.
+
+## 2026-10-30 · Browser-level research identity
+
+The workspace now uses one consented random browser pseudonym for canonical Oracle history,
+`user_research.sessions.user_ref`, and Microsoft Clarity custom user identity. Multiple same-origin
+tabs share that browser pseudonym but retain independent `session_id` values for ordering, withdrawal
+and concurrency. This does not claim that an IP address, another browser/device, private browsing, or
+cleared site storage is the same human; individual accounts are still required for cross-device person
+identity. Code and browser regressions pass. Deployment and the additive production research index in
+`0024_browser_user_identity.sql` remain pending; the application writer cannot run DDL.
+
+
+### 2026-11-02 — DD expert-directory import
+Production neondb.public.experts now has 3,225 experts: 96 new records plus 6 matched records enriched, covering all 102 approved directory entries. Six unresolved identities held out. Existing category enums retained; classification rationale, source URLs and verification caveats stored in notes/keywords. No fabricated relevance scores; current API hides unscored experts, so database import does not guarantee immediate platform-list visibility. Dry-run replay verified all 102 unchanged. Details: AGENT_UPDATE_LOG.md and scripts/imports/import_expert_directory_dd.py.
+
+
+### 2026-11-03 — Oracle new-chat controls live
+New chat banner sits at the top of the Oracle sidebar; clicking any MeatCODE header wordmark returns to Oracle home with a fresh chat. Saved history is preserved. Drafts/attachment preview are cleared and the previous browser request cancelled. UI and research-client browser regressions passed; development/production both verified 4f7e2f31e43e.
+
+
+### 2026-11-03 — Denver idle check-in live
+Denver asks “Still there?” after 30 seconds without page interaction on Oracle. I’m here resets, Leave a note opens the existing editor, dismissal avoids repeat until activity. Quiet during pending answers, notes/ratings/dialogs and hidden tabs; no new telemetry or model requests. Tested with accelerated Chromium clock; dev/prod both verified9741b78cf661. Editable delay: app/assets/denver/denver-widget.js, DENVER_IDLE_PROMPT_MS. Walkthrough: platform_docs/DENVER_IDLE_REMINDER.md.
+
+## 2026-11-04 · Live organization discovery
+Ecosystem now queries public.organizations for company and NGO discovery using Haiku semantic matching and database-grounded result cards. Production 33cc8b8 is live. Dev and production contain 112 organizations, including 75 new sourced records. Public source collections and the insert-only importer are in pipeline/ecosystem. Release details and verification are in AGENT_UPDATE_LOG.md.
+
+## 2026-11-17 15:57 UTC · Local GROBID inbox duplicate guard prepared
+
+Added `pipeline/grobid/batch_worker.py` for a local PDF inbox and pre-LightRAG paper identity gate. It checks PDF SHA-256, the paper DOI in the TEI header, normalized scientific body and substantial body overlap against its ledger and the existing five-document local LightRAG snapshot. Known repeats are skipped; missing DOI/uncertain identity is held for review; a timed-out submission is never blindly retried. Five focused tests pass, including same DOI in differently encoded PDFs and uncertainty after timeout. The ignored `data/grobid/inbox/` currently contains 10 existing PDFs; the first local check could not access GROBID from this session, so all 10 remain `retry_wait` and none were submitted to LightRAG or Neon. The live batch and background startup remain unverified. The current LightRAG config points its extraction LLM at a remote endpoint with a Claude-named model, rather than local Qwen; decide that model path before starting the batch. LightRAG native relation weight is not a distinct-paper support count; canonical projections must count validated unique paper IDs.
+
+## 2026-11-17 16:07 UTC · First local GROBID-to-LightRAG batch attempted
+
+With Lior's approval to use the configured remote extraction model, the ten PDFs in `data/grobid/inbox/` were processed through the duplicate guard. Three existing paper DOIs (275, 833, 857) were skipped without LightRAG submission; two papers (739, 806) were held because GROBID did not yield a reliable DOI in the paper header; five new papers (321, 381, 717, 790, 797) were parsed and accepted into LightRAG's background queue. All five then failed during entity/relation extraction with HTTP 401 (`Invalid Anthropic API Key`). A separate read-only validity check of the repo's other Anthropic credential also returned 401. LightRAG now has five pre-existing processed documents and five failed document records; graph, entity/relation vector and chunk files are byte-identical to the pre-batch backup at `data/backups/lightrag-before-grobid-batch-20261117/`. No Neon write or canonical promotion. The worker now stops new submissions after a failed extraction and submits at most one paper at a time in future runs. Next: repair the local LightRAG Anthropic key securely, restart that server, reprocess the five failed records, and verify the graph before resuming the inbox watcher.
+
+## 2026-11-17 21:02 UTC · Local GROBID-to-LightRAG pilot recovered and watcher active
+
+The local LightRAG environment now uses remote `claude-sonnet-4-6` extraction through Anthropic's endpoint, with local Ollama `bge-m3:latest` embeddings; `.env` is mode 0600 and the service binds to `127.0.0.1:9621`. The cloud credential was validated without printing it. The five failed extraction jobs were reprocessed under their original LightRAG track IDs. IDs 739 and 806 were held until publisher PDFs with matching title/header DOI replaced the problematic inputs; original files remain in ignored quarantine. Final pilot: seven new papers processed, three existing-paper DOI duplicates skipped, 12 LightRAG documents processed total, zero failed. Candidate graph: 6,089 nodes / 7,644 edges, up from 5,101 / 6,240. Graph size is not a quality or validation claim. Verified post-batch graph and ledger backup is under `data/backups/lightrag-after-grobid-batch-20261117/`; DOI-to-source mapping is `data/grobid/batch/source_map.csv`. GROBID and LightRAG health checks pass, and macOS LaunchAgent `com.meatcode.grobid-batch` is running the inbox watcher. Seven focused regression tests pass. The Mac and GROBID, LightRAG and Ollama services must be running for new PDFs to process. No Neon, canonical, or production graph write occurred. Direct LightRAG UI uploads still bypass the dedup gate; use `data/grobid/inbox/` for future PDFs. This setup was live-tested on ten PDFs, not on a hundred-paper load or scientific correctness.
+
+## 2026-11-19 15:50 UTC · Codex · Rebecca's PDFs staged for guarded overnight LightRAG ingestion
+
+Lior chose every PDF in Rebecca's shared Drive tree, including books and manuals. All 528 distinct PDFs (1,651,295,853 bytes) are in ignored `data/grobid/inbox/00_rebecca/`, ahead of ordinary inbox files; Drive provenance is in `data/grobid/batch/rebecca_drive_manifest.json`. Every file matched its expected byte size and PDF header. The worker's existing user pause remains in force until the scheduled overnight window; the always-on login watcher is not restored. Ledger currently has one Rebecca PDF submitted to LightRAG awaiting reconciliation, one executive summary held for missing reliable DOI, and 526 staged only. An earlier failed non-Rebecca LightRAG job recovered under its original track ID. None of the staged or held files is claimed as canonical knowledge. GROBID stopped unexpectedly during service checks; evening processing needs a healthy service. Automatic approval review rejected service restart/check calls because its usage limit was reached, so no further system change was made. See `pipeline/grobid/README.md`. Non-PDF spreadsheets require a separate parser. No Neon writes or Git publishing.
+

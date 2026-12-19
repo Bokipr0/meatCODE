@@ -1,0 +1,1800 @@
+From 73aab08f86f6ae9ed40fdd35ad7152c1ed27437e Mon Sep 17 00:00:00 2001
+From: Lior <noreply@example.com>
+Date: Sat, 12 Dec 2026 19:57:49 +0100
+Subject: [PATCH] Oracle: blind test of the two Oracles in one Ask box (switch
+ oracle_ab, off)
+
+Every question is answered by both engines (classic corpus Oracle and Knowledge
+Graph Oracle). The tester sees one answer; after every two answers the next
+question shows both side by side as Answer A and Answer B. A banner under the
+pair asks which is preferred; the tester clicks the answer they prefer (it
+highlights on hover) and a small note pop-up submits the choice. The preferred
+engine is the visible one until the next vote. A welcome pop-up asks agreement
+first. The page is never told which engine wrote an answer, both answers go
+through one format, and the graph engine is told not to name its evidence
+store. Both answers, the A/B mapping and every vote are stored in schema
+oracle_ab (migration 0046, staging database). Graph Oracle tab hidden while the
+switch is on.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ Release Center/features.json     |  15 +
+ app/assets/oracle-ab.css         | 191 +++++++++++
+ app/assets/oracle-ab.js          | 371 +++++++++++++++++++++
+ app/meatcode_mockup.html         |  19 ++
+ db/migrations/0046_oracle_ab.sql |  69 ++++
+ platform_docs/ORACLE_AB_TEST.md  |  69 ++++
+ server/meatcode_server.py        |  22 +-
+ server/oracle_ab.py              | 548 +++++++++++++++++++++++++++++++
+ tests/test_oracle_ab.py          | 352 ++++++++++++++++++++
+ 9 files changed, 1655 insertions(+), 1 deletion(-)
+ create mode 100644 app/assets/oracle-ab.css
+ create mode 100644 app/assets/oracle-ab.js
+ create mode 100644 db/migrations/0046_oracle_ab.sql
+ create mode 100644 platform_docs/ORACLE_AB_TEST.md
+ create mode 100644 server/oracle_ab.py
+ create mode 100644 tests/test_oracle_ab.py
+
+diff --git a/Release Center/features.json b/Release Center/features.json
+index c6445cb..43025f5 100644
+--- a/Release Center/features.json	
++++ b/Release Center/features.json	
+@@ -498,6 +498,21 @@
+       "dev": true,
+       "prod": false
+     },
++    "oracle_ab": {
++      "label": "Blind test of the two Oracles (one Ask box)",
++      "description": "Every Oracle question is answered by both engines behind the scenes (the classic corpus Oracle and the Knowledge Graph Oracle). The tester sees one answer; after every two answers the next question shows both side by side as Answer A and Answer B and asks which is preferred. The preferred engine is the one shown until the next vote. The page never says which engine wrote an answer. A welcome pop-up asks agreement first.",
++      "kind": "feature",
++      "added": "2026-12-12",
++      "status": "preview",
++      "where": {
++        "screen": "Oracle (the Graph Oracle tab is hidden while this is on)",
++        "spot": "Welcome pop-up on entering the Oracle; answers in the thread; a side-by-side pair is voted by clicking the preferred answer, then a small note pop-up. POST /api/oracle-ab/state, /consent, /ask, /vote.",
++        "file": "server/oracle_ab.py · server/meatcode_server.py · app/assets/oracle-ab.js · app/assets/oracle-ab.css · app/meatcode_mockup.html · db/migrations/0046 · platform_docs/ORACLE_AB_TEST.md"
++      },
++      "note": "Staging only: production has no Knowledge Graph Oracle, keep prod off. Each question costs two answers. Both answers, the engine behind A and B, and every vote are stored in schema oracle_ab of the staging database. The guided questions and the process map are not used in this mode. ORACLE_AB_PAIR_AFTER on the server sets how many single answers come between two votes (default 2).",
++      "dev": false,
++      "prod": false
++    },
+     "mcp_graph_engine": {
+       "label": "MCP service: Graph Oracle retrieval",
+       "description": "The invited-collaborator MCP service (ChatGPT connector) searches the knowledge graph with the Graph Oracle's own retrieval: the whole hosted graph, search by meaning, name-match fallback. Before, it matched words on a small demo copy.",
+diff --git a/app/assets/oracle-ab.css b/app/assets/oracle-ab.css
+new file mode 100644
+index 0000000..ea2d8c5
+--- /dev/null
++++ b/app/assets/oracle-ab.css
+@@ -0,0 +1,191 @@
++/* Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · first version: welcome pop-up, answer cards and note pop-up of the blind Oracle test (switch oracle_ab).
++   Uses the page's own colour names (--wine, --surface, --line, --ink...), so it follows the current look and the
++   new look (ui_refresh) without separate rules. Every rule is scoped to .ab-* or to body.ff-oracle_ab. */
++
++/* The Graph Oracle tab is part of the one Ask box while the test is on. */
++body.ff-oracle_ab:not(.ab-declined) [data-mod-chip="graphoracle"] { display: none !important; }
++
++/* ── Buttons ─────────────────────────────────────────────────────────────────────────────────────────── */
++.ab-btn {
++  font: inherit; font-size: 14px; font-weight: 600; line-height: 1.2; cursor: pointer;
++  min-height: 40px; padding: 9px 16px; border-radius: 999px;
++  border: 1.5px solid var(--line-strong, #cfcfcf); background: var(--surface, #fff); color: var(--ink, #111);
++  transition: background .15s ease, border-color .15s ease, color .15s ease, transform .1s ease;
++}
++.ab-btn:hover { border-color: var(--wine, #367b88); }
++.ab-btn:active { transform: translateY(1px); }
++.ab-btn:disabled { opacity: .55; cursor: default; }
++.ab-btn:focus-visible, .ab-chip:focus-visible { outline: 3px solid var(--wine, #367b88); outline-offset: 2px; }
++.ab-btn.ab-primary { background: var(--wine, #367b88); border-color: var(--wine, #367b88); color: #fff; }
++.ab-btn.ab-primary:hover { background: var(--wine-deep, #265b64); border-color: var(--wine-deep, #265b64); }
++.ab-btn.ab-choice { background: var(--wine, #367b88); border-color: var(--wine, #367b88); color: #fff; min-width: 112px; }
++.ab-btn.ab-choice:hover { background: var(--wine-deep, #265b64); border-color: var(--wine-deep, #265b64); }
++.ab-btn.ab-quiet { background: transparent; color: var(--ink-dim, #4a4a4a); }
++.ab-btn.ab-link { border-color: transparent; background: transparent; color: var(--ink-dim, #4a4a4a); text-decoration: underline; padding-inline: 8px; }
++.ab-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
++
++/* ── Welcome pop-up ──────────────────────────────────────────────────────────────────────────────────── */
++.ab-welcome {
++  border: 0; padding: 0; border-radius: 20px; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px);
++  background: var(--surface, #fff); color: var(--ink, #111); box-shadow: 0 24px 64px rgba(0, 0, 0, .28); overflow: auto;
++}
++.ab-welcome::backdrop { background: rgba(17, 17, 17, .45); backdrop-filter: blur(2px); }
++.ab-welcome[open] { animation: ab-pop .22s ease-out; }
++.ab-welcome-box { margin: 0; padding: 28px 28px 22px; border-top: 6px solid var(--wine, #367b88); }
++.ab-eyebrow {
++  display: inline-block; font-family: var(--mono, ui-monospace, Menlo, monospace); font-size: 11px; font-weight: 500;
++  letter-spacing: .08em; text-transform: uppercase; padding: 4px 8px; border-radius: 4px;
++  background: var(--wine-mist, #dbedf0); color: var(--wine-deep, #265b64);
++}
++.ab-welcome h2 { margin: 14px 0 8px; font-size: 24px; line-height: 1.2; letter-spacing: -.2px; text-wrap: balance; }
++.ab-lead { margin: 0 0 16px; font-size: 15px; line-height: 1.5; color: var(--ink-dim, #4a4a4a); }
++.ab-points { list-style: none; margin: 0 0 16px; padding: 0; counter-reset: ab; display: grid; gap: 10px; }
++.ab-points li {
++  counter-increment: ab; display: grid; grid-template-columns: 30px 1fr; column-gap: 12px; align-items: start;
++  padding: 12px 14px; border-radius: 12px; background: var(--surface-2, #faf8f0);
++}
++.ab-points li::before {
++  content: counter(ab); grid-row: 1 / span 2; width: 30px; height: 30px; border-radius: 50%;
++  display: grid; place-items: center; font-weight: 700; font-size: 14px;
++  background: var(--wine, #367b88); color: #fff;
++}
++.ab-points b { font-size: 14.5px; }
++.ab-points span { grid-column: 2; font-size: 13.5px; line-height: 1.45; color: var(--ink-dim, #4a4a4a); }
++.ab-consent { margin: 0 0 18px; font-size: 12.5px; line-height: 1.5; color: var(--ink-faint, #5c5c5c); }
++.ab-welcome-error { margin: 0 0 12px; font-size: 13px; color: #a3261a; }
++.ab-welcome-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
++
++/* ── Answer cards ────────────────────────────────────────────────────────────────────────────────────── */
++.ab-turn { display: grid; gap: 14px; }
++.ab-compare-note {
++  margin: 0; padding: 10px 14px; border-radius: 10px; font-size: 14px; line-height: 1.45;
++  background: var(--wine-mist, #dbedf0); color: var(--wine-deep, #265b64);
++}
++.ab-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
++.ab-card {
++  min-width: 0; padding: 16px 18px; border-radius: 14px; border: 1.5px solid var(--line, #e4e4e4);
++  background: var(--surface, #fff); color: var(--ink, #111); transition: border-color .2s ease, opacity .2s ease, box-shadow .2s ease;
++}
++.ab-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
++.ab-tag {
++  font-family: var(--mono, ui-monospace, Menlo, monospace); font-size: 11.5px; font-weight: 500; letter-spacing: .06em;
++  text-transform: uppercase; padding: 4px 9px; border-radius: 4px; background: var(--bg-deep, #f3f3f3); color: var(--ink-dim, #4a4a4a);
++}
++.ab-pick { font-size: 12.5px; font-weight: 700; color: var(--wine-deep, #265b64); }
++.ab-short p, .ab-detail p { margin: 0 0 10px; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
++.ab-short p:last-child, .ab-detail p:last-child { margin-bottom: 0; }
++.ab-cite {
++  font-size: 10.5px; font-weight: 700; line-height: 1; margin-left: 2px; padding: 1px 4px; border-radius: 4px;
++  background: var(--wine-mist, #dbedf0); color: var(--wine-deep, #265b64); vertical-align: super;
++}
++.ab-more, .ab-sources { margin-top: 12px; border-top: 1px solid var(--line, #e4e4e4); padding-top: 10px; }
++.ab-more summary, .ab-sources summary {
++  cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--wine-deep, #265b64); min-height: 28px; display: flex; align-items: center; gap: 6px;
++  list-style: none;
++}
++.ab-more summary::-webkit-details-marker, .ab-sources summary::-webkit-details-marker { display: none; }
++.ab-more summary::before, .ab-sources summary::before { content: "+"; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--wine-mist, #dbedf0); font-weight: 700; }
++.ab-more[open] summary::before, .ab-sources[open] summary::before { content: "\2212"; }
++.ab-detail { margin-top: 10px; }
++.ab-sources ol { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 6px; }
++.ab-sources li { font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
++.ab-sources a { color: var(--wine-deep, #265b64); }
++.ab-meta { display: block; font-size: 12px; color: var(--ink-faint, #5c5c5c); }
++.ab-nosources { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line, #e4e4e4); font-size: 12.5px; color: var(--ink-faint, #5c5c5c); }
++.ab-card.ab-picked { border-color: var(--wine, #367b88); box-shadow: 0 0 0 3px var(--wine-mist, #dbedf0); }
++.ab-card.ab-passed { opacity: .62; }
++
++/* A pair: the answer itself is the button (Lior, 2026-12-12). */
++.ab-card.ab-selectable { cursor: pointer; position: relative; overflow: hidden; transition: border-color .2s ease, box-shadow .25s ease, transform .25s cubic-bezier(.2, .8, .2, 1), opacity .2s ease; }
++/* Hover highlight (Lior, 2026-12-12): the answer under the pointer lifts, its frame lights up with a soft pulse,
++   and one band of light passes across it. Also shown for keyboard focus. */
++.ab-card.ab-selectable:hover, .ab-card.ab-selectable:focus-visible {
++  border-color: var(--wine, #367b88); transform: translateY(-3px);
++  box-shadow: 0 0 0 3px var(--wine-mist, #dbedf0), 0 12px 28px rgba(0, 0, 0, .12);
++  animation: ab-glow 1.6s ease-in-out infinite;
++}
++.ab-card.ab-selectable::after {
++  content: ""; position: absolute; inset: 0 auto 0 0; width: 45%; pointer-events: none; opacity: 0;
++  background: linear-gradient(100deg, transparent, var(--wine-mist, #dbedf0) 50%, transparent);
++  transform: translateX(-120%) skewX(-12deg);
++}
++.ab-card.ab-selectable:hover::after, .ab-card.ab-selectable:focus-visible::after { animation: ab-sweep .7s ease-out 1; }
++.ab-card.ab-selectable > * { position: relative; z-index: 1; }
++.ab-card.ab-selectable:focus-visible { outline: 3px solid var(--wine, #367b88); outline-offset: 2px; }
++.ab-hint { font-size: 12.5px; font-weight: 600; color: var(--wine-deep, #265b64); opacity: .75; transition: opacity .2s ease, transform .25s ease; }
++.ab-card.ab-selectable:hover .ab-hint, .ab-card.ab-selectable:focus-visible .ab-hint { opacity: 1; text-decoration: underline; transform: translateX(-2px); }
++.ab-card.ab-selectable:hover .ab-tag, .ab-card.ab-selectable:focus-visible .ab-tag { background: var(--wine, #367b88); color: #fff; transition: background .2s ease, color .2s ease; }
++@keyframes ab-glow {
++  0%, 100% { box-shadow: 0 0 0 3px var(--wine-mist, #dbedf0), 0 12px 28px rgba(0, 0, 0, .12); }
++  50% { box-shadow: 0 0 0 6px var(--wine-mist, #dbedf0), 0 14px 32px rgba(0, 0, 0, .14); }
++}
++@keyframes ab-sweep {
++  0% { opacity: 0; transform: translateX(-120%) skewX(-12deg); }
++  25% { opacity: .55; }
++  100% { opacity: 0; transform: translateX(260%) skewX(-12deg); }
++}
++.ab-card.ab-picked .ab-hint { display: none; }
++
++/* ── Note pop-up after a choice ──────────────────────────────────────────────────────────────────────── */
++.ab-note {
++  border: 0; padding: 0; border-radius: 16px; width: min(420px, calc(100vw - 32px));
++  background: var(--surface, #fff); color: var(--ink, #111); box-shadow: 0 20px 56px rgba(0, 0, 0, .28);
++}
++.ab-note::backdrop { background: rgba(17, 17, 17, .35); }
++.ab-note[open] { animation: ab-pop .2s ease-out; }
++.ab-note-box { margin: 0; padding: 20px; display: grid; gap: 12px; border-top: 5px solid var(--wine, #367b88); }
++.ab-note h3 { margin: 0; font-size: 18px; line-height: 1.25; }
++.ab-note-lead { margin: 0; font-size: 14px; font-weight: 600; }
++.ab-note-lead span { font-weight: 400; font-size: 12.5px; color: var(--ink-faint, #5c5c5c); margin-left: 4px; }
++.ab-note textarea {
++  font: inherit; font-size: 14px; width: 100%; box-sizing: border-box; resize: vertical; padding: 9px 12px; border-radius: 10px;
++  border: 1.5px solid var(--line-strong, #cfcfcf); background: var(--surface, #fff); color: var(--ink, #111);
++}
++.ab-note-error { margin: 0; font-size: 13px; color: #a3261a; }
++.ab-note-actions { display: flex; justify-content: flex-end; gap: 10px; }
++
++/* ── Banner under a pair: the question and its explanation; stays in view while both answers are read ── */
++.ab-vote {
++  position: sticky; bottom: 12px; z-index: 5; display: grid; gap: 6px;
++  padding: 16px 18px; border-radius: 16px; background: var(--wine-deep, #265b64); color: #fff;
++  box-shadow: 0 12px 32px rgba(0, 0, 0, .22); animation: ab-rise .32s cubic-bezier(.2, .8, .2, 1);
++}
++.ab-vote-title { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.25; }
++.ab-vote-sub { margin: 3px 0 0; font-size: 13px; opacity: .85; }
++.ab-vote-status { margin: 0; font-size: 13.5px; }
++.ab-vote-status:empty { display: none; }
++.ab-vote.ab-voted { position: static; box-shadow: none; }
++@keyframes ab-rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
++
++.ab-why { display: grid; gap: 10px; }
++.ab-why-title { margin: 0; font-size: 14px; font-weight: 600; }
++.ab-why-title span { font-weight: 400; opacity: .75; margin-left: 4px; font-size: 12.5px; }
++.ab-chips { display: flex; flex-wrap: wrap; gap: 8px; }
++.ab-chip {
++  font: inherit; font-size: 13px; cursor: pointer; min-height: 34px; padding: 6px 13px; border-radius: 999px;
++  border: 1.5px solid var(--line-strong, #cfcfcf); background: transparent; color: inherit;
++}
++.ab-chip[aria-pressed="true"] { background: var(--wine, #367b88); border-color: var(--wine, #367b88); color: #fff; }
++.ab-why textarea {
++  font: inherit; font-size: 14px; width: 100%; box-sizing: border-box; resize: vertical; padding: 9px 12px; border-radius: 10px;
++  border: 1.5px solid var(--line-strong, #cfcfcf); background: var(--surface, #fff); color: var(--ink, #111);
++}
++.ab-why-actions { display: flex; justify-content: flex-end; }
++
++/* ── Thumb under a single answer ─────────────────────────────────────────────────────────────────────── */
++.ab-thumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink-dim, #4a4a4a); }
++.ab-thumbs .ab-btn { min-height: 34px; padding: 6px 14px; font-size: 13px; }
++.ab-thumbs .ab-why { flex-basis: 100%; color: var(--ink, #111); }
++
++@keyframes ab-pop { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
++@media (max-width: 760px) {
++  .ab-grid { grid-template-columns: 1fr; }
++  .ab-welcome-box { padding: 22px 18px 18px; }
++  .ab-welcome h2 { font-size: 21px; }
++}
++@media (prefers-reduced-motion: reduce) {
++  .ab-vote, .ab-welcome[open], .ab-note[open] { animation: none; }
++  .ab-btn, .ab-card { transition: none; }
++  .ab-card.ab-selectable:hover, .ab-card.ab-selectable:focus-visible { animation: none; transform: none; }
++  .ab-card.ab-selectable:hover::after, .ab-card.ab-selectable:focus-visible::after { animation: none; }
++}
+diff --git a/app/assets/oracle-ab.js b/app/assets/oracle-ab.js
+new file mode 100644
+index 0000000..bc8a485
+--- /dev/null
++++ b/app/assets/oracle-ab.js
+@@ -0,0 +1,371 @@
++/* Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · first version: blind test of the two Oracles in the Oracle's own Ask box (switch oracle_ab).
++   What it does (server/oracle_ab.py holds the rules):
++   - a welcome pop-up asks the tester to agree before the first question;
++   - a question goes to POST /api/oracle-ab/ask, which answers with one answer, or with two ("Answer A", "Answer B");
++   - two answers are shown side by side: the tester clicks the answer they prefer and a small note pop-up submits it
++     (2026-12-12, Lior: the answer itself is the button); one answer carries a small thumb;
++   - the page never learns which engine wrote an answer, so nothing here can show it.
++   The Oracle page calls MCOracleAB.needsWelcome() / welcome() / active() / ask() from askOracle(). Switch off, or
++   "Not now" in the pop-up: active() is false and the Oracle works exactly as before. */
++(function () {
++  'use strict';
++  var TOKEN_KEY = 'mc_oracle_ab_token_v1', DECLINED_KEY = 'mc_oracle_ab_declined_v1', CODE_KEY = 'mc_research_tester_code_v1';
++  var CONSENT_VERSION = '2026-12-12';
++  var state = { known: false, consented: false, loading: null };
++  var memoryToken = '';
++
++  var POSITIVE = [['more_accurate', 'More accurate'], ['better_sources', 'Better sources'], ['clearer', 'Clearer'],
++                  ['more_practical', 'More practical'], ['more_complete', 'More complete']];
++  var NEGATIVE = [['wrong', 'Wrong'], ['off_topic', 'Off topic'], ['unclear', 'Unclear'],
++                  ['too_long', 'Too long'], ['missing_source', 'Missing source']];
++
++  function read(store, key) { try { return store.getItem(key) || ''; } catch (e) { return ''; } }
++  function write(store, key, value) { try { store.setItem(key, value); } catch (e) { /* private window: kept in memory */ } }
++  function token() {
++    var value = read(window.localStorage, TOKEN_KEY) || memoryToken;
++    if (!/^[A-Za-z0-9_-]{16,100}$/.test(value)) {
++      var bytes = new Uint8Array(24);
++      (window.crypto || window.msCrypto).getRandomValues(bytes);
++      value = Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
++      memoryToken = value;
++      write(window.localStorage, TOKEN_KEY, value);
++    }
++    return value;
++  }
++  function testerCode() {
++    var code = read(window.localStorage, CODE_KEY);
++    return /^[A-Za-z0-9_-]{1,40}$/.test(code) ? code : undefined;
++  }
++  function switchOn() { return document.body.classList.contains('ff-oracle_ab'); }
++  function declined() { return read(window.sessionStorage, DECLINED_KEY) === '1' || document.body.classList.contains('ab-declined'); }
++  function active() { return switchOn() && !declined(); }
++  function escape(text) {
++    return String(text == null ? '' : text).replace(/[&<>"']/g, function (c) {
++      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
++    });
++  }
++  function post(action, body, extraHeaders) {
++    var headers = Object.assign({ 'Content-Type': 'application/json', 'X-AB-Session': token() }, extraHeaders || {});
++    return fetch('/api/oracle-ab/' + action, { method: 'POST', credentials: 'same-origin', headers: headers,
++      body: JSON.stringify(Object.assign({ tester_code: testerCode() }, body || {})) })
++      .then(function (res) {
++        return res.json().catch(function () { return {}; }).then(function (data) { return { status: res.status, ok: res.ok, data: data }; });
++      });
++  }
++
++  /* ── Welcome pop-up ─────────────────────────────────────────────────────────────────────────────────── */
++  function loadState() {
++    if (!state.loading) {
++      state.loading = post('state').then(function (reply) {
++        state.known = reply.ok;
++        state.consented = !!(reply.ok && reply.data.consented);
++        if (!reply.ok) state.loading = null;
++      }).catch(function () { state.loading = null; });
++    }
++    return state.loading || Promise.resolve();
++  }
++  function needsWelcome() { return active() && !state.consented; }
++
++  var dialog = null, afterWelcome = null;
++  function buildWelcome() {
++    dialog = document.createElement('dialog');
++    dialog.className = 'ab-welcome';
++    dialog.setAttribute('aria-labelledby', 'abWelcomeTitle');
++    dialog.innerHTML =
++      '<form method="dialog" class="ab-welcome-box">' +
++        '<span class="ab-eyebrow">Oracle test round</span>' +
++        '<h2 id="abWelcomeTitle">Help us find the better Oracle</h2>' +
++        '<p class="ab-lead">MeatCODE has two ways of answering a question. In this round you help us compare them.</p>' +
++        '<ol class="ab-points">' +
++          '<li><b>Ask as usual.</b><span>Your answer may come from either one. We do not say which.</span></li>' +
++          '<li><b>Now and then, two answers.</b><span>They appear side by side as Answer A and Answer B. Tell us which you prefer.</span></li>' +
++          '<li><b>Your choice counts.</b><span>The next answers come from the one you preferred, until the next comparison.</span></li>' +
++        '</ol>' +
++        '<p class="ab-consent">Your questions, the answers and your choices are saved for the MeatCODE team, to improve the Oracle. ' +
++          'Please do not enter confidential information.</p>' +
++        '<p class="ab-welcome-error" role="alert" hidden></p>' +
++        '<div class="ab-welcome-actions">' +
++          '<button type="button" class="ab-btn ab-quiet" data-ab="later">Not now</button>' +
++          '<button type="button" class="ab-btn ab-primary" data-ab="agree">I agree, start</button>' +
++        '</div>' +
++      '</form>';
++    document.body.appendChild(dialog);
++    dialog.addEventListener('cancel', function (event) { event.preventDefault(); decline(); });
++    dialog.querySelector('[data-ab="later"]').addEventListener('click', decline);
++    dialog.querySelector('[data-ab="agree"]').addEventListener('click', agree);
++  }
++  function closeWelcome() {
++    if (dialog && dialog.open) dialog.close();
++    var next = afterWelcome; afterWelcome = null;
++    if (typeof next === 'function') next();
++  }
++  function decline() {
++    write(window.sessionStorage, DECLINED_KEY, '1');
++    document.body.classList.add('ab-declined');
++    closeWelcome();
++  }
++  function agree() {
++    var button = dialog.querySelector('[data-ab="agree"]'), error = dialog.querySelector('.ab-welcome-error');
++    button.disabled = true; error.hidden = true;
++    post('consent', { agree: true, version: CONSENT_VERSION }).then(function (reply) {
++      if (!reply.ok) throw new Error('refused');
++      state.consented = true; state.known = true;
++      closeWelcome();
++    }).catch(function () {
++      error.textContent = 'That could not be saved. Check your connection and try again.';
++      error.hidden = false;
++    }).then(function () { button.disabled = false; });
++  }
++  /* Shows the pop-up; `then` runs once the tester agreed or chose "Not now". */
++  function welcome(then) {
++    if (!dialog) buildWelcome();
++    if (typeof then === 'function') afterWelcome = then;
++    if (dialog.open) return;
++    if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', '');
++    var first = dialog.querySelector('[data-ab="agree"]');
++    if (first) first.focus();
++  }
++  function onOracleScene() { return location.hash === '' || location.hash === '#' || location.hash === '#oracle'; }
++  function maybeWelcome() {
++    if (!active() || !onOracleScene()) return;
++    loadState().then(function () {
++      if (state.known && needsWelcome() && onOracleScene() && !(dialog && dialog.open)) welcome();
++    });
++  }
++
++  /* ── Answers ────────────────────────────────────────────────────────────────────────────────────────── */
++  function prose(text) {
++    return String(text || '').split(/\n{2,}/).map(function (part) {
++      var html = escape(part.trim()).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/\*([^*\n]+)\*/g, '<em>$1</em>').replace(/\n/g, '<br>').replace(/ ?\[(\d{1,2})\]/g, '<sup class="ab-cite">$1</sup>');
++      return html ? '<p>' + html + '</p>' : '';
++    }).join('');
++  }
++  function plain(answer) {            // for the saved conversation: no citation marks (they mean nothing outside this card)
++    return [answer.short, answer.detail].filter(Boolean).join('\n\n').replace(/\[\d{1,2}\]/g, '').replace(/\*+([^*\n]+)\*+/g, '$1').replace(/[ \t]+([.,;:])/g, '$1');
++  }
++  function card(answer, label) {
++    var sources = (answer.sources || []).map(function (s) {
++      var title = escape(s.title), safe = /^https?:\/\//i.test(s.url || '');
++      return '<li value="' + Number(s.n) + '">' + (safe ? '<a href="' + escape(s.url) + '" target="_blank" rel="noopener noreferrer">' + title + '</a>' : title) +
++        (s.meta ? '<span class="ab-meta">' + escape(s.meta) + '</span>' : '') + '</li>';
++    }).join('');
++    return '<article class="ab-card" data-slot="' + escape(answer.slot) + '">' +
++      '<header class="ab-card-head"><span class="ab-tag">' + escape(label) + '</span><span class="ab-pick" hidden>Your pick</span></header>' +
++      '<div class="ab-short">' + prose(answer.short) + '</div>' +
++      (answer.detail ? '<details class="ab-more"><summary>Show the supporting detail</summary><div class="ab-detail">' + prose(answer.detail) + '</div></details>' : '') +
++      '<details class="ab-sources"' + (sources ? '' : ' hidden') + '><summary>Sources (' + (answer.sources || []).length + ')</summary><ol>' + sources + '</ol></details>' +
++      (sources ? '' : '<p class="ab-nosources">No sources were cited for this answer.</p>') +
++    '</article>';
++  }
++  function chips(list) {
++    return list.map(function (item) {
++      return '<button type="button" class="ab-chip" data-reason="' + item[0] + '" aria-pressed="false">' + item[1] + '</button>';
++    }).join('');
++  }
++  function sendVote(turnId, choice, extra) {
++    return post('vote', Object.assign({ turn_id: turnId, choice: choice }, extra || {})).then(function (reply) {
++      if (!reply.ok) throw new Error('refused');
++    });
++  }
++  /* The second step of a vote: optional reasons and a few words. `box` is the banner or the thumb row. */
++  function reasonsStep(box, turnId, choice, list, done) {
++    var step = document.createElement('div');
++    step.className = 'ab-why';
++    step.innerHTML = '<p class="ab-why-title">What made the difference? <span>Optional</span></p>' +
++      '<div class="ab-chips">' + chips(list) + '</div>' +
++      '<label class="ab-sr" for="abWhy' + turnId + '">Anything to add</label>' +
++      '<textarea id="abWhy' + turnId + '" rows="2" maxlength="1000" placeholder="Anything to add? (optional)"></textarea>' +
++      '<div class="ab-why-actions"><button type="button" class="ab-btn ab-primary" data-ab="send">Send</button></div>';
++    box.appendChild(step);
++    step.addEventListener('click', function (event) {
++      var chip = event.target.closest('.ab-chip');
++      if (chip) chip.setAttribute('aria-pressed', chip.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
++    });
++    step.querySelector('[data-ab="send"]').addEventListener('click', function () {
++      var picked = Array.prototype.map.call(step.querySelectorAll('.ab-chip[aria-pressed="true"]'), function (c) { return c.dataset.reason; });
++      var comment = step.querySelector('textarea').value.trim();
++      var button = this; button.disabled = true;
++      (picked.length || comment ? sendVote(turnId, choice, { reasons: picked, comment: comment }) : Promise.resolve())
++        .then(function () { step.remove(); done(); })
++        .catch(function () { button.disabled = false; button.textContent = 'Try again'; });
++    });
++  }
++  /* The small note pop-up that follows a choice. `send(reasons, comment)` stores the vote; `cancel()` runs when the
++     tester closes it without sending. */
++  function notePopup(title, lead, list, send, cancel) {
++    var note = document.createElement('dialog');
++    note.className = 'ab-note';
++    note.setAttribute('aria-labelledby', 'abNoteTitle');
++    note.innerHTML = '<form method="dialog" class="ab-note-box">' +
++      '<h3 id="abNoteTitle">' + escape(title) + '</h3>' +
++      '<p class="ab-note-lead">' + escape(lead) + ' <span>Optional</span></p>' +
++      (list.length ? '<div class="ab-chips">' + chips(list) + '</div>' : '') +
++      '<label class="ab-sr" for="abNoteText">Your note</label>' +
++      '<textarea id="abNoteText" rows="3" maxlength="1000" placeholder="Add a short note (optional)"></textarea>' +
++      '<p class="ab-note-error" role="alert" hidden></p>' +
++      '<div class="ab-note-actions">' +
++        '<button type="button" class="ab-btn ab-quiet" data-ab="cancel">Cancel</button>' +
++        '<button type="button" class="ab-btn ab-primary" data-ab="submit">Submit</button>' +
++      '</div></form>';
++    document.body.appendChild(note);
++    var sent = false, error = note.querySelector('.ab-note-error'), submit = note.querySelector('[data-ab="submit"]');
++    function close() { if (note.open) note.close(); note.remove(); if (!sent && typeof cancel === 'function') cancel(); }
++    note.addEventListener('cancel', function (event) { event.preventDefault(); close(); });
++    note.addEventListener('click', function (event) {
++      if (event.target === note) return close();                    // a click on the dimmed page around the box
++      var chip = event.target.closest('.ab-chip');
++      if (chip) chip.setAttribute('aria-pressed', chip.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
++    });
++    note.querySelector('[data-ab="cancel"]').addEventListener('click', close);
++    submit.addEventListener('click', function () {
++      var picked = Array.prototype.map.call(note.querySelectorAll('.ab-chip[aria-pressed="true"]'), function (c) { return c.dataset.reason; });
++      submit.disabled = true; error.hidden = true;
++      send(picked, note.querySelector('textarea').value.trim()).then(function () { sent = true; close(); })
++        .catch(function () {
++          error.textContent = 'That could not be saved. Check your connection and try again.';
++          error.hidden = false; submit.disabled = false;
++        });
++    });
++    if (typeof note.showModal === 'function') note.showModal(); else note.setAttribute('open', '');
++    submit.focus();
++  }
++  /* A pair is voted on by clicking the preferred answer itself; a small note pop-up then submits the choice.
++     The banner under the pair only asks and explains; it has no buttons, so there is no tie / both poor / skip
++     control: a tester who prefers neither simply asks on. */
++  function voteBanner(holder, turnId, shownAt) {
++    var banner = document.createElement('section');           // the question and its explanation; no buttons (Lior, 2026-12-12)
++    banner.className = 'ab-vote';
++    banner.setAttribute('aria-label', 'Which answer do you prefer?');
++    banner.innerHTML =
++      '<div class="ab-vote-ask"><p class="ab-vote-title">Which answer do you prefer?</p>' +
++        '<p class="ab-vote-sub">Click the answer you prefer. Your next answers will come from it.</p></div>' +
++      '<p class="ab-vote-status" role="status" aria-live="polite"></p>';
++    holder.appendChild(banner);
++    var cards = holder.querySelectorAll('.ab-card'), finished = false;
++    function mark(choice) {
++      Array.prototype.forEach.call(cards, function (el) {
++        var mine = el.dataset.slot === choice, chosen = choice === 'A' || choice === 'B';
++        el.classList.toggle('ab-picked', chosen && mine); el.classList.toggle('ab-passed', chosen && !mine);
++        el.querySelector('.ab-pick').hidden = !(chosen && mine);
++      });
++    }
++    function finish(choice) {
++      finished = true;
++      mark(choice);
++      Array.prototype.forEach.call(cards, function (el) {
++        el.classList.remove('ab-selectable'); el.removeAttribute('tabindex'); el.removeAttribute('role'); el.removeAttribute('aria-label');
++        var hint = el.querySelector('.ab-hint'); if (hint) hint.remove();
++      });
++      banner.classList.add('ab-voted');
++      banner.querySelector('.ab-vote-sub').remove();
++      banner.querySelector('.ab-vote-title').textContent = 'You preferred Answer ' + choice + '.';
++      banner.querySelector('.ab-vote-status').textContent = 'Thank you. Your choice is saved.';
++    }
++    function choose(choice) {
++      if (finished) return;
++      var spent = Date.now() - shownAt;
++      mark(choice);
++      notePopup('You chose Answer ' + choice, 'What made it better?', POSITIVE,
++        function (reasons, comment) {
++          return sendVote(turnId, choice, { decision_ms: spent, reasons: reasons, comment: comment }).then(function () { finish(choice); });
++        },
++        function () { if (!finished) mark(''); });
++    }
++    Array.prototype.forEach.call(cards, function (el) {
++      var slot = el.dataset.slot, hint = document.createElement('span');
++      hint.className = 'ab-hint'; hint.textContent = 'Click to choose';
++      el.querySelector('.ab-card-head').appendChild(hint);
++      el.classList.add('ab-selectable');
++      el.setAttribute('tabindex', '0'); el.setAttribute('role', 'button'); el.setAttribute('aria-label', 'Choose Answer ' + slot);
++      el.addEventListener('click', function (event) {
++        if (event.target.closest('a, summary, button')) return;                 // links and "show more" keep working
++        if (String(window.getSelection ? window.getSelection() : '').length) return;   // selecting text is not a vote
++        choose(slot);
++      });
++      el.addEventListener('keydown', function (event) {
++        if (event.target !== el || (event.key !== 'Enter' && event.key !== ' ')) return;
++        event.preventDefault(); choose(slot);
++      });
++    });
++  }
++  function thumbRow(holder, turnId, shownAt) {
++    var row = document.createElement('div');
++    row.className = 'ab-thumbs';
++    row.innerHTML = '<span class="ab-thumbs-ask">Was this answer useful?</span>' +
++      '<button type="button" class="ab-btn ab-quiet" data-choice="up">Yes</button>' +
++      '<button type="button" class="ab-btn ab-quiet" data-choice="down">No</button>' +
++      '<span class="ab-vote-status" role="status" aria-live="polite"></span>';
++    holder.appendChild(row);
++    row.addEventListener('click', function (event) {
++      var button = event.target.closest('button[data-choice]');
++      if (!button || row.dataset.busy === '1') return;
++      var choice = button.dataset.choice, status = row.querySelector('.ab-vote-status');
++      row.dataset.busy = '1';
++      sendVote(turnId, choice, { decision_ms: Date.now() - shownAt }).then(function () {
++        Array.prototype.forEach.call(row.querySelectorAll('button[data-choice]'), function (b) { b.remove(); });
++        row.querySelector('.ab-thumbs-ask').textContent = choice === 'up' ? 'Marked as useful.' : 'Marked as not useful.';
++        if (choice === 'down') reasonsStep(row, turnId, choice, NEGATIVE, function () { status.textContent = 'Thank you.'; });
++        else status.textContent = 'Thank you.';
++      }).catch(function () { status.textContent = 'Not saved. Try again.'; })
++        .then(function () { row.dataset.busy = ''; });
++    });
++  }
++  function render(slot, reply) {
++    var answers = reply.answers || [], paired = reply.mode === 'paired' && answers.length === 2;
++    var holder = document.createElement('div');
++    holder.className = 'ab-turn' + (paired ? ' ab-paired' : ' ab-single');
++    holder.innerHTML = paired
++      ? '<p class="ab-compare-note"><b>Two answers to compare.</b> Read both, then click the one you prefer.</p>' +
++        '<div class="ab-grid">' + card(answers[0], 'Answer A') + card(answers[1], 'Answer B') + '</div>'
++      : card(answers[0], 'Answer');
++    slot.innerHTML = '';
++    slot.appendChild(holder);
++    if (paired) voteBanner(holder, reply.turn_id, Date.now()); else thumbRow(holder, reply.turn_id, Date.now());
++    return paired
++      ? 'Answer A\n' + plain(answers[0]) + '\n\nAnswer B\n' + plain(answers[1])
++      : plain(answers[0]);
++  }
++  function loading(slot) {
++    slot.innerHTML = '<div class="oracle-answer ab-loading"><h3>Answer</h3><div class="oracle-loading">' +
++      '<span class="dot"></span><span class="dot"></span><span class="dot"></span>' +
++      '<span class="label">Working on your answer…</span></div></div>';
++  }
++  function fail(slot, message) {
++    slot.innerHTML = '<div class="oracle-error"><span class="badge">error</span><div>' + escape(message) + '</div></div>';
++  }
++  /* One question. options: fileIds, conversationId, headers (the upload session), store(text), done(), scroll(). */
++  function ask(question, slot, options) {
++    options = options || {};
++    loading(slot);
++    var body = { question: question };
++    if (options.fileIds && options.fileIds.length) { body.file_ids = options.fileIds; body.conversation_id = String(options.conversationId || ''); }
++    return post('ask', body, options.headers).then(function (reply) {
++      if (reply.status === 401) return fail(slot, 'Your sign-in expired. Refresh the page and sign in again, then re-ask your question.');
++      if (reply.status === 402) return fail(slot, 'To ask the Oracle, link your own Claude organization first: open /connect and choose "Link your Claude organization".');
++      if (reply.status === 403 && reply.data.error === 'consent_required') {
++        state.consented = false;
++        fail(slot, 'Please agree to the test round first, then ask again.');
++        return welcome();
++      }
++      if (!reply.ok || !reply.data.answers || !reply.data.answers.length) {
++        return fail(slot, reply.data.error && reply.data.error !== 'not found' ? reply.data.error : 'The Oracle is unavailable right now. Please try again in a moment.');
++      }
++      var text = render(slot, reply.data);
++      if (typeof options.store === 'function') options.store(text);
++    }).catch(function () {
++      fail(slot, 'The Oracle could not be reached. Check your connection and ask again.');
++    }).then(function () {
++      if (typeof options.done === 'function') options.done();
++      if (typeof options.scroll === 'function') options.scroll();
++    });
++  }
++
++  function start() {
++    if (declined()) document.body.classList.add('ab-declined');
++    maybeWelcome();
++    try { new MutationObserver(maybeWelcome).observe(document.body, { attributes: true, attributeFilter: ['class'] }); } catch (e) { /* first load still works */ }
++    window.addEventListener('hashchange', maybeWelcome);
++  }
++  window.MCOracleAB = { active: active, needsWelcome: needsWelcome, welcome: welcome, ask: ask, render: render };
++  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
++})();
+diff --git a/app/meatcode_mockup.html b/app/meatcode_mockup.html
+index 5c20bd1..2648755 100644
+--- a/app/meatcode_mockup.html
++++ b/app/meatcode_mockup.html
+@@ -2662,6 +2662,8 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
+   .dev-show-tab, .dev-nav { display: none !important; }
+ </style>
+ <link rel="stylesheet" href="/app/assets/ui-refresh.css">
++<!-- 2026-12-12 · blind test of the two Oracles (switch oracle_ab): welcome pop-up, answer cards, vote banner -->
++<link rel="stylesheet" href="/app/assets/oracle-ab.css?v=20261212e">
+ </head>
+ <body data-clarity-mask="true">
+ 
+@@ -6058,6 +6060,8 @@ function askOracle() {
+   var q = oracleTextarea.value.trim();
+   if (!q) { oracleTextarea.focus(); return; }
+   if (window.mcOracleFiles && window.mcOracleFiles.busy()) { mcSetMicStatus('Wait for the file to finish uploading, then ask.'); return; }
++  /* 2026-12-12 · blind test of the two Oracles (switch oracle_ab): agree first, then the question is asked again. */
++  if (window.MCOracleAB && window.MCOracleAB.needsWelcome()) { window.MCOracleAB.welcome(askOracle); return; }
+   window.mcOracleFilesNow = window.mcOracleFiles ? window.mcOracleFiles.take() : { ids: [], names: [] };   // files attached to THIS question
+   mcOracleActiveQuestion = q;     // remember it for the Related-molecules lookup on completion
+   stopOracleDictation();          // asking ends any in-progress dictation
+@@ -6080,6 +6084,20 @@ function askOracle() {
+   mcScrollThread(userTurnEl);
+   oracleAskBtn.disabled = true;
+ 
++  /* 2026-12-12 · blind test of the two Oracles (switch oracle_ab): one request answers from both engines and the
++     page shows one answer or two side by side (app/assets/oracle-ab.js). Switch off: the path below, unchanged. */
++  if (window.MCOracleAB && window.MCOracleAB.active()) {
++    var abTurnRec = mcActiveTurnRec, abFiles = window.mcOracleFilesNow || { ids: [] }, abChat = oracleActiveId, abSlot = oracleSlot;
++    window.MCOracleAB.ask(q, abSlot, {
++      fileIds: abFiles.ids, conversationId: abChat,
++      headers: window.mcOracleFiles ? window.mcOracleFiles.headers() : {},
++      store: function (text) { mcStoreTurnAnswer(text, abTurnRec); },
++      done: function () { if (oracleAskBtn) oracleAskBtn.disabled = false; },
++      scroll: function () { mcScrollThread(userTurnEl); }
++    });
++    return;
++  }
++
+   // Use fetch + ReadableStream to consume the SSE response. EventSource only
+   // supports GET, so we hand-roll the SSE parsing on POST.
+   var researchTurn = window.MCResearch ? window.MCResearch.startOracle(q, oracleActiveId) : null;
+@@ -10379,6 +10397,7 @@ body:not(.ff-analytics) a[href="/analytics"] {display:none!important}
+ <script src="/app/assets/environment-badge.js" defer></script>
+ <script src="/app/assets/oracle-appearance.js" defer></script>
+ <script src="/app/assets/graph-oracle-nav.js" defer></script>
++<script src="/app/assets/oracle-ab.js?v=20261212e" defer></script>
+ <script src="/app/assets/oracle-process-map.js?v=20261203" defer></script>
+ <script src="/app/assets/account-menu.js?v=20261203b" defer></script>
+ <script src="/app/assets/user-landing.js?v=20261203c" defer></script>
+diff --git a/db/migrations/0046_oracle_ab.sql b/db/migrations/0046_oracle_ab.sql
+new file mode 100644
+index 0000000..9790f8f
+--- /dev/null
++++ b/db/migrations/0046_oracle_ab.sql
+@@ -0,0 +1,69 @@
++-- 0046 · 2026-12-12 UTC · Claude (Fable 5.2) · blind test of the two Oracles behind one Ask box (switch oracle_ab).
++-- Lior, 12 Dec 2026: every question is answered by both engines (corpus = classic Oracle, graph = Knowledge Graph
++-- Oracle); the tester sees one answer, and after every two answers both side by side with a vote. See
++-- server/oracle_ab.py and platform_docs/ORACLE_AB_TEST.md. Idempotent and additive.
++-- Apply to the database the STAGING server uses (Neon branch dev, database neondb). Not for production.
++CREATE SCHEMA IF NOT EXISTS oracle_ab;
++
++-- One row per tester: the signed-in person (u:<id>) or an ID derived from a random browser token (s:<hash>).
++CREATE TABLE IF NOT EXISTS oracle_ab.tester (
++    tester_key         TEXT PRIMARY KEY,
++    tester_code        TEXT,                                   -- the personal link code (?t=<code>), when there is one
++    consent_version    TEXT,
++    consented_at       TIMESTAMPTZ,
++    visible_engine     TEXT NOT NULL DEFAULT 'corpus' CHECK (visible_engine IN ('corpus', 'graph')),
++    singles_since_pair INTEGER NOT NULL DEFAULT 0 CHECK (singles_since_pair >= 0),
++    first_seen_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
++    last_seen_at       TIMESTAMPTZ NOT NULL DEFAULT now()
++);
++
++-- One row per question. slot_a / slot_b say which engine was shown as Answer A and Answer B (never sent to the page).
++CREATE TABLE IF NOT EXISTS oracle_ab.turn (
++    turn_id        UUID PRIMARY KEY,
++    tester_key     TEXT NOT NULL REFERENCES oracle_ab.tester(tester_key) ON DELETE CASCADE,
++    tester_code    TEXT,
++    environment    TEXT NOT NULL,
++    question       TEXT NOT NULL CHECK (char_length(question) BETWEEN 1 AND 2000),
++    planned_mode   TEXT NOT NULL CHECK (planned_mode IN ('single', 'paired')),
++    mode           TEXT CHECK (mode IN ('single', 'paired')),  -- what was shown; NULL = no answer
++    visible_engine TEXT NOT NULL CHECK (visible_engine IN ('corpus', 'graph')),
++    shown          JSONB NOT NULL DEFAULT '[]'::jsonb,
++    slot_a         TEXT CHECK (slot_a IN ('corpus', 'graph')),
++    slot_b         TEXT CHECK (slot_b IN ('corpus', 'graph')),
++    pair_after     INTEGER,
++    error          TEXT,
++    total_ms       INTEGER,
++    server_commit  TEXT,
++    flags          JSONB NOT NULL DEFAULT '{}'::jsonb,
++    asked_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
++    answered_at    TIMESTAMPTZ
++);
++CREATE INDEX IF NOT EXISTS oracle_ab_turn_tester_time_idx ON oracle_ab.turn (tester_key, asked_at DESC);
++
++-- Both engines' answers for every question, shown or not.
++CREATE TABLE IF NOT EXISTS oracle_ab.answer (
++    turn_id    UUID NOT NULL REFERENCES oracle_ab.turn(turn_id) ON DELETE CASCADE,
++    engine     TEXT NOT NULL CHECK (engine IN ('corpus', 'graph')),
++    ok         BOOLEAN NOT NULL,
++    short      TEXT,
++    detail     TEXT,
++    sources    JSONB NOT NULL DEFAULT '[]'::jsonb,
++    error      TEXT,
++    latency_ms INTEGER,
++    extra      JSONB NOT NULL DEFAULT '{}'::jsonb,
++    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
++    PRIMARY KEY (turn_id, engine)
++);
++
++-- One vote per question: a preference on a paired question, a thumb on a single answer.
++CREATE TABLE IF NOT EXISTS oracle_ab.vote (
++    turn_id       UUID PRIMARY KEY REFERENCES oracle_ab.turn(turn_id) ON DELETE CASCADE,
++    tester_key    TEXT NOT NULL,
++    choice        TEXT NOT NULL CHECK (choice IN ('A', 'B', 'tie', 'both_bad', 'skip', 'up', 'down')),
++    chosen_engine TEXT CHECK (chosen_engine IN ('corpus', 'graph')),
++    reasons       JSONB NOT NULL DEFAULT '[]'::jsonb,
++    comment       TEXT CHECK (comment IS NULL OR char_length(comment) <= 1000),
++    decision_ms   INTEGER,
++    voted_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
++    changed_at    TIMESTAMPTZ
++);
+diff --git a/platform_docs/ORACLE_AB_TEST.md b/platform_docs/ORACLE_AB_TEST.md
+new file mode 100644
+index 0000000..a03b931
+--- /dev/null
++++ b/platform_docs/ORACLE_AB_TEST.md
+@@ -0,0 +1,69 @@
++_Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · NEW: how the blind test of the two Oracles works (switch `oracle_ab`), what is stored, how to switch it on and what is still open_
++
++# Blind test of the two Oracles in one Ask box
++
++Design background and the evidence behind it: `platform_docs/AB_TEST_DEV_BRIEF.md`. This page describes what is built.
++
++## What the tester sees
++
++1. **Welcome pop-up** on entering the Oracle: what the round is, three points, and the wording they agree to. "Not now" closes it and the Oracle works as before for that browser tab.
++2. **Ask as usual.** One answer appears, from the engine that is currently visible for this tester. Every tester starts on the corpus engine (the classic Oracle).
++3. **After every two answers, the next question shows two answers side by side**, "Answer A" and "Answer B", in random order. The tester clicks the answer they prefer (the answer itself is the button); a small note pop-up opens with optional reasons and a comment, and Submit stores the choice. Cancel takes the choice back. A banner under the pair asks "Which answer do you prefer?" and explains that the next answers follow the choice; it has no buttons, so there is no tie, both-poor or skip control (Lior, 12 Dec): a tester who prefers neither simply asks the next question, and that pair is stored without a vote.
++4. **The preferred engine becomes the visible one** until the next vote. A pair left without a vote leaves it unchanged.
++5. A single answer carries a small "Was this answer useful?" Yes / No.
++
++The page is never told which engine wrote an answer. The Graph Oracle tab is hidden while the switch is on.
++
++## What happens behind it (Lior's decisions, 12 Dec 2026)
++
++- **Both engines answer every question**, shown or not, and both answers are stored. Cost: two answers per question.
++- A single question replies as soon as the visible engine is ready; the other finishes in the background. A paired question waits for both, so speed does not name the engine.
++- Both answers pass through one format: short answer, supporting detail, numbered sources. Each engine's own citation marks become [1], [2]...
++- The guided questions, the graph's narrowing questions and the process map are not used in this mode.
++- If one engine fails, the other answers alone; a paired question that could not be paired stays due for the next question.
++- `ORACLE_AB_PAIR_AFTER` on the server sets how many single answers come between two votes (default 2).
++
++## Where it lives
++
++| Part | File |
++|---|---|
++| Rules, storage, the two engine adapters, HTTP | `server/oracle_ab.py` |
++| Route `POST /api/oracle-ab/{state,consent,ask,vote}` behind the switch | `server/meatcode_server.py` |
++| Welcome pop-up, answer cards, vote banner | `app/assets/oracle-ab.js`, `app/assets/oracle-ab.css` |
++| Hook in the Ask box | `askOracle()` in `app/meatcode_mockup.html` |
++| Tables | `db/migrations/0046_oracle_ab.sql` (schema `oracle_ab`) |
++| Tests | `tests/test_oracle_ab.py` |
++
++## What is stored (schema `oracle_ab`, staging database)
++
++- `tester`: one row per tester (the signed-in person, or an ID derived from a random browser token; the token itself is not stored), the link code when there is one, the agreed wording version, the visible engine.
++- `turn`: the question, planned and shown mode, which engine was Answer A and Answer B, total time, server commit, switch settings.
++- `answer`: both engines' answers for every question, with time taken, sources, and engine details (papers retrieved, fallback used, graph version, whether the graph answer went beyond the graph).
++- `vote`: the choice, the engine it stood for, reasons, comment, time to decide.
++
++The repository is public: questions, answers and votes stay in the database, never in git.
++
++## Switching it on
++
++1. Apply migration 0046 to the staging database (done on 12 Dec 2026 for Neon branch `dev`).
++2. Publish the code, then turn on **Blind test of the two Oracles** for staging in the Release Center.
++3. Production: keep it off. Production has no Knowledge Graph Oracle.
++
++## Tried with real answers (12 Dec 2026)
++
++Twelve real questions were asked through a local copy of the server connected to the staging database and the hosted graph (rows of tester code `claude-selftest` in schema `oracle_ab`). Both engines answered every time; a single answer took about 17 to 40 s, a pair about 25 s. What that run changed:
++
++- A graph term used as a word ("driven by [Hexanal]") keeps its name; a term used as a citation becomes a number; relation labels and hashed file codes are removed.
++- Graph sources named by their corpus number ("275.tei.xml") are shown with the paper's real title, journal and year.
++- In this mode the graph engine is told not to write "the graph", "records" or file names, so its wording does not name it (`BLIND_WORDING`).
++- Hovering an answer of a pair lifts it, lights its frame with a soft pulse and passes one band of light across it.
++
++## Still open
++
++- **Not yet run on the staging site itself**, only against its database and graph from a local copy.
++- **Short answers run over 100 words** in both engines (up to about 145).
++- **Sources still look different.** Graph papers stored under a hashed file name have no title on staging and are listed as "Paper without a stored title (ref ...)"; a careful tester can tell. The titles are in the intake ledger (Neon branch `kg-lightrag`), which the staging server does not read.
++- **Different papers behind each engine** (brief section 4): a vote still measures corpus as well as engine until the shared frozen corpus exists.
++- **Background knowledge is not flagged.** When the graph engine answers beyond the graph it is recorded (`answer.extra.supplemented`) but not shown, because showing it would name the engine.
++- Conversation memory: each question is answered on its own, without the earlier turns.
++- Analysis queries and a results view are not built.
+diff --git a/server/meatcode_server.py b/server/meatcode_server.py
+index 7642444..4b30d42 100644
+--- a/server/meatcode_server.py
++++ b/server/meatcode_server.py
+@@ -654,6 +654,13 @@ except Exception as _e:
+     oracle_uploads = None
+     sys.stderr.write("[oracle-uploads] module unavailable: %s\n" % str(_e)[:200])
+ 
++# Blind test of the two Oracles behind one Ask box (2026-12-12, switch `oracle_ab`): see server/oracle_ab.py.
++try:
++    import oracle_ab
++except Exception as _e:
++    oracle_ab = None
++    sys.stderr.write("[oracle-ab] module unavailable: %s\n" % str(_e)[:200])
++
+ MAILLARD_SYNC_WAIT      = float(os.environ.get("MAILLARD_SYNC_WAIT", "8"))    # s waited inline before 202
+ MAILLARD_JOB_TTL        = float(os.environ.get("MAILLARD_JOB_TTL", "3600"))   # s a finished job is kept
+ MAILLARD_MAX_JOBS       = 200
+@@ -1375,7 +1382,7 @@ class Handler(SimpleHTTPRequestHandler):
+             self.send_header("Content-Encoding", "gzip")
+             self.send_header("Vary", "Accept-Encoding")
+         self.send_header("Content-Length", str(len(body)))
+-        if urlparse(self.path).path.startswith(("/api/research/", "/api/account/", "/api/graph-oracle/")):
++        if urlparse(self.path).path.startswith(("/api/research/", "/api/account/", "/api/graph-oracle/", "/api/oracle-ab/")):
+             self.send_header("Cache-Control", "no-store")
+         for _k, _v in (headers or {}).items():          # e.g. Set-Cookie for the session
+             self.send_header(_k, _v)
+@@ -3042,6 +3049,19 @@ class Handler(SimpleHTTPRequestHandler):
+             if oracle_uploads is None:
+                 return self._send_json({"error": "File upload is not available here."}, 404)
+             return oracle_uploads.handle_upload(self)
++        if path.startswith("/api/oracle-ab/"):          # blind test of the two Oracles (switch oracle_ab)
++            if oracle_ab is None or not _flag_on("oracle_ab"):
++                self._read_json_body()                  # take the request in before answering, so the reply is not cut off
++                return self._send_json({"error": "not found"}, 404)
++            import graph_oracle
++            person = getattr(self, "_session_user", lambda: None)()
++            return oracle_ab.handle(self, path.rsplit("/", 1)[-1], dict(
++                person=person, llm=self._resolve_llm, model=MODEL, max_tokens=MAX_TOKENS,
++                retrieve=_retrieve_sources, grounding_prompt=_grounding_system_prompt, graph_oracle=graph_oracle,
++                uploads=oracle_uploads, commit=BUILD_COMMIT[:12] or None,
++                papers=lambda ids: pg_rows("SELECT id, name AS title, year, COALESCE(journal, venue) AS journal, doi, url "
++                                           "FROM sources WHERE id IN (%s)" % ", ".join(["%s"] * len(ids)), tuple(int(i) for i in ids)),
++                flags={k: _flag_on(k) for k in ("oracle_guided", "oracle_uploads", "graph_oracle", "ui_refresh")}))
+         if path in ("/api/graph-oracle/ask", "/api/graph-oracle/feedback"):
+             import graph_oracle
+             llm = self._resolve_llm() if path.endswith("/ask") else client   # who pays: see _resolve_llm
+diff --git a/server/oracle_ab.py b/server/oracle_ab.py
+new file mode 100644
+index 0000000..9f0f550
+--- /dev/null
++++ b/server/oracle_ab.py
+@@ -0,0 +1,548 @@
++# Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · first version: blind test of the two Oracles behind one Ask box (switch oracle_ab, staging only)
++"""Blind test of the two Oracles behind one Ask box (switch `oracle_ab`; platform_docs/ORACLE_AB_TEST.md).
++
++Lior, 2026-12-12. Every question is answered by BOTH engines behind the scenes:
++  corpus : the classic Oracle (full-text retrieval over the papers in Neon);
++  graph  : the Knowledge Graph Oracle (retrieval through the hosted graph).
++The tester sees ONE answer, from the engine that is currently "visible" for them (corpus at the start). After every
++PAIR_AFTER single answers the next question shows both answers side by side, as "Answer A" and "Answer B" in a random
++order, and asks which one they prefer. The preferred engine becomes the visible one until the next vote. Tie, both
++bad and skip leave it as it was. The page is never told which engine wrote an answer.
++
++Rules kept here:
++  * both answers go through one format (short answer, detail, numbered sources) so the layout does not name the engine;
++  * the hidden answer is stored too, from a background thread that never delays the reply;
++  * a paired question waits for both answers and shows them together (speed would otherwise name the engine);
++  * the engine behind A and B is stored with the turn and never sent to the browser;
++  * a tester is the signed-in person, else an ID derived from a random browser token (the token is not stored);
++  * nothing is asked before the tester agreed to the test wording (CONSENT_VERSION).
++
++Tables: schema oracle_ab in the server's own database (migration 0046). No database (a local run): kept in memory.
++"""
++import hashlib
++import json
++import os
++import random
++import re
++import sys
++import threading
++import time
++import uuid
++
++ENGINES = ('corpus', 'graph')
++START_ENGINE = 'corpus'
++CONSENT_VERSION = '2026-12-12'
++PAIRED_CHOICES = ('A', 'B', 'tie', 'both_bad', 'skip')
++SINGLE_CHOICES = ('up', 'down')
++REASONS = ('more_accurate', 'better_sources', 'clearer', 'more_practical', 'more_complete',
++           'too_long', 'wrong', 'missing_source', 'unclear', 'off_topic')
++WAIT_SECONDS = 170
++DETAIL_MARKER = '[[MEATCODE_DETAILS]]'
++
++
++def pair_after(environ=None):
++    """How many single answers come between two side-by-side questions (ORACLE_AB_PAIR_AFTER, default 2)."""
++    try:
++        return max(0, min(20, int((os.environ if environ is None else environ).get('ORACLE_AB_PAIR_AFTER', '2'))))
++    except ValueError:
++        return 2
++
++
++# ── Who is asking ───────────────────────────────────────────────────────────────────────────────────────────
++def tester_key(person, token):
++    """Stable ID of the tester: the signed-in person, else derived from the browser's random token. '' = none."""
++    if person and person.get('id') is not None:
++        return 'u:%s' % person['id']
++    token = str(token or '').strip()
++    if not re.fullmatch(r'[A-Za-z0-9_-]{16,100}', token):
++        return ''
++    return 's:' + hashlib.sha256(('oracle-ab|' + token).encode()).hexdigest()[:40]
++
++
++def graph_owner(key):
++    """The session name the Graph Oracle files this tester's maps under (its own format: letters, digits, - and _)."""
++    return 'oracle-ab-' + hashlib.sha256(str(key).encode()).hexdigest()[:40]
++
++
++def clean_code(value):
++    """The tester's link code (?t=<code>), when the page has one. Letters, digits, - and _ only."""
++    value = str(value or '').strip()
++    return value if re.fullmatch(r'[A-Za-z0-9_-]{1,40}', value) else None
++
++
++# ── One format for both engines ─────────────────────────────────────────────────────────────────────────────
++def _clip(value, limit):
++    return ''.join(c for c in str(value or '') if c in '\n\t' or ord(c) >= 32)[:limit]
++
++
++def split_detail(text):
++    short, _, detail = str(text or '').partition(DETAIL_MARKER)
++    return short.strip(), detail.strip()
++
++
++# Words after which a graph mark is read as the noun of the sentence ("driven by [Hexanal]"), not as a citation.
++NOUN_BEFORE = frozenset('by of as notably especially like in from the a an and or with to into including via between both '
++                        'is are than on for e.g i.e namely'.split())
++
++
++def renumber(short, detail, resolve, keep_names=False):
++    """Rewrite each engine's own citation marks ([123] for a paper, [Entity name] for a graph record) as [1], [2]...
++    in order of first use. resolve(token) gives the list of sources a mark stands for; a mark that stands for nothing
++    is removed. keep_names (graph): the graph engine writes a mark either AS the noun ("driven by [Hexanal] (formed
++    ...") or after the statement as a citation ("... of cooked meat [Meaty Aroma]."). The name stays as text in the
++    first case and is dropped in the second (relation labels are written in the second way).
++    Returns (short, detail, sources) where each source has n, title, meta and url."""
++    sources, seen = [], {}
++
++    def number(source):
++        key = source.get('key') or source.get('title')
++        if key not in seen:
++            seen[key] = len(sources) + 1
++            sources.append(dict(n=seen[key], title=_clip(source.get('title'), 300), meta=_clip(source.get('meta'), 200),
++                                url=source.get('url') or ''))
++        return seen[key]
++
++    def swap(match):
++        token = match.group(1).strip()
++        found = resolve(token)
++        marks = ''.join('[%d]' % n for n in dict.fromkeys(number(s) for s in found)) if found else ''
++        if not keep_names or re.fullmatch(r'[\d\s,;]+', token):
++            return marks                                    # a paper number
++        before, after = match.string[:match.start()], match.string[match.end():]
++        sentence = re.split(r'[.!?\n]', before)[-1][-120:].lower()
++        if token.lower() in sentence:
++            return marks                                    # the sentence just said it: the mark is only a citation
++        last = re.findall(r"[A-Za-z.]+|\(", before[-24:])
++        noun = bool(re.match(r'\s*[A-Za-z0-9(]', after)) or (last and last[-1].lower().rstrip('.') in NOUN_BEFORE) or before.rstrip().endswith('(')
++        return (token + marks) if noun else marks
++
++    def tidy(text):
++        text = re.sub(r'\[([^\[\]\n]{1,200})\]', swap, text)
++        text = re.sub(r'[ \t]+(\[\d+\])', r'\1', text)             # "word [1]" -> "word[1]"
++        text = re.sub(r'\s*\(?\bdoi-[0-9a-f]{12,}(\.[a-z.]+)?\)?', '', text)   # a hashed file name is not for the reader
++        text = re.sub(r'\(\s*\)', '', text)
++        text = re.sub(r'[ \t]+([.,;:])', r'\1', text)               # a removed mark leaves " ." behind
++        text = re.sub(r',+([.;:])', r'\1', text)                    # ... or ",."
++        return re.sub(r'[ \t]{2,}', ' ', text).strip()
++
++    return tidy(short), tidy(detail), sources
++
++
++def paper_source(row):
++    """A paper of the corpus as a source line: title, journal and year, link."""
++    url = row.get('url') or (('https://doi.org/' + row['doi']) if row.get('doi') else '')
++    meta = ' · '.join(str(v) for v in (row.get('journal'), row.get('year')) if v)
++    return dict(key='p:%s' % row.get('id'), title=row.get('title') or 'Untitled paper', meta=meta,
++                url=url if str(url).startswith(('http://', 'https://')) else '')
++
++
++def corpus_resolver(rows):
++    by_id = {str(row.get('id')): paper_source(row) for row in rows}
++
++    def resolve(token):
++        return [by_id[t] for t in (p.strip() for p in re.split(r'[,;]', token)) if t in by_id]
++    return resolve
++
++
++def paper_stem(file_name):
++    """The graph's file name for a paper without its technical endings ("275.tei.xml" -> "275")."""
++    name = str(file_name or '').strip()
++    for _ in range(4):
++        name = re.sub(r'\.(tei\.xml|xml|pdf|txt|md|json)$', '', name, flags=re.I)
++    return name
++
++
++def paper_title(file_name):
++    stem = paper_stem(file_name)
++    hashed = re.fullmatch(r'doi-([0-9a-f]{8})[0-9a-f]{8,}', stem)
++    if hashed:                                              # a paper the graph knows only by a hashed file name
++        return 'Paper without a stored title (ref %s)' % hashed.group(1)
++    name = re.sub(r'\s*-\s*searchable$', '', stem, flags=re.I)
++    return re.sub(r'\s+', ' ', name.replace('_', ' ')).strip() or 'Paper'
++
++
++def graph_resolver(nodes, lookup=None):
++    """lookup(ids) gives the corpus rows of papers the graph names by their corpus number ("275.tei.xml"), so those
++    appear with their real title, journal and year, exactly as the corpus engine lists them. Best effort."""
++    files = list(dict.fromkeys(p for node in nodes or [] for p in (node.get('papers') or [])[:2]))
++    known, numbers = {}, [paper_stem(p) for p in files if paper_stem(p).isdigit()]
++    if lookup and numbers:
++        try:
++            known = {str(row.get('id')): paper_source(row) for row in lookup(list(dict.fromkeys(numbers))[:60])}
++        except Exception as error:
++            sys.stderr.write('[oracle-ab] paper titles not read: %s\n' % type(error).__name__)
++
++    def source(file_name):
++        return known.get(paper_stem(file_name)) or dict(key='g:' + file_name, title=paper_title(file_name), meta='', url='')
++
++    by_id = {}
++    for node in nodes or []:
++        papers = [source(p) for p in (node.get('papers') or [])[:2]]
++        for name in (node.get('id'), node.get('name')):
++            if name:
++                by_id[str(name).strip().lower()] = papers
++
++    def resolve(token):                                     # None = not a record of this answer
++        if token.lower() in by_id:
++            return by_id[token.lower()]
++        parts = [by_id.get(part.strip().lower()) for part in re.split(r'[;,]', token)]
++        if len(parts) < 2 or any(p is None for p in parts):
++            return None
++        return [source for p in parts for source in p]
++    return resolve
++
++
++def shaped(engine, short, detail, resolve, extra=None, keep_names=False):
++    """One answer in the shared shape. `extra` is kept in the log only (never sent to the page)."""
++    short, detail, sources = renumber(_clip(short, 6000), _clip(detail, 12000), resolve, keep_names)
++    if not short:
++        raise ValueError('empty answer')
++    return dict(engine=engine, short=short, detail=detail, sources=sources, extra=extra or {})
++
++
++def public(answer, slot):
++    """What the page gets for one answer: a slot letter and the text. No engine, no timing, no log fields."""
++    return dict(slot=slot, short=answer['short'], detail=answer['detail'], sources=answer['sources'])
++
++
++# ── Storage ─────────────────────────────────────────────────────────────────────────────────────────────────
++class MemoryStore:
++    """Used when the server has no database (a local run) and by the tests. Same behaviour as PgStore."""
++    def __init__(self):
++        self.testers, self.turns, self.votes, self.lock = {}, {}, {}, threading.Lock()
++
++    def tester(self, key, code=None):
++        with self.lock:
++            row = self.testers.setdefault(key, dict(tester_key=key, tester_code=code, consent_version=None,
++                                                    visible_engine=START_ENGINE, singles_since_pair=0))
++            if code and not row['tester_code']:
++                row['tester_code'] = code
++            return dict(row)
++
++    def consent(self, key, version):
++        with self.lock:
++            self.testers[key]['consent_version'] = version
++
++    def open_turn(self, turn):
++        with self.lock:
++            self.turns[turn['turn_id']] = dict(turn, answers={}, vote=None)
++
++    def close_turn(self, turn_id, key, fields, counter):
++        with self.lock:
++            self.turns[turn_id].update(fields)
++            if counter is not None:
++                self.testers[key]['singles_since_pair'] = counter
++
++    def save_answer(self, turn_id, engine, record):
++        with self.lock:
++            if turn_id in self.turns:
++                self.turns[turn_id]['answers'][engine] = record
++
++    def turn(self, turn_id, key):
++        with self.lock:
++            row = self.turns.get(turn_id)
++            return dict(row) if row and row['tester_key'] == key else None
++
++    def vote(self, turn_id, key, vote, visible):
++        with self.lock:
++            self.votes[turn_id] = dict(vote)
++            if visible:
++                self.testers[key]['visible_engine'] = visible
++
++
++class PgStore:
++    def __init__(self, url):
++        self.url = url
++
++    def _run(self, sql, args=(), fetch=False):
++        import psycopg2
++        import psycopg2.extras
++        connection = psycopg2.connect(self.url, connect_timeout=10)
++        try:
++            with connection, connection.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cursor:
++                cursor.execute(sql, args)
++                return [dict(r) for r in cursor.fetchall()] if fetch else None
++        finally:
++            connection.close()
++
++    def tester(self, key, code=None):
++        return self._run(
++            "INSERT INTO oracle_ab.tester (tester_key, tester_code, visible_engine) VALUES (%s, %s, %s) "
++            "ON CONFLICT (tester_key) DO UPDATE SET last_seen_at = now(), "
++            "tester_code = COALESCE(oracle_ab.tester.tester_code, EXCLUDED.tester_code) "
++            "RETURNING tester_key, tester_code, consent_version, visible_engine, singles_since_pair",
++            (key, code, START_ENGINE), fetch=True)[0]
++
++    def consent(self, key, version):
++        self._run("UPDATE oracle_ab.tester SET consent_version = %s, consented_at = now() WHERE tester_key = %s", (version, key))
++
++    def open_turn(self, turn):
++        self._run(
++            "INSERT INTO oracle_ab.turn (turn_id, tester_key, tester_code, environment, question, planned_mode, "
++            "visible_engine, pair_after, server_commit, flags) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
++            (turn['turn_id'], turn['tester_key'], turn.get('tester_code'), turn['environment'], turn['question'],
++             turn['planned_mode'], turn['visible_engine'], turn['pair_after'], turn.get('server_commit'),
++             json.dumps(turn.get('flags') or {})))
++
++    def close_turn(self, turn_id, key, fields, counter):
++        self._run(
++            "WITH t AS (UPDATE oracle_ab.turn SET mode = %s, shown = %s, slot_a = %s, slot_b = %s, error = %s, "
++            "total_ms = %s, answered_at = now() WHERE turn_id = %s AND tester_key = %s RETURNING 1) "
++            "UPDATE oracle_ab.tester SET singles_since_pair = COALESCE(%s, singles_since_pair) "
++            "WHERE tester_key = %s AND EXISTS (SELECT 1 FROM t)",
++            (fields.get('mode'), json.dumps(fields.get('shown') or []), fields.get('slot_a'), fields.get('slot_b'),
++             fields.get('error'), fields.get('total_ms'), turn_id, key, counter, key))
++
++    def save_answer(self, turn_id, engine, record):
++        self._run(
++            "INSERT INTO oracle_ab.answer (turn_id, engine, ok, short, detail, sources, error, latency_ms, extra) "
++            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (turn_id, engine) DO NOTHING",
++            (turn_id, engine, record['ok'], record.get('short'), record.get('detail'),
++             json.dumps(record.get('sources') or []), record.get('error'), record.get('latency_ms'),
++             json.dumps(record.get('extra') or {}, default=str)))
++
++    def turn(self, turn_id, key):
++        rows = self._run("SELECT turn_id, tester_key, mode, slot_a, slot_b FROM oracle_ab.turn "
++                         "WHERE turn_id = %s AND tester_key = %s", (turn_id, key), fetch=True)
++        return rows[0] if rows else None
++
++    def vote(self, turn_id, key, vote, visible):
++        self._run(
++            "WITH v AS (INSERT INTO oracle_ab.vote (turn_id, tester_key, choice, chosen_engine, reasons, comment, decision_ms) "
++            "VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (turn_id) DO UPDATE SET choice = EXCLUDED.choice, "
++            "chosen_engine = EXCLUDED.chosen_engine, reasons = EXCLUDED.reasons, comment = EXCLUDED.comment, "
++            "decision_ms = COALESCE(oracle_ab.vote.decision_ms, EXCLUDED.decision_ms), changed_at = now() RETURNING 1) "
++            "UPDATE oracle_ab.tester SET visible_engine = COALESCE(%s, visible_engine) "
++            "WHERE tester_key = %s AND EXISTS (SELECT 1 FROM v)",
++            (turn_id, key, vote['choice'], vote.get('chosen_engine'), json.dumps(vote.get('reasons') or []),
++             vote.get('comment'), vote.get('decision_ms'), visible, key))
++
++
++_MEMORY = MemoryStore()
++
++
++def store(environ=None):
++    url = (os.environ if environ is None else environ).get('DATABASE_URL')
++    return PgStore(url.strip()) if url else _MEMORY
++
++
++# ── The question ────────────────────────────────────────────────────────────────────────────────────────────
++def plan(tester, gap):
++    """('paired' | 'single') for the tester's next question."""
++    return 'paired' if tester['singles_since_pair'] >= gap else 'single'
++
++
++def run_engines(engines, visible, mode, save, wait=WAIT_SECONDS):
++    """Start both engines. Returns {engine: answer} for the ones the reply needs: both for a paired question, the
++    visible one for a single question (the other finishes in the background). An engine that fails is left out.
++    save(engine, record) is called once per engine when it ends, from that engine's own thread."""
++    done, results = {e: threading.Event() for e in engines}, {}
++
++    def work(engine):
++        started = time.time()
++        try:
++            answer = engines[engine]()
++            results[engine] = answer
++            record = dict(ok=True, short=answer['short'], detail=answer['detail'], sources=answer['sources'],
++                          extra=answer.get('extra'), latency_ms=int((time.time() - started) * 1000))
++        except Exception as error:
++            sys.stderr.write('[oracle-ab] %s failed: %s %s\n' % (engine, type(error).__name__, str(error)[:200]))
++            record = dict(ok=False, error=type(error).__name__, latency_ms=int((time.time() - started) * 1000))
++        try:
++            save(engine, record)
++        except Exception as error:
++            sys.stderr.write('[oracle-ab] answer not stored: %s\n' % type(error).__name__)
++        done[engine].set()
++
++    for engine in engines:
++        threading.Thread(target=work, args=(engine,), daemon=True, name='oracle-ab-' + engine).start()
++    deadline = time.time() + wait
++    needed = list(engines) if mode == 'paired' else [visible]
++    for engine in needed:
++        done[engine].wait(max(0.0, deadline - time.time()))
++    ready = {e: results[e] for e in needed if e in results}
++    if mode == 'single' and not ready:                      # the visible engine failed: the other one answers
++        for engine in engines:
++            if engine != visible:
++                done[engine].wait(max(0.0, deadline - time.time()))
++                if engine in results:
++                    ready[engine] = results[engine]
++    return ready
++
++
++def ask(body, key, engines, backend, environ=None, commit=None, flags=None, rng=random):
++    """One question. Returns (status, reply for the page)."""
++    question = body.get('question')
++    if not isinstance(question, str) or not 1 <= len(question.strip()) <= 2000:
++        return 400, dict(error='Enter a question of up to 2,000 characters.')
++    question = question.strip()
++    tester = backend.tester(key, clean_code(body.get('tester_code')))
++    if tester['consent_version'] != CONSENT_VERSION:
++        return 403, dict(error='consent_required')
++    gap = pair_after(environ)
++    planned, visible = plan(tester, gap), tester['visible_engine'] if tester['visible_engine'] in ENGINES else START_ENGINE
++    turn_id, started = str(uuid.uuid4()), time.time()
++    backend.open_turn(dict(turn_id=turn_id, tester_key=key, tester_code=tester.get('tester_code'),
++                           environment=str((os.environ if environ is None else environ).get('APP_ENV', 'prod')).strip().lower(),
++                           question=_clip(question, 2000), planned_mode=planned, visible_engine=visible, pair_after=gap,
++                           server_commit=commit, flags=flags))
++    ready = run_engines(engines, visible, planned, lambda engine, record: backend.save_answer(turn_id, engine, record))
++    total = int((time.time() - started) * 1000)
++    if not ready:
++        backend.close_turn(turn_id, key, dict(mode=None, error='no_answer', total_ms=total), None)
++        return 503, dict(error='The Oracle is unavailable right now. Please try again in a moment.')
++    if planned == 'paired' and len(ready) == 2:
++        order = list(ENGINES)
++        rng.shuffle(order)
++        backend.close_turn(turn_id, key, dict(mode='paired', shown=order, slot_a=order[0], slot_b=order[1], total_ms=total), 0)
++        return 200, dict(turn_id=turn_id, mode='paired', answers=[public(ready[order[0]], 'A'), public(ready[order[1]], 'B')])
++    # One answer: a normal single question, or a paired question where one engine failed (it stays due next time).
++    engine = visible if visible in ready else next(iter(ready))
++    counter = tester['singles_since_pair'] + 1 if planned == 'single' else None
++    backend.close_turn(turn_id, key, dict(mode='single', shown=[engine], slot_a=engine, total_ms=total), counter)
++    return 200, dict(turn_id=turn_id, mode='single', answers=[public(ready[engine], 'A')])
++
++
++def vote(body, key, backend):
++    """A preference on a paired question (A, B, tie, both_bad, skip) or a thumb on a single answer (up, down)."""
++    turn_id = str(body.get('turn_id') or '')
++    try:
++        turn_id = str(uuid.UUID(turn_id))
++    except ValueError:
++        return 400, dict(error='Unknown question.')
++    turn = backend.turn(turn_id, key)
++    if not turn or turn.get('mode') not in ('paired', 'single'):
++        return 404, dict(error='Unknown question.')
++    choice = body.get('choice')
++    if choice not in (PAIRED_CHOICES if turn['mode'] == 'paired' else SINGLE_CHOICES):
++        return 400, dict(error='Choose one of the offered options.')
++    chosen = {'A': turn.get('slot_a'), 'B': turn.get('slot_b')}.get(choice) if turn['mode'] == 'paired' else None
++    reasons = [r for r in body.get('reasons') or [] if r in REASONS][:len(REASONS)] if isinstance(body.get('reasons'), list) else []
++    spent = body.get('decision_ms')
++    backend.vote(turn_id, key, dict(choice=choice, chosen_engine=chosen, reasons=list(dict.fromkeys(reasons)),
++                                    comment=_clip(body.get('comment'), 1000).strip() or None,
++                                    decision_ms=max(0, min(int(spent), 3600000)) if isinstance(spent, (int, float)) else None),
++                 chosen if chosen in ENGINES else None)
++    return 200, dict(ok=True)
++
++
++# Added in front of the graph engine's own prompt in this mode only. The first real answers (12 Dec 2026) said "the
++# graph shows", "beyond the graph" and quoted file names, which told the tester which engine was writing.
++BLIND_WORDING = (
++    "WORDING FOR THIS REPLY (it overrides any wording habit below, not the evidence rules): the reader must not be "
++    "able to tell how the evidence was found. In the answer text never write 'graph', 'knowledge graph', 'record', "
++    "'records', 'entity', 'passage', 'database', 'corpus', 'beyond the graph' or any file name or code such as "
++    "'doi-...' or '.pdf'. Say 'the literature', 'published studies' or name the authors and year instead. Keep the "
++    "bracket citations exactly as instructed below, and place each one AFTER the words it supports, never as the "
++    "subject or object of the sentence. Write plain prose without markdown. The visible short answer is at most 100 "
++    "words.\n\n")
++
++
++# ── The two engines, called without their own pages ─────────────────────────────────────────────────────────
++def corpus_engine(question, llm, model, max_tokens, retrieve, grounding_prompt, files=None, uploads=None):
++    def run():
++        began = time.time()
++        rows, fallback = retrieve(question)
++        found = time.time()
++        system = grounding_prompt(rows, fallback)
++        messages = [{'role': 'user', 'content': question}]
++        if files and uploads:
++            system += uploads.note_for(files)
++            messages = uploads.with_files(messages, files)
++        response = llm.messages.create(model=model, max_tokens=max_tokens, system=system, messages=messages, timeout=120)
++        text = ''.join(b.text for b in response.content if getattr(b, 'type', None) == 'text')
++        short, detail = split_detail(text)
++        return shaped('corpus', short, detail, corpus_resolver(rows), dict(
++            retrieved=len(rows), fallback=bool(fallback), source_ids=[r.get('id') for r in rows], model=model,
++            retrieval_ms=int((found - began) * 1000), generation_ms=int((time.time() - found) * 1000)))
++    return run
++
++
++def graph_engine(question, llm, model, graph_oracle, owner, files=None, uploads=None, papers=None):
++    def reason(prompt, attached=None):                       # the same call the Graph Oracle's own route makes
++        response = llm.messages.create(
++            model=os.environ.get('KG_ORACLE_MODEL', model),
++            max_tokens=int(os.environ.get('KG_ORACLE_MAX_TOKENS') or (2000 if graph_oracle.funnel_on() else 3500)),
++            timeout=120 if attached else 60,
++            messages=(uploads.with_files([{'role': 'user', 'content': prompt}], attached) if attached and uploads
++                      else [{'role': 'user', 'content': prompt}]))
++        text = graph_oracle.ModelText(''.join(b.text for b in response.content if getattr(b, 'type', None) == 'text'))
++        text.cut = getattr(response, 'stop_reason', None) == 'max_tokens'
++        return text
++
++    def blind(prompt, attached=None):
++        return reason(BLIND_WORDING + prompt, attached)
++
++    def run():
++        body = {'question': question}
++        if files:
++            body['_files'] = files
++        result = graph_oracle.dispatch('ask', body, owner, blind)       # no guided questions: answers straight away
++        short, detail = str(result.get('answer') or ''), str(result.get('answer_detail') or '')
++        if not detail:
++            short, detail = split_detail(short)
++        nodes = result.get('evidence') or []
++        return shaped('graph', short, detail, graph_resolver(nodes, papers), keep_names=True, extra=dict(
++            retrieved=len(nodes), retrieval=result.get('retrieval'), graph_version=result.get('graph_version'),
++            supplemented=result.get('supplemented'), supplement_note=result.get('supplement_note'),
++            shortened=result.get('shortened'), has_map=bool(result.get('map')),
++            model=os.environ.get('KG_ORACLE_MODEL', model)))
++    return run
++
++
++# ── HTTP ────────────────────────────────────────────────────────────────────────────────────────────────────
++def handle(handler, action, deps):
++    """POST /api/oracle-ab/<state|consent|ask|vote>. `deps` carries what the server already has: person, llm (a
++    callable giving the client, called only for a question), model, max_tokens, retrieve, grounding_prompt,
++    graph_oracle, uploads, papers (corpus rows by number, for the graph's source titles), commit, flags."""
++    try:
++        length = int(handler.headers.get('Content-Length', '0') or 0)
++    except ValueError:
++        length = -1
++    if length < 0 or length > 16384:
++        handler.close_connection = True
++        return handler._send_json({'error': 'Request is too large.'}, 413)
++    body = handler._read_json_body()
++    if not isinstance(body, dict):
++        return handler._send_json({'error': 'A JSON object is required.'}, 400)
++    token = handler.headers.get('X-AB-Session', '')
++    key = tester_key(deps.get('person'), token)
++    if not key:
++        return handler._send_json({'error': 'A tester session is required.'}, 400)
++    backend = deps.get('store') or store()
++    try:
++        if action == 'state':
++            tester = backend.tester(key, clean_code(body.get('tester_code')))
++            return handler._send_json(dict(on=True, consented=tester['consent_version'] == CONSENT_VERSION,
++                                           consent_version=CONSENT_VERSION, reasons=list(REASONS)))
++        if action == 'consent':
++            if body.get('agree') is not True or body.get('version') != CONSENT_VERSION:
++                return handler._send_json({'error': 'Agreement to the current wording is required.'}, 400)
++            backend.tester(key, clean_code(body.get('tester_code')))
++            backend.consent(key, CONSENT_VERSION)
++            return handler._send_json(dict(ok=True, consented=True))
++        if action == 'vote':
++            status, reply = vote(body, key, backend)
++            return handler._send_json(reply, status)
++        if action == 'ask':
++            tester = backend.tester(key, clean_code(body.get('tester_code')))
++            if tester['consent_version'] != CONSENT_VERSION:        # before any model client is chosen or paid for
++                return handler._send_json(dict(error='consent_required'), 403)
++            llm = deps['llm']()
++            if llm is None:                                         # the server already answered (for example 402)
++                return
++            question = str(body.get('question') or '').strip()
++            uploads, files = deps.get('uploads'), []
++            if uploads is not None and question:
++                files = uploads.files_for(handler, body, 'classic', question)
++            owner = graph_owner(key)
++            engines = dict(
++                corpus=corpus_engine(question, llm, deps['model'], deps['max_tokens'], deps['retrieve'],
++                                     deps['grounding_prompt'], files, uploads),
++                graph=graph_engine(question, llm, deps['model'], deps['graph_oracle'], owner, files, uploads, deps.get('papers')))
++            status, reply = ask(body, key, engines, backend, commit=deps.get('commit'), flags=deps.get('flags'))
++            return handler._send_json(reply, status)
++        return handler._send_json({'error': 'not found'}, 404)
++    except Exception as error:
++        sys.stderr.write('[oracle-ab] %s failed: %s %s\n' % (action, type(error).__name__, str(error)[:200]))
++        return handler._send_json({'error': 'The Oracle is unavailable right now. Please try again in a moment.'}, 503)
+diff --git a/tests/test_oracle_ab.py b/tests/test_oracle_ab.py
+new file mode 100644
+index 0000000..573778a
+--- /dev/null
++++ b/tests/test_oracle_ab.py
+@@ -0,0 +1,352 @@
++# Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · blind test of the two Oracles: rules of server/oracle_ab.py and the page hooks
++"""No network, no database, no model: fake engines and the in-memory store."""
++import json
++import random
++import sys
++import threading
++import time
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / 'server'))
++import oracle_ab as ab
++
++KEY = ab.tester_key(None, 'a' * 32)
++
++
++def answer(engine, text=None):
++    return ab.shaped(engine, text or ('Answer from ' + engine + '[1].'), 'Detail.', lambda token: [dict(key='k', title='Paper')])
++
++
++def engines(corpus=None, graph=None, calls=None):
++    def make(name, behaviour):
++        def run():
++            if calls is not None:
++                calls.append(name)
++            if isinstance(behaviour, Exception):
++                raise behaviour
++            if callable(behaviour):
++                return behaviour()
++            return answer(name)
++        return run
++    return dict(corpus=make('corpus', corpus), graph=make('graph', graph))
++
++
++def wait_for(check, seconds=3.0):
++    end = time.time() + seconds
++    while time.time() < end and not check():
++        time.sleep(0.01)
++    return check()
++
++
++class Rules(unittest.TestCase):
++    def setUp(self):
++        self.store = ab.MemoryStore()
++        self.store.tester(KEY)
++        self.store.consent(KEY, ab.CONSENT_VERSION)
++        self.env = {'APP_ENV': 'dev'}
++
++    def ask(self, question='Why does ribose brown faster than glucose?', **kw):
++        return ab.ask({'question': question}, KEY, kw.pop('engines', engines()), self.store, environ=self.env,
++                      rng=kw.pop('rng', random.Random(1)))
++
++    def test_nothing_is_asked_before_agreement(self):
++        other, calls = ab.tester_key(None, 'b' * 32), []
++        status, reply = ab.ask({'question': 'q'}, other, engines(calls=calls), self.store, environ=self.env)
++        self.assertEqual((status, reply), (403, {'error': 'consent_required'}))
++        self.assertEqual(calls, [])
++
++    def test_two_single_answers_then_a_pair(self):
++        modes = []
++        for _ in range(6):
++            status, reply = self.ask()
++            self.assertEqual(status, 200)
++            modes.append(reply['mode'])
++            if reply['mode'] == 'paired':                   # no vote: the visible engine stays
++                self.assertEqual([a['slot'] for a in reply['answers']], ['A', 'B'])
++        self.assertEqual(modes, ['single', 'single', 'paired', 'single', 'single', 'paired'])
++
++    def test_first_answers_come_from_the_corpus_and_both_engines_always_run(self):
++        calls = []
++        status, reply = self.ask(engines=engines(calls=calls))
++        self.assertEqual(reply['answers'][0]['short'], 'Answer from corpus[1].')
++        self.assertTrue(wait_for(lambda: sorted(calls) == ['corpus', 'graph']))
++        turn = self.store.turns[reply['turn_id']]
++        self.assertTrue(wait_for(lambda: set(turn['answers']) == {'corpus', 'graph'}))     # the hidden answer is stored too
++        self.assertTrue(turn['answers']['graph']['ok'])
++        self.assertEqual((turn['mode'], turn['shown']), ('single', ['corpus']))
++
++    def test_single_answer_does_not_wait_for_the_hidden_engine(self):
++        release = threading.Event()
++        def slow():
++            release.wait(5)
++            return answer('graph')
++        started = time.time()
++        status, reply = self.ask(engines=engines(graph=slow))
++        self.assertLess(time.time() - started, 2)
++        self.assertEqual(reply['mode'], 'single')
++        release.set()
++        self.assertTrue(wait_for(lambda: 'graph' in self.store.turns[reply['turn_id']]['answers']))
++
++    def test_the_reply_never_names_an_engine(self):
++        for _ in range(3):
++            status, reply = self.ask()
++            text = json.dumps(reply).lower()
++            self.assertNotIn('"engine"', text)
++            self.assertNotIn('graph', text.replace('answer from graph', ''))
++            self.assertNotIn('"extra"', text)
++            self.assertEqual(sorted(reply), ['answers', 'mode', 'turn_id'])
++            self.assertTrue(all(sorted(a) == ['detail', 'short', 'slot', 'sources'] for a in reply['answers']))
++
++    def pair(self, rng=None):
++        self.ask(); self.ask()
++        status, reply = self.ask(rng=rng or random.Random(1))
++        self.assertEqual(reply['mode'], 'paired')
++        return reply
++
++    def test_preferring_the_other_engine_makes_it_the_visible_one(self):
++        reply = self.pair()
++        turn = self.store.turns[reply['turn_id']]
++        slot = 'A' if turn['slot_a'] == 'graph' else 'B'
++        self.assertEqual(ab.vote({'turn_id': reply['turn_id'], 'choice': slot, 'reasons': ['clearer', 'nonsense'],
++                                  'comment': ' better units ', 'decision_ms': 4200}, KEY, self.store), (200, {'ok': True}))
++        saved = self.store.votes[reply['turn_id']]
++        self.assertEqual((saved['chosen_engine'], saved['reasons'], saved['comment'], saved['decision_ms']),
++                         ('graph', ['clearer'], 'better units', 4200))
++        status, nxt = self.ask()
++        self.assertEqual((nxt['mode'], nxt['answers'][0]['short']), ('single', 'Answer from graph[1].'))
++
++    def test_tie_both_bad_and_skip_leave_the_visible_engine(self):
++        for choice in ('tie', 'both_bad', 'skip'):
++            reply = self.pair()
++            self.assertEqual(ab.vote({'turn_id': reply['turn_id'], 'choice': choice}, KEY, self.store)[0], 200)
++            self.assertEqual(self.store.testers[KEY]['visible_engine'], 'corpus')
++            self.assertIsNone(self.store.votes[reply['turn_id']]['chosen_engine'])
++
++    def test_position_is_random_and_the_mapping_is_kept(self):
++        seen = set()
++        for seed in range(12):
++            self.setUp()
++            reply = self.pair(random.Random(seed))
++            turn = self.store.turns[reply['turn_id']]
++            self.assertEqual({turn['slot_a'], turn['slot_b']}, {'corpus', 'graph'})
++            self.assertEqual(reply['answers'][0]['short'], 'Answer from %s[1].' % turn['slot_a'])
++            seen.add(turn['slot_a'])
++        self.assertEqual(seen, {'corpus', 'graph'})
++
++    def test_votes_are_checked(self):
++        status, single = self.ask()
++        self.assertEqual(ab.vote({'turn_id': single['turn_id'], 'choice': 'A'}, KEY, self.store)[0], 400)   # a thumb only
++        self.assertEqual(ab.vote({'turn_id': single['turn_id'], 'choice': 'down'}, KEY, self.store)[0], 200)
++        self.assertEqual(ab.vote({'turn_id': single['turn_id'], 'choice': 'up'}, 's:someone-else', self.store)[0], 404)
++        self.assertEqual(ab.vote({'turn_id': 'not-an-id', 'choice': 'up'}, KEY, self.store)[0], 400)
++        self.assertEqual(self.store.testers[KEY]['visible_engine'], 'corpus')
++
++    def test_one_engine_down_still_answers_and_the_pair_stays_due(self):
++        status, reply = self.ask(engines=engines(corpus=RuntimeError('database asleep')))
++        self.assertEqual((status, reply['mode'], reply['answers'][0]['short']), (200, 'single', 'Answer from graph[1].'))
++        self.ask()
++        status, reply = self.ask(engines=engines(graph=RuntimeError('graph down')))        # the third question: a pair is due
++        self.assertEqual((reply['mode'], len(reply['answers'])), ('single', 1))
++        status, reply = self.ask()
++        self.assertEqual(reply['mode'], 'paired')
++        status, reply = self.ask(engines=engines(corpus=ValueError('x'), graph=ValueError('y')))
++        self.assertEqual(status, 503)
++
++    def test_question_limits(self):
++        self.assertEqual(self.ask(question='   ')[0], 400)
++        self.assertEqual(self.ask(question='x' * 2001)[0], 400)
++
++
++class OneFormat(unittest.TestCase):
++    def test_paper_numbers_become_1_2_3_in_order_of_use(self):
++        rows = [dict(id=812, title='Ribose and cysteine', journal='Food Chem', year=2019, doi='10.1/x', url=None),
++                dict(id=45, title='Thiamine', journal=None, year=2021, doi=None, url='https://example.org/t')]
++        short, detail, sources = ab.renumber('Thiamine matters [45]. Ribose too [812][999].', 'Again [45, 812].', ab.corpus_resolver(rows))
++        self.assertEqual(short, 'Thiamine matters[1]. Ribose too[2].')
++        self.assertEqual(detail, 'Again[1][2].')
++        self.assertEqual(sources, [dict(n=1, title='Thiamine', meta='2021', url='https://example.org/t'),
++                                   dict(n=2, title='Ribose and cysteine', meta='Food Chem · 2019', url='https://doi.org/10.1/x')])
++
++    def test_graph_record_names_stay_as_words_and_get_numbered_papers(self):
++        nodes = [dict(id='Methional', name='Methional', papers=['zhang_2020_beef_aroma.pdf']),
++                 dict(id='2-Methyl-3-Furanthiol', name='2-Methyl-3-Furanthiol', papers=['zhang_2020_beef_aroma.pdf', '275.tei.xml']),
++                 dict(id='Hexanal', name='Hexanal', papers=['Meat Flavour - NAMQ2 - searchable.pdf.tei.xml']),
++                 dict(id='Cysteine', name='Cysteine', papers=[])]
++        asked = []
++        def lookup(ids):
++            asked.append(ids)
++            return [dict(id='275', title='Protein-flavor interactions', journal='CRFSFS', year=2025, doi='10.1/y', url=None)]
++        short, detail, sources = ab.renumber(
++            'The beany note is driven by [Hexanal] (see [hexanal]), notably [Hexanal]. LAB lowers it [Fermentation-Soy Protein, Beany Flavor-Fermentation]. '
++            'MFT gives the meaty note of cooked meat [2-Methyl-3-Furanthiol], [Methional]. It forms from [Cysteine] on heating.',
++            'Unknown mark [Not A Record]. The [Beyond Burger] and [Impossible Burger] records agree, and [Soy Leghemoglobin] is added.', ab.graph_resolver(nodes, lookup), keep_names=True)
++        self.assertEqual(short, 'The beany note is driven by Hexanal[1] (see[1]), notably[1]. LAB lowers it. '
++                                'MFT gives the meaty note of cooked meat[2][3],[2]. It forms from Cysteine on heating.')
++        self.assertEqual(detail, 'Unknown mark. The Beyond Burger and Impossible Burger records agree, and Soy Leghemoglobin is added.')
++        self.assertEqual(sources, [dict(n=1, title='Meat Flavour - NAMQ2', meta='', url=''),
++                                   dict(n=2, title='zhang 2020 beef aroma', meta='', url=''),
++                                   dict(n=3, title='Protein-flavor interactions', meta='CRFSFS · 2025', url='https://doi.org/10.1/y')])
++        self.assertEqual(ab.paper_title('doi-19983a151ad3a0548555.tei.xml'), 'Paper without a stored title (ref 19983a15)')
++        self.assertEqual(asked, [['275']])
++        self.assertNotIn('[Hexanal]', short)
++
++    def test_tester_identity(self):
++        self.assertEqual(ab.tester_key({'id': 7}, ''), 'u:7')
++        self.assertEqual(ab.tester_key(None, 'short'), '')
++        key = ab.tester_key(None, 'f' * 48)
++        self.assertTrue(key.startswith('s:') and 'f' * 20 not in key)
++        self.assertEqual(ab.clean_code('ab-12'), 'ab-12')
++        self.assertIsNone(ab.clean_code('<script>'))
++
++
++class Wiring(unittest.TestCase):
++    def test_switch_is_registered_and_off_in_production(self):
++        flags = json.loads((ROOT / 'Release Center' / 'features.json').read_text(encoding='utf-8'))
++        entry = next(v['oracle_ab'] for v in [flags] + [x for x in flags.values() if isinstance(x, dict)] if 'oracle_ab' in v)
++        self.assertIs(entry['prod'], False)
++
++    def test_route_is_behind_the_switch(self):
++        source = (ROOT / 'server' / 'meatcode_server.py').read_text(encoding='utf-8')
++        block = source[source.index('if path.startswith("/api/oracle-ab/")'):][:400]
++        self.assertIn('_flag_on("oracle_ab")', block)
++        self.assertIn('404', block)
++        self.assertLess(source.index('if not self._authorized():\n            return self._deny()\n        if path == "/api/oracle/uploads"'),
++                        source.index('if path.startswith("/api/oracle-ab/")'))
++
++    def test_page_hooks(self):
++        page = (ROOT / 'app' / 'meatcode_mockup.html').read_text(encoding='utf-8')
++        self.assertIn('/app/assets/oracle-ab.js', page)
++        self.assertIn('/app/assets/oracle-ab.css', page)
++        ask = page[page.index('function askOracle()'):page.index('function streamSSE(')]
++        self.assertLess(ask.index('MCOracleAB.needsWelcome()'), ask.index('mcRecordOracleQuestion(q)'))    # nothing is filed before agreement
++        self.assertLess(ask.index('MCOracleAB.active()'), ask.index("fetch(API_BASE + '/api/ask'"))
++
++    def test_page_script_cannot_name_an_engine(self):
++        script = (ROOT / 'app' / 'assets' / 'oracle-ab.js').read_text(encoding='utf-8')
++        code = '\n'.join(line for line in script.split('\n') if not line.strip().startswith(('/*', '*', '//', '-')))
++        for word in ('corpus', 'knowledge graph', 'lightrag', 'classic'):
++            self.assertNotIn(word, code.lower())
++        self.assertIn("ff-oracle_ab", script)
++        self.assertIn("el.addEventListener('click'", script)             # a pair is voted by clicking the answer itself
++        self.assertNotIn('data-choice="A"', script)
++        self.assertIn('function notePopup(', script)
++        self.assertIn('Which answer do you prefer?', script)               # the banner asks and explains, without buttons
++        self.assertNotIn('data-choice="tie"', script)
++        css = (ROOT / 'app' / 'assets' / 'oracle-ab.css').read_text(encoding='utf-8')
++        self.assertIn('body.ff-oracle_ab:not(.ab-declined) [data-mod-chip="graphoracle"]', css)
++
++    def test_migration_matches_the_store(self):
++        sql = (ROOT / 'db' / 'migrations' / '0046_oracle_ab.sql').read_text(encoding='utf-8')
++        for table in ('oracle_ab.tester', 'oracle_ab.turn', 'oracle_ab.answer', 'oracle_ab.vote'):
++            self.assertIn('CREATE TABLE IF NOT EXISTS ' + table, sql)
++        self.assertNotIn('DROP ', sql.upper())
++
++
++class OverTheRealServer(unittest.TestCase):
++    """The route on the real Handler (harness of test_accounts_server), with fake engines and the in-memory store."""
++    def setUp(self):
++        sys.path.insert(0, str(Path(__file__).resolve().parent))
++        import test_accounts_server as base
++        from unittest.mock import patch
++        self.base, self.server = base, base.server
++        base.AccountsServerTests.setUp(self)
++        self.switch = {'on': True}
++        self.memory = ab.MemoryStore()
++        fake = lambda name: (lambda *a, **k: (lambda: answer(name)))
++        for p in (patch.object(self.server, '_flag_on', lambda key: key == 'oracle_ab' and self.switch['on']),
++                  patch.object(self.server, '_accounts_on', lambda: False),
++                  patch.object(ab, 'store', lambda environ=None: self.memory),
++                  patch.object(ab, 'corpus_engine', fake('corpus')), patch.object(ab, 'graph_engine', fake('graph'))):
++            p.start(); self.addCleanup(p.stop)
++
++    def post(self, action, body=None, token='t' * 32, auth=True):
++        headers = dict(self.base.BASIC if auth else {}, **({'X-AB-Session': token} if token else {}))
++        return self.base.AccountsServerTests.call(self, 'POST', '/api/oracle-ab/' + action, body or {}, headers)[:2]
++
++    def test_switch_off_is_404(self):                    # the site password check in front of it: Wiring.test_route_is_behind_the_switch
++        self.switch['on'] = False
++        self.assertEqual(self.post('state'), (404, {'error': 'not found'}))
++
++    def test_a_round_through_http(self):
++        self.assertEqual(self.post('state', token='')[0], 400)                      # no tester session
++        status, state = self.post('state')
++        self.assertEqual((status, state['consented'], state['consent_version']), (200, False, ab.CONSENT_VERSION))
++        self.assertEqual(self.post('ask', {'question': 'Why?'}), (403, {'error': 'consent_required'}))
++        self.assertEqual(self.post('consent', {'agree': True, 'version': 'old'})[0], 400)
++        self.assertEqual(self.post('consent', {'agree': True, 'version': ab.CONSENT_VERSION}), (200, {'ok': True, 'consented': True}))
++        self.assertTrue(self.post('state')[1]['consented'])
++        modes = []
++        for _ in range(3):
++            status, reply = self.post('ask', {'question': 'Which precursors give a roasted note?', 'tester_code': 'lab-07'})
++            self.assertEqual(status, 200)
++            modes.append(reply['mode'])
++        self.assertEqual(modes, ['single', 'single', 'paired'])
++        self.assertNotIn('engine', json.dumps(reply))
++        self.assertEqual(self.post('vote', {'turn_id': reply['turn_id'], 'choice': 'B', 'reasons': ['clearer']}), (200, {'ok': True}))
++        turn = self.memory.turns[reply['turn_id']]
++        self.assertEqual(self.memory.testers[turn['tester_key']]['visible_engine'], turn['slot_b'])
++        self.assertEqual((turn['tester_code'], turn['environment']), ('lab-07', self.server.APP_ENV))
++        self.assertEqual(self.post('vote', {'turn_id': reply['turn_id'], 'choice': 'A'}, token='z' * 32)[0], 404)   # another browser
++
++
++class RealEngineCode(unittest.TestCase):
++    """The two adapters against the engines' own code: the Graph Oracle on a small local graph, the classic Oracle's
++    real grounding prompt. Only the model is a stand-in."""
++    class Model:
++        def __init__(self, text):
++            self.text, self.calls = text, []
++            self.messages = self
++        def create(self, **kw):
++            self.calls.append(kw)
++            block = type('B', (), {'type': 'text', 'text': self.text})()
++            return type('R', (), {'content': [block], 'stop_reason': 'end_turn'})()
++
++    def test_graph_adapter_runs_the_real_graph_oracle(self):
++        import os, tempfile
++        from unittest.mock import patch
++        import graph_oracle as g
++        graphml = ('<graphml xmlns="http://graphml.graphdrawing.org/xmlns"><key id="d" attr.name="description"/>'
++                   '<key id="s" attr.name="source_id"/><key id="f" attr.name="file_path"/><graph edgedefault="undirected">'
++                   '<node id="ribose"><data key="d">Ribose is a pentose precursor</data><data key="s">c1</data><data key="f">mottram_1998.pdf</data></node>'
++                   '<node id="furanthiol"><data key="d">2-methyl-3-furanthiol from ribose</data><data key="s">c1</data><data key="f">mottram_1998.pdf</data></node>'
++                   '<edge id="e1" source="ribose" target="furanthiol"><data key="d">forms</data><data key="s">c1</data></edge></graph></graphml>')
++        with tempfile.TemporaryDirectory() as tmp:
++            path = Path(tmp) / 'graph.graphml'
++            path.write_text(graphml)
++            env = {'KG_ORACLE_GRAPH_PATH': str(path), 'KG_ORACLE_STATE_DIR': str(Path(tmp) / 'state'),
++                   'KG_ORACLE_URL': '', 'KG_ORACLE_LIGHTRAG_URL': ''}
++            with patch.dict(os.environ, env):
++                g.CACHE.clear()
++                model = self.Model(json.dumps({'ingredient_question': True, 'focus': 'Precursors', 'stages': {'Precursors': ['ribose']},
++                                               'relation_ids': [], 'title': 'Ribose', 'same_process': False,
++                                               'answer': 'Ribose drives the meaty note [ribose]. Next step: test it.' + ab.DETAIL_MARKER + 'More [furanthiol].'}))
++                out = ab.graph_engine('ribose precursor', model, 'model-x', g, ab.graph_owner('u:7'))()
++        self.assertEqual(out['engine'], 'graph')
++        self.assertEqual(out['short'], 'Ribose drives the meaty note[1]. Next step: test it.')
++        self.assertEqual(out['detail'], 'More[1].')
++        self.assertEqual([s['title'] for s in out['sources']], ['mottram 1998'])
++        self.assertEqual(len(model.calls), 1)                         # straight to the answer: no guided question call
++        self.assertTrue(model.calls[0]['messages'][0]['content'].startswith(ab.BLIND_WORDING))
++        self.assertEqual(ab.renumber('Furans form on pan-frying [X],. See the study (doi-232963e2cc6324ad4cca) too.', '', lambda t: None, True)[0],
++                         'Furans form on pan-frying. See the study too.')
++        self.assertNotIn('ribose]', out['short'])
++
++    def test_corpus_adapter_uses_the_real_grounding_prompt(self):
++        sys.path.insert(0, str(Path(__file__).resolve().parent))
++        import test_accounts_server as base
++        rows = [dict(id=812, title='Ribose and cysteine', journal='Food Chem', year=2019, doi='10.1/x', url=None,
++                     abstract='Ribose reacts with cysteine.', main_claim=None)]
++        model = self.Model('Use ribose with cysteine [812]. Next step: run a model reaction.\n' + ab.DETAIL_MARKER + '\nIt reacts faster [812].')
++        out = ab.corpus_engine('Which sugar?', model, 'model-x', 900, lambda q: (rows, False), base.server._grounding_system_prompt)()
++        self.assertEqual((out['short'], out['detail']), ('Use ribose with cysteine[1]. Next step: run a model reaction.', 'It reacts faster[1].'))
++        self.assertEqual(out['sources'], [dict(n=1, title='Ribose and cysteine', meta='Food Chem · 2019', url='https://doi.org/10.1/x')])
++        call = model.calls[0]
++        self.assertEqual((call['model'], call['max_tokens']), ('model-x', 900))
++        self.assertIn('[812]', call['system'])
++        self.assertEqual(out['extra']['source_ids'], [812])
++
++
++if __name__ == '__main__':
++    unittest.main()
+-- 
+2.50.1 (Apple Git-155)
+

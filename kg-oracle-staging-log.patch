@@ -1,0 +1,550 @@
+From a18e63d11e74eda0787cb9f4e5be1097c25ada8f Mon Sep 17 00:00:00 2001
+From: "Lior Teper (via Claude)" <noreply@anthropic.com>
+Date: Thu, 3 Dec 2026 17:20:31 +0100
+Subject: [PATCH] Graph Oracle: questions asked on staging are saved for the
+ team (dev database)
+
+The research capture stays production-only and consented. On the staging
+server the Graph Oracle itself now notes every question, question asked
+back, failure and map correction in the dev database (schema kg_research,
+tables oracle_turns / events / feedback; migration 0040, applied to the Neon
+dev branch). Written from a background thread after the reply is ready, so
+it can never delay or fail an answer; the browser's session token is not
+stored; rows older than 90 days are removed. Never runs in production or
+on a local machine. The page's status line says that staging questions are
+saved. KG_STAGING_LOG=0 switches it off.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_016zLrAiQTaVtoHMjjugjzMz
+---
+ app/modules/graph-oracle.html          |   2 +-
+ app/modules/graph-oracle.js            |   4 +-
+ db/migrations/0040_kg_staging_logs.sql |  79 +++++++++++++
+ platform_docs/KG_RESEARCH_LOGS.md      |  12 +-
+ server/graph_oracle.py                 |  25 +++-
+ server/kg_dev_log.py                   | 140 +++++++++++++++++++++++
+ tests/test_kg_dev_log.py               | 151 +++++++++++++++++++++++++
+ 7 files changed, 408 insertions(+), 5 deletions(-)
+ create mode 100644 db/migrations/0040_kg_staging_logs.sql
+ create mode 100644 server/kg_dev_log.py
+ create mode 100644 tests/test_kg_dev_log.py
+
+diff --git a/app/modules/graph-oracle.html b/app/modules/graph-oracle.html
+index 59ef2d5..89d5a9e 100644
+--- a/app/modules/graph-oracle.html
++++ b/app/modules/graph-oracle.html
+@@ -6,4 +6,4 @@
+ <div class="workspace"><aside class="history"><button id="newChat" class="primary">+ New chat</button><h2>Graph conversations</h2><div id="chatList"></div><p class="hint">Each conversation keeps its maps and evidence.</p><details><summary>Connected graph</summary><p id="graphStatus" role="status">Connecting…</p><p class="hint" id="syncStatus" role="status">Checking the graph feedback connection…</p></details></aside>
+ <main><div class="intro"><span class="eyebrow">EXPLORE THE CONNECTIONS</span><h1>Knowledge Graph Oracle</h1><p>Follow an ingredient through its process, evidence and sensory connections.</p><p id="connection" class="hint" role="status"></p><a id="graphExplorer" class="explorer-link" target="_blank" rel="noopener noreferrer" hidden>Open the full knowledge graph <span aria-hidden="true">↗</span></a></div><div id="messages" aria-live="polite"></div><form id="questionForm"><label for="question">Ask the graph</label><div class="composer"><textarea id="question" rows="2" maxlength="2000" placeholder="How do ingredient precursors connect to meaty aroma?" required></textarea><button class="primary" id="ask" type="submit">Ask ↑</button></div><p id="requestStatus" role="status" class="hint"></p></form></main>
+ <aside class="map-rail" aria-label="Process navigation"><div class="rail-head"><span class="eyebrow">YOUR PROCESS MAP</span><h2 id="mapTitle">Start with an ingredient</h2></div><p id="mapEmpty" class="hint">An ingredient question creates a map automatically when the graph has relevant evidence.</p><div id="stages"></div><div id="mapTools" hidden><p class="hint">Arrows show the exploration order. Scientific relationships appear in the expanded diagrams.</p><button id="mapHelpful">This map is useful</button> <button id="feedbackOpen">Refine this map</button><form id="feedbackForm" hidden><label for="feedback">What should change?</label><textarea id="feedback" rows="3" maxlength="2000" required></textarea><button class="primary" id="revise">Update graph & map</button><p class="hint">Your contribution is recorded as user feedback, with its entity IDs and graph version.</p></form><p id="revision" class="hint"></p></div><h2 class="previous-title">Earlier maps</h2><div id="previousMaps"></div></aside></div>
+-<dialog id="forkDialog"><form id="forkForm"><h2>Continue from this map</h2><p id="forkTitle"></p><label for="forkQuestion">Your question or comment</label><textarea id="forkQuestion" rows="3" maxlength="2000" required></textarea><div class="dialog-actions"><button type="button" id="forkCancel">Cancel</button><button class="primary">Start new chat</button></div></form></dialog><script src="process-map.js"></script><script src="graph-oracle.js?v=20261202"></script></body></html>
++<dialog id="forkDialog"><form id="forkForm"><h2>Continue from this map</h2><p id="forkTitle"></p><label for="forkQuestion">Your question or comment</label><textarea id="forkQuestion" rows="3" maxlength="2000" required></textarea><div class="dialog-actions"><button type="button" id="forkCancel">Cancel</button><button class="primary">Start new chat</button></div></form></dialog><script src="process-map.js"></script><script src="graph-oracle.js?v=20261202b"></script></body></html>
+diff --git a/app/modules/graph-oracle.js b/app/modules/graph-oracle.js
+index 371eefb..07b4add 100644
+--- a/app/modules/graph-oracle.js
++++ b/app/modules/graph-oracle.js
+@@ -1,4 +1,4 @@
+-/* Last updated: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · status line shows whichever counts the server reports (hosted graph: entities and papers; it no longer downloads the whole graph, so there is no connection count). Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · research logs: each question, clarification, answer, failure and map feedback is reported to the platform's research module (parent MCResearch.startGraph / finishGraph / graphFeedback), which applies consent and the production-only gate. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · direction question labelled 'Pick a direction'; answers show 'Understood as: <topic>' so a misread interest is visible and can be corrected by typing. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · kitchen-style working animation (spinning glyph + rotating verb: Marinating, Searing, Flipping… + seconds + the real phase); 'Beyond the graph' note when an answer includes knowledge outside the graph. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
++/* Last updated: 2026-12-02 13:20 UTC · Claude (Fable 5.2) · status line says when questions are recorded (staging only). Prior: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · status line shows whichever counts the server reports (hosted graph: entities and papers; it no longer downloads the whole graph, so there is no connection count). Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · research logs: each question, clarification, answer, failure and map feedback is reported to the platform's research module (parent MCResearch.startGraph / finishGraph / graphFeedback), which applies consent and the production-only gate. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · direction question labelled 'Pick a direction'; answers show 'Understood as: <topic>' so a misread interest is visible and can be corrected by typing. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · kitchen-style working animation (spinning glyph + rotating verb: Marinating, Searing, Flipping… + seconds + the real phase); 'Beyond the graph' note when an answer includes knowledge outside the graph. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
+ (() => {
+   'use strict';
+   const $ = id => document.getElementById(id);
+@@ -247,7 +247,7 @@
+   function refreshStatus() {
+     return fetch('/api/graph-oracle/status',{credentials:'same-origin'}).then(r=>r.json()).then(s=>{
+     const count=(n,label)=>typeof n==='number' ? n.toLocaleString()+' '+label+' · ' : '';   // the hosted graph reports entities and papers; a local file entities and connections
+-    const message=s.ready ? count(s.nodes,'entities')+count(s.connections_known===false ? null : s.connections,'connections')+count(s.papers,'papers')+(s.source==='hosted_lightrag_graph'?'hosted LightRAG sandbox':'local LightRAG graph')+(s.retrieval==='lightrag_query'?' · search by meaning':'')+(s.graph_truncated?' · PARTIAL (graph read was truncated)':'') : s.message || 'Graph service unavailable.';
++    const message=s.ready ? count(s.nodes,'entities')+count(s.connections_known===false ? null : s.connections,'connections')+count(s.papers,'papers')+(s.source==='hosted_lightrag_graph'?'hosted LightRAG sandbox':'local LightRAG graph')+(s.retrieval==='lightrag_query'?' · search by meaning':'')+(s.graph_truncated?' · PARTIAL (graph read was truncated)':'')+(s.staging_log===true?' · staging: questions asked here are saved for the team':'') : s.message || 'Graph service unavailable.';
+     $('connection').textContent=message;$('graphStatus').textContent=message;
+     // Button to the graph's own viewer (opens in a new tab). Only an https address supplied by the server is used.
+     const link=$('graphExplorer'), target=s.ready && typeof s.explorer_url==='string' && /^https:\/\//.test(s.explorer_url) ? s.explorer_url : '';
+diff --git a/db/migrations/0040_kg_staging_logs.sql b/db/migrations/0040_kg_staging_logs.sql
+new file mode 100644
+index 0000000..d83dd84
+--- /dev/null
++++ b/db/migrations/0040_kg_staging_logs.sql
+@@ -0,0 +1,79 @@
++-- 0040 · 2026-12-02 · Claude (Fable 5.2) · STAGING log of Knowledge Graph Oracle questions (dev database only).
++-- Lior, 2026-12-02: questions asked on the staging site should be saved too. The consented production research logs
++-- (migration 0039, database research_prod) stay production-only and untouched; staging questions are written by the
++-- server itself (server/kg_dev_log.py) into the DEV database, in a schema of the same name and table names so the two
++-- read alike. No consent flow, no outside users, no link to research sessions. Additive only.
++BEGIN;
++SET LOCAL lock_timeout='3s';
++SET LOCAL statement_timeout='15s';
++DO $guard$ BEGIN
++ IF current_database()='research_prod' THEN RAISE EXCEPTION 'Staging logs must not be created in the production research database'; END IF;
++END $guard$;
++
++CREATE SCHEMA IF NOT EXISTS kg_research;
++REVOKE ALL ON SCHEMA kg_research FROM PUBLIC;
++COMMENT ON SCHEMA kg_research IS 'STAGING ONLY: server-side log of Knowledge Graph Oracle questions asked on the dev/staging site by the team. No consent flow and no outside users. The consented production research logs are in database research_prod (migration 0039).';
++
++CREATE TABLE IF NOT EXISTS kg_research.oracle_turns (
++ turn_id uuid PRIMARY KEY,
++ environment text NOT NULL DEFAULT 'dev' CHECK (environment = 'dev'),
++ session_id uuid NOT NULL,                 -- derived from the browser's graph session; the session token itself is never stored
++ conversation_id uuid NOT NULL,
++ turn_index integer NOT NULL,
++ question text NOT NULL,
++ answer text NOT NULL DEFAULT '',          -- the answer, the question the Oracle asked back, or the message shown on failure
++ status text NOT NULL CHECK (status IN ('complete','clarification','failed')),
++ entity_ids text[] NOT NULL DEFAULT '{}'::text[],
++ error_code text,                          -- model_account, model_busy, model_timeout, graph_unavailable, invalid, internal ...
++ created_at timestamptz NOT NULL DEFAULT now(),
++ answer_detail text NOT NULL DEFAULT '',
++ topic text,                               -- "Understood as"
++ search_phrase text,                       -- what the graph was searched for
++ question_type text,
++ parameters jsonb NOT NULL DEFAULT '[]'::jsonb,
++ ask_action text,                          -- kind of question the Oracle asked back
++ ask_options text[] NOT NULL DEFAULT '{}'::text[],
++ skipped boolean NOT NULL DEFAULT false,   -- user pressed "Just answer"
++ retrieval text,                           -- lightrag_query (search by meaning) or keyword (entity names)
++ supplemented boolean,                     -- answer includes knowledge beyond the graph
++ supplement_note text,
++ evidence_count integer,
++ map_id uuid,
++ map_title text,
++ map_stages jsonb,
++ graph_version text,
++ duration_ms integer,
++ site_commit text                          -- the code version that answered
++);
++CREATE INDEX IF NOT EXISTS kg_staging_turns_created ON kg_research.oracle_turns (created_at);
++CREATE INDEX IF NOT EXISTS kg_staging_turns_session ON kg_research.oracle_turns (session_id, created_at);
++
++CREATE TABLE IF NOT EXISTS kg_research.events (
++ event_id uuid PRIMARY KEY,
++ environment text NOT NULL DEFAULT 'dev' CHECK (environment = 'dev'),
++ session_id uuid NOT NULL,
++ name text NOT NULL CHECK (name IN ('kg.completed','kg.clarified','kg.failed','kg.feedback')),
++ scene text NOT NULL DEFAULT 'graphoracle',
++ duration_ms integer,
++ error_code text,
++ evidence_count integer,
++ created_at timestamptz NOT NULL DEFAULT now(),
++ turn_id uuid
++);
++CREATE INDEX IF NOT EXISTS kg_staging_events_created ON kg_research.events (created_at);
++
++CREATE TABLE IF NOT EXISTS kg_research.feedback (
++ event_id uuid PRIMARY KEY,
++ environment text NOT NULL DEFAULT 'dev' CHECK (environment = 'dev'),
++ session_id uuid NOT NULL,
++ rating text,
++ category text NOT NULL DEFAULT 'map',
++ comment text NOT NULL DEFAULT '',
++ created_at timestamptz NOT NULL DEFAULT now(),
++ source text NOT NULL DEFAULT 'graph_oracle',
++ context jsonb NOT NULL DEFAULT '{}'::jsonb
++);
++CREATE INDEX IF NOT EXISTS kg_staging_feedback_created ON kg_research.feedback (created_at);
++
++REVOKE ALL ON ALL TABLES IN SCHEMA kg_research FROM PUBLIC;
++COMMIT;
+diff --git a/platform_docs/KG_RESEARCH_LOGS.md b/platform_docs/KG_RESEARCH_LOGS.md
+index d30f3e2..6730c25 100644
+--- a/platform_docs/KG_RESEARCH_LOGS.md
++++ b/platform_docs/KG_RESEARCH_LOGS.md
+@@ -1,6 +1,6 @@
+ # Knowledge Graph Oracle research logs
+ 
+-_Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · first version (migration 0039, built; live only where research capture is live)_
++_Last updated: 2026-12-03 16:30 UTC · Claude (Fable 5.2) · + staging log (dev database) · prev: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · first version (migration 0039, built; live only where research capture is live)_
+ 
+ **Where:** Neon branch `research-logs`, database `research_prod`, schema `kg_research` (beside `user_research`). Migration `db/migrations/0039_kg_research_logs.sql`, applied 2026-12-01. Additive only.
+ 
+@@ -17,3 +17,13 @@ _Last updated: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · first version (migr
+ **Not done yet:** the research dashboard does not show graph conversations; the JSONL export command does not include them; no Denver-style rating prompt for graph answers.
+ 
+ **Tests:** `tests/test_kg_research.py` (validation; storage checks are opt-in and rollback-only via `USER_RESEARCH_TEST_DB_URL`, run 2026-12-01 against a local PostgreSQL copy of the schema, never against production) and the graph section of `tests/test_user_research_client.cjs`.
++
++## Staging questions (separate, dev database)
++
++Lior, 2026-12-02: questions asked on the staging site should be saved too. They are, but **not here**: the tables above stay production-only and consented. On the staging server (`APP_ENV=dev` on Render) the Graph Oracle itself notes every question and map correction (`server/kg_dev_log.py`, called from `graph_oracle.handle`) in the **dev** database: Neon branch `dev`, database `neondb`, schema `kg_research`, tables `oracle_turns`, `events`, `feedback` (migration `db/migrations/0040_kg_staging_logs.sql`, applied 2026-12-03; it refuses to run in `research_prod`).
++
++- One row per question in `oracle_turns` (question, answer or the question asked back or the failure message, status, `error_code`, topic, search phrase, retrieval, evidence entity IDs, map, duration, code version) and one in `events` (`kg.completed`, `kg.clarified`, `kg.failed`, `kg.feedback`); a map correction also adds a row to `feedback`.
++- Server-side, so it also records failures the browser never reports. No consent flow, no research session: this is the team's own testing. The page says so in its status line ("staging: questions asked here are saved for the team").
++- The browser's graph session token is not stored, only an ID derived from it. Rows older than 90 days are removed now and then. `KG_STAGING_LOG=0` switches it off. It never runs in production or on a local machine, and a database fault never delays or changes an answer.
++
++Tests: `tests/test_kg_dev_log.py`; tables and writes were also run on a local PostgreSQL 16 on 2026-12-03.
+diff --git a/server/graph_oracle.py b/server/graph_oracle.py
+index 241edd7..9d9dcbd 100644
+--- a/server/graph_oracle.py
++++ b/server/graph_oracle.py
+@@ -1,4 +1,4 @@
+-# Last updated: 2026-12-02 13:00 UTC · Claude (Fable 5.2) · the graph search no longer waits for LightRAG's own keyword model step (the search text is sent as the keywords), and when the search by meaning does not answer the records are found by entity name instead. Prior: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · hosted graph is no longer downloaded whole (staging ran out of memory at 17,700 entities): evidence is what LightRAG's search returns, status reads a light entity list; one graph read at a time; model-service refusals (no credit, rate limit, overload, timeout) are told in plain words. Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · replies carry brief.search and graph_version so the research log can record what was searched and on which graph. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: no more 'what kind of help?' check; the question step works out what the user is interested in (topic), asks at most 2 questions about the SUBJECT (directions the graph has near the user's words; formulation parameters only for an explicit how-do-I-make request) and writes a clean graph search phrase; retrieval drops filler turns and uses that phrase; the answer prompt answers the stated interest, ignores off-topic records, never opens with what is missing and never uses Next step to ask for more; replies carry brief.topic ('Understood as'). Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · (1) the model reply is read tolerantly (text after the JSON no longer fails the request: 'Extra data' on staging), with plain wording for an unusable reply; (2) the graph is the primary evidence, not a closed set: where it is silent the model completes the answer from established knowledge, uncited and flagged (supplemented + supplement_note, source knowledge_graph_plus_model), also when no record matches; KG_ORACLE_SUPPLEMENT=0 restores graph-only. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
++# Last updated: 2026-12-02 13:20 UTC · Claude (Fable 5.2) · on the staging server every question and map correction is also recorded (kg_dev_log, dev database); production is unchanged. Prior: 2026-12-02 13:00 UTC · Claude (Fable 5.2) · the graph search no longer waits for LightRAG's own keyword model step (the search text is sent as the keywords), and when the search by meaning does not answer the records are found by entity name instead. Prior: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · hosted graph is no longer downloaded whole (staging ran out of memory at 17,700 entities): evidence is what LightRAG's search returns, status reads a light entity list; one graph read at a time; model-service refusals (no credit, rate limit, overload, timeout) are told in plain words. Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · replies carry brief.search and graph_version so the research log can record what was searched and on which graph. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: no more 'what kind of help?' check; the question step works out what the user is interested in (topic), asks at most 2 questions about the SUBJECT (directions the graph has near the user's words; formulation parameters only for an explicit how-do-I-make request) and writes a clean graph search phrase; retrieval drops filler turns and uses that phrase; the answer prompt answers the stated interest, ignores off-topic records, never opens with what is missing and never uses Next step to ask for more; replies carry brief.topic ('Understood as'). Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · (1) the model reply is read tolerantly (text after the JSON no longer fails the request: 'Extra data' on staging), with plain wording for an unusable reply; (2) the graph is the primary evidence, not a closed set: where it is silent the model completes the answer from established knowledge, uncited and flagged (supplemented + supplement_note, source knowledge_graph_plus_model), also when no record matches; KG_ORACLE_SUPPLEMENT=0 restores graph-only. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
+ """Graph-only Oracle. Feedback augments a provenance-labelled graph overlay.
+ 
+ Two graph sources (read-only):
+@@ -24,6 +24,10 @@ from urllib.parse import urlencode, urlsplit
+ from urllib.request import Request, urlopen
+ import xml.etree.ElementTree as ET
+ import graph_feedback_sync
++try:                                   # staging-only record of questions (dev database); absent or broken: no record
++    import kg_dev_log
++except Exception:
++    kg_dev_log = None
+ try:                                   # the classic Oracle's elicitation step (prompt + parsing only)
+     import oracle_guided
+ except Exception:                      # module missing: the graph Oracle simply answers without asking first
+@@ -937,6 +941,7 @@ def dispatch(action, body, session, call_model):
+                 state = state_read()
+                 revision = state['revision']
+             return dict(size, ready=True, feedback_revision=revision,
++                staging_log=bool(kg_dev_log and kg_dev_log.on()),     # staging only: questions asked here are recorded for the team
+                 source=source_label(), explorer_url=explorer_url(),
+                 retrieval=('lightrag_query' if source_label() == 'hosted_lightrag_graph'
+                            and os.environ.get('KG_ORACLE_REMOTE_QUERY', '1') != '0' else 'keyword'),
+@@ -1042,7 +1047,19 @@ def model_fault(exc):
+     return None
+ 
+ 
++def staging_record(handler, action, body, started, result=None, error=None):
++    """Staging server only: note this question or map correction for the team (kg_dev_log). Never affects the reply."""
++    if kg_dev_log is None or action not in ('ask', 'feedback'):
++        return
++    try:
++        kg_dev_log.record(handler.headers.get('X-KG-Session', ''), action, body, result=result, error=error,
++                          duration_ms=int((time.time() - started) * 1000))
++    except Exception:
++        pass
++
++
+ def handle(handler, action, client, model):
++    started, body = time.time(), {}
+     try:
+         if source_label() != 'hosted_lightrag_graph':  # native write-back is loopback-only; hosted = read-only + overlay
+             graph_feedback_sync.start_worker(sys.modules[__name__])
+@@ -1059,17 +1076,23 @@ def handle(handler, action, client, model):
+                 timeout=60,messages=[{'role':'user','content':prompt}])
+             return ''.join(b.text for b in response.content if getattr(b,'type',None)=='text')
+         result=dispatch(action,body,handler.headers.get('X-KG-Session',''),reason)
++        staging_record(handler, action, body, started, result=result)
+         return handler._send_json(result)
+     except ValueError as exc:
++        staging_record(handler, action, body, started, error=('invalid', str(exc)))
+         return handler._send_json({'error':str(exc)},400)
+     except RuntimeError as exc:
++        staging_record(handler, action, body, started, error=('graph_unavailable', str(exc)))
+         return handler._send_json({'error':str(exc)},503)
+     except Exception as exc:
+         if getattr(exc, 'status_code', None) in (401,403):
++            staging_record(handler, action, body, started, error=('model_credential', 'The reasoning-model credential was rejected.'))
+             return handler._send_json({'error':'The reasoning-model credential was rejected. Update the local Anthropic API key and restart the demo.'},503)
+         # Say WHY in the server log (type + short message, never the prompt or a key); the person sees fixed wording.
+         sys.stderr.write('[graph-oracle] %s failed: %s %s\n' % (action, type(exc).__name__, str(exc)[:300]))
+         fault = model_fault(exc)
+         if fault:                                       # the model service refused or failed: say which, in plain words
++            staging_record(handler, action, body, started, error=fault)
+             return handler._send_json({'error': fault[1], 'code': fault[0]}, 503)
++        staging_record(handler, action, body, started, error=('internal', 'Graph Oracle is unavailable.'))
+         return handler._send_json({'error':'Graph Oracle is unavailable. Your previous maps are preserved. Retry shortly.','code':'internal'},503)
+diff --git a/server/kg_dev_log.py b/server/kg_dev_log.py
+new file mode 100644
+index 0000000..500068f
+--- /dev/null
++++ b/server/kg_dev_log.py
+@@ -0,0 +1,140 @@
++# Last updated: 2026-12-02 13:20 UTC · Claude (Fable 5.2) · first version: staging-only server-side log of Graph Oracle turns (dev database, schema kg_research, migration 0040)
++"""Staging log of Knowledge Graph Oracle questions.
++
++Lior, 2026-12-02: questions asked on the staging site should be saved too. The research capture (research_http,
++kg_research.py, schema kg_research in database research_prod) is production-only by design: consented outside
++testers, internal browsers excluded. This module does not touch it. It is a plain server-side record for the team:
++
++  * runs ONLY on the staging server (APP_ENV=dev on Render); never in production, never on a local machine;
++  * writes to the server's own DEV database (DATABASE_URL), schema kg_research (migration 0040);
++  * one row per question in oracle_turns and one in events; a map correction also adds a row in feedback;
++  * the browser's graph session token is never stored, only an ID derived from it;
++  * written from a background thread after the reply is ready: it can never delay or fail an answer;
++  * rows older than 90 days are removed now and then. KG_STAGING_LOG=0 switches it off.
++"""
++import hashlib
++import json
++import os
++import random
++import sys
++import threading
++import uuid
++
++SPACE = uuid.UUID('6f1f4f0e-6f52-4a0a-9a59-0b7a3c1d2e40')     # fixed namespace for derived IDs
++KEEP_DAYS = 90
++
++
++def on(environ=None):
++    """True only on the staging server: dev site, on Render, with a database, not switched off."""
++    env = os.environ if environ is None else environ
++    return (str(env.get('APP_ENV', 'prod')).strip().lower() == 'dev' and str(env.get('RENDER', '')).strip().lower() == 'true'
++            and bool(env.get('DATABASE_URL')) and str(env.get('KG_STAGING_LOG', '1')).strip() != '0')
++
++
++def _clip(value, limit):
++    return ''.join(c for c in str(value) if c == '\n' or c == '\t' or ord(c) >= 32)[:limit] if isinstance(value, str) else None
++
++
++def _uuid_or_none(value):
++    try:
++        return str(uuid.UUID(str(value)))
++    except (ValueError, AttributeError, TypeError):
++        return None
++
++
++def rows(session_header, action, body, result=None, error=None, duration_ms=None, commit=None):
++    """What to store for one request, as plain values. `error` is (code, words shown to the person)."""
++    body = body if isinstance(body, dict) else {}
++    session_id = str(uuid.uuid5(SPACE, hashlib.sha256(str(session_header or '').encode()).hexdigest()))
++    duration = max(0, min(int(duration_ms), 3600000)) if isinstance(duration_ms, (int, float)) else None
++    event = dict(event_id=str(uuid.uuid4()), session_id=session_id, duration_ms=duration, error_code=None, evidence_count=None, turn_id=None)
++    if action == 'feedback':
++        event.update(name='kg.feedback', error_code=error[0] if error else None)
++        note = dict(event_id=event['event_id'], session_id=session_id, comment=_clip(body.get('comment'), 2000) or '',
++                    context=json.dumps({'map_id': _uuid_or_none(body.get('map_id'))}))
++        return dict(turn=None, event=event, feedback=note)
++    history = [t for t in body.get('history') or [] if isinstance(t, dict) and isinstance(t.get('content'), str)]
++    said = [t['content'] for t in history if t.get('role') == 'user']
++    question = _clip(body.get('question'), 12000) or ''
++    opening = (said[0] if said else question)[:300] + '|' + str(body.get('map_id') or '')
++    turn = dict(turn_id=str(uuid.uuid4()), session_id=session_id, conversation_id=str(uuid.uuid5(uuid.UUID(session_id), opening)),
++                turn_index=len(said) + 1, question=question, answer='', status='complete', entity_ids=[], error_code=None,
++                answer_detail='', topic=None, search_phrase=None, question_type=None, parameters='[]', ask_action=None, ask_options=[],
++                skipped=body.get('skip') is True, retrieval=None, supplemented=None, supplement_note=None, evidence_count=None,
++                map_id=None, map_title=None, map_stages=None, graph_version=None, duration_ms=duration, site_commit=_clip(commit, 40))
++    result = result if isinstance(result, dict) else {}
++    ask = result.get('ask') if isinstance(result.get('ask'), dict) else None
++    if error:
++        turn.update(status='failed', error_code=_clip(error[0], 40), answer=_clip(error[1], 2000) or '')
++        event.update(name='kg.failed', error_code=turn['error_code'])
++    elif ask:
++        turn.update(status='clarification', answer=_clip(ask.get('question'), 2000) or '', ask_action=_clip(ask.get('action'), 20),
++                    ask_options=[_clip(o, 200) for o in ask.get('options') or [] if isinstance(o, str)][:6],
++                    topic=_clip(ask.get('topic'), 300), search_phrase=_clip(ask.get('search'), 400), question_type=_clip(ask.get('intent'), 40),
++                    parameters=json.dumps(ask.get('params') if isinstance(ask.get('params'), list) else [])[:8000])
++        event.update(name='kg.clarified')
++    else:
++        brief = result.get('brief') if isinstance(result.get('brief'), dict) else {}
++        evidence = [n.get('id') for n in result.get('evidence') or [] if isinstance(n, dict) and isinstance(n.get('id'), str)]
++        graph_map = result.get('map') if isinstance(result.get('map'), dict) else {}
++        turn.update(answer=_clip(result.get('answer'), 64000) or '', answer_detail=_clip(result.get('answer_detail'), 16000) or '',
++                    entity_ids=[_clip(i, 300) for i in evidence][:100], evidence_count=len(evidence),
++                    retrieval=_clip(result.get('retrieval'), 40), supplemented=result.get('supplemented') if isinstance(result.get('supplemented'), bool) else None,
++                    supplement_note=_clip(result.get('supplement_note'), 200), graph_version=_clip(result.get('graph_version'), 80),
++                    topic=_clip(brief.get('topic'), 300), search_phrase=_clip(brief.get('search'), 400), question_type=_clip(brief.get('question_type'), 40),
++                    parameters=json.dumps(brief.get('parameters') if isinstance(brief.get('parameters'), list) else [])[:8000],
++                    map_id=_uuid_or_none(graph_map.get('id')), map_title=_clip(graph_map.get('title'), 200),
++                    map_stages=json.dumps(graph_map.get('stages')) if isinstance(graph_map.get('stages'), dict) else None)
++        event.update(name='kg.completed', evidence_count=len(evidence))
++    event['turn_id'] = turn['turn_id']
++    return dict(turn=turn, event=event, feedback=None)
++
++
++TURN_COLUMNS = ('turn_id', 'session_id', 'conversation_id', 'turn_index', 'question', 'answer', 'status', 'entity_ids', 'error_code',
++                'answer_detail', 'topic', 'search_phrase', 'question_type', 'parameters', 'ask_action', 'ask_options', 'skipped',
++                'retrieval', 'supplemented', 'supplement_note', 'evidence_count', 'map_id', 'map_title', 'map_stages', 'graph_version',
++                'duration_ms', 'site_commit')
++EVENT_COLUMNS = ('event_id', 'session_id', 'name', 'duration_ms', 'error_code', 'evidence_count', 'turn_id')
++FEEDBACK_COLUMNS = ('event_id', 'session_id', 'comment', 'context')
++
++
++def write(database_url, record):
++    """Store one record. Raises on any fault; the caller (store) contains it."""
++    import psycopg2
++    conn = psycopg2.connect(database_url, connect_timeout=5)
++    try:
++        with conn.cursor() as cur:
++            cur.execute("SET LOCAL statement_timeout = '6s'")
++            cur.execute("SET LOCAL lock_timeout = '3s'")
++            for table, columns, row in (('oracle_turns', TURN_COLUMNS, record.get('turn')), ('events', EVENT_COLUMNS, record.get('event')),
++                                        ('feedback', FEEDBACK_COLUMNS, record.get('feedback'))):
++                if row:
++                    cur.execute('INSERT INTO kg_research.%s (%s) VALUES (%s)' % (table, ', '.join(columns), ', '.join(['%s'] * len(columns))),
++                                [row[c] for c in columns])
++            if random.random() < 0.02:              # now and then: drop what is older than the retention period
++                for table in ('oracle_turns', 'events', 'feedback'):
++                    cur.execute("DELETE FROM kg_research.%s WHERE created_at < now() - interval '%d days'" % (table, KEEP_DAYS))
++        conn.commit()
++    finally:
++        conn.close()
++
++
++def store(database_url, record):
++    try:
++        write(database_url, record)
++    except Exception as exc:                        # never the question, the answer or the address: only what kind of fault
++        sys.stderr.write('[kg-staging-log] not written: %s\n' % type(exc).__name__)
++
++
++def record(session_header, action, body, result=None, error=None, duration_ms=None, environ=None):
++    """Called by the Graph Oracle after each question or map correction. Returns at once; never raises."""
++    try:
++        env = os.environ if environ is None else environ
++        if action not in ('ask', 'feedback') or not on(env):
++            return False
++        prepared = rows(session_header, action, body, result, error, duration_ms, env.get('RENDER_GIT_COMMIT', '')[:12])
++        threading.Thread(target=store, args=(env['DATABASE_URL'], prepared), daemon=True).start()
++        return True
++    except Exception as exc:
++        sys.stderr.write('[kg-staging-log] skipped: %s\n' % type(exc).__name__)
++        return False
+diff --git a/tests/test_kg_dev_log.py b/tests/test_kg_dev_log.py
+new file mode 100644
+index 0000000..cd081a7
+--- /dev/null
++++ b/tests/test_kg_dev_log.py
+@@ -0,0 +1,151 @@
++# Last updated: 2026-12-02 13:20 UTC · Claude (Fable 5.2) · staging-only log of Graph Oracle questions: where it runs, what a row holds, that it can never disturb an answer
++import contextlib, io, json, sys, time, types, unittest, uuid
++from pathlib import Path
++from unittest.mock import patch
++sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
++import kg_dev_log as log
++import graph_oracle as g
++
++STAGING = {'APP_ENV': 'dev', 'RENDER': 'true', 'DATABASE_URL': 'postgresql://u:pw@db.example/neondb', 'RENDER_GIT_COMMIT': 'abc123def4567890'}
++SESSION = 's' * 40
++
++
++class WhereItRuns(unittest.TestCase):
++    def test_only_on_the_staging_server(self):
++        self.assertTrue(log.on(STAGING))
++        for change in ({'APP_ENV': 'prod'}, {'APP_ENV': ''}, {'RENDER': ''}, {'DATABASE_URL': ''}, {'KG_STAGING_LOG': '0'}):   # production, a laptop, no database, switched off
++            self.assertFalse(log.on(dict(STAGING, **change)), change)
++        self.assertFalse(log.on({}))                                                 # nothing set means production
++        self.assertFalse(log.record(SESSION, 'ask', {'question': 'q'}, result={'answer': 'a'}, environ=dict(STAGING, APP_ENV='prod')))
++        self.assertFalse(log.record(SESSION, 'status', {}, environ=STAGING))         # page status reads are not questions
++
++
++class WhatARowHolds(unittest.TestCase):
++    def test_an_answer(self):
++        result = {'answer': 'Sear hot.', 'answer_detail': 'Working from: beef.', 'retrieval': 'lightrag_query', 'supplemented': True, 'supplement_note': 'grilling practice',
++                  'graph_version': 'v' * 64, 'evidence': [{'id': 'Maillard reaction'}, {'id': 'Pyrazine'}, {'name': 'no id'}],
++                  'map': {'id': str(uuid.uuid4()), 'title': 'Grilled steak', 'stages': {'Reactions': ['Maillard reaction']}},
++                  'brief': {'question_type': 'LOOKUP', 'topic': 'steak flavour', 'search': 'maillard grilled beef', 'parameters': [{'name': 'Target note', 'value': 'grilled'}]}}
++        body = {'question': 'How do I cook a tastier steak?', 'guided': True, 'history': [{'role': 'user', 'content': 'steak'}, {'role': 'assistant', 'content': 'Which note?'}]}
++        out = log.rows(SESSION, 'ask', body, result=result, duration_ms=4321.7, commit='abc123def456')
++        turn, event = out['turn'], out['event']
++        self.assertEqual((turn['status'], turn['answer'], turn['answer_detail'], turn['turn_index']), ('complete', 'Sear hot.', 'Working from: beef.', 2))
++        self.assertEqual((turn['entity_ids'], turn['evidence_count'], turn['retrieval'], turn['supplemented']), (['Maillard reaction', 'Pyrazine'], 2, 'lightrag_query', True))
++        self.assertEqual((turn['topic'], turn['search_phrase'], turn['question_type'], json.loads(turn['parameters'])[0]['value']), ('steak flavour', 'maillard grilled beef', 'LOOKUP', 'grilled'))
++        self.assertEqual((turn['map_title'], json.loads(turn['map_stages'])), ('Grilled steak', {'Reactions': ['Maillard reaction']}))
++        self.assertEqual((turn['duration_ms'], turn['site_commit']), (4321, 'abc123def456'))
++        self.assertEqual((event['name'], event['turn_id'], event['evidence_count'], event['duration_ms']), ('kg.completed', turn['turn_id'], 2, 4321))
++        self.assertIsNone(out['feedback'])
++        self.assertNotIn(SESSION, json.dumps(out)); uuid.UUID(turn['session_id'])                # the browser's session token is never stored
++        again = log.rows(SESSION, 'ask', body, result=result)
++        self.assertEqual((again['turn']['session_id'], again['turn']['conversation_id']), (turn['session_id'], turn['conversation_id']))   # same browser, same conversation
++        self.assertNotEqual(again['turn']['turn_id'], turn['turn_id'])
++        self.assertNotEqual(log.rows('t' * 40, 'ask', body, result=result)['turn']['session_id'], turn['session_id'])
++
++    def test_a_question_back_a_failure_and_a_map_correction(self):
++        ask = {'ask': {'question': 'Which direction?', 'options': ['Roasted notes', 'Fat oxidation', 7], 'action': 'clarify', 'intent': 'UNCLEAR', 'topic': 'burger flavour', 'search': 'burger', 'params': []}, 'answer': None}
++        back = log.rows(SESSION, 'ask', {'question': 'burger flavour', 'skip': True}, result=ask)
++        self.assertEqual((back['turn']['status'], back['turn']['answer'], back['turn']['ask_action'], back['turn']['ask_options'], back['turn']['skipped']),
++                         ('clarification', 'Which direction?', 'clarify', ['Roasted notes', 'Fat oxidation'], True))
++        self.assertEqual(back['event']['name'], 'kg.clarified')
++        failed = log.rows(SESSION, 'ask', {'question': 'q'}, error=('model_account', 'The reasoning model account is out of credit.'), duration_ms=120)
++        self.assertEqual((failed['turn']['status'], failed['turn']['error_code'], failed['event']['name'], failed['event']['error_code']), ('failed', 'model_account', 'kg.failed', 'model_account'))
++        self.assertIn('out of credit', failed['turn']['answer'])
++        map_id = str(uuid.uuid4())
++        note = log.rows(SESSION, 'feedback', {'map_id': map_id, 'comment': 'Focus on the precursor'}, result={'answer': 'ok'})
++        self.assertIsNone(note['turn']); self.assertEqual(note['event']['name'], 'kg.feedback')
++        self.assertEqual((note['feedback']['comment'], json.loads(note['feedback']['context'])), ('Focus on the precursor', {'map_id': map_id}))
++
++    def test_odd_input_never_breaks_it(self):
++        for body, result in ((None, None), ({'question': 5, 'history': 'x'}, 'text'), ({'question': 'q' * 20000, 'history': [1, {'role': 'user'}]}, {'evidence': 'x', 'map': 7, 'brief': []})):
++            out = log.rows(None, 'ask', body, result=result, duration_ms='soon')
++            self.assertLessEqual(len(out['turn']['question']), 12000); self.assertIsNone(out['turn']['duration_ms'])
++
++
++class NeverInTheWay(unittest.TestCase):
++    def test_it_returns_at_once_and_a_database_fault_stays_quiet(self):
++        slow = types.ModuleType('psycopg2')
++        def connect(url, connect_timeout=0):
++            time.sleep(0.6); raise RuntimeError('could not connect to db.example with password pw')
++        slow.connect = connect
++        err = io.StringIO()
++        with patch.dict(sys.modules, {'psycopg2': slow}), contextlib.redirect_stderr(err):
++            started = time.time()
++            self.assertTrue(log.record(SESSION, 'ask', {'question': 'q'}, result={'answer': 'a'}, environ=STAGING))
++            self.assertLess(time.time() - started, 0.3)                                    # the answer does not wait for the database
++            time.sleep(0.9)
++        self.assertIn('[kg-staging-log] not written: RuntimeError', err.getvalue())
++        self.assertNotIn('pw', err.getvalue()); self.assertNotIn('db.example', err.getvalue())
++
++    def test_the_rows_reach_the_three_tables(self):
++        statements = []
++        class Cursor:
++            def execute(self, sql, values=None): statements.append((sql, values))
++            def __enter__(self): return self
++            def __exit__(self, *a): return False
++        class Connection:
++            committed = closed = False
++            def cursor(self): return Cursor()
++            def commit(self): Connection.committed = True
++            def close(self): Connection.closed = True
++        fake = types.ModuleType('psycopg2'); fake.connect = lambda url, connect_timeout=0: Connection()
++        with patch.dict(sys.modules, {'psycopg2': fake}), patch.object(log.random, 'random', lambda: 0.5):
++            log.write('postgresql://x', log.rows(SESSION, 'ask', {'question': 'q'}, result={'answer': 'a', 'evidence': [{'id': 'E'}]}))
++            log.write('postgresql://x', log.rows(SESSION, 'feedback', {'map_id': str(uuid.uuid4()), 'comment': 'c'}))
++        inserts = [s for s, v in statements if s.startswith('INSERT')]
++        self.assertEqual([s.split(' (')[0] for s in inserts], ['INSERT INTO kg_research.oracle_turns', 'INSERT INTO kg_research.events', 'INSERT INTO kg_research.events', 'INSERT INTO kg_research.feedback'])
++        for sql, values in statements:
++            if sql.startswith('INSERT'):
++                self.assertEqual(sql.count('%s'), len(values))
++        self.assertTrue(Connection.committed and Connection.closed)
++        self.assertFalse(any(s.startswith('DELETE') for s, v in statements))
++        with patch.dict(sys.modules, {'psycopg2': fake}), patch.object(log.random, 'random', lambda: 0.0):           # now and then: the 90-day clean-up
++            log.write('postgresql://x', log.rows(SESSION, 'ask', {'question': 'q'}, result={'answer': 'a'}))
++        self.assertEqual(len([s for s, v in statements if s.startswith('DELETE') and "interval '90 days'" in s]), 3)
++
++
++class FromTheOracle(unittest.TestCase):
++    class Handler:
++        def __init__(self, body):
++            self.headers, self.body, self.sent = {'Content-Length': '2', 'X-KG-Session': SESSION}, body, None
++        def _read_json_body(self): return self.body
++        def _send_json(self, obj, code=200): self.sent = (code, obj)
++
++    def run_handle(self, action, dispatch, body=None):
++        seen, handler = [], self.Handler(body or {'question': 'q'})
++        def record(session, act, body, result=None, error=None, duration_ms=None):
++            seen.append(dict(session=session, action=act, result=result, error=error, duration_ms=duration_ms))
++        with patch.object(g, 'dispatch', dispatch), patch.object(g, 'source_label', lambda: 'hosted_lightrag_graph'), patch.object(g.kg_dev_log, 'record', record), \
++             contextlib.redirect_stderr(io.StringIO()):
++            g.handle(handler, action, types.SimpleNamespace(), 'model')
++        return handler.sent, seen
++
++    def test_every_question_is_noted_with_its_outcome(self):
++        sent, seen = self.run_handle('ask', lambda *a: {'answer': 'ok'})
++        self.assertEqual(sent, (200, {'answer': 'ok'})); self.assertEqual((seen[0]['action'], seen[0]['result'], seen[0]['error']), ('ask', {'answer': 'ok'}, None))
++        self.assertIsInstance(seen[0]['duration_ms'], int)
++        def refuse(*a):
++            exc = type('BadRequestError', (Exception,), {})('Your credit balance is too low'); exc.status_code = 400; raise exc
++        sent, seen = self.run_handle('ask', refuse)
++        self.assertEqual((sent[0], seen[0]['error'][0]), (503, 'model_account'))
++        def down(*a): raise RuntimeError(g.SEARCH_DOWN)
++        self.assertEqual(self.run_handle('ask', down)[1][0]['error'], ('graph_unavailable', g.SEARCH_DOWN))
++        def bad(*a): raise ValueError('Enter a question of up to 2,000 characters.')
++        self.assertEqual(self.run_handle('ask', bad)[1][0]['error'][0], 'invalid')
++        def boom(*a): raise KeyError('x')
++        self.assertEqual(self.run_handle('ask', boom)[1][0]['error'][0], 'internal')
++        self.assertEqual(self.run_handle('status', lambda *a: {'ready': True})[1], [])           # status reads are not recorded
++
++    def test_a_broken_log_never_changes_the_reply(self):
++        handler = self.Handler({'question': 'q'})
++        def explode(*a, **k): raise RuntimeError('log is broken')
++        with patch.object(g, 'dispatch', lambda *a: {'answer': 'ok'}), patch.object(g, 'source_label', lambda: 'hosted_lightrag_graph'), patch.object(g.kg_dev_log, 'record', explode):
++            g.handle(handler, 'ask', types.SimpleNamespace(), 'model')
++        self.assertEqual(handler.sent, (200, {'answer': 'ok'}))
++        with patch.object(g, 'dispatch', lambda *a: {'answer': 'ok'}), patch.object(g, 'source_label', lambda: 'hosted_lightrag_graph'), patch.object(g, 'kg_dev_log', None):
++            g.handle(handler, 'ask', types.SimpleNamespace(), 'model')                            # module missing: same reply
++        self.assertEqual(handler.sent, (200, {'answer': 'ok'}))
++
++
++if __name__ == '__main__':
++    unittest.main()
+-- 
+2.43.0
+

@@ -1,0 +1,454 @@
+{
+  "_schema": {
+    "version": 2,
+    "updated": "2026-11-21",
+    "doc": "platform_docs/DEV_AREA.md",
+    "about": "Registry of every flagged FEATURE and every dev SCREEN. Backward compatible: the server still reads flags.<key>.dev / .prod, and the app still turns each ON flag into a body class ff-<key>. Everything else here is descriptive metadata rendered by the Dev Area hub.",
+    "fields": {
+      "label": "Human name shown in the hub / Release Center.",
+      "description": "What it actually is, in one line.",
+      "kind": "feature | screen",
+      "added": "YYYY-MM-DD the thing first landed in the repo (from AGENT_UPDATE_LOG.md). 'unknown' if genuinely not recorded.",
+      "updated": "optional YYYY-MM-DD of the last material revision.",
+      "status": "live (real + working) | preview (works but honestly labelled, not backed by real data/algorithm) | placeholder (illustrative only)",
+      "where": "{ screen, spot, file } — the precise place this lives.",
+      "destination": "screens only — where the screen lands in the product when its flag is ON. Lior's decision, per screen.",
+      "url": "screens only — the path the screen is served at.",
+      "note": "optional caveat / known issue.",
+      "dev": "boolean — ON in the dev environment.",
+      "prod": "boolean — ON in production."
+    },
+    "last_updated": "2026-11-21 UTC · Claude (Sonnet 5.5) · add user_accounts flag (ships dark); preserve every existing switch."
+  },
+  "flags": {
+    "dev_banner": {
+      "label": "Dev banner",
+      "description": "Show a 'DEV · staging' ribbon so you never mistake staging for production.",
+      "kind": "feature",
+      "added": "2026-07-23",
+      "status": "live",
+      "where": {
+        "screen": "All screens",
+        "spot": "Was a fixed ribbon pinned to the top-centre of the viewport, above the top bar (#ffDevBanner).",
+        "file": "app/meatcode_mockup.html"
+      },
+      "note": "2026-08-16: the #ffDevBanner element + its CSS were removed from app/meatcode_mockup.html at Lior's request, so this flag is now INERT (nothing renders even when ON). Retire this entry, or re-add the ribbon element if the staging-vs-prod visual signal is wanted back.",
+      "dev": true,
+      "prod": false
+    },
+    "inventory": {
+      "label": "Inventory button",
+      "description": "Show the Inventory saved-items button and allow its drawer to open. Hiding it preserves saved items; this is a UI control, not an authorization boundary.",
+      "kind": "feature",
+      "added": "2026-10-29",
+      "status": "live",
+      "where": {
+        "screen": "All screens",
+        "spot": "Top bar Inventory button and saved-items drawer.",
+        "file": "app/meatcode_mockup.html"
+      },
+      "dev": false,
+      "prod": false
+    },
+    "highlight_inventory": {
+      "label": "Highlight Inventory",
+      "description": "Give the Inventory button a colored glow to draw attention to it.",
+      "kind": "feature",
+      "added": "2026-07-23",
+      "status": "live",
+      "where": {
+        "screen": "All screens",
+        "spot": "Top bar, right cluster — the Inventory / Toolbench button (.mc-toolbench-btn) gains a brass ring.",
+        "file": "app/meatcode_mockup.html"
+      },
+      "dev": false,
+      "prod": false
+    },
+    "papers_browser": {
+      "label": "Papers browser",
+      "description": "Dev-team module: browse every paper in Neon (sources) with filters/sort, 50 per page, tick rows to export CSV/XLSX, export the whole table as CSV, open each paper's link / best-effort open-access PDF.",
+      "kind": "feature",
+      "added": "2026-10-05",
+      "status": "preview",
+      "where": {
+        "screen": "Top nav chip 'Papers' + in-app #papers scene (iframes app/dev/papers_browser.html?embed=1)",
+        "spot": "Top-nav chip + backend routes /api/papers-browser/* (flag OFF → 404)",
+        "file": "app/meatcode_mockup.html + app/dev/papers_browser.html + server/papers_browser.py + server/meatcode_server.py"
+      },
+      "note": "Dev-only on purpose (dev:true / prod:false). Backend routes 404 when the flag is off for the environment, so prod exposes nothing until Lior flips prod:true and runs promote-to-prod.command.",
+      "dev": false,
+      "prod": false
+    },
+    "maillard_sim": {
+      "label": "Maillard simulator",
+      "description": "Show the Simulate module and enable its simulator API. Off hides navigation, starter actions and direct scene links.",
+      "kind": "feature",
+      "added": "2026-08-16",
+      "status": "preview",
+      "where": {
+        "screen": "API only — no UI wired yet",
+        "spot": "Platform navigation, simulator starter and /api/simulate routes",
+        "file": "server/meatcode_server.py + server/maillard/adapter.py (contract: server/maillard/CONTRACT.md) + app/meatcode_mockup.html"
+      },
+      "note": "Runs in MAILLARD_MODE=mock by default — deterministic SYNTHETIC output, every response marked \"mode\":\"mock\" and synthetic:true. The real simulator is a Docker prototype and a Render runtime:python service cannot spawn Docker, so production needs the separate runtime:docker service commented into render.yaml (then MAILLARD_MODE=http). Keep prod false until that service exists.",
+      "dev": false,
+      "prod": false,
+      "updated": "2026-10-29"
+    },
+    "fingerprint": {
+      "label": "Meat Fingerprint",
+      "description": "8-axis aroma radar of a sample vs a reference (beef sirloin demo vs dashed plant analog).",
+      "kind": "screen",
+      "added": "2026-08-15",
+      "status": "placeholder",
+      "where": {
+        "screen": "Dev Area → Screens",
+        "spot": "'Meat Fingerprint' card; the page carries a PLACEHOLDER banner above the canvas radar.",
+        "file": "app/dev/fingerprint.html"
+      },
+      "destination": "Dev Area only for now — proposed landing is a Research tile (MVP board A1); blocked until the fingerprint schema is defined. Lior's call.",
+      "url": "/app/dev/fingerprint.html",
+      "dev": true,
+      "prod": false
+    },
+    "analytics": {
+      "label": "Analytics zone",
+      "description": "Show Analytics in the platform navigation and the analytical-methods overview. The workspace is a preview using illustrative data; GC-MS literature data is available in the Meaty Volatile Library.",
+      "kind": "screen",
+      "added": "2026-08-15",
+      "status": "preview",
+      "where": {
+        "screen": "Platform top navigation → Analytics; Dev Area → Screens",
+        "spot": "Analytics navigation opens the in-app workspace. The Dev Area card opens the methods overview.",
+        "file": "app/meatcode_mockup.html + app/dev/analytics.html + app/dev/analytics_workspace.html"
+      },
+      "destination": "Platform navigation → Analytics workspace (preview). This canonical switch takes precedence over the legacy analytics_module setting.",
+      "updated": "2026-10-29",
+      "url": "/app/dev/analytics.html",
+      "dev": false,
+      "prod": false
+    },
+    "compare": {
+      "label": "Compare screen",
+      "description": "Side-by-side molecule comparison (2-AP vs methional grid, diff chips, add a third column) — the Flow 2 target.",
+      "kind": "screen",
+      "added": "2026-08-15",
+      "updated": "2026-08-15",
+      "status": "preview",
+      "where": {
+        "screen": "Dev Area → Screens",
+        "spot": "'Compare screen' card; the page opens with the Flow-2 carry banner naming the entities handed over.",
+        "file": "app/dev/compare.html"
+      },
+      "destination": "Oracle answer → 'Compare these two →' handoff (screen-flow Flow 2). Ships behind this flag once the handoff bus lands.",
+      "url": "/app/dev/compare.html",
+      "dev": true,
+      "prod": false
+    },
+    "versions": {
+      "label": "Production version history",
+      "description": "Every promoted prod snapshot, newest-first, with the live one marked and a per-snapshot re-migrate button.",
+      "kind": "screen",
+      "added": "2026-08-15",
+      "status": "live",
+      "where": {
+        "screen": "Dev Area → Versions",
+        "spot": "'Production version history' card; the page reads GET /api/release/history (visible on hosted dev, rollback POST stays local-admin).",
+        "file": "app/dev/versions.html"
+      },
+      "destination": "Dev Area only — release machinery is internal and rollback runs from the Mac.",
+      "url": "/app/dev/versions.html",
+      "dev": true,
+      "prod": false
+    },
+    "oracle_redesign": {
+      "label": "Oracle redesign (v11 chat)",
+      "description": "Proposed next Oracle: multi-turn chat thread, approved answer-card anatomy, attach + dictate in the ask box, history rail unchanged.",
+      "kind": "screen",
+      "added": "2026-08-15",
+      "updated": "2026-08-15",
+      "status": "preview",
+      "where": {
+        "screen": "Dev Area → Screens",
+        "spot": "'Oracle redesign' card; the page is a static design artifact — Ask honestly says retrieval is not wired.",
+        "file": "app/dev/oracle_redesign.html"
+      },
+      "destination": "Dev Area only — approved patterns get ported into app/meatcode_mockup.html; the thread itself needs multi-turn retrieval before it graduates.",
+      "url": "/app/dev/oracle_redesign.html",
+      "dev": true,
+      "prod": true
+    },
+    "analytics_workspace": {
+      "label": "Analytics workspace (bring-your-own data)",
+      "description": "List the guided GC-MS / NMR workspace preview in the Dev Area. This switch does not control the platform's Analytics navigation; use Analytics zone for that. Comparisons currently use illustrative data.",
+      "kind": "screen",
+      "added": "2026-08-31",
+      "status": "preview",
+      "where": {
+        "screen": "Dev Area -> Screens",
+        "spot": "'Analytics workspace' card; the page carries a PREVIEW banner - guided stepper on illustrative data, no real parsing.",
+        "file": "app/dev/analytics_workspace.html"
+      },
+      "destination": "Dev Area listing only. The platform Analytics entry is controlled by analytics. The legacy analytics_module switch is a fallback only when analytics is absent.",
+      "updated": "2026-10-29",
+      "url": "/app/dev/analytics_workspace.html",
+      "note": "Guided-stepper mockup (method -> upload -> confirm format -> reference -> compare). Figures are generated for demonstration; wiring to real /api/* + a reference-profile source (A1/A3) is the follow-up.",
+      "dev": false,
+      "prod": true
+    },
+    "research_reaction_network": {
+      "label": "Research - reaction network journey",
+      "description": "New Research journey: pick lipid or aqueous precursors -> curated Heat+Reaction Network (precursors -> reactions -> volatiles) enriched with real Neon volatiles -> inline analytical + sensory profiles that link to the analytics workspace.",
+      "kind": "screen",
+      "added": "2026-08-31",
+      "status": "preview",
+      "where": {
+        "screen": "Dev Area -> Screens",
+        "spot": "'Research - reaction network journey' card; PREVIEW banner - curated skeleton, real volatiles where backed.",
+        "file": "app/dev/research_reaction_network.html"
+      },
+      "destination": "LIVE INTEGRATION (2026-09-01): gates the #research scene in app/meatcode_mockup.html - when ff-research_reaction_network is ON, Research shows this wizard iframed (embed mode); OFF keeps the old phase-picker. Flip prod + promote-to-prod to graduate.",
+      "url": "/app/dev/research_reaction_network.html",
+      "note": "UI consumes GET /api/reaction-network?branch=lipid|aqueous (real volatiles from meaty_volatile_library; precursors/reactions/edges are curated skeleton). Distinct from Simulate. Endpoint 404s until deploy-dev -> UI runs on embedded demo until then.",
+      "dev": false,
+      "prod": false
+    },
+    "analytics_module": {
+      "label": "Analytics module (legacy navigation switch)",
+      "description": "Compatibility fallback for installations without an Analytics zone setting. Ignored when Analytics zone exists; use Analytics zone to show or hide the navigation entry.",
+      "kind": "screen",
+      "added": "2026-08-31",
+      "status": "preview",
+      "where": {
+        "screen": "Top nav (all topbars)",
+        "spot": "Top bar, before Simulate; analytics controls visibility. analytics_module is read only if the canonical analytics key is absent.",
+        "file": "app/meatcode_mockup.html + server/meatcode_server.py (/analytics route)"
+      },
+      "destination": "Platform navigation → in-app Analytics workspace preview. /analytics remains a secondary direct entry.",
+      "updated": "2026-10-29",
+      "url": "/analytics",
+      "note": "Legacy fallback only: an explicit analytics true or false takes precedence. analytics_workspace only controls its Dev Area listing. Saved local switches reach production after promotion and successful deployment.",
+      "dev": false,
+      "prod": false
+    },
+    "science_module": {
+      "label": "Science module (top nav)",
+      "description": "MeatCODE Science: guided Foundations tour (raw -> cooked meat) + Precursors (juice, fat, meat matrix) with illustrative example studies; every 'Ask' hands off to the real Oracle and 'Experts' to the Ecosystem.",
+      "kind": "screen",
+      "added": "2026-10-25",
+      "status": "live",
+      "where": {
+        "screen": "Top nav (all topbars), 2nd chip right after Oracle",
+        "spot": "Chip 'Science' -> in-app #science scene iframing /app/modules/science.html?embed=1 (full-width, no context panel).",
+        "file": "app/modules/science.html + app/modules/mc-brand.css + app/modules/mc-bridge.js + app/meatcode_mockup.html"
+      },
+      "destination": "Top-nav 'Science' (Yochai, 2026-10-25). Ported from the 'MeatCODE Science Mockup' Chat artifact (v0.2, 18 Oct) onto the live platform tokens.",
+      "url": "/app/modules/science.html",
+      "note": "Static, pre-generated content (per the Science brief). Example-study cards are labelled Illustrative; the flavor-benchmark panel is held back until the TVP rationale exists. Process-flavor path is 'Coming soon'. PROMOTED 2026-10-25: prod ON after Yochai's staging check.",
+      "dev": true,
+      "prod": true,
+      "updated": "2026-10-25"
+    },
+    "ecosystem_module": {
+      "label": "Ecosystem module (top nav)",
+      "description": "MeatCODE Ecosystem: intent-first expert directory (People) + Radar of approved events/courses/news; public-information-only expert cards with 'Ask GFI for an introduction'; hands off to the Oracle and Science.",
+      "kind": "screen",
+      "added": "2026-10-25",
+      "status": "live",
+      "where": {
+        "screen": "Top nav (all topbars), chip right after Science",
+        "spot": "Chip 'Ecosystem' -> in-app #ecosystem scene iframing /app/modules/ecosystem.html?embed=1 (full-width, no context panel).",
+        "file": "app/modules/ecosystem.html + app/modules/ecosystem_data.json + server/ecosystem.py + server/meatcode_server.py (/api/ecosystem/bootstrap, /intent, /people) + app/meatcode_mockup.html"
+      },
+      "destination": "Top-nav 'Ecosystem' (Yochai, 2026-10-25). Ported from 'MeatCODE Ecosystem prototype v0.8' (Chat artifact, 13 Oct) incl. Lior's 11 Oct review notes.",
+      "url": "/app/modules/ecosystem.html",
+      "note": "People + papers LIVE from Neon (GET /api/ecosystem/people, SELECT-only, 10-min cache; 155 people / 109 papers on 25 Oct = the 8 Oct snapshot's 153/108 + 2 accented names it had missed). The bundled 8 Oct copy in ecosystem_data.json is only a labelled fallback when Neon is unreachable. Radar = human-reviewed Agent Inbox rows only. Privacy per the 14 Oct decision: no emails, no relevance score/tier, correction/removal link on every card. PROMOTED 2026-10-25: prod ON after Yochai's staging check.",
+      "dev": true,
+      "prod": true,
+      "updated": "2026-10-25"
+    },
+    "oracle_guided": {
+      "label": "Guided Oracle (elicitation questions)",
+      "description": "The Oracle asks up to 3 short clarifying questions (one per turn, with typical values to tap, 'Just answer' always available) before answering formulation-type questions; answers open with a 'Working from:' line and end with 'Open in Science' / 'Experts on this'.",
+      "kind": "feature",
+      "added": "2026-10-25",
+      "status": "live",
+      "where": {
+        "screen": "Oracle (landing scene)",
+        "spot": "askOracle() sends {guided:true, history} to POST /api/ask; the server's elicitation step may reply with an `ask` SSE event (question + options) instead of an answer.",
+        "file": "app/meatcode_mockup.html + server/meatcode_server.py + server/oracle_guided.py"
+      },
+      "note": "Implements the Oracle elicitation spec (closed 11 Oct). Flag OFF -> /api/ask behaves exactly as before (single-turn, no questions). Retrieval and citations are the existing grounded pipeline, unchanged. PROMOTED 2026-10-25: prod ON after Yochai's staging check.",
+      "dev": true,
+      "prod": true,
+      "updated": "2026-10-25"
+    },
+    "research_nav_hidden": {
+      "label": "Hide Research tab (Science replaces it)",
+      "description": "Science takes Research's place in the top nav: the Research chip is hidden in every topbar while science_module is also on. Hidden, not deleted — the #research scene, its wizard and every in-content link into it (e.g. Science's 'Molecular map' card) keep working.",
+      "kind": "feature",
+      "added": "2026-10-26",
+      "status": "live",
+      "where": {
+        "screen": "Top nav (all topbars)",
+        "spot": "The static 'Research' chip gets class .mc-nav-hidden (display:none) from the product-modules chip pass; turning either flag off brings it back.",
+        "file": "app/meatcode_mockup.html"
+      },
+      "note": "Yochai, 26 Oct: \"Science module replaces Research (hide, don't delete)\". Requires science_module ON as well, so the nav can never lose both.",
+      "dev": true,
+      "prod": true
+    },
+    "user_testing": {
+      "label": "User testing and feedback",
+      "description": "Opt-in Microsoft Clarity session research and isolated anonymous feedback; no capture before consent.",
+      "kind": "feature",
+      "added": "2026-10-28",
+      "updated": "2026-10-28",
+      "status": "preview",
+      "where": {
+        "screen": "All product screens",
+        "spot": "Research consent and feedback controls; authenticated /api/research/* routes.",
+        "file": "app/assets/user-research.js + server/research_http.py + server/user_research.py + app/meatcode_mockup.html"
+      },
+      "note": "Requires the isolated user_research database schema. USER_RESEARCH_ENABLED=false is an emergency capture switch; withdrawal stays available. Clarity loads only after explicit consent.",
+      "dev": false,
+      "prod": true
+    },
+    "live_testing_dashboard": {
+      "label": "Live testing dashboard",
+      "description": "Private production journey inputs, module clicks, consented chats and read-only troubleshooting from the development server.",
+      "kind": "screen",
+      "added": "2026-10-29",
+      "status": "live",
+      "url": "/research-dashboard?environment=prod",
+      "where": {
+        "screen": "Dev Area",
+        "spot": "Research operations",
+        "file": "app/internal/research-dashboard.html"
+      },
+      "note": "Controlled by this environment switch for navigation and dashboard routes. Development reuses its authenticated site login; production reads use a SELECT-only research role. No shell or deployment commands.",
+      "dev": true,
+      "prod": false
+    },
+    "demo_badge": {
+      "label": "Demo banner",
+      "description": "Small DEMO label beside MeatCODE; independent of collection.",
+      "kind": "feature",
+      "added": "2026-10-29",
+      "status": "live",
+      "where": {
+        "screen": "Oracle",
+        "spot": "Brand and welcome",
+        "file": "app/assets/oracle-appearance.js + app/meatcode_mockup.html"
+      },
+      "dev": false,
+      "prod": true
+    },
+    "meatcode_avatar": {
+      "label": "MeatCODE avatar",
+      "description": "Meaty teal Oracle icon and browser-local image personalization.",
+      "kind": "feature",
+      "added": "2026-10-29",
+      "status": "live",
+      "where": {
+        "screen": "Oracle",
+        "spot": "Brand and welcome",
+        "file": "app/assets/oracle-appearance.js + app/meatcode_mockup.html"
+      },
+      "dev": true,
+      "prod": true
+    },
+    "user_accounts": {
+      "label": "Individual accounts + Connect Claude",
+      "description": "Landing page, individual sign-in and a Connect-your-Claude-organization step, so signed-in people's Oracle questions are billed to their own Claude organization.",
+      "kind": "feature",
+      "added": "2026-11-21",
+      "status": "preview",
+      "where": {
+        "screen": "Landing (/welcome), Connect Claude (/connect) and Account (/account)",
+        "spot": "Root redirect for visitors, /api/account/*, /claude/billing/callback; Oracle billing choice in the ask routes.",
+        "file": "server/user_accounts.py + server/claude_link.py + app/welcome.html + app/account.html"
+      },
+      "note": "Ships dark. Needs migration db/migrations/0031 applied, Render managed OIDC (Pro workspace) and a Claude OAuth app — see platform_docs/CLAUDE_LINKED_BILLING_SETUP.md. Sign-up is invitation-only by default (SIGNUP_MODE / SIGNUP_INVITE_CODE). Signed-in individuals never fall back to the shared Anthropic key.",
+      "dev": false,
+      "prod": false
+    },
+    "graph_oracle": {
+      "label": "Knowledge Graph Oracle",
+      "description": "Separate graph-only Oracle: ask the connected LightRAG graph, explore five process stages (precursors, reactions, volatiles, descriptors, methods) with evidence by entity ID, refine maps and continue from an earlier map in a new chat.",
+      "kind": "screen",
+      "added": "2026-11-17",
+      "updated": "2026-11-21",
+      "status": "preview",
+      "where": {
+        "screen": "Graph Oracle module — 'Graph Oracle' button in the top nav (in-app #graphoracle scene, iframing /app/modules/graph-oracle.html) and the standalone page with the same banner and GFI logo",
+        "spot": "Nav button after Science/Ecosystem, added by app/assets/graph-oracle-nav.js only when /api/graph-oracle/status reports ready; routes /api/graph-oracle/status|ask|feedback.",
+        "file": "app/meatcode_mockup.html + app/modules/graph-oracle.html + app/modules/graph-oracle.js + app/modules/graph-oracle.css + app/assets/graph-oracle-nav.js + server/graph_oracle.py"
+      },
+      "destination": "Local demo for now. Needs expert scoring of answer quality and a decision on promoting the LightRAG graph into Neon before any staging/production use (platform_docs/GRAPH_ORACLE_DEMO.md).",
+      "url": "/app/modules/graph-oracle.html",
+      "note": "Not gated by these switches: availability depends on KG_ORACLE_GRAPH_PATH (a local LightRAG GraphML export, no Neon retrieval), which is configured locally only; staging and production report not ready. Run locally via Release Center/demo-graph-oracle.command. Feedback is stored as unverified, provenance-labelled graph overlay nodes.",
+      "dev": true,
+      "prod": true
+    },
+    "new_logo": {
+      "label": "New logo",
+      "description": "Updated GFI / MeatCODE logo in the top bar.",
+      "kind": "feature",
+      "added": "2026-07-23",
+      "status": "preview",
+      "where": {
+        "screen": "All screens",
+        "spot": "Top bar, far left — the MeatCODE wordmark (.brand-name); adds a 'new' pill after it until the real asset is dropped in.",
+        "file": "app/meatcode_mockup.html"
+      },
+      "note": "Fixed 2026-08-15 (Coordinator): the mockup's CSS said body.ff-new-logo (hyphen) while the flag emits body.ff-new_logo (underscore), so the switch did nothing. Selectors realigned to the flag key — the toggle now works. Still a placeholder treatment until the real logo asset is dropped in.",
+      "dev": false,
+      "prod": false
+    },
+    "dev_area": {
+      "label": "Dev Area",
+      "description": "Show the Dev Area button (internal workbench: registry, WIP screens, docs, screen flows). Keep OFF in prod permanently.",
+      "kind": "feature",
+      "added": "2026-08-15",
+      "status": "live",
+      "where": {
+        "screen": "All screens (14 topbars)",
+        "spot": "Top bar, immediately right of the Inventory button — the flask link (.mc-devarea-btn) to /app/dev/index.html.",
+        "file": "app/meatcode_mockup.html"
+      },
+      "note": "Never promote to prod. Individual screens graduate by getting their own flag flipped, not by shipping the Dev Area.",
+      "dev": true,
+      "prod": false
+    },
+    "backup_center": {
+      "label": "Backups button",
+      "description": "Topbar button + dropdown letting anyone with the site password download a repo backup (GET /api/backup) or the actual Neon data (GET /api/data-backup) with one click — for Daniel/Yochai, no raw API URLs to remember.",
+      "kind": "feature",
+      "added": "2026-09-21",
+      "status": "live",
+      "where": {
+        "screen": "All screens (15 topbars)",
+        "spot": "Top bar, immediately right of the Dev Area button — .mc-backup-wrap / .mc-backup-btn.",
+        "file": "app/meatcode_mockup.html + server/meatcode_server.py"
+      },
+      "note": "Set dev:true / prod:false deliberately, same as Dev Area — Lior asked for this to be reachable on staging only for now. To ship it to prod: flip this flag's prod to true here (or in the Release Center admin page), then run promote-to-prod.command. The two download endpoints stay behind the normal site password either way — the flag only controls whether the BUTTON is visible, not whether the endpoints respond.",
+      "dev": true,
+      "prod": false
+    },
+    "denver": {
+      "label": "Denver (Oracle companion)",
+      "description": "The pixel companion at the right edge of the Oracle screen and his note box. Switch OFF to hide Denver and the fallback note tab.",
+      "kind": "feature",
+      "added": "2026-11-22",
+      "status": "live",
+      "where": {
+        "screen": "Oracle",
+        "spot": "Right edge of the Oracle screen",
+        "file": "app/meatcode_mockup.html"
+      },
+      "dev": false,
+      "prod": true
+    }
+  }
+}
