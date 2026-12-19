@@ -241,7 +241,7 @@ class FakeOracleServer:
         return "http://127.0.0.1:%d" % self._httpd.server_address[1]
 
     def __enter__(self) -> "FakeOracleServer":
-        threading.Thread(target=self._httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=lambda: self._httpd.serve_forever(poll_interval=0.02), daemon=True).start()   # quick shutdown
         return self
 
     def __exit__(self, *exc: Any) -> None:
