@@ -1,5 +1,7 @@
 # Last updated: 2026-12-19 23:30 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests for the runner-side adapter of the MeatCODE Oracle cells (benchmark/oracle_adapter.py); a fake local Oracle (benchmark/fakes.py), no network, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_oracle_adapter.py   (from anywhere)"""
+import contextlib
+import io
 import json
 import re
 import sys
@@ -14,6 +16,7 @@ from benchmark.answer_record import sha256_text
 from benchmark.fakes import FakeOracleServer
 from benchmark.oracle_adapter import (OracleAdapter, OracleCell, OracleClient, OracleError, _cited_ids, _safe_run_id,
                                       load_run_env, preflight)
+from benchmark.run_pilot import main as pilot_main, parse_cells
 
 TOKEN = "t" * 40
 PERSONA = "PERSONA-MARKER: a synthetic persona."
@@ -251,6 +254,67 @@ class PreflightTests(Case):
         with self.assertRaises(OracleError) as ctx:
             preflight(OracleClient("http://127.0.0.1:%d" % port, TOKEN))
         self.assertIn("run_oracle_local.command", str(ctx.exception))
+
+
+class RunPilotTests(Case):
+    def run_pilot(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = pilot_main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def rows(self, d):
+        return [json.loads(line) for line in (Path(d) / "answers.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    def test_cells_are_parsed(self):
+        cells = parse_cells("oracle:graph,sonnet-5-5:low")
+        self.assertEqual((type(cells[0]).__name__, cells[0].cell), ("OracleCell", "meatcode:meatcode:graph:high"))
+        self.assertEqual(type(cells[1]).__name__, "AnthropicCell")
+        with self.assertRaises(ValueError):
+            parse_cells("oracle:everything")
+
+    def test_a_dry_run_of_the_meatcode_cells_needs_no_server_and_no_key(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, out, err = self.run_pilot(["--cells", "oracle:classic-full,oracle:graph", "--no-langfuse", "--out", d, "--run-id", "t1"])
+            rows = self.rows(d)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(rows), 4)
+        self.assertEqual({(r["arm"], r["vendor"], r["status"]) for r in rows}, {("meatcode", "meatcode", "ok")})
+        self.assertEqual({r["cell_id"] for r in rows}, {"meatcode:meatcode:classic-full:high", "meatcode:meatcode:graph:high"})
+
+    def test_a_live_run_checks_the_server_first_and_records_the_preflight(self):
+        server = self.serve()
+        with tempfile.TemporaryDirectory() as d:
+            env = Path(d) / "run.env"
+            env.write_text("BENCHMARK_ORACLE_URL=%s\nBENCHMARK_TOKEN=%s\n" % (server.url, TOKEN))
+            questions = Path(d) / "q.jsonl"
+            questions.write_text(json.dumps({"id": "q1", "text": QUESTION}) + "\n")
+            persona = Path(d) / "persona.txt"
+            persona.write_text(PERSONA)
+            out_dir = Path(d) / "out"
+            code, out, err = self.run_pilot(["--live", "--confirm-spend", "--cells", "oracle:classic-full,oracle:graph", "--questions", str(questions),
+                                             "--system-file", str(persona), "--oracle-env", str(env), "--out", str(out_dir), "--no-langfuse",
+                                             "--max-answers", "2"])
+            rows = self.rows(out_dir)
+            preflight_file = json.loads((out_dir / "oracle_preflight.json").read_text())
+            raw_text = "".join(f.read_text(encoding="utf-8") for f in (out_dir / "raw").iterdir())
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(sorted(r["status"] for r in rows), ["ok", "ok"])
+        self.assertEqual(preflight_file["answer_model"], "claude-sonnet-5-5")
+        self.assertIn("Oracle preflight ok", out)
+        self.assertNotIn(TOKEN, out + err + json.dumps(rows) + raw_text)
+        posts = [r for r in server.requests if r["method"] == "POST"]
+        self.assertEqual({p["body"]["benchmark"]["system_extra"] for p in posts}, {PERSONA})     # the persona text reached both cells
+
+    def test_a_live_run_without_the_server_stops_with_a_clear_message(self):
+        with tempfile.TemporaryDirectory() as d:
+            questions = Path(d) / "q.jsonl"
+            questions.write_text(json.dumps({"id": "q1", "text": QUESTION}) + "\n")
+            code, out, err = self.run_pilot(["--live", "--confirm-spend", "--cells", "oracle:graph", "--questions", str(questions),
+                                             "--oracle-env", str(Path(d) / "missing.env"), "--out", str(Path(d) / "out"), "--no-langfuse"])
+        self.assertEqual(code, 2)
+        self.assertIn("run_oracle_local.command", err)
+        self.assertNotIn("ANTHROPIC_API_KEY", err)                                       # model cells were not asked for, so no key is needed
 
 
 if __name__ == "__main__":
