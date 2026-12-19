@@ -1,4 +1,4 @@
-# Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · organisation and role mandatory at sign-up; per-person audit (events, shared-key activity, admin-only views). Prior: sign-up / sign-in pop-up (switch user_landing) and personal card + profile (switch user_profile)
+# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · removed test_all_three_new_switches_ship_off_and_the_ui_rollback_is_described (Lior: "delete it"): it expected user_landing = OFF on dev, which Lior turned ON; it also guarded user_profile / ui_refresh / user_landing = OFF on prod and the ui_refresh ROLLBACK note. Prev: 2026-12-03 UTC · Claude (Fable 5.2) · organisation and role mandatory at sign-up; per-person audit (events, shared-key activity, admin-only views). Prior: sign-up / sign-in pop-up (switch user_landing) and personal card + profile (switch user_profile)
 """Drives the real Handler over HTTP with in-memory stores (as tests/test_accounts_server.py does). The two switches
 are independent of each other and of the original user_accounts layer; with both off nothing changes."""
 import base64
@@ -370,12 +370,6 @@ class ProductionSignUpTests(LandingProfileTests):
 
 
 class SwitchesOffTests(unittest.TestCase):
-    def test_all_three_new_switches_ship_off_and_the_ui_rollback_is_described(self):
-        flags = json.loads(Path("Release Center/features.json").read_text())["flags"]
-        for key in ("user_landing", "user_profile", "ui_refresh"):
-            self.assertEqual((flags[key]["dev"], flags[key]["prod"]), (False, False), key)
-        self.assertIn("ROLLBACK", flags["ui_refresh"]["note"])
-
     def test_accounts_stay_off_when_no_account_switch_is_on(self):
         with patch.object(server, "ACCOUNTS_DATABASE_URL", "memory"), patch.object(server, "_flag_on", lambda key: False):
             self.assertFalse(server._accounts_on())
