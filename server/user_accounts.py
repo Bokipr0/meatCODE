@@ -1,4 +1,4 @@
-# Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · sign-up checks the repeated password and can be opened by the caller (staging pop-up); profile fields (organisation, role), change password, sign out everywhere else. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · Claude-first profiles (start with the Claude link; name + optional credentials afterwards; pending sessions are not sign-ins). Prior: NEW — individual user accounts (signup / login / sessions) for the `user_accounts` flag
+# Last updated: 2026-12-19 18:44 UTC · Claude (Sonnet 5.5) · sessions last 7 days (was 30), counted from sign-in and never extended; every session issued before SESSIONS_VALID_FROM (19 Dec 2026) is refused once, so everybody who used the site before signs in again. Prior: 2026-12-03 UTC · Claude (Fable 5.2) · sign-up checks the repeated password and can be opened by the caller (staging pop-up); profile fields (organisation, role), change password, sign out everywhere else. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · Claude-first profiles (start with the Claude link; name + optional credentials afterwards; pending sessions are not sign-ins). Prior: NEW — individual user accounts (signup / login / sessions) for the `user_accounts` flag
 """Individual MeatCODE user accounts.
 
 Why this exists: the site is gated by ONE shared password (SITE_PASSWORD, HTTP Basic). To let each person
@@ -20,10 +20,15 @@ import re
 import secrets
 import threading
 import time
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 SESSION_COOKIE = "mc_session"
-SESSION_DAYS = 30
+SESSION_DAYS = 7                  # a sign-in lasts 7 days from the moment it was made (absolute: using the site does not extend it)
+# One-time refresh (Lior, 19 Dec 2026): a session issued before this instant is never accepted, so everybody who used the site
+# under the old 30-day rule signs in again. New sessions are issued after it, so they are unaffected. Do not move it forward
+# without meaning to sign everyone out again.
+SESSIONS_VALID_FROM = datetime(2026, 12, 19, 18, 44, tzinfo=timezone.utc)
 MIN_PASSWORD = 10
 MAX_PASSWORD = 256            # bounds the cost of one scrypt call
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2 ** 14, 8, 1
@@ -456,11 +461,11 @@ class PgStore:
     def audit_users(self):
         return self._run(
             "SELECT u.id, u.email, u.display_name, u.organization, u.job_title, u.disabled, u.created_at, u.last_login_at, "
-            "(SELECT count(*)::int FROM app_sessions s WHERE s.user_id=u.id AND s.expires_at > now()) AS open_sessions, "
+            "(SELECT count(*)::int FROM app_sessions s WHERE s.user_id=u.id AND s.expires_at > now() AND s.created_at >= %s) AS open_sessions, "
             "(SELECT count(*)::int FROM app_usage_log l WHERE l.user_id=u.id) AS requests, "
             "(SELECT max(l.created_at) FROM app_usage_log l WHERE l.user_id=u.id) AS last_request_at, "
             "(SELECT c.status FROM claude_connections c WHERE c.user_id=u.id) AS claude_status "
-            "FROM app_users u ORDER BY u.created_at DESC LIMIT 500", (), "all") or []
+            "FROM app_users u ORDER BY u.created_at DESC LIMIT 500", (SESSIONS_VALID_FROM,), "all") or []
 
     def audit_user(self, user_id, limit=500):
         user = self._run(
@@ -512,7 +517,7 @@ class PgStore:
 
     def activate_sessions(self, user_id):
         """The Claude link completed: this person's pending session becomes a real one — and counts as a login."""
-        self._run("UPDATE app_sessions SET pending=FALSE, expires_at = now() + (%s || ' days')::interval "
+        self._run("UPDATE app_sessions SET pending=FALSE, created_at=now(), expires_at = now() + (%s || ' days')::interval "
                   "WHERE user_id=%s AND pending", (str(SESSION_DAYS), user_id))
         self._run("UPDATE app_users SET last_login_at=now() WHERE id=%s", (user_id,))
 
@@ -525,15 +530,15 @@ class PgStore:
         self._run("UPDATE app_users SET last_login_at=now() WHERE id=%s", (user_id,))
 
     def create_session(self, token_hash, user_id, days, user_agent, pending=False):
-        self._run("DELETE FROM app_sessions WHERE expires_at < now()")
+        self._run("DELETE FROM app_sessions WHERE expires_at < now() OR created_at < %s", (SESSIONS_VALID_FROM,))
         self._run("INSERT INTO app_sessions (token_hash, user_id, expires_at, user_agent, pending) "
                   "VALUES (%s,%s, now() + (%s || ' days')::interval, %s, %s)",
                   (token_hash, user_id, str(days), user_agent, bool(pending)))
 
     def session_user(self, token_hash):
         return self._run("SELECT u.id, u.email, u.display_name, u.disabled, u.claude_only, s.pending FROM app_sessions s "
-                         "JOIN app_users u ON u.id = s.user_id WHERE s.token_hash=%s AND s.expires_at > now()",
-                         (token_hash,), "one")
+                         "JOIN app_users u ON u.id = s.user_id WHERE s.token_hash=%s AND s.expires_at > now() AND s.created_at >= %s",
+                         (token_hash, SESSIONS_VALID_FROM), "one")
 
     def delete_session(self, token_hash):
         self._run("DELETE FROM app_sessions WHERE token_hash=%s", (token_hash,))

@@ -1,4 +1,4 @@
-# Last updated: 2026-11-21 UTC · Claude (Sonnet 5.5) · unit tests for server/user_accounts.py (no Postgres)
+# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · SessionLifetimeTests: a sign-in lasts 7 days and is never extended; sessions from before the one-time refresh are refused. Prior: 2026-11-21 · unit tests for server/user_accounts.py (no Postgres)
 import sys
 import unittest
 from pathlib import Path
@@ -201,6 +201,82 @@ class RequestHelperTests(unittest.TestCase):
         self.assertEqual(ua.session_token_from_headers({"Cookie": "x=1; mc_session=tok; y=2"}), "tok")
         self.assertEqual(ua.session_token_from_headers({"Cookie": "x=1"}), "")
         self.assertEqual(ua.session_token_from_headers({}), "")
+
+
+class SessionLifetimeTests(unittest.TestCase):
+    """Lior, 19 Dec 2026: a person signs in again every 7 days, and everybody who used the site before is signed out once."""
+
+    def setUp(self):
+        ua.THROTTLE.reset(*list(ua.THROTTLE._hits))
+        self.store = MemoryStore()
+        self.env = {"SIGNUP_MODE": "invite", "SIGNUP_INVITE_CODE": "seaweed"}
+        _, _, cookie = ua.op_signup(self.store, {"email": "a@example.com", "password": GOOD, "invite_code": "seaweed"}, self.env, "1.2.3.4", H)
+        self.cookie = cookie
+        self.token = cookie_token(cookie)
+        self.key = ua._hash_token(self.token)
+        self.headers = {"Cookie": "mc_session=%s" % self.token}
+
+    def later(self, days):
+        """Run a block as if `days` days had passed since the sign-in (the refresh instant is today, so the clock moves, not the record)."""
+        import time
+        from unittest.mock import patch
+        real = time.time()
+        return patch("time.time", lambda: real + days * 86400)
+
+    def test_a_sign_in_lasts_seven_days(self):
+        self.assertEqual(ua.SESSION_DAYS, 7)
+        self.assertIn("Max-Age=%d" % (7 * 86400), self.cookie)
+        _, _, login_cookie = ua.op_login(self.store, {"email": "a@example.com", "password": GOOD}, "1.2.3.4", H)
+        self.assertIn("Max-Age=604800", login_cookie)
+        record = self.store.sessions[self.key]
+        self.assertAlmostEqual(record["expires"] - record["created"], 7 * 86400, delta=5)
+
+    def test_day_six_is_still_signed_in_and_day_eight_is_signed_out(self):
+        with self.later(6.9):
+            self.assertEqual(ua.current_user(self.store, self.headers)["email"], "a@example.com")
+        with self.later(7.1):
+            self.assertIsNone(ua.current_user(self.store, self.headers))
+
+    def test_using_the_site_does_not_extend_the_seven_days(self):
+        before = self.store.sessions[self.key]["expires"]
+        with self.later(3):
+            for _ in range(5):
+                self.assertIsNotNone(ua.current_user(self.store, self.headers))
+        self.assertEqual(self.store.sessions[self.key]["expires"], before)
+        with self.later(7.1):                                       # five visits on day 3 did not buy a single extra day
+            self.assertIsNone(ua.current_user(self.store, self.headers))
+
+    def test_a_session_from_before_the_refresh_is_refused_even_with_a_valid_30_day_expiry(self):
+        import time
+        old = ua.SESSIONS_VALID_FROM.timestamp() - 3600
+        self.store.sessions[self.key].update(created=old, expires=time.time() + 20 * 86400)    # what the old 30-day rule left behind
+        self.assertIsNone(ua.current_user(self.store, self.headers))
+        self.store.sessions[self.key].update(created=ua.SESSIONS_VALID_FROM.timestamp() + 1, expires=time.time() + 6 * 86400)
+        self.assertIsNotNone(ua.current_user(self.store, self.headers))                        # a sign-in made after the instant is fine
+
+    def test_signing_in_again_after_the_refresh_works(self):
+        import time
+        self.store.sessions[self.key].update(created=ua.SESSIONS_VALID_FROM.timestamp() - 5, expires=time.time() + 25 * 86400)
+        self.assertIsNone(ua.current_user(self.store, self.headers))
+        code, _, cookie = ua.op_login(self.store, {"email": "a@example.com", "password": GOOD}, "1.2.3.4", H)
+        self.assertEqual(code, 200)
+        self.assertEqual(ua.current_user(self.store, {"Cookie": cookie.split(";")[0]})["email"], "a@example.com")
+
+    def test_the_refresh_instant_is_the_19_december_2026_and_already_past(self):
+        import time
+        self.assertEqual((ua.SESSIONS_VALID_FROM.year, ua.SESSIONS_VALID_FROM.month, ua.SESSIONS_VALID_FROM.day), (2026, 12, 19))
+        self.assertLess(ua.SESSIONS_VALID_FROM.timestamp(), time.time())
+
+    def test_a_claude_link_that_completes_starts_its_seven_days_then(self):
+        import time
+        user = self.store.create_claude_user()
+        self.store.create_session("pending-hash", user["id"], 1, "ua", pending=True)
+        self.store.sessions["pending-hash"]["created"] -= 3600
+        self.store.activate_sessions(user["id"])
+        record = self.store.sessions["pending-hash"]
+        self.assertFalse(record["pending"])
+        self.assertAlmostEqual(record["expires"] - time.time(), 7 * 86400, delta=5)
+        self.assertAlmostEqual(record["created"], time.time(), delta=5)
 
 
 if __name__ == "__main__":

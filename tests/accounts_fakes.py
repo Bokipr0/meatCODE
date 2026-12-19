@@ -1,5 +1,7 @@
-# Last updated: 2026-11-21 UTC · Claude (Sonnet 5.5) · in-memory stores for the accounts + Claude-link tests (no Postgres, no network)
+# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · sessions carry their creation time and follow the 7-day / SESSIONS_VALID_FROM rule of user_accounts. Prior: 2026-11-21 · in-memory stores for the accounts + Claude-link tests (no Postgres, no network)
 import time
+
+import user_accounts as ua
 
 
 class MemoryStore:
@@ -86,6 +88,8 @@ class MemoryStore:
         for s in self.sessions.values():
             if s["user_id"] == user_id:
                 s["pending"] = False
+                s["created"] = time.time()                                     # the 7 days count from the moment the link completes
+                s["expires"] = time.time() + ua.SESSION_DAYS * 86400
         self.by_id[user_id]["last_login_at"] = time.time()                       # the Claude link completing counts as a login
 
     def purge_stale_provisional(self):
@@ -95,11 +99,11 @@ class MemoryStore:
         self.by_id[user_id]["last_login_at"] = time.time()
 
     def create_session(self, token_hash, user_id, days, user_agent, pending=False):
-        self.sessions[token_hash] = {"user_id": user_id, "expires": time.time() + days * 86400, "pending": bool(pending)}
+        self.sessions[token_hash] = {"user_id": user_id, "created": time.time(), "expires": time.time() + days * 86400, "pending": bool(pending)}
 
     def session_user(self, token_hash):
         s = self.sessions.get(token_hash)
-        if not s or s["expires"] < time.time():
+        if not s or s["expires"] < time.time() or s["created"] < ua.SESSIONS_VALID_FROM.timestamp():   # same rule as PgStore.session_user
             return None
         u = self.by_id.get(s["user_id"])
         return {**{k: v for k, v in u.items() if k != "password_hash"}, "pending": s["pending"]} if u else None
