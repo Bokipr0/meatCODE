@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 22:34 UTC · Claude (Sonnet 5.5, advisory) · the three MeatCODE Oracle cells can be run too (--cells oracle:classic-full,oracle:classic-partial,oracle:graph; --oracle-env; dry run uses a fake local Oracle) · earlier 2026-12-19: pilot runner for the Anthropic cells (dry-run by default; live needs --live --confirm-spend)
+# Last updated: 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · --repetitions N (D33: one complete round of all cells per repetition, each answer in a blank chat; the repetition is in every record and trace id) · earlier 22:34 UTC: the three MeatCODE Oracle cells can be run too (--cells oracle:classic-full,oracle:classic-partial,oracle:graph; --oracle-env; dry run uses a fake local Oracle) · earlier 2026-12-19: pilot runner for the Anthropic cells (dry-run by default; live needs --live --confirm-spend)
 """Run the Anthropic model cells on a few questions and write one AnswerRecord per answer.
 
     python3 -m benchmark.run_pilot                       # dry run: fake client, no network, no cost
@@ -12,8 +12,11 @@ the server first (version, health, graph) and writes the result to oracle_prefli
 
 Questions are read from a PRIVATE file outside git (one JSON object per line: {"id": "...", "text": "..."}).
 Output goes to data/benchmark/runs/<run_id>/ (answers.jsonl, raw/). `data/` is git-ignored.
-Order of (question x cell) pairs is shuffled with the run id as seed so that vendor drift hits every cell alike;
-a re-run with the same run id skips answers already recorded as ok (idempotent).
+--repetitions N (default 1) runs N complete rounds: a round is every (question x cell) pair once, so round 2 starts only when
+round 1 is done; every answer is its own request in a blank chat (D25). Within a round the order of pairs is shuffled with
+the run id and the round number as seed so that vendor drift hits every cell alike. The repetition number is stored in every
+record and is part of the trace id, so a re-run with the same run id skips exactly the answers already recorded as ok
+(idempotent) and the repetitions of one question in one cell never collide.
 """
 from __future__ import annotations
 
@@ -67,11 +70,20 @@ def load_questions(path: Path) -> list[dict[str, str]]:
     return rows
 
 
-def plan_run(questions: list[dict[str, str]], cells: list[AnthropicCell], run_id: str,
-             done: set[str], trace_of: Any) -> list[tuple[dict[str, str], AnthropicCell]]:
-    pairs = [(q, c) for q in questions for c in cells]
-    random.Random(run_id).shuffle(pairs)
-    return [(q, c) for q, c in pairs if trace_of(c, q["id"]) not in done]
+MAX_REPETITIONS = 10
+
+
+def plan_run(questions: list[dict[str, str]], cells: list[Any], run_id: str,
+             done: set[str], trace_of: Any, repetitions: int = 1) -> list[tuple[dict[str, str], Any, int]]:
+    """(question, cell, repetition) triples: round 1 complete, then round 2, ...; `trace_of(cell, question_id, repetition)`."""
+    if not 1 <= repetitions <= MAX_REPETITIONS:
+        raise ValueError(f"repetitions must be 1 to {MAX_REPETITIONS}")
+    plan: list[tuple[dict[str, str], Any, int]] = []
+    for rep in range(1, repetitions + 1):
+        pairs = [(q, c) for q in questions for c in cells]
+        random.Random(f"{run_id}|rep{rep}").shuffle(pairs)
+        plan += [(q, c, rep) for q, c in pairs if trace_of(c, q["id"], rep) not in done]
+    return plan
 
 
 def estimate(cell: Any) -> float:
@@ -92,6 +104,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--live", action="store_true", help="call the real API (costs money)")
     ap.add_argument("--confirm-spend", action="store_true", help="required together with --live")
     ap.add_argument("--max-answers", type=int, default=None, help="safety cap (live default: 2)")
+    ap.add_argument("--repetitions", type=int, default=1,
+                    help=f"complete rounds of every question x cell (default 1, at most {MAX_REPETITIONS}); the first run of D33 uses 3")
     ap.add_argument("--tool-version", default="web_search_20260318")
     ap.add_argument("--direct-only", action="store_true", help="allowed_callers=['direct'] (no dynamic filtering)")
     ap.add_argument("--country", default="US")
@@ -105,6 +119,9 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     if args.live and not args.confirm_spend:
         sys.stderr.write("Refusing to call the live API without --confirm-spend.\n")
+        return 2
+    if not 1 <= args.repetitions <= MAX_REPETITIONS:
+        sys.stderr.write(f"--repetitions must be 1 to {MAX_REPETITIONS}.\n")
         return 2
     kw: dict[str, Any] = {"tool_version": args.tool_version, "max_uses": args.max_uses, "country": args.country}
     if args.direct_only:
@@ -160,32 +177,34 @@ def main(argv: Optional[list[str]] = None) -> int:
     for c in cells:
         adapters[c.cell] = (OracleAdapter(oracle_client, c, out_dir / "raw") if isinstance(c, OracleCell)
                             else AnthropicSearchAdapter(client, c, out_dir / "raw"))
-    trace_of = lambda c, qid: adapters[c.cell].trace_id(args.run_id, qid)  # noqa: E731
-    plan = plan_run(questions, cells, args.run_id, tracer.done_trace_ids(), trace_of)
+    trace_of = lambda c, qid, rep: adapters[c.cell].trace_id(args.run_id, qid, rep)  # noqa: E731
+    plan = plan_run(questions, cells, args.run_id, tracer.done_trace_ids(), trace_of, args.repetitions)
     cap = args.max_answers if args.max_answers is not None else (2 if args.live else len(plan))
     plan = plan[:cap]
-    est = sum(estimate(c) for _, c in plan)
+    est = sum(estimate(c) for _, c, _rep in plan)
     mode = "LIVE" if args.live else "DRY RUN (fake client)"
-    print(f"{mode} · run {args.run_id} · {len(plan)} answers · estimate about ${est:.2f} · out {out_dir}")
+    full = len(questions) * len(cells) * args.repetitions
+    print(f"{mode} · run {args.run_id} · {len(plan)} answers to run (a full run is {len(questions)} questions x {len(cells)} cells x "
+          f"{args.repetitions} repetitions = {full}) · estimate about ${est:.2f} · out {out_dir}")
 
     deny = load_deny(args.deny_file)
     spent = 0.0
-    for q, c in plan:
+    for q, c, rep in plan:
         ad = adapters[c.cell]
         mine = isinstance(c, OracleCell)
         ctx = AnswerContext(run_id=args.run_id, cell=c.cell, arm=ORACLE_ARM if mine else ARM, vendor=ORACLE_VENDOR if mine else VENDOR,
-                            model=c.model, level=c.level, question_id=q["id"], trace_id=ad.trace_id(args.run_id, q["id"]),
+                            model=c.model, level=c.level, question_id=q["id"], trace_id=ad.trace_id(args.run_id, q["id"], rep), repetition=rep,
                             settings=({"cell": c.kind, "level": c.level, "answer_model_requested": c.model} if mine else settings_for(c)),
                             question_text=q["text"], system_text=system_text or "")
         with tracer.answer(ctx) as handle:
-            rec = ad.answer(run_id=args.run_id, question_id=q["id"], question_text=q["text"], system_text=system_text)
+            rec = ad.answer(run_id=args.run_id, question_id=q["id"], question_text=q["text"], system_text=system_text, repetition=rep)
             if not mine:                                    # the leak check asks whether a model's web search reached our own site
                 rec.leak_flags = check_record(rec, deny)
             handle.finish(rec)
         spent += rec.cost_usd.get("total", 0.0)
         found = (f"sources {len(rec.sources)}" if mine else
                  f"searches {rec.search_count_logged}/{rec.search_count_billed if rec.search_count_billed is not None else '?'}")
-        print(f"  {c.cell:<38} {q['id']:<12} {rec.status:<9} {found} · "
+        print(f"  {c.cell:<38} {q['id']:<12} r{rep} {rec.status:<9} {found} · "
               f"${rec.cost_usd.get('total', 0.0):.3f} · {rec.latency_s:.1f}s"
               f"{' · LEAK ' + str(len(rec.leak_flags)) if rec.leak_flags else ''}"
               f"{' · ' + '; '.join(rec.notes) if rec.notes else ''}"
