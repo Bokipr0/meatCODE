@@ -1,4 +1,4 @@
-_Last updated: 2026-12-19 16:20 UTC · Claude (Sonnet 5.5) · the log now says which Oracle every answer and vote belongs to (vote.engine + three views, migration 0049); chatty questions no longer lose their papers (phrasing filter + keyword rescue); graph sources resolve to real titles. Prev 2026-12-17 · follow-ups answered in context · 2026-12-12 · NEW: how the blind test works_
+_Last updated: 2026-12-19 18:10 UTC · Claude (Sonnet 5.5) · a single answer carries Like / Dislike buttons instead of "Was this answer useful?"; every press is logged per tester and per Oracle (table `oracle_ab.press`, view `v_press_log`, migration 0050). Prev 2026-12-19 16:20 UTC · the log says which Oracle every answer and vote belongs to (migration 0049); retrieval for chatty questions; graph source titles · 2026-12-17 · follow-ups in context · 2026-12-12 · NEW_
 
 # Blind test of the two Oracles in one Ask box
 
@@ -10,7 +10,7 @@ Design background and the evidence behind it: `platform_docs/AB_TEST_DEV_BRIEF.m
 2. **Ask as usual.** One answer appears, from the engine that is currently visible for this tester. Every tester starts on the corpus engine (the classic Oracle).
 3. **After every two answers, the next question shows two answers side by side**, "Answer A" and "Answer B", in random order. The tester clicks the answer they prefer (the answer itself is the button); a small note pop-up opens with optional reasons and a comment, and Submit stores the choice. Cancel takes the choice back. A banner under the pair asks "Which answer do you prefer?" and explains that the next answers follow the choice; it has no buttons, so there is no tie, both-poor or skip control (Lior, 12 Dec): a tester who prefers neither simply asks the next question, and that pair is stored without a vote.
 4. **The preferred engine becomes the visible one** until the next vote. A pair left without a vote leaves it unchanged.
-5. A single answer carries a small "Was this answer useful?" Yes / No.
+5. **A single answer carries a Like and a Dislike button** (thumb icons; since 19 Dec 2026 instead of "Was this answer useful? Yes / No"). A press is sent at once and the button lights only after the server has stored it; if the save fails the page says "Not saved. Press again to retry." and lights nothing. Pressing the other button switches; pressing the lit button again takes it back. A dislike then offers the optional reasons and a comment (the dislike is already stored by then). The buttons work from the keyboard and carry the names "Like this answer" and "Dislike this answer". A pair has no buttons: the click on the preferred answer is its vote.
 
 The page is never told which engine wrote an answer. The Graph Oracle tab is hidden while the switch is on.
 
@@ -36,6 +36,8 @@ The page is never told which engine wrote an answer. The Graph Oracle tab is hid
 | Tables | `db/migrations/0046_oracle_ab.sql` (schema `oracle_ab`) |
 | Chat id and standalone question | `db/migrations/0048_oracle_ab_conversation.sql` |
 | Which Oracle each vote is about, and the three log views | `db/migrations/0049_oracle_ab_clear_log.sql` |
+| Press log (every like / dislike / take-back) and `v_press_log` | `db/migrations/0050_oracle_ab_press_log.sql` |
+| Like / Dislike buttons | `thumbRow()` in `app/assets/oracle-ab.js`, `.ab-like` in `app/assets/oracle-ab.css`; the rules in `vote()` of `server/oracle_ab.py` |
 | Retrieval for chatty questions | `server/retrieval_gate.py` (`search_text`), `server/meatcode_server.py` (`_retrieve_sources`, `_papers_by_doi_hash`), `server/oracle_ab.py` (`add_found_by_keywords`, `graph_resolver`) |
 | Tests | `tests/test_oracle_ab.py`; `tests/test_oracle_ab_pg.py` (needs a throw-away Postgres: set `ORACLE_AB_TEST_DATABASE_URL`, the database name must contain "test"; skipped otherwise) |
 
@@ -44,13 +46,14 @@ The page is never told which engine wrote an answer. The Graph Oracle tab is hid
 - `tester`: one row per tester (the signed-in person, or an ID derived from a random browser token; the token itself is not stored), the link code when there is one, the agreed wording version, the visible engine.
 - `turn`: the question, planned and shown mode, which engine was Answer A and Answer B, total time, server commit, switch settings; from 17 Dec 2026 also the chat (`conversation_id`) and, for a follow-up, the standalone question both engines were given (`asked_as`; empty = the tester's own words).
 - `answer`: both engines' answers for every question, with time taken, sources, and engine details (papers retrieved, fallback used, graph version, whether the graph answer went beyond the graph; `retrieved_with` = the earlier question whose papers a follow-up used; `sources_from: map` = the sources were taken from the graph engine's map because the text cited none).
+- `press` (from 19 Dec 2026): append-only, one row per press on Like / Dislike: the tester (`tester_key`), the question (`turn_id`), the Oracle whose answer was rated (`engine`), `action` (`up` = like, `down` = dislike, `clear` = taken back), `has_note` (reasons or a comment came with it), `pressed_at`. `vote` keeps only what stands now; `press` keeps the history.
 - `vote`: the choice, `chosen_engine` (set only for an A/B choice), `engine` (from 19 Dec 2026: the Oracle the vote is **about**: the preferred one in a pair, the one shown for a thumb, empty for tie / both poor / skip), reasons, comment, time to decide.
 
 The repository is public: questions, answers and votes stay in the database, never in git.
 
 ## Switching it on
 
-1. Apply migrations 0046, 0048 and 0049 to the staging database (0046 done on 12 Dec 2026, 0048 on 17 Dec 2026, 0049 on 19 Dec 2026, Neon branch `dev`). Apply 0049 before the code that writes `vote.engine`; the server copes without it (it logs "vote.engine column missing: apply migration 0049" and stores the vote the old way).
+1. Apply migrations 0046, 0048, 0049 and 0050 to the staging database (0046 done on 12 Dec 2026, 0048 on 17 Dec 2026, 0049 and 0050 on 19 Dec 2026, Neon branch `dev`). Apply 0049 before the code that writes `vote.engine`; the server copes without it (it logs "vote.engine column missing: apply migration 0049" and stores the vote the old way); in the same way a missing `press` table (0050) is logged as "oracle_ab.press table missing: apply migration 0050" and the like / dislike is still stored.
 2. Publish the code, then turn on **Blind test of the two Oracles** for staging in the Release Center.
 3. Production: keep it off. Production has no Knowledge Graph Oracle.
 
@@ -75,15 +78,25 @@ Twelve real questions were asked through a local copy of the server connected to
 
 ## Reading the log (from 19 Dec 2026)
 
-Three read-only views in schema `oracle_ab` answer "which Oracle, and what did the tester make of it" without joining tables or decoding A/B slots.
+Read-only views in schema `oracle_ab` answer "which Oracle, and what did the tester make of it" without joining tables or decoding A/B slots.
 
 | View | One row per | Use it for |
 |---|---|---|
 | `v_answer_log` | Oracle answer (two per question) | `engine` (`corpus` = classic Oracle, `graph` = Knowledge Graph Oracle); `seen_as` (`A`, `B`, `shown`, `hidden`); `shown_to_tester`; `retrieved`, `sources_listed`, `sources_from`, `search_keywords`; `verdict` = `preferred`, `not_preferred`, `thumb_up`, `thumb_down`, `not_rated`, `no_vote`, `tie`, `both_bad`, `skip` |
 | `v_vote_log` | vote | `engine_voted_on` and `engine_passed_over` (pairs), the slots, reasons, comment, time to decide |
 | `v_session_log` | tester x chat x Oracle | each Oracle's own session: questions answered, shown, with sources, average time, times preferred / passed over, thumbs |
+| `v_press_log` | press on Like / Dislike | every press in order, with the tester, the chat, the question and the Oracle rated; `latest` marks the press that stands now |
 
 The graph engine keeps no memory between questions (it gets no map id; a follow-up reaches it as one standalone question), so "an Oracle's session" is the set of answers that Oracle gave in one chat, which is what `v_session_log` groups.
+
+**Likes and dislikes.** The tester is the signed-in person (`u:<account id>`; a visitor without an account is a key made from a random browser token), taken from the sign-in on the server and never from the request, so a press cannot be filed under someone else, and a question that belongs to someone else is refused ("Unknown question", nothing written). "What did this person like or dislike, and which Oracle wrote it?":
+
+```sql
+SELECT pressed_at, action, engine, question
+  FROM oracle_ab.v_press_log
+ WHERE tester_key = 'u:123' AND latest AND action IN ('up', 'down')
+ ORDER BY pressed_at;
+```
 
 Example: how often was each Oracle preferred in a pair, and how often did it list a source?
 
@@ -128,6 +141,13 @@ End-to-end with real models on a local copy of the server (staging corpus, hoste
 - **Votes carry their Oracle.** Before 0049 a thumb row had no engine of its own (only the turn's `slot_a` said which Oracle was shown). Now it does; the 5 existing votes were backfilled.
 - **Network note.** Port 5432 to Neon was blocked on the eduroam network used for the session; the checks used Neon's SQL-over-HTTPS endpoint (port 443).
 
+## Like / Dislike under a single answer (19 Dec 2026)
+
+Lior asked for buttons instead of the "Was this answer useful?" question, with every press pushed to that user's log. Built and checked in a browser (local copy of the server on a throw-away Postgres, one real question; the buttons were pressed, switched, taken back, and a save was made to fail on purpose): 22 of 22 checks passed. In the log a press shows up within a second; the vote row holds the state that stands (one row per question) and `press` holds every press.
+
+- **Scope.** The buttons exist only where the "useful?" question existed: under a **single answer inside the blind test** (switch `oracle_ab`). Outside the test the Oracle has no like / dislike and no per-person answer log; see "Still open".
+- **Not yet checked on the staging site itself** (needs the publish; then run `analysis/ab_test_agent/like_dislike_agent.py` with the synthetic signed-in account, which proves the press lands under that account's `u:<id>`).
+
 ## Re-running the checks (test agent)
 
 Two scripted agents drove the real page in a headless browser: a first-time visitor (landing banner, sign-up, bottom-left banner; see `USER_LANDING_AND_PROFILE.md`) and an A/B tester (consent, questions, thumb, pair vote, then a read-back of the stored rows and the views). They are in `analysis/ab_test_agent/` with a README. They use a synthetic account (`claude-selftest-...@example.invalid`), keep the site password and the database string out of the output, and write no real user data.
@@ -146,4 +166,6 @@ Two scripted agents drove the real page in a headless browser: a first-time visi
 - **Meta questions** ("how do you work", "share some knowledge") still get 6 unrelated papers through the plain path (as before). Same next step.
 - **The follow-up rewrite sees the answer of the visible engine**, so the rewritten question can carry words from that engine.
 - **`PgStore` opens one database connection per query.** Fine for a few testers; pool it before a larger round.
-- A results view in the page is not built; use the three views above.
+- **Like / Dislike outside the blind test.** In an ordinary Oracle session (switch `oracle_ab` off, e.g. production) there is no such button, and there is nowhere that answers are stored per person: chats live in the person's browser, and the research log is anonymous by design. Giving every answer buttons would need a new table keyed to the account, and a decision about storing answer text next to a person (privacy and retention). Not built.
+- **A like or dislike sits on one answer in one browser view.** Reloading the page does not bring the lit button back (the stored state is in the log, not read back into old answers).
+- A results view in the page is not built; use the four views above.

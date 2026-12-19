@@ -1,6 +1,6 @@
-# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · NEW: the A/B log on a real Postgres: every answer, vote and preference is tied to the Oracle it belongs to (migration 0049 views, vote.engine, the missing-column fallback)
+# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · LikeDislikePressLog: every like / dislike / take-back is appended to oracle_ab.press with its tester and Oracle (migration 0050). Earlier today: 2026-12-19 UTC · Claude (Sonnet 5.5) · NEW: the A/B log on a real Postgres: every answer, vote and preference is tied to the Oracle it belongs to (migration 0049 views, vote.engine, the missing-column fallback)
 """Needs a throwaway Postgres: set ORACLE_AB_TEST_DATABASE_URL (the database name must contain "test"). It applies
-migrations 0046, 0048 and 0049, EMPTIES schema oracle_ab, then drives the real PgStore with fake engines.
+migrations 0046, 0048, 0049 and 0050, EMPTIES schema oracle_ab, then drives the real PgStore with fake engines.
     ORACLE_AB_TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:55432/ab_test python3 -m unittest tests.test_oracle_ab_pg
 """
 import os
@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / 'server'))
 import oracle_ab as ab
 
 URL = os.environ.get('ORACLE_AB_TEST_DATABASE_URL', '').strip()
-MIGRATIONS = ('0046_oracle_ab.sql', '0048_oracle_ab_conversation.sql', '0049_oracle_ab_clear_log.sql')
+MIGRATIONS = ('0046_oracle_ab.sql', '0048_oracle_ab_conversation.sql', '0049_oracle_ab_clear_log.sql', '0050_oracle_ab_press_log.sql')
 
 
 def connect():
@@ -173,6 +173,69 @@ class ClearLog(unittest.TestCase):
         finally:
             apply_migrations(('0049_oracle_ab_clear_log.sql',))                      # leave the database as the other tests expect it
         self.assertEqual(sql('SELECT engine FROM oracle_ab.vote WHERE turn_id = %s', (reply['turn_id'],))[0]['engine'], 'corpus')
+
+    # ── like / dislike (migration 0050) ───────────────────────────────────────────────────────────────────
+    def press(self, turn_id, choice, key=None, **extra):
+        return ab.vote(dict(turn_id=turn_id, choice=choice, **extra), key or self.key, self.store)
+
+    def test_every_press_is_logged_for_this_tester_and_the_oracle_shown(self):
+        reply = self.ask('Rate me?')
+        self.settle(2)
+        for choice, extra in (('up', {}), ('down', {}), ('down', dict(reasons=['wrong'], comment='no source')), ('clear', {}), ('up', {})):
+            status, out = self.press(reply['turn_id'], choice, **extra)
+            self.assertEqual(status, 200, out)
+        log = sql('SELECT action, has_note, engine, tester_key FROM oracle_ab.press ORDER BY press_id')
+        self.assertEqual([r['action'] for r in log], ['up', 'down', 'down', 'clear', 'up'])
+        self.assertEqual([r['has_note'] for r in log], [False, False, True, False, False])
+        self.assertTrue(all(r['engine'] == 'corpus' and r['tester_key'] == self.key for r in log))
+        self.assertEqual(sql('SELECT choice, engine FROM oracle_ab.vote'), [dict(choice='up', engine='corpus')])   # one vote: the state that stands
+        view = sql('SELECT action, latest FROM oracle_ab.v_press_log ORDER BY press_id')
+        self.assertEqual([r['latest'] for r in view], [False, False, False, False, True])
+        verdicts = {r['engine']: r['verdict'] for r in sql('SELECT engine, verdict FROM oracle_ab.v_answer_log')}
+        self.assertEqual(verdicts, dict(corpus='thumb_up', graph='not_rated'))                  # the like is on the Oracle that was shown
+
+    def test_taking_a_like_back_removes_the_vote_but_not_the_press(self):
+        reply = self.ask('Undo me?')
+        self.settle(2)
+        self.press(reply['turn_id'], 'up'); self.press(reply['turn_id'], 'clear')
+        self.assertEqual(sql('SELECT count(*) AS n FROM oracle_ab.vote')[0]['n'], 0)
+        self.assertEqual([r['action'] for r in sql('SELECT action FROM oracle_ab.press ORDER BY press_id')], ['up', 'clear'])
+        self.assertEqual({r['verdict'] for r in sql('SELECT verdict FROM oracle_ab.v_answer_log')}, {'no_vote'})
+
+    def test_two_testers_keep_their_own_presses(self):
+        other = ab.tester_key(None, 'y' * 32)
+        self.store.tester(other); self.store.consent(other, ab.CONSENT_VERSION)
+        mine = self.ask('My question?')
+        status, theirs = ab.ask({'question': 'Their question?'}, other, self.engines(), self.store, environ={'APP_ENV': 'dev'}, rng=random.Random(5))
+        self.settle(4)
+        self.press(mine['turn_id'], 'up')
+        self.press(theirs['turn_id'], 'down', key=other)
+        self.assertEqual(self.press(mine['turn_id'], 'down', key=other)[0], 404)             # someone else's answer: refused, nothing written
+        rows = {r['tester_key']: (r['action'], r['question']) for r in sql(
+            'SELECT p.tester_key, p.action, t.question FROM oracle_ab.press p JOIN oracle_ab.turn t USING (turn_id)')}
+        self.assertEqual(rows, {self.key: ('up', 'My question?'), other: ('down', 'Their question?')})
+        self.assertEqual(sql('SELECT count(*) AS n FROM oracle_ab.press p JOIN oracle_ab.turn t USING (turn_id) WHERE p.tester_key <> t.tester_key')[0]['n'], 0)
+
+    def test_a_press_is_kept_even_when_the_press_table_is_not_there_yet(self):
+        reply = self.ask('Before 0050?')
+        self.settle(2)
+        sql('DROP VIEW oracle_ab.v_press_log; DROP TABLE oracle_ab.press')
+        try:
+            self.assertEqual(self.press(reply['turn_id'], 'up')[0], 200)
+            self.assertEqual(sql('SELECT choice FROM oracle_ab.vote')[0]['choice'], 'up')
+            self.assertEqual(self.press(reply['turn_id'], 'clear')[0], 200)
+            self.assertEqual(sql('SELECT count(*) AS n FROM oracle_ab.vote')[0]['n'], 0)
+        finally:
+            apply_migrations(('0050_oracle_ab_press_log.sql',))
+
+    def test_old_thumbs_get_one_press_each_and_the_migration_can_run_again(self):
+        first, second = self.ask('One?'), self.ask('Two?')
+        self.settle(4)
+        self.press(first['turn_id'], 'up'); self.press(second['turn_id'], 'down', reasons=['wrong'])
+        sql('DELETE FROM oracle_ab.press')
+        apply_migrations(('0050_oracle_ab_press_log.sql',)); apply_migrations(('0050_oracle_ab_press_log.sql',))
+        log = {r['action']: r for r in sql('SELECT action, has_note, engine FROM oracle_ab.press')}
+        self.assertEqual((sorted(log), log['down']['has_note'], log['up']['has_note'], log['up']['engine']), (['down', 'up'], True, False, 'corpus'))
 
     def test_the_answer_log_carries_the_keywords_when_a_keyword_search_helped(self):
         def run():

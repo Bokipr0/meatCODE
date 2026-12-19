@@ -1,3 +1,7 @@
+## 2026-12-19 · Claude (Sonnet 5.5) · Like / Dislike buttons in the blind A/B round, press log per user; local branch `feature/ab-like-dislike`, waiting for Lior's publish
+- **Done:** buttons under a single answer (replace "Was this answer useful?"), a press is stored before it lights, can be switched or taken back; every press appended to `oracle_ab.press` with the account's tester key and the Oracle shown. Migration 0050 applied to Neon `dev`. Verified in a real browser on a local copy; not yet on staging.
+- **Decision pending:** buttons for ordinary Oracle sessions outside the test (needs a per-account answer store). Details: `AGENT_UPDATE_LOG.md` (2026-12-19 18:20), `platform_docs/ORACLE_AB_TEST.md`.
+
 ## 2026-12-19 · Claude (Sonnet 5.5) · Blind A/B round debugged on staging; fixes on local branch `debug/ab-pipeline`, waiting for Lior's publish
 - **Done and verified:** A/B logs reach Neon (`oracle_ab`, dev); migration 0049 applied to Neon `dev` (vote.engine + views `v_answer_log`, `v_vote_log`, `v_session_log`) so every answer and vote names its Oracle.
 - **Built, tested locally, not deployed:** bottom-left signed-in banner (`user-profile.js`); phrasing filter + keyword rescue for retrieval; real titles for graph sources. Decision pending: phrasing filter also touches the classic Oracle (`ORACLE_PHRASING_FILTER=0` switches it off).

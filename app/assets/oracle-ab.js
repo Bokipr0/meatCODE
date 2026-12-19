@@ -1,9 +1,9 @@
-/* Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · first version: blind test of the two Oracles in the Oracle's own Ask box (switch oracle_ab).
+/* Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · a single answer carries LIKE / DISLIKE buttons (instead of "Was this answer useful? Yes / No"): pressed state, take it back, saved before it lights. Prev 2026-12-12 UTC · Claude (Fable 5.2) · first version: blind test of the two Oracles in the Oracle's own Ask box (switch oracle_ab).
    What it does (server/oracle_ab.py holds the rules):
    - a welcome pop-up asks the tester to agree before the first question;
    - a question goes to POST /api/oracle-ab/ask, which answers with one answer, or with two ("Answer A", "Answer B");
    - two answers are shown side by side: the tester clicks the answer they prefer and a small note pop-up submits it
-     (2026-12-12, Lior: the answer itself is the button); one answer carries a small thumb;
+     (2026-12-12, Lior: the answer itself is the button); one answer carries like / dislike buttons;
    - the page never learns which engine wrote an answer, so nothing here can show it.
    The Oracle page calls MCOracleAB.needsWelcome() / welcome() / active() / ask() from askOracle(). Switch off, or
    "Not now" in the pop-up: active() is false and the Oracle works exactly as before. */
@@ -288,26 +288,45 @@
       });
     });
   }
+  /* Like / dislike under a single answer (19 Dec 2026, Lior: buttons instead of "Was this answer useful?").
+     A press is sent at once and the button lights only after the server has stored it, so what is lit is what is in the
+     tester's log. Pressing the lit button again takes it back ('clear'); pressing the other one switches. A dislike then
+     offers the optional reasons, after it is already stored. */
+  var THUMB_PATH = {
+    up: 'M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z',
+    down: 'M15 3H6c-.83 0-1.54.5-1.84 1.22l-3.02 7.05c-.09.23-.14.47-.14.73v2c0 1.1.9 2 2 2h6.31l-.95 4.57-.03.32c0 .41.17.79.44 1.06L9.83 23l6.59-6.59c.36-.36.58-.86.58-1.41V5c0-1.1-.9-2-2-2zm4 0v12h4V3h-4z'
+  };
+  function thumbButton(choice, label) {
+    return '<button type="button" class="ab-like" data-choice="' + choice + '" aria-pressed="false" aria-label="' + label + '" title="' + label + '">' +
+      '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="' + THUMB_PATH[choice] + '"/></svg></button>';
+  }
   function thumbRow(holder, turnId, shownAt) {
-    var row = document.createElement('div');
+    var row = document.createElement('div'), current = null;
     row.className = 'ab-thumbs';
-    row.innerHTML = '<span class="ab-thumbs-ask">Was this answer useful?</span>' +
-      '<button type="button" class="ab-btn ab-quiet" data-choice="up">Yes</button>' +
-      '<button type="button" class="ab-btn ab-quiet" data-choice="down">No</button>' +
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', 'Rate this answer');
+    row.innerHTML = thumbButton('up', 'Like this answer') + thumbButton('down', 'Dislike this answer') +
       '<span class="ab-vote-status" role="status" aria-live="polite"></span>';
     holder.appendChild(row);
+    var status = row.querySelector('.ab-vote-status');
+    function paint() {
+      Array.prototype.forEach.call(row.querySelectorAll('button[data-choice]'), function (b) {
+        b.setAttribute('aria-pressed', b.dataset.choice === current ? 'true' : 'false');
+      });
+    }
     row.addEventListener('click', function (event) {
       var button = event.target.closest('button[data-choice]');
       if (!button || row.dataset.busy === '1') return;
-      var choice = button.dataset.choice, status = row.querySelector('.ab-vote-status');
-      row.dataset.busy = '1';
-      sendVote(turnId, choice, { decision_ms: Date.now() - shownAt }).then(function () {
-        Array.prototype.forEach.call(row.querySelectorAll('button[data-choice]'), function (b) { b.remove(); });
-        row.querySelector('.ab-thumbs-ask').textContent = choice === 'up' ? 'Marked as useful.' : 'Marked as not useful.';
-        if (choice === 'down') reasonsStep(row, turnId, choice, NEGATIVE, function () { status.textContent = 'Thank you.'; });
-        else status.textContent = 'Thank you.';
-      }).catch(function () { status.textContent = 'Not saved. Try again.'; })
-        .then(function () { row.dataset.busy = ''; });
+      var send = button.dataset.choice === current ? 'clear' : button.dataset.choice;
+      row.dataset.busy = '1'; row.setAttribute('aria-busy', 'true'); status.textContent = '';
+      sendVote(turnId, send, { decision_ms: Date.now() - shownAt }).then(function () {
+        current = send === 'clear' ? null : send;
+        paint();
+        var open = row.querySelector('.ab-why'); if (open) open.remove();      // reasons belong to the dislike they were asked for
+        status.textContent = send === 'clear' ? 'Removed.' : send === 'up' ? 'Liked.' : 'Disliked.';
+        if (send === 'down') reasonsStep(row, turnId, 'down', NEGATIVE, function () { status.textContent = 'Thank you.'; });
+      }).catch(function () { status.textContent = 'Not saved. Press again to retry.'; })
+        .then(function () { row.dataset.busy = ''; row.removeAttribute('aria-busy'); });
     });
   }
   function render(slot, reply) {

@@ -1,6 +1,6 @@
-# Last updated: 2026-12-19 16:30 UTC · Claude (Sonnet 5.5) · NEW: scripted test agent for the blind A/B round and the sign-up / banner check (secrets come from private files named by env vars; nothing is printed)
+# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · the single-answer step presses the Like button (was: Yes). Prev: 2026-12-19 16:30 UTC · Claude (Sonnet 5.5) · NEW: scripted test agent for the blind A/B round and the sign-up / banner check (secrets come from private files named by env vars; nothing is printed)
 """Scripted tester for the blind A/B round on the MeatCODE dev site (signed-in synthetic account).
-Drives the real page: sign in -> agree to the round -> ask questions -> thumb on a single answer -> vote on a pair,
+Drives the real page: sign in -> agree to the round -> ask questions -> like on a single answer -> vote on a pair,
 then reads the rows back from Neon (SQL over HTTPS) and prints what the log says about each answer and each vote.
 usage: ab_agent.py [base_url] ["question 1" "question 2" "question 3"]
 No secrets are printed. Cost: 2 engine answers (+1 small rewrite call for follow-ups) per question.
@@ -118,10 +118,10 @@ def main():
                 else:
                     page.locator(".ab-single").last.locator(".ab-thumbs button[data-choice=up]").click()
                     try:
-                        page.wait_for_function("() => { const t = Array.from(document.querySelectorAll('.ab-single')).pop(); return t && /Marked as useful/.test(t.querySelector('.ab-thumbs').innerText); }", timeout=15000)
+                        page.wait_for_function("() => { const t = Array.from(document.querySelectorAll('.ab-single')).pop(); const b = t && t.querySelector('.ab-thumbs button[data-choice=up]'); return b && b.getAttribute('aria-pressed') === 'true'; }", timeout=15000)
                         ok = True
                     except Exception: ok = False
-                    check("thumb accepted by the page (Q%d)" % i, ok)
+                    check("like accepted by the page (Q%d): the button lit after the save" % i, ok)
             except Exception as e:
                 check("Q%d produced an answer on the page" % i, False, type(e).__name__ + " " + str(e)[:200])
                 page.screenshot(path=SHOTS + "/ab_q%d_fail.png" % i)

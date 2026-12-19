@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · keyword help for a thin corpus search, graph papers named by a hashed DOI, votes say which Oracle they are about, phrasing words (see class KeywordHelp, GraphTitles, VoteEngine) · Prior 2026-12-17 · follow-ups: the standalone question, the chat's earlier turns, both engines get the same question, the corpus engine is told to use the papers it found
+# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · LikeDislike: like / dislike buttons under a single answer, press log, take-back. Earlier today: 2026-12-19 UTC · Claude (Sonnet 5.5) · keyword help for a thin corpus search, graph papers named by a hashed DOI, votes say which Oracle they are about, phrasing words (see class KeywordHelp, GraphTitles, VoteEngine) · Prior 2026-12-17 · follow-ups: the standalone question, the chat's earlier turns, both engines get the same question, the corpus engine is told to use the papers it found
 # Prev 2026-12-12 UTC · Claude (Fable 5.2) · blind test of the two Oracles: rules of server/oracle_ab.py and the page hooks
 """No network, no database, no model: fake engines and the in-memory store."""
 import json
@@ -615,6 +615,93 @@ class VoteEngine(unittest.TestCase):
         self.assertEqual(self.store.votes[pair['turn_id']]['engine'], turn['slot_b'])
         ab.vote({'turn_id': pair['turn_id'], 'choice': 'tie'}, KEY, self.store)
         self.assertIsNone(self.store.votes[pair['turn_id']]['engine'])
+
+
+class LikeDislike(unittest.TestCase):
+    """19 Dec 2026: a single answer carries Like / Dislike buttons. Every press is stored at once, belongs to the signed-in tester,
+    names the Oracle that wrote the answer shown, and is also appended to the press log (migration 0050)."""
+    def setUp(self):
+        self.store = ab.MemoryStore()
+        self.store.tester(KEY)
+        self.store.consent(KEY, ab.CONSENT_VERSION)
+        self.reply = ab.ask({'question': 'Which sugar browns fastest?'}, KEY, engines(), self.store, environ={'APP_ENV': 'dev'},
+                            rng=random.Random(3))[1]
+        self.turn = self.reply['turn_id']
+
+    def press(self, choice, key=KEY, **extra):
+        return ab.vote(dict(turn_id=self.turn, choice=choice, **extra), key, self.store)
+
+    def test_a_like_is_stored_at_once_for_this_tester_and_this_oracle(self):
+        self.assertEqual(self.press('up', decision_ms=1800)[0], 200)
+        self.assertEqual(self.store.votes[self.turn]['choice'], 'up')
+        self.assertEqual(self.store.presses, [dict(engine='corpus', action='up', has_note=False, turn_id=self.turn, tester_key=KEY)])
+
+    def test_changing_your_mind_keeps_one_vote_and_every_press(self):
+        self.press('up'); self.press('down')
+        self.assertEqual(self.store.votes[self.turn]['choice'], 'down')
+        self.assertEqual([p['action'] for p in self.store.presses], ['up', 'down'])
+
+    def test_pressing_the_lit_button_again_takes_it_back_and_the_log_remembers(self):
+        self.press('up')
+        self.assertEqual(self.press('clear')[0], 200)
+        self.assertNotIn(self.turn, self.store.votes)
+        self.assertEqual([p['action'] for p in self.store.presses], ['up', 'clear'])
+        self.assertTrue(all(p['engine'] == 'corpus' and p['tester_key'] == KEY for p in self.store.presses))
+
+    def test_a_note_after_a_dislike_is_flagged_on_its_press(self):
+        self.press('down'); self.press('down', reasons=['wrong'], comment='no source for the 90 C claim')
+        self.assertEqual([p['has_note'] for p in self.store.presses], [False, True])
+        self.assertEqual(self.store.votes[self.turn]['reasons'], ['wrong'])
+
+    def test_a_press_cannot_be_made_for_someone_elses_answer_or_with_a_made_up_choice(self):
+        self.assertEqual(self.press('up', key='s:someone-else')[0], 404)
+        self.assertEqual(self.press('love')[0], 400)
+        self.assertEqual(self.press('A')[0], 400)                       # A / B belong to a pair
+        self.assertEqual((self.store.votes, self.store.presses), ({}, []))
+
+    def test_the_tester_is_the_signed_in_person_never_a_field_of_the_request(self):
+        ab.vote({'turn_id': self.turn, 'choice': 'up', 'tester_key': 'u:999', 'tester': 'u:999'}, KEY, self.store)
+        self.assertEqual(self.store.presses[0]['tester_key'], KEY)
+
+    def test_a_signed_in_person_is_u_plus_their_account_id_and_their_presses_carry_it(self):
+        key = ab.tester_key({'id': 7}, 'a-browser-token-that-is-long-enough')
+        self.assertEqual(key, 'u:7')                                     # the same person on any browser; the browser token is ignored
+        self.store.tester(key); self.store.consent(key, ab.CONSENT_VERSION)
+        reply = ab.ask({'question': 'Signed-in question?'}, key, engines(), self.store, environ={'APP_ENV': 'dev'}, rng=random.Random(3))[1]
+        ab.vote({'turn_id': reply['turn_id'], 'choice': 'down'}, key, self.store)
+        self.assertEqual([(p['tester_key'], p['action']) for p in self.store.presses], [('u:7', 'down')])
+        self.assertEqual(ab.vote({'turn_id': reply['turn_id'], 'choice': 'up'}, 'u:8', self.store)[0], 404)   # another account cannot rate it
+
+    def test_a_pair_cannot_be_cleared_and_leaves_no_press(self):
+        ab.ask({'question': 'second'}, KEY, engines(), self.store, environ={'APP_ENV': 'dev'}, rng=random.Random(3))
+        pair = ab.ask({'question': 'third'}, KEY, engines(), self.store, environ={'APP_ENV': 'dev'}, rng=random.Random(3))[1]
+        self.assertEqual(pair['mode'], 'paired')
+        self.assertEqual(ab.vote({'turn_id': pair['turn_id'], 'choice': 'clear'}, KEY, self.store)[0], 400)
+        self.assertEqual(ab.vote({'turn_id': pair['turn_id'], 'choice': 'A'}, KEY, self.store)[0], 200)
+        self.assertEqual(self.store.presses, [])
+
+    def test_the_buttons_replace_the_useful_question_on_the_page(self):
+        script = (ROOT / 'app' / 'assets' / 'oracle-ab.js').read_text(encoding='utf-8')
+        thumb = script[script.index('function thumbButton('):script.index('function render(')]
+        self.assertNotIn('useful', thumb.lower())                       # no "Was this answer useful?" any more
+        self.assertNotIn('>Yes<', thumb); self.assertNotIn('>No<', thumb)
+        for part in ('data-choice="', "'Like this answer'", "'Dislike this answer'", 'aria-pressed', 'aria-label', 'role="status"'):
+            self.assertIn(part, thumb)
+        self.assertIn("button.dataset.choice === current ? 'clear'", thumb)    # the lit button again = take it back
+        self.assertIn("sendVote(turnId, send", thumb)
+        self.assertLess(thumb.index('sendVote(turnId, send'), thumb.index('paint();'))   # lit only after the server has stored it
+        self.assertIn("'Not saved. Press again to retry.'", thumb)
+        css = (ROOT / 'app' / 'assets' / 'oracle-ab.css').read_text(encoding='utf-8')
+        self.assertIn('.ab-like[aria-pressed="true"]', css)
+
+    def test_press_migration_matches_the_store(self):
+        sql = (ROOT / 'db' / 'migrations' / '0050_oracle_ab_press_log.sql').read_text(encoding='utf-8')
+        self.assertIn('CREATE TABLE IF NOT EXISTS oracle_ab.press', sql)
+        self.assertIn("CHECK (action IN ('up', 'down', 'clear'))", sql)
+        self.assertIn('REFERENCES oracle_ab.turn(turn_id) ON DELETE CASCADE', sql)
+        self.assertNotIn('DROP ', sql.upper())
+        store = (ROOT / 'server' / 'oracle_ab.py').read_text(encoding='utf-8')
+        self.assertIn('INSERT INTO oracle_ab.press (turn_id, tester_key, engine, action, has_note)', store)
 
 
 class PhrasingWords(unittest.TestCase):

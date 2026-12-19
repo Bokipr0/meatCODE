@@ -1,4 +1,4 @@
-/* Last updated: 2026-12-12 UTC · Claude (Fable 5.2) · first version: welcome pop-up, answer cards and note pop-up of the blind Oracle test (switch oracle_ab).
+/* Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · like / dislike buttons under a single answer (.ab-like). Prev 2026-12-12 UTC · Claude (Fable 5.2) · first version: welcome pop-up, answer cards and note pop-up of the blind Oracle test (switch oracle_ab).
    Uses the page's own colour names (--wine, --surface, --line, --ink...), so it follows the current look and the
    new look (ui_refresh) without separate rules. Every rule is scoped to .ab-* or to body.ff-oracle_ab. */
 
@@ -174,7 +174,18 @@ body.ff-oracle_ab:not(.ab-declined) [data-mod-chip="graphoracle"] { display: non
 
 /* ── Thumb under a single answer ─────────────────────────────────────────────────────────────────────── */
 .ab-thumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink-dim, #4a4a4a); }
-.ab-thumbs .ab-btn { min-height: 34px; padding: 6px 14px; font-size: 13px; }
+.ab-like {
+  display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; cursor: pointer;
+  border-radius: 999px; border: 1.5px solid var(--line-strong, #cfcfcf); background: transparent; color: var(--ink-dim, #4a4a4a);
+  transition: background .15s ease, border-color .15s ease, color .15s ease, transform .1s ease;
+}
+.ab-like svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; pointer-events: none; }
+.ab-like:hover { border-color: var(--wine, #367b88); color: var(--wine, #367b88); }
+.ab-like:active { transform: translateY(1px); }
+.ab-like:focus-visible { outline: 3px solid var(--wine, #367b88); outline-offset: 2px; }
+.ab-like[aria-pressed="true"] { background: var(--wine, #367b88); border-color: var(--wine, #367b88); color: #fff; }
+.ab-like[aria-pressed="true"] svg { fill: currentColor; }
+.ab-thumbs[aria-busy="true"] .ab-like { opacity: .55; cursor: progress; }
 .ab-thumbs .ab-why { flex-basis: 100%; color: var(--ink, #111); }
 
 @keyframes ab-pop { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
@@ -185,7 +196,7 @@ body.ff-oracle_ab:not(.ab-declined) [data-mod-chip="graphoracle"] { display: non
 }
 @media (prefers-reduced-motion: reduce) {
   .ab-vote, .ab-welcome[open], .ab-note[open] { animation: none; }
-  .ab-btn, .ab-card { transition: none; }
+  .ab-btn, .ab-card, .ab-like { transition: none; }
   .ab-card.ab-selectable:hover, .ab-card.ab-selectable:focus-visible { animation: none; transform: none; }
   .ab-card.ab-selectable:hover::after, .ab-card.ab-selectable:focus-visible::after { animation: none; }
 }

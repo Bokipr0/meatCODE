@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · (1) corpus engine: when the search finds fewer than 3 papers, one small model call extracts search keywords and the papers they find are added (answer.extra.keywords); (2) graph engine: papers the graph names by a hashed file name (doi-<sha256(DOI)[:20]>) get their real title, journal and year from the corpus; uncited map sources list titled papers first; (3) every vote row says which Oracle it is about (vote.engine, migration 0049), thumbs included · Prior 2026-12-17 · a follow-up ("please elaborate") is read with the tester's earlier turns of the same chat and both engines get the same standalone question (columns conversation_id, asked_as: migration 0048)
+# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · (3) LIKE / DISLIKE under a single answer: a press is stored at once, can be switched or taken back (choice 'clear'), and every press is appended, with its Oracle, to oracle_ab.press (migration 0050). Earlier today: (1) corpus engine: when the search finds fewer than 3 papers, one small model call extracts search keywords and the papers they find are added (answer.extra.keywords); (2) graph engine: papers the graph names by a hashed file name (doi-<sha256(DOI)[:20]>) get their real title, journal and year from the corpus; uncited map sources list titled papers first; (3) every vote row says which Oracle it is about (vote.engine, migration 0049), thumbs included · Prior 2026-12-17 · a follow-up ("please elaborate") is read with the tester's earlier turns of the same chat and both engines get the same standalone question (columns conversation_id, asked_as: migration 0048)
 # Prev 2026-12-12 UTC · Claude (Fable 5.2) · first version: blind test of the two Oracles behind one Ask box (switch oracle_ab, staging only)
 """Blind test of the two Oracles behind one Ask box (switch `oracle_ab`; platform_docs/ORACLE_AB_TEST.md).
 
@@ -36,7 +36,8 @@ ENGINES = ('corpus', 'graph')
 START_ENGINE = 'corpus'
 CONSENT_VERSION = '2026-12-12'
 PAIRED_CHOICES = ('A', 'B', 'tie', 'both_bad', 'skip')
-SINGLE_CHOICES = ('up', 'down')
+SINGLE_CHOICES = ('up', 'down')      # like / dislike under a single answer
+SINGLE_ACTIONS = SINGLE_CHOICES + ('clear',)   # 'clear' = the tester takes the like or dislike back (press the lit button again)
 REASONS = ('more_accurate', 'better_sources', 'clearer', 'more_practical', 'more_complete',
            'too_long', 'wrong', 'missing_source', 'unclear', 'off_topic')
 WAIT_SECONDS = 170
@@ -250,7 +251,7 @@ def public(answer, slot):
 class MemoryStore:
     """Used when the server has no database (a local run) and by the tests. Same behaviour as PgStore."""
     def __init__(self):
-        self.testers, self.turns, self.votes, self.lock = {}, {}, {}, threading.Lock()
+        self.testers, self.turns, self.votes, self.presses, self.lock = {}, {}, {}, [], threading.Lock()
 
     def tester(self, key, code=None):
         with self.lock:
@@ -301,6 +302,15 @@ class MemoryStore:
             self.votes[turn_id] = dict(vote)
             if visible:
                 self.testers[key]['visible_engine'] = visible
+            if vote.get('press'):
+                self.presses.append(dict(vote['press'], turn_id=turn_id, tester_key=key))
+
+    def retract(self, turn_id, key, press):
+        """A like or dislike taken back: the vote goes, the press stays in the log."""
+        with self.lock:
+            if self.votes.get(turn_id, {}).get('choice') in SINGLE_CHOICES:
+                del self.votes[turn_id]
+            self.presses.append(dict(press, turn_id=turn_id, tester_key=key))
 
 
 class PgStore:
@@ -372,26 +382,56 @@ class PgStore:
                          "WHERE turn_id = %s AND tester_key = %s", (turn_id, key), fetch=True)
         return rows[0] if rows else None
 
+    def _vote_sql(self, turn_id, key, vote, visible, with_engine, with_press):
+        """The vote (one row per question, the state that stands now) and, in the same statement, its press row."""
+        press, lead, args = vote.get('press'), '', []
+        if with_press and press:
+            lead = ("p AS (INSERT INTO oracle_ab.press (turn_id, tester_key, engine, action, has_note) "
+                    "VALUES (%s,%s,%s,%s,%s) RETURNING 1), ")
+            args += [turn_id, key, press.get('engine'), press['action'], bool(press.get('has_note'))]
+        extra_col, extra_val, extra_set = (', engine', ',%s', 'engine = EXCLUDED.engine, ') if with_engine else ('', '', '')
+        sql = ("WITH %sv AS (INSERT INTO oracle_ab.vote (turn_id, tester_key, choice, chosen_engine, reasons, comment, decision_ms%s) "
+               "VALUES (%%s,%%s,%%s,%%s,%%s,%%s,%%s%s) ON CONFLICT (turn_id) DO UPDATE SET choice = EXCLUDED.choice, "
+               "chosen_engine = EXCLUDED.chosen_engine, %sreasons = EXCLUDED.reasons, comment = EXCLUDED.comment, "
+               "decision_ms = COALESCE(oracle_ab.vote.decision_ms, EXCLUDED.decision_ms), changed_at = now() RETURNING 1) "
+               "UPDATE oracle_ab.tester SET visible_engine = COALESCE(%%s, visible_engine) "
+               "WHERE tester_key = %%s AND EXISTS (SELECT 1 FROM v)") % (lead, extra_col, extra_val, extra_set)
+        args += [turn_id, key, vote['choice'], vote.get('chosen_engine'), json.dumps(vote.get('reasons') or []),
+                 vote.get('comment'), vote.get('decision_ms')]
+        if with_engine:
+            args.append(vote.get('engine'))
+        return sql, tuple(args + [visible, key])
+
     def vote(self, turn_id, key, vote, visible):
-        """One vote per question. `vote['engine']` is the Oracle the vote is about (column vote.engine, migration 0049); if
-        that column does not exist yet the vote is still stored, without it, so code and migration can arrive in any order."""
-        def statement(with_engine):
-            extra_col, extra_val, extra_set = (', engine', ',%s', 'engine = EXCLUDED.engine, ') if with_engine else ('', '', '')
-            return ("WITH v AS (INSERT INTO oracle_ab.vote (turn_id, tester_key, choice, chosen_engine, reasons, comment, decision_ms%s) "
-                    "VALUES (%%s,%%s,%%s,%%s,%%s,%%s,%%s%s) ON CONFLICT (turn_id) DO UPDATE SET choice = EXCLUDED.choice, "
-                    "chosen_engine = EXCLUDED.chosen_engine, %sreasons = EXCLUDED.reasons, comment = EXCLUDED.comment, "
-                    "decision_ms = COALESCE(oracle_ab.vote.decision_ms, EXCLUDED.decision_ms), changed_at = now() RETURNING 1) "
-                    "UPDATE oracle_ab.tester SET visible_engine = COALESCE(%%s, visible_engine) "
-                    "WHERE tester_key = %%s AND EXISTS (SELECT 1 FROM v)") % (extra_col, extra_val, extra_set)
-        base = (turn_id, key, vote['choice'], vote.get('chosen_engine'), json.dumps(vote.get('reasons') or []),
-                vote.get('comment'), vote.get('decision_ms'))
+        """One vote per question. `vote['engine']` is the Oracle the vote is about (column vote.engine, migration 0049) and
+        `vote['press']` the press to append to oracle_ab.press (migration 0050). While either is missing from the database the
+        vote is still stored without it, so code and migrations can arrive in any order."""
+        with_engine, with_press = True, True
+        while True:
+            try:
+                return self._run(*self._vote_sql(turn_id, key, vote, visible, with_engine, with_press))
+            except Exception as error:
+                kind = type(error).__name__
+                if kind == 'UndefinedTable' and with_press:
+                    with_press = False
+                    sys.stderr.write('[oracle-ab] oracle_ab.press table missing: apply migration 0050\n')
+                elif kind == 'UndefinedColumn' and with_engine:
+                    with_engine = False
+                    sys.stderr.write('[oracle-ab] vote.engine column missing: apply migration 0049\n')
+                else:
+                    raise
+
+    def retract(self, turn_id, key, press):
+        """A like or dislike taken back: the vote row is deleted, the press ('clear') stays in the log."""
+        delete = "DELETE FROM oracle_ab.vote WHERE turn_id = %s AND tester_key = %s AND choice IN ('up', 'down')"
         try:
-            self._run(statement(True), base + (vote.get('engine'), visible, key))
+            self._run("WITH p AS (INSERT INTO oracle_ab.press (turn_id, tester_key, engine, action, has_note) VALUES (%s,%s,%s,%s,false) "
+                      "RETURNING 1) " + delete, (turn_id, key, press.get('engine'), press['action'], turn_id, key))
         except Exception as error:
-            if type(error).__name__ != 'UndefinedColumn':
+            if type(error).__name__ != 'UndefinedTable':
                 raise
-            sys.stderr.write('[oracle-ab] vote.engine column missing: apply migration 0049\n')
-            self._run(statement(False), base + (visible, key))
+            sys.stderr.write('[oracle-ab] oracle_ab.press table missing: apply migration 0050\n')
+            self._run(delete, (turn_id, key))
 
 
 _MEMORY = MemoryStore()
@@ -516,7 +556,9 @@ def ask(body, key, engines, backend, environ=None, commit=None, flags=None, rng=
 
 
 def vote(body, key, backend):
-    """A preference on a paired question (A, B, tie, both_bad, skip) or a thumb on a single answer (up, down)."""
+    """A preference on a paired question (A, B, tie, both_bad, skip), or a like / dislike on a single answer: 'up', 'down', or
+    'clear' to take it back. The tester is `key` (taken from the sign-in on the server, never from the request body), and a
+    question that belongs to someone else is "unknown". Every like / dislike / clear is also appended to oracle_ab.press."""
     turn_id = str(body.get('turn_id') or '')
     try:
         turn_id = str(uuid.UUID(turn_id))
@@ -526,15 +568,20 @@ def vote(body, key, backend):
     if not turn or turn.get('mode') not in ('paired', 'single'):
         return 404, dict(error='Unknown question.')
     choice = body.get('choice')
-    if choice not in (PAIRED_CHOICES if turn['mode'] == 'paired' else SINGLE_CHOICES):
+    if choice not in (PAIRED_CHOICES if turn['mode'] == 'paired' else SINGLE_ACTIONS):
         return 400, dict(error='Choose one of the offered options.')
     chosen = {'A': turn.get('slot_a'), 'B': turn.get('slot_b')}.get(choice) if turn['mode'] == 'paired' else None
-    about = chosen if turn['mode'] == 'paired' else turn.get('slot_a')    # the Oracle this vote is about: a thumb rates the one shown
+    about = chosen if turn['mode'] == 'paired' else turn.get('slot_a')    # the Oracle this vote is about: a like / dislike rates the one shown
+    about = about if about in ENGINES else None
     reasons = [r for r in body.get('reasons') or [] if r in REASONS][:len(REASONS)] if isinstance(body.get('reasons'), list) else []
+    comment = _clip(body.get('comment'), 1000).strip() or None
     spent = body.get('decision_ms')
-    backend.vote(turn_id, key, dict(choice=choice, chosen_engine=chosen, engine=about if about in ENGINES else None, reasons=list(dict.fromkeys(reasons)),
-                                    comment=_clip(body.get('comment'), 1000).strip() or None,
-                                    decision_ms=max(0, min(int(spent), 3600000)) if isinstance(spent, (int, float)) else None),
+    press = dict(engine=about, action=choice, has_note=bool(reasons or comment)) if turn['mode'] == 'single' else None
+    if choice == 'clear':
+        backend.retract(turn_id, key, press)
+        return 200, dict(ok=True)
+    backend.vote(turn_id, key, dict(choice=choice, chosen_engine=chosen, engine=about, reasons=list(dict.fromkeys(reasons)), comment=comment,
+                                    decision_ms=max(0, min(int(spent), 3600000)) if isinstance(spent, (int, float)) else None, press=press),
                  chosen if chosen in ENGINES else None)
     return 200, dict(ok=True)
 
