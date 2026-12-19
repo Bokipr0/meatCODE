@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:45 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests for benchmark/scoring.py (weights table, per-answer index, Test 1 and Test 2, summaries, bootstrap, no gate, check command); synthetic weights only
+# Last updated: 2026-12-19 23:54 UTC · Claude (Sonnet 5.5, advisory) · reference tests · earlier 2026-12-19 23:45 UTC: NEW: tests for benchmark/scoring.py (weights table, per-answer index, Test 1 and Test 2, summaries, bootstrap, no gate, check command); synthetic weights only
 """Run:  /usr/local/bin/python3 benchmark/tests/test_scoring.py   (from anywhere)"""
 import contextlib
 import io
