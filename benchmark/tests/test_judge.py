@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from benchmark.fakes import FakeDeepInfraServer
 from benchmark.judge import (DEFAULT_MODEL, KEYPOINT_SCHEMA, DeepInfraClient, Judge, JudgeConfig, JudgeError, agreement,
-                             api_key_from_env, catalog_entry, check_quotes, check_schema, estimate_cost, keypoint_prompt,
+                             api_key_from_env, catalog_entry, check_quotes, compare_effort, check_schema, estimate_cost, keypoint_prompt,
                              main as judge_main, parse_json_reply, run_two_passes)
 
 KEY = "k" * 32            # a made-up value; it must never be found in any record, file or message
@@ -314,6 +314,27 @@ class SmokeCliTests(unittest.TestCase):
                     os.environ[k] = v
         self.assertEqual(code, 2)
         self.assertIn("No DeepInfra key", err)
+
+    def test_compare_effort_sees_whether_the_effort_changes_the_reasoning_tokens(self):
+        code, out, err = self.run_cli(["smoke", "--compare-effort"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn('"verdict": "honoured', out)
+        self.assertIn('"high": 600', out)
+        self.assertIn('"none": 0', out)
+
+    def test_a_host_that_ignores_the_effort_is_caught(self):
+        with FakeDeepInfraServer(mode="ignores_effort") as fake, tempfile.TemporaryDirectory() as tmp:
+            res = compare_effort(DeepInfraClient("k" * 32, fake.url), JudgeConfig().validate(), Path(tmp), sleep=lambda s: None)
+        self.assertFalse(res["honoured"])
+        self.assertTrue(res["verdict"].startswith("NOT HONOURED"), res["verdict"])
+        self.assertEqual([r["body"]["reasoning_effort"] for r in fake.requests], ["high", "none"])
+
+    def test_compare_effort_needs_an_effort_to_compare(self):
+        self.assertEqual(self.run_cli(["smoke", "--compare-effort", "--effort", "none"])[0], 2)
+
+    def test_the_smoke_result_shows_the_reasoning_tokens(self):
+        code, out, err = self.run_cli(["smoke"])
+        self.assertIn('"reasoning_tokens": 600', out)
 
     def test_a_bad_setting_is_refused(self):
         self.assertEqual(self.run_cli(["smoke", "--model", "nope"])[0], 2)

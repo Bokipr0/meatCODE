@@ -35,7 +35,7 @@ import re
 import sys
 import tempfile
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -551,17 +551,21 @@ def main(argv: Optional[list[str]] = None) -> int:
             price = (entry.get("metadata") or {}).get("pricing") or {}
             print("model listed · price per million tokens in/out %s/%s" % (price.get("input_tokens"), price.get("output_tokens")))
             out = Path(args.out) if args.out else Path(__file__).resolve().parent.parent / "data" / "benchmark" / "judge_smoke"
-            result = smoke(client, cfg, out)
+            result = compare_effort(client, cfg, out) if args.compare_effort else smoke(client, cfg, out)
         else:
             from .fakes import FakeDeepInfraServer
             with FakeDeepInfraServer() as fake, tempfile.TemporaryDirectory() as tmp:
-                result = smoke(DeepInfraClient("fake-key-for-the-dry-run", fake.url), cfg, Path(args.out) if args.out else Path(tmp),
-                               sleep=lambda s: None)
+                fake_client, where = DeepInfraClient("fake-key-for-the-dry-run", fake.url), (Path(args.out) if args.out else Path(tmp))
+                result = (compare_effort(fake_client, cfg, where, sleep=lambda s: None) if args.compare_effort
+                          else smoke(fake_client, cfg, where, sleep=lambda s: None))
             print("DRY RUN against a fake local server: no key, no network, no cost")
     except JudgeError as exc:
         sys.stderr.write("STOPPED: %s\n" % exc)
         return 2
     print(json.dumps(result, indent=1))
+    if args.compare_effort:
+        parts = (result["with_effort"], result["with_none"])
+        return 0 if all(p["status"] == "ok" and not p["quote_problems"] for p in parts) and result["honoured"] else 1
     return 0 if result["status"] == "ok" and not result["quote_problems"] else 1
 
 
