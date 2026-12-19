@@ -149,7 +149,7 @@ class OpenAIAnswerTests(Base):
     def test_the_leak_check_works_on_these_records(self):
         rec, _, _, _ = self.run_one()
         self.assertEqual(check_record(rec, load_deny(None)), [])
-        self.assertEqual(len(check_record(rec, ("example.org/a",))), 2)                   # the source and the citation
+        self.assertEqual(len(check_record(rec, ("example.org/a",))), 1)                   # the source and the citation are the same URL: one flag
 
 
 # ---------------------------------------------------------------------------------------------------------------------------
@@ -296,7 +296,20 @@ class PilotTests(Base):
             groups.setdefault((r["question_id"], r["cell_id"]), []).append(r["repetition"])
         self.assertTrue(all(sorted(v) == [1, 2, 3] for v in groups.values()))
         self.assertEqual(len({r["trace_id"] for r in rows}), len(rows))
-        self.assertTrue(all("persona" not in json.dumps(r["settings"]).lower() for r in rows))
+
+    def test_the_persona_text_is_never_written_to_the_run_folder(self):
+        d = self.tmp()
+        marker = "PERSONA-TEXT-MARKER-" + "z" * 12
+        persona = d / "persona.txt"
+        persona.write_text(marker + " synthetic persona.", encoding="utf-8")
+        out = d / "run"
+        code, _, err = self.run_pilot(["--cells", "gpt-6.2-sol:low,gemini-4-hydrogen:low,sonnet-5-5:low", "--no-langfuse", "--out", str(out),
+                                       "--run-id", "tp", "--system-file", str(persona)])
+        self.assertEqual((code, err), (0, ""))
+        files = [p for p in out.rglob("*") if p.is_file()]
+        self.assertTrue(files)
+        self.assertEqual([p.name for p in files if marker in p.read_text(encoding="utf-8", errors="replace")], [])
+        self.assertIn("persona_sha256", (out / "answers.jsonl").read_text(encoding="utf-8"))
 
     def test_check_env_lists_names_only(self):
         secret = "S3CRET-" + "v" * 30
