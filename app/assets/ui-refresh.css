@@ -71,12 +71,12 @@ body.ff-ui_refresh .domain.active, body.ff-ui_refresh .domain.active:hover {
 }
 body.ff-ui_refresh .domain.new::after { background: var(--ur-fresh); color: var(--ur-ocean); font-family: var(--mono); border-radius: 4px; }
 body.ff-ui_refresh .domain.active.new::after { background: rgba(255, 255, 255, 0.22); color: #ffffff; }
-body.ff-ui_refresh .mc-devarea-btn, body.ff-ui_refresh .mc-dashboard-btn, body.ff-ui_refresh .mc-backup-btn,
+body.ff-ui_refresh .mc-devarea-btn, body.ff-ui_refresh .mc-backup-btn,
 body.ff-ui_refresh .mc-toolbench-btn, body.ff-ui_refresh .inv-btn {
   min-height: 40px; border-radius: 10px; border: 1.5px solid var(--ur-sea); background: var(--surface);
   color: var(--ur-sea-text); font-weight: 500;
 }
-body.ff-ui_refresh .mc-devarea-btn:hover, body.ff-ui_refresh .mc-dashboard-btn:hover, body.ff-ui_refresh .mc-backup-btn:hover,
+body.ff-ui_refresh .mc-devarea-btn:hover, body.ff-ui_refresh .mc-backup-btn:hover,
 body.ff-ui_refresh .mc-toolbench-btn:hover, body.ff-ui_refresh .inv-btn:hover {
   background: var(--surface); border-color: var(--ur-ocean); color: var(--ur-ocean);
 }

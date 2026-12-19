@@ -25,12 +25,9 @@ class TopbarButtonTests(unittest.TestCase):
         self.assertEqual((FLAGS["backup_center"]["dev"], FLAGS["backup_center"]["prod"]), (False, False))
         self.assertIn("body.ff-backup_center .mc-backup-wrap { display: inline-flex; }", PAGE)     # still flag-gated
 
-    def test_dashboard_button_is_hidden_on_dev_only_and_the_dashboard_keeps_its_flag(self):
-        self.assertIn("body.mc-development-site .mc-dashboard-btn{display:none!important;}", PAGE)
-        self.assertIn("body:not(.ff-live_testing_dashboard) .mc-dashboard-btn{display:none!important;}", PAGE)   # other environments unchanged
-        badge = (ROOT / "app" / "assets" / "environment-badge.js").read_text(encoding="utf-8")
-        self.assertIn("document.body.classList.add('mc-development-site')", badge)       # set only when /api/version says dev
-        self.assertTrue(FLAGS["live_testing_dashboard"]["dev"])               # /research-dashboard still served on dev
+    def test_the_live_dashboard_button_is_gone_everywhere(self):
+        self.assertNotIn("mc-dashboard-btn", PAGE)                             # removed with the dashboard, 2026-12-19
+        self.assertNotIn("live_testing_dashboard", FLAGS)
         standalone = (ROOT / "app" / "modules" / "graph-oracle.html").read_text(encoding="utf-8")
         self.assertNotIn("mc-dashboard-btn", standalone)
         self.assertIn("mc-devarea-btn", standalone)

@@ -119,7 +119,7 @@
     "PostHog receives explicit approved events only after renewed opt-in. Autocapture, pageview/pageleave, replay, surveys, feature flags and person profiles are disabled. URL/referrer/automatic properties are removed before_send; required public token and separate page-memory anonymous distinct_id are retained.",
     "PostHog and Clarity do not receive first-party session UUIDs. PostHog identity is separate and ephemeral; its counts cannot identify people or link to first-party deletion capabilities.",
     "Native dashboard 1066277 has six validated saved insights. Initial queries have no product data. Public SDK configuration saved for both Render services; publication and real hosted consented capture verification remain separate.",
-    "Private /research-dashboard polls first-party Neon every three seconds. Hosted data requires a separate RESEARCH_ADMIN_TOKEN beyond the site gate. Local Release Center administrators can view dev/prod privately.",
+    "REMOVED 2026-12-19: the private /research-dashboard no longer exists (first-party data is read in Neon directly). Formerly: Private /research-dashboard polls first-party Neon every three seconds. Hosted data requires a separate RESEARCH_ADMIN_TOKEN beyond the site gate. Local Release Center administrators can view dev/prod privately.",
     "Stop clears application queues and requests future provider opt-out; already-started provider requests may finish. First-party deletion does not delete already-uploaded provider copies."
   ]
 }

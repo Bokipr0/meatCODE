@@ -5,7 +5,6 @@ import datetime, sys, unittest, uuid
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'server'))
 import user_research as research
-import research_dashboard as dashboard
 
 
 class SessionCursor:
@@ -78,20 +77,6 @@ class TesterCodeTests(unittest.TestCase):
         sql,args=next(c for c in cur.calls if 'INSERT INTO user_research.feedback' in c[0])
         self.assertTrue(sql.split('VALUES')[0].rstrip().endswith('turn_id)'));self.assertEqual(args[-1],turn_id)
 
-    def test_dashboard_shows_the_code_and_keeps_sessions_apart(self):
-        first,second,browser=[str(uuid.uuid4()) for _ in range(3)]
-        now=datetime.datetime.now(datetime.timezone.utc)
-        class Cursor:
-            def execute(self,*args):self.sql=args[0]
-            def fetchall(self):
-                return [(str(uuid.uuid4()),kind,now,browser,'noga-01','Input',1200,None,None,'submitted',sid,{})
-                        for sid in (first,second) for kind in ('oracle.input','feedback.input')]
-        cursor=Cursor();rows=dashboard.journey(cursor,'prod')['rows']
-        self.assertIn('COALESCE(s.tester_code,s.tester_label)',cursor.sql)
-        self.assertEqual(rows[0]['tester_label'],'noga-01')
-        self.assertEqual(rows[0]['session_label'],rows[1]['session_label'])
-        self.assertNotEqual(rows[0]['session_label'],rows[2]['session_label'])
-        self.assertNotIn(first,str(rows))   # the session id is a deletion capability and stays private
 
 
 if __name__=='__main__':unittest.main()

@@ -1,5 +1,7 @@
 # MeatCODE live testing — PostHog and private Neon dashboard
 
+> **Removed on 19 December 2026 (Lior).** The live testing dashboard (`/research-dashboard`, its read routes `/api/research/dashboard`, `/api/research/transcript`, `/api/research/journey`, `/api/research/operations`, and the switch `live_testing_dashboard`) no longer exists; the addresses answer 404. Collection of research data and the data already stored are unchanged. What follows describes the dashboard as it was.
+
 ## Deployment update — 29 October2026
 
 Lior explicitly authorized publishing this release and separately approved enabling the private dashboard. Clean-checkout release20acea3e648e was published to dev, verified live with user_testing enabled, then promoted to main with rollback tagprod-20261029-analytics-live-testing. Render deployment verification is recorded in data/verification/research-deployment-2026-10-29.json; final production status must come from that record, not the historical preparation text below.

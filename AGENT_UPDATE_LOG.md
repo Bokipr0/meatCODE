@@ -1,3 +1,12 @@
+## 2026-12-19 16:10 UTC · Claude (Fable 5.2) for Lior · Dev Area redrawn like the Release Center, grouped by module; live testing dashboard deleted
+
+Lior asked for the Dev Area to look and work like the Release Center, split into categories, and for the live dashboard to be removed and deleted.
+- **Dev Area (`app/dev/index.html`):** Release Center styles and controls. Module buttons ("All features" + Oracle, Knowledge Graph Oracle, Science, Ecosystem, Platform and tools), a module view with Features / Screens tabs, a search box, one card per entry grouped under its module. Hosted: read-only ON / off pills. Local Release Center server: working toggles and the add form. The big version title, Documents, User screen flow and Versions stay.
+- **Modules in the registry:** `Release Center/features.json` now has the top-level `modules` object and a `module` on every entry (taken from the copy on Lior's Mac; I assigned `oracle_ab` and `oracle_uploads` to Oracle, `mcp_graph_engine` to Knowledge Graph Oracle, `user_memory` to Platform and tools). `GET /api/flags/all` returns `modules` (label, description, flag).
+- **Live testing dashboard deleted:** the page `app/internal/research-dashboard.html`, `server/research_dashboard.py`, `server/research_operations.py`, the routes `/research-dashboard`, `/api/research/dashboard|transcript|journey|operations` (now 404), the switch `live_testing_dashboard`, the top-bar Dashboard button on every screen, the Release Center link, and its tests (5 files removed, 4 edited). **Kept:** research data collection (`user_research`, `/api/research/*` write routes) and everything stored in Neon. The consented chat transcripts now have no viewer; they are read in Neon.
+- **Checked:** 798 Python tests run, the same 7 fail as on `dev` before this change (accounts and landing tests from before 15 Dec); three browser tests that touched the removed button pass; the page was clicked through in headless Chrome as hosted, as local admin and at phone width, with no page errors.
+- **Not changed:** the Release Center page on GitHub is still the older flat list; the module version exists only on Lior's Mac. Production untouched.
+
 ## 2026-12-17 16:35 UTC · Claude (Fable 5.2) for Lior · dev: A/B fix verified on the staging site; profile button on; personal memory onboarding live
 
 Lior signed this session in to Neon and Render (their own command-line tools on his Mac; no key passed through the chat).

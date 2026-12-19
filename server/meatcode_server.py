@@ -430,6 +430,16 @@ def load_flags():
             flags[key] = {**flags[key], "dev": value}
     return flags
 
+def _read_modules():
+    """features.json top-level `modules`: the module environments the Release Center and the Dev Area group
+    features under ({id: {label, description, flag}}, in display order). {} when the registry has none."""
+    try:
+        with open(_resolve_repo_file("features.json"), encoding="utf-8") as _f:
+            modules = json.load(_f).get("modules")
+        return modules if isinstance(modules, dict) else {}
+    except Exception:
+        return {}
+
 def save_flags(flags):
     """Write the registry back, PRESERVING any other top-level keys (e.g. `_schema`)."""
     path = _resolve_repo_file("features.json")
@@ -605,12 +615,9 @@ except ImportError:
 _CREDITS_EXC = (claude_link.CreditsRequired,) if claude_link else ()   # `except ():` matches nothing when accounts are off
 
 try:
-    import research_dashboard
-    import research_operations
     import release_jobs
 except ImportError:
-    research_dashboard = None
-    research_operations = None
+    release_jobs = None
 
 # Papers browser logic (flag `papers_browser`) — pure stdlib; handed pg_rows at call time.
 try:
@@ -1461,9 +1468,6 @@ class Handler(SimpleHTTPRequestHandler):
             return True
 
     def send_head(self):
-        if urlparse(self.path).path.rstrip('/') in ('/research-dashboard','/app/internal/research-dashboard.html') and not _flag_on('live_testing_dashboard'):
-            self.send_error(404, 'Not found')
-            return None
         # Inherited HEAD serving bypasses do_GET; block export metadata there too.
         if self._private_research_path(self.path):
             self.send_error(404, "Not found")
@@ -1755,8 +1759,8 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlparse(self.path).path
         if path not in ("/api/health", "/api/version") and not self._authorized():
             return self._deny()                # health + version stay open (uptime / deploy checks)
-        if path.rstrip('/') in ('/research-dashboard','/app/internal/research-dashboard.html',
-                                  '/api/research/dashboard','/api/research/transcript','/api/research/journey') and not _flag_on('live_testing_dashboard'):
+        # The live testing dashboard was removed on 2026-12-19 (Lior); its old addresses answer 404.
+        if path.rstrip('/') in ('/research-dashboard', '/api/research/dashboard', '/api/research/transcript', '/api/research/journey'):
             return self._send_json({'error':'not found'},404)
         if path.startswith("/api/"):
             return self._handle_api_get(path)
@@ -1792,10 +1796,6 @@ class Handler(SimpleHTTPRequestHandler):
         # its microphone dictation works — browsers block the mic on file:// / sandboxed panels).
         if path in ("/command-center", "/command-center/"):
             self.path = "/app/agent_command_center.html"
-        # The shell contains no tracking SDK or private data; its read endpoint
-        # additionally requires local administration or a distinct research token.
-        if path in ("/research-dashboard", "/research-dashboard/"):
-            self.path = "/app/internal/research-dashboard.html"
         # Pretty URL for the guided Analytics workspace (the nav "Analytics" section links
         # here). Matches ONLY the bare /analytics(/) so it never shadows /analytics.html or
         # any other path; the file already lives under app/dev/ and is served today.
@@ -1832,11 +1832,6 @@ class Handler(SimpleHTTPRequestHandler):
                 except Exception:
                     pass
             return
-        if path in ("/api/research/dashboard","/api/research/transcript","/api/research/journey"):
-            if research_dashboard is None:
-                return self._send_json({"error": "Research dashboard unavailable."}, 503)
-            return research_dashboard.handle(self, RESEARCH_DATABASE_URL, APP_ENV, os.environ,
-                                             self._local_admin_ok())
         if path.startswith("/api/research/"):
             if research_http is None:
                 return self._send_json({"error": "Research service unavailable."}, 503)
@@ -1860,6 +1855,8 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/flags/all":
             # Full dev+prod matrix — powers the Release Center dashboard.
             return self._send_json({"env": APP_ENV, "admin": self._local_admin_ok(), "flags": load_flags(),
+                                    "modules": {k: {f: v.get(f) for f in ("label", "description", "flag")}
+                                                for k, v in _read_modules().items() if isinstance(v, dict)},
                                     "live_dev": _live_dev_available()})
         # ── Maillard simulator (flag-gated; see server/maillard/CONTRACT.md) ──
         if path == "/api/simulate/health" or path.startswith("/api/simulate/"):
@@ -3158,14 +3155,9 @@ class Handler(SimpleHTTPRequestHandler):
             if llm is None:
                 return
             return graph_oracle.handle(self, path.rsplit("/", 1)[-1], llm, MODEL)
-        if path == "/api/research/operations":
-            if not _flag_on('live_testing_dashboard'):
-                self.close_connection = True
-                return self._send_json({'error':'not found'},404)
-            if research_operations is None:
-                self.close_connection = True
-                return self._send_json({"error":"Research operations unavailable."},503)
-            return research_operations.handle(self, RESEARCH_DATABASE_URL, APP_ENV, os.environ, self._local_admin_ok())
+        if path == "/api/research/operations":            # removed with the live testing dashboard, 2026-12-19
+            self.close_connection = True
+            return self._send_json({'error':'not found'},404)
         if path.startswith("/api/research/"):
             if research_http is None:
                 self.close_connection = True

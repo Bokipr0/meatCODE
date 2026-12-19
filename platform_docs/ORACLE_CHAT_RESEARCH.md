@@ -1,5 +1,7 @@
 # Private Oracle chat research
 
+> **Removed on 19 December 2026 (Lior).** The live testing dashboard (`/research-dashboard`, its read routes `/api/research/dashboard`, `/api/research/transcript`, `/api/research/journey`, `/api/research/operations`, and the switch `live_testing_dashboard`) no longer exists; the addresses answer 404. Collection of research data and the data already stored are unchanged. What follows describes the dashboard as it was.
+
 > Current 29 October release: [isolated research branch and development production-monitoring dashboard](RESEARCH_JOURNEY_OPERATIONS.md). New demo sessions start automatically after login per Lior’s latest instruction; earlier optional-only and shared-schema descriptions below are historical.
 
 29 October 2026 · Live on development and production. Verified hosted revision `e98349d3c87e19620f44062749df4083e76ea9d1`.

@@ -1,149 +1,158 @@
 <!DOCTYPE html>
-<!-- Last updated: 2026-11-22 UTC · Claude (Sonnet 5.5) · big version + last-update title, features/screens newest first, explanatory text trimmed (row details collapsed). -->
-<!-- Last updated: 2026-10-29 · Codex UI/UX · private production research dashboard entry in the Dev Area; existing registry controls preserved. -->
-<!-- Last updated: 2026-10-29 · Codex · dashboard navigation, existing dev login and operations-first layout. -->
+<!-- Last updated: 2026-12-19 UTC · Claude (Fable 5.2) for Lior · same look and controls as the Release Center: module buttons (All features + one per module), a module view with Features / Screens tabs, Release Center cards and switches, search. The live testing dashboard entry is removed together with the dashboard itself. -->
+<!-- Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · big version + last-update title, features/screens newest first, explanatory text trimmed (row details collapsed). -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MeatCODE · Dev Area</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Varela+Round&display=swap" rel="stylesheet">
 <style>
-:root {
-  /* ── GFI Israel · seaweed teal palette (mirrors app/meatcode_mockup.html :root) ── */
-  --bg:           #FAF6EF;
-  --bg-deep:      #F2EBDA;
-  --surface:      #FFFFFF;
-  --surface-2:    #F7F0E0;
-  --wine:         #00736E;
-  --wine-deep:    #015A56;
-  --wine-soft:    #4FA59F;
-  --wine-tint:    #B5DDD8;
-  --wine-mist:    #E0F0EE;
-  --ink:          #1A1A1A;
-  --ink-dim:      #4A4A4A;
-  --ink-faint:    #8A8A8A;
-  --line:         #E5DDD0;
-  --line-strong:  #D2C8B5;
-  --brass:        #C77E5F;
-  --brass-soft:   #F2D7C8;
-  --olive:        #7A8C5F;
-  --olive-soft:   #D6DCC4;
-  --shadow:       0 4px 16px rgba(0, 67, 64, 0.08);
-  --shadow-lg:    0 10px 32px rgba(0, 67, 64, 0.12);
-  --round:        "Varela Round", "Heebo", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --mono:         "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
-}
-* { margin: 0; padding: 0; box-sizing: border-box; }
-body { font-family: var(--round); background: var(--bg); color: var(--ink); min-height: 100vh; }
+/* GFI seaweed-teal tokens and component styles: the same values and class names as app/release-center.html */
+:root { --bg:#FAF6EF; --surface:#FFFFFF; --surface-2:#F7F0E0; --wine:#00736E; --wine-deep:#015A56; --wine-soft:#4FA59F; --wine-tint:#B5DDD8; --wine-mist:#E0F0EE;
+        --ink:#1A1A1A; --ink-dim:#4A4A4A; --ink-faint:#8A8A8A; --line:#E5DDD0; --line-strong:#D2C8B5;
+        --brass:#C77E5F; --brass-soft:#F2D7C8; --olive:#7A8C5F; --shadow:0 4px 16px rgba(0,67,64,.08);
+        --round:"Varela Round","Heebo",-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+        --mono:"SF Mono","JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
+        --teal:var(--wine); --on:var(--wine); --dim:var(--ink-faint); --card:var(--surface); }
+* { box-sizing:border-box; }
+body { margin:0; font:15px/1.5 var(--round); color:var(--ink); background:var(--bg); min-height:100vh; }
 
-.dev-topbar {
-  display: flex; align-items: center; gap: 14px;
-  padding: 14px 26px; background: var(--surface);
-  border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10;
-}
-.back-link { color: var(--wine-deep); text-decoration: none; font-weight: 700; font-size: 14px; }
-.back-link:hover { text-decoration: underline; }
-.brand-name { font-weight: 700; font-size: 20px; color: var(--wine-deep); }
-.dev-badge {
-  font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: 0.12em;
-  color: #fff; background: repeating-linear-gradient(45deg, var(--brass), var(--brass) 10px, #B06A4C 10px, #B06A4C 20px);
-  padding: 4px 10px; border-radius: 5px;
-}
-.env-chip { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--ink-faint); }
+.dev-topbar { display:flex; align-items:center; gap:14px; padding:14px 26px; background:var(--surface); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:10; }
+.back-link { color:var(--wine-deep); text-decoration:none; font-weight:700; font-size:14px; }
+.back-link:hover { text-decoration:underline; }
+.brand-name { font-weight:700; font-size:20px; color:var(--wine-deep); white-space:nowrap; }
+.dev-badge { font-family:var(--mono); font-size:11px; font-weight:700; letter-spacing:.12em; color:#fff; background:repeating-linear-gradient(45deg,var(--brass),var(--brass) 10px,#B06A4C 10px,#B06A4C 20px); padding:4px 10px; border-radius:5px; }
+.badge { margin-left:auto; white-space:nowrap; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:#fff; background:var(--wine); padding:3px 9px; border-radius:999px; }
 
-.wrap { max-width: 1080px; margin: 0 auto; padding: 34px 26px 70px; }
-.hero { margin-bottom: 34px; }
-.hero .ver-kicker { font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--wine-soft); }
-.hero h1.ver-title { font-size: clamp(40px, 7vw, 76px); font-weight: 800; line-height: 1.02; letter-spacing: -.02em; color: var(--wine-deep); margin: 4px 0 12px; }
-.hero .ver-update { font-size: clamp(20px, 3.4vw, 32px); font-weight: 800; color: var(--ink); line-height: 1.2; }
-.hero .ver-update span { color: var(--ink-faint); font-weight: 700; margin-right: 12px; }
-.more { margin-top: 8px; }
-.more summary { font-size: 11.5px; color: var(--ink-faint); cursor: pointer; width: max-content; }
-.more[open] summary { color: var(--wine-deep); }
+.wrap { max-width:900px; margin:0 auto; padding:30px 22px 80px; }
+.hero { margin-bottom:22px; }
+.hero .ver-kicker { font-size:13px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; color:var(--wine-soft); }
+.hero h1.ver-title { font-size:clamp(36px,6vw,64px); font-weight: 800; line-height:1.02; letter-spacing:-.02em; color:var(--wine-deep); margin:4px 0 10px; }
+.hero .ver-update { font-size:clamp(18px,3vw,26px); font-weight: 800; color:var(--ink); line-height:1.2; }
+.hero .ver-update span { color:var(--ink-faint); font-weight:700; margin-right:12px; }
 
-.section { margin-bottom: 40px; }
-.section-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; }
-.section-head h2 { font-size: 17px; color: var(--wine-deep); }
-.section-head .hint { font-size: 12px; color: var(--ink-faint); }
+.banner { background:var(--brass-soft); border:1px solid var(--brass); border-radius:12px; padding:11px 14px; color:var(--ink-dim); font-size:13.5px; margin-bottom:18px; }
+.banner b { color:var(--wine-deep); }
+.h2 { font-size:16px; color:var(--wine); margin:28px 0 3px; }
+.hsub { color:var(--dim); font-size:13px; margin-bottom:12px; }
+.section { margin-top:34px; }
 
-/* ── Registry (Features + Screens) ── */
-.flags-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; }
-.flag-row { display: grid; grid-template-columns: 1fr auto; gap: 18px; align-items: start; padding: 15px 18px; border-bottom: 1px solid var(--line); }
-.flag-row:last-child { border-bottom: none; }
-.flag-row.off-here { background: var(--surface-2); }
-.flag-name { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.flag-key { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); font-weight: 400; }
-.flag-desc { font-size: 12px; color: var(--ink-dim); margin-top: 3px; line-height: 1.5; }
-.flag-note { font-size: 11.5px; color: #8A4B30; margin-top: 5px; line-height: 1.45; }
-.meta { margin-top: 8px; display: grid; gap: 3px; font-size: 11.5px; color: var(--ink-dim); }
-.meta b { color: var(--ink); font-weight: 700; }
-.meta .mono { font-family: var(--mono); font-size: 10.5px; color: var(--ink-faint); }
-.badge { font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; padding: 2px 8px; border-radius: 5px; border: 1px solid var(--line-strong); color: var(--ink-dim); background: var(--surface-2); }
-.badge.kind-screen { background: var(--brass-soft); border-color: #E0BBA6; color: #8A4B30; }
-.badge.kind-feature { background: var(--wine-mist); border-color: var(--wine-tint); color: var(--wine-deep); }
-.chip { font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--ink-dim); background: var(--surface-2); }
-.chip.live { background: #E4EFDC; border-color: #B9CFA6; color: #46603A; }
-.chip.preview { background: var(--brass-soft); border-color: #E0BBA6; color: #8A4B30; }
-.chip.placeholder { background: var(--surface-2); border-color: var(--line-strong); color: var(--ink-faint); }
-.date { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); }
+/* ── Module buttons and the module view (Release Center) ── */
+.modbar { display:grid; grid-template-columns:repeat(6,1fr); gap:10px; margin:16px 0 4px; }
+.modbtn { text-align:left; padding:14px 16px; border:1px solid var(--line); border-radius:12px; background:var(--surface); cursor:pointer; font:inherit; color:var(--ink); }
+.modbtn:hover { border-color:var(--teal); }
+.modbtn[aria-pressed="true"] { border-color:var(--teal); box-shadow:inset 0 0 0 2px var(--teal); }
+.modbtn:focus-visible { outline:2px solid var(--wine-soft); outline-offset:2px; }
+.modbtn b { display:block; font-size:14.5px; line-height:1.25; }
+.modbtn small { display:block; color:var(--ink-faint); font-size:11.5px; margin-top:5px; }
+.modbtn .dots { display:block; margin-top:7px; font-size:10.5px; font-weight:700; letter-spacing:.04em; color:var(--ink-faint); }
+.modbtn .dots i { font-style:normal; margin-right:10px; white-space:nowrap; display:inline-block; }
+.modbtn .dots i::before { content:''; display:inline-block; width:6px; height:6px; border-radius:50%; background:currentColor; margin-right:5px; vertical-align:1px; opacity:.55; }
+.modbtn .dots i.on { color:var(--teal); } .modbtn .dots i.on::before { opacity:1; }
+.modpanel { border:1px solid var(--line); border-radius:14px; background:var(--surface); padding:26px 30px 22px; margin:14px 0 6px; }
+.modpanel .mhead { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.modpanel h2 { margin:0; font-size:24px; letter-spacing:-.01em; }
+.modpanel .pill { font-size:11px; font-weight:700; letter-spacing:.05em; padding:3px 10px; border-radius:999px; border:1px solid var(--line); color:var(--ink-faint); }
+.modpanel .pill.on { color:#fff; background:var(--teal); border-color:transparent; }
+.modpanel .mdesc { color:var(--ink-dim); font-size:14.5px; margin:6px 0 0; }
+.modpanel .stats { display:flex; gap:26px; flex-wrap:wrap; margin:20px 0 4px; }
+.modpanel .stat b { display:block; font-size:22px; line-height:1.1; }
+.modpanel .stat span { font-size:12px; color:var(--ink-faint); }
+.modpanel .tabs { display:flex; gap:4px; margin:22px 0 0; border-bottom:1px solid var(--line); }
+.modpanel .tab { background:none; border:0; border-bottom:2px solid transparent; padding:9px 14px; margin-bottom:-1px; font:inherit; font-size:14px; font-weight:650; color:var(--ink-faint); cursor:pointer; }
+.modpanel .tab[aria-selected="true"] { color:var(--ink); border-bottom-color:var(--teal); }
+.modpanel .tab small { font-weight:500; color:var(--ink-faint); margin-left:4px; }
+.modpanel .frow { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:12px; align-items:center; padding:12px 0; border-bottom:1px solid var(--line); font-size:14px; }
+.modpanel .frow:last-child { border-bottom:0; }
+.modpanel .frow .sw { min-width:74px; }
+.modpanel .flink { background:none; border:0; padding:0; font:inherit; font-weight:650; color:var(--ink); cursor:pointer; text-align:left; }
+.modpanel .flink:hover { text-decoration:underline; }
+.modpanel a.flink { color:var(--teal); text-decoration:underline; text-underline-offset:3px; }
+.modpanel .fkey { display:block; font-size:11.5px; color:var(--ink-faint); }
+.modpanel .none { color:var(--ink-faint); font-size:13px; padding:14px 0 0; margin:0; }
+.module { margin:26px 0 10px; padding:14px 16px; border:1px solid var(--line); border-left:5px solid var(--teal); border-radius:12px; background:var(--surface); }
+.module h2 { margin:0; font-size:19px; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.module .mdesc { color:var(--ink-dim); font-size:13px; margin-top:4px; }
+.module .menv { display:inline-block; padding:2px 9px; border-radius:999px; font-size:11px; font-weight:700; letter-spacing:.04em; border:1px solid var(--line); color:var(--ink-dim); }
+.module .menv.on { color:#fff; background:var(--teal); border-color:transparent; }
+.module .mcount { color:var(--ink-faint); font-size:12px; font-weight:500; }
 
-.toggles { display: grid; gap: 7px; justify-items: end; min-width: 132px; }
-.tg { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--ink-faint); }
-.tg .sw { width: 40px; height: 22px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface-2); position: relative; padding: 0; cursor: pointer; transition: background .12s ease, border-color .12s ease; }
-.tg .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .12s ease; }
-.tg .sw[aria-checked="true"] { background: var(--wine); border-color: var(--wine-deep); }
-.tg .sw[aria-checked="true"]::after { transform: translateX(18px); }
-.tg .sw[disabled] { cursor: not-allowed; opacity: .5; }
-.tg .sw:focus-visible { outline: 2px solid var(--wine-soft); outline-offset: 2px; }
+/* ── Feature cards and switches (Release Center) ── */
+.flag { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px 18px; margin-bottom:12px; display:flex; align-items:center; gap:16px; }
+.flag .meta { flex:1; min-width:0; }
+.flag .name { font-weight:650; }
+.flag .name a { color:var(--teal); text-underline-offset:3px; }
+.flag .desc { color:var(--dim); font-size:13px; margin-top:2px; }
+.flag.mark { animation:flagmark 1.1s ease-in-out 2; }
+@keyframes flagmark { 0%,100% { box-shadow:0 0 0 0 rgba(0,115,110,0); } 50% { box-shadow:0 0 0 6px rgba(0,115,110,.25); } }
+.head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.tag { font-size:10.5px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; padding:2px 8px; border-radius:999px; background:var(--wine-mist); color:var(--wine-deep); }
+.tag.st-live { background:var(--wine); color:#fff; }
+.tag.st-preview { background:var(--brass-soft); color:#7a3f25; }
+.tag.st-placeholder { background:var(--surface-2); color:var(--ink-faint); }
+.tag.kind-screen { background:var(--surface-2); color:var(--ink-dim); }
+.sub { color:var(--ink-faint); font-size:12px; margin-top:3px; }
+.mono { font-family:var(--mono); font-size:12px; color:var(--ink-dim); }
+.more { margin-top:6px; }
+.more summary { font-size:12px; color:var(--ink-faint); cursor:pointer; width:max-content; }
+.more[open] summary { color:var(--wine-deep); }
+.where { font-size:13px; color:var(--ink-dim); margin-top:6px; line-height:1.55; }
+.where b { color:var(--ink); font-weight:650; }
+.flag-note { font-size:12.5px; color:#8a4a2a; background:var(--brass-soft); border-radius:8px; padding:6px 9px; margin-top:8px; }
+.switches { display:flex; gap:20px; }
+.sw { display:flex; flex-direction:column; align-items:center; gap:6px; font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); }
+.toggle { position:relative; width:46px; height:26px; border-radius:999px; background:var(--line-strong); cursor:pointer; transition:background .15s; border:none; padding:0; }
+.toggle::after { content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:#fff; transition:transform .15s; box-shadow:0 1px 3px rgba(0,0,0,.2); }
+.toggle[aria-pressed="true"] { background:var(--on); }
+.toggle[aria-pressed="true"]::after { transform:translateX(20px); }
+.toggle:disabled { opacity:.5; cursor:default; }
+.toggle:focus-visible { outline:2px solid var(--wine-soft); outline-offset:2px; }
+.ro { font-size:11px; font-weight:700; padding:4px 11px; border-radius:999px; background:var(--surface-2); color:var(--ink-faint); }
+.ro.on { background:var(--on); color:#fff; }
+.search { width:100%; padding:11px 14px; border:1px solid var(--line-strong); border-radius:12px; font:inherit; background:var(--surface); color:var(--ink); margin:14px 0 4px; }
+.search:focus { outline:2px solid var(--wine-soft); outline-offset:1px; }
+.locked { text-align:center; color:var(--dim); padding:40px 0; }
+.locked code { font-family:var(--mono); font-size:12px; }
 
-.flags-foot { padding: 11px 18px; font-size: 12px; color: var(--ink-dim); background: var(--surface-2); border-top: 1px solid var(--line); line-height: 1.55; }
-.flags-foot a { color: var(--wine-deep); }
-.flags-fallback { padding: 18px; font-size: 13px; color: var(--ink-dim); }
-.ro-banner { padding: 11px 18px; font-size: 12.5px; color: #8A4B30; background: var(--brass-soft); border-bottom: 1px solid #E0BBA6; }
+/* ── Link rows (Documents, Versions) and buttons (Release Center) ── */
+.ver { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 16px; margin-bottom:10px; display:flex; align-items:center; gap:14px; }
+.ver .vmeta { flex:1; min-width:0; }
+.vtag { font-weight:600; font-size:14px; }
+.vsub { color:var(--dim); font-size:12.5px; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.btn { border:none; border-radius:10px; padding:11px 18px; font:inherit; font-size:14px; font-weight:650; cursor:pointer; text-decoration:none; display:inline-block; }
+.btn.prod { background:var(--wine); color:#fff; }
+.btn.back { background:var(--surface-2); color:var(--wine-deep); padding:8px 13px; font-size:13px; }
+.btn:active { transform:translateY(1px); }
+.btn:disabled { opacity:.5; cursor:default; }
 
-/* ── Add-a-new-entry form ── */
-.addbox { margin-top: 12px; background: var(--surface); border: 1px dashed var(--line-strong); border-radius: 12px; padding: 14px 18px; }
-.addbox summary { cursor: pointer; font-weight: 700; font-size: 13px; color: var(--wine-deep); }
-.addgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; margin-top: 12px; }
-.addgrid label { display: grid; gap: 4px; font-size: 11px; color: var(--ink-dim); font-weight: 700; }
-.addgrid input, .addgrid select { font-family: var(--round); font-size: 13px; padding: 7px 9px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--bg); color: var(--ink); }
-.addrow { margin-top: 12px; display: flex; align-items: center; gap: 12px; }
-.btn { font-family: var(--round); font-weight: 700; font-size: 13px; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--wine-deep); background: var(--wine); color: #fff; cursor: pointer; }
-.btn[disabled] { opacity: .5; cursor: not-allowed; }
-.addnote { font-size: 11.5px; color: var(--ink-faint); }
-
-/* ── Toast ── */
-#toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(14px); opacity: 0; pointer-events: none; background: var(--wine-deep); color: #fff; font-size: 13px; font-weight: 700; padding: 10px 18px; border-radius: 999px; box-shadow: var(--shadow-lg); transition: opacity .16s ease, transform .16s ease; z-index: 999; max-width: 80vw; }
-#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-#toast.bad { background: #8A3B2A; }
-
-/* ── Cards grid (Screens / Documents) ── */
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
-.card {
-  display: block; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--wine);
-  border-radius: 12px; padding: 16px 18px; text-decoration: none; color: var(--ink);
-  box-shadow: var(--shadow); transition: transform .12s ease, box-shadow .12s ease;
-}
-.card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
-.card h3 { font-size: 15px; color: var(--wine-deep); margin-bottom: 4px; }
-.card p { font-size: 12px; color: var(--ink-dim); line-height: 1.45; }
-.card .path { display: block; margin-top: 8px; font-family: var(--mono); font-size: 10px; color: var(--ink-faint); word-break: break-all; }
-.card.empty { border-left-color: var(--line-strong); border-style: dashed; background: transparent; box-shadow: none; }
-.card.empty h3 { color: var(--ink-faint); }
-.card.doc { border-left-color: var(--olive); }
+/* ── Add-a-new-entry form (local Release Center only) ── */
+.addbox { margin-top:12px; background:var(--surface); border:1px dashed var(--line-strong); border-radius:12px; padding:14px 18px; }
+.addbox summary { cursor:pointer; font-weight:700; font-size:13px; color:var(--wine-deep); }
+.addgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:10px; margin-top:12px; }
+.addgrid label { display:grid; gap:4px; font-size:11px; color:var(--ink-dim); font-weight:700; }
+.addgrid input, .addgrid select { font:inherit; font-size:13px; padding:7px 9px; border:1px solid var(--line-strong); border-radius:7px; background:var(--bg); color:var(--ink); }
+.addrow { margin-top:12px; display:flex; align-items:center; gap:12px; }
+.addnote { font-size:11.5px; color:var(--ink-faint); }
+.flag-key { font-family:var(--mono); font-size:11px; color:var(--ink-faint); font-weight:400; }
 
 /* ── User screen flow ── */
-.flows { display: grid; gap: 10px; }
-.flow { display: flex; align-items: center; gap: 0; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; box-shadow: var(--shadow); }
-.flow-node {
-  font-size: 13px; font-weight: 700; color: var(--wine-deep);
-  background: var(--wine-mist); border: 1px solid var(--wine-tint);
-  padding: 7px 14px; border-radius: 8px; white-space: nowrap;
-}
-.flow-node.data { background: var(--brass-soft); border-color: #E0BBA6; color: #8A4B30; }
-.flow-arrow { position: relative; width: 46px; height: 2px; background: var(--line-strong); margin: 0 4px; flex: none; }
-.flow-arrow::after { content: ""; position: absolute; right: -1px; top: -4px; border: 5px solid transparent; border-left-color: var(--line-strong); }
-.flow-label { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--ink-faint); letter-spacing: 0.05em; }
+.flows { display:grid; gap:10px; }
+.flow { display:flex; align-items:center; gap:0; flex-wrap:wrap; background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:12px 16px; }
+.flow-node { font-size:13px; font-weight:700; color:var(--wine-deep); background:var(--wine-mist); border:1px solid var(--wine-tint); padding:7px 14px; border-radius:8px; white-space:nowrap; }
+.flow-node.data { background:var(--brass-soft); border-color:#E0BBA6; color:#8A4B30; }
+.flow-arrow { position:relative; width:46px; height:2px; background:var(--line-strong); margin:0 4px; flex:none; }
+.flow-arrow::after { content:""; position:absolute; right:-1px; top:-4px; border:5px solid transparent; border-left-color:var(--line-strong); }
+.flow-label { margin-left:auto; font-family:var(--mono); font-size:10px; color:var(--ink-faint); letter-spacing:.05em; }
+
+.toast { position:fixed; bottom:26px; left:50%; transform:translateX(-50%); background:var(--ink); color:#fff; padding:10px 16px; border-radius:10px; font-size:13.5px; opacity:0; transition:opacity .2s; pointer-events:none; max-width:90%; text-align:center; z-index:99; }
+.toast.show { opacity:1; }
+.toast.bad { background:#8A3B2A; }
+@media (max-width:900px) { .modbar { grid-template-columns:repeat(3,1fr); } }
+@media (max-width:560px) { .modbar { grid-template-columns:repeat(2,1fr); } .flag { flex-direction:column; align-items:flex-start; } .modpanel { padding:20px 18px; } .modpanel .frow { grid-template-columns:minmax(0,1fr) auto; } }
+@media (prefers-reduced-motion:reduce) { .flag.mark { animation:none; } }
 </style>
 </head>
 <body>
@@ -151,7 +160,7 @@ body { font-family: var(--round); background: var(--bg); color: var(--ink); min-
 <header class="dev-topbar">
   <a class="back-link" href="/app/meatcode_mockup.html">&larr; MeatCODE <span class="dev-badge" style="margin-left:8px" title="Developer settings">DEV</span></a>
   <div class="brand-name">Dev Area</div>
-  <span class="env-chip" id="envChip">internal</span>
+  <span class="badge" id="envChip">&hellip;</span>
 </header>
 
 <div class="wrap">
@@ -161,20 +170,16 @@ body { font-family: var(--round); background: var(--bg); color: var(--ink); min-
     <div class="ver-update"><span>Last update</span><b id="verUpdate">&hellip;</b></div>
   </div>
 
-  <section class="section" id="research-operations" hidden>
-    <div class="section-head"><h2>Research operations</h2></div>
-    <div class="grid"><a class="card" href="/research-dashboard?environment=prod"><h3>Live production testing</h3></a></div>
-  </section>
+  <div class="banner" id="roBanner" hidden></div>
 
-  <!-- ─── 1 · Features (registry) ─── -->
-  <section class="section" id="features">
-    <div class="section-head"><h2>Features</h2></div>
-    <div class="flags-card">
-      <div id="roBanner" class="ro-banner" hidden></div>
-      <div id="featuresBody" class="flags-fallback">Loading the registry&hellip;</div>
-    </div>
+  <!-- ─── 1 · Features: module buttons, module view, search, cards ─── -->
+  <section id="features" aria-label="Features">
+    <div class="modbar" id="modbar" hidden role="group" aria-label="Modules"></div>
+    <div class="modpanel" id="modPanel" hidden aria-live="polite"></div>
+    <input class="search" id="featureSearch" type="search" placeholder="Search features by name, description, screen or status…" aria-label="Search features">
+    <div id="flags"><div class="locked">Loading the registry&hellip;</div></div>
 
-    <details class="addbox" id="addBox">
+    <details class="addbox" id="addBox" hidden>
       <summary>+ Add a new entry to the registry</summary>
       <div class="addgrid">
         <label>Key <span class="flag-key">a-z0-9_</span><input id="afKey" placeholder="my_feature"></label>
@@ -190,50 +195,26 @@ body { font-family: var(--round); background: var(--bg); color: var(--ink); min-
         <label>URL (screens)<input id="afUrl" placeholder="/app/dev/my_screen.html"></label>
       </div>
       <div class="addrow">
-        <button class="btn" id="afSave" type="button">Register it</button>
+        <button class="btn prod" id="afSave" type="button">Register it</button>
         <span class="addnote" id="afNote"></span>
       </div>
     </details>
   </section>
 
-  <!-- ─── 2 · Screens (registry) ─── -->
-  <section class="section" id="screens">
-    <div class="section-head"><h2>Screens</h2></div>
-    <div class="flags-card">
-      <div id="screensBody" class="flags-fallback">Loading screens&hellip;</div>
-    </div>
-  </section>
-
-  <!-- ─── 3 · Documents ─── -->
+  <!-- ─── 2 · Documents ─── -->
   <section class="section" id="documents">
-    <div class="section-head"><h2>Documents</h2></div>
-    <div class="grid">
-      <a class="card doc" href="/platform_docs/RELEASE_CENTER.md">
-        <h3>Release Center</h3>
-        
-        <span class="path">/platform_docs/RELEASE_CENTER.md</span>
-      </a>
-      <a class="card doc" href="/platform_docs/TWO_ENVIRONMENT_WORKFLOW.md">
-        <h3>Two-Environment Workflow</h3>
-        
-        <span class="path">/platform_docs/TWO_ENVIRONMENT_WORKFLOW.md</span>
-      </a>
-      <a class="card doc" href="/MVP_BOARD.md">
-        <h3>MVP Board</h3>
-        
-        <span class="path">/MVP_BOARD.md</span>
-      </a>
-      <a class="card doc" href="/PROJECT_STATE.md">
-        <h3>Project State</h3>
-        
-        <span class="path">/PROJECT_STATE.md</span>
-      </a>
-    </div>
+    <h2 class="h2">Documents</h2>
+    <div class="hsub">How releases and the two environments work.</div>
+    <div class="ver"><div class="vmeta"><div class="vtag">Release Center</div><div class="vsub">/platform_docs/RELEASE_CENTER.md</div></div><a class="btn back" href="/platform_docs/RELEASE_CENTER.md">Open</a></div>
+    <div class="ver"><div class="vmeta"><div class="vtag">Two-Environment Workflow</div><div class="vsub">/platform_docs/TWO_ENVIRONMENT_WORKFLOW.md</div></div><a class="btn back" href="/platform_docs/TWO_ENVIRONMENT_WORKFLOW.md">Open</a></div>
+    <div class="ver"><div class="vmeta"><div class="vtag">MVP Board</div><div class="vsub">/MVP_BOARD.md</div></div><a class="btn back" href="/MVP_BOARD.md">Open</a></div>
+    <div class="ver"><div class="vmeta"><div class="vtag">Project State</div><div class="vsub">/PROJECT_STATE.md</div></div><a class="btn back" href="/PROJECT_STATE.md">Open</a></div>
   </section>
 
-  <!-- ─── 4 · User screen flow ─── -->
+  <!-- ─── 3 · User screen flow ─── -->
   <section class="section" id="flows">
-    <div class="section-head"><h2>User screen flow</h2></div>
+    <h2 class="h2">User screen flow</h2>
+    <div class="hsub">How a person moves between screens.</div>
     <div class="flows">
       <div class="flow"><span class="flow-node">Oracle</span><span class="flow-arrow"></span><span class="flow-node data">Raw data</span><span class="flow-label">F1 · answer &rarr; evidence</span></div>
       <div class="flow"><span class="flow-node">Oracle</span><span class="flow-arrow"></span><span class="flow-node data">Data Comparison</span><span class="flow-label">F2 · answer &rarr; compare</span></div>
@@ -244,20 +225,15 @@ body { font-family: var(--round); background: var(--bg); color: var(--ink); min-
     </div>
   </section>
 
-  <!-- ─── 5 · Versions ─── -->
+  <!-- ─── 4 · Versions ─── -->
   <section class="section" id="versions">
-    <div class="section-head"><h2>Versions</h2></div>
-    <div class="grid">
-      <a class="card" href="/app/dev/versions.html">
-        <h3>Production version history</h3>
-        
-        <span class="path">/app/dev/versions.html</span>
-      </a>
-    </div>
+    <h2 class="h2">Versions</h2>
+    <div class="hsub">Every promotion to production is a saved snapshot.</div>
+    <div class="ver"><div class="vmeta"><div class="vtag">Production version history</div><div class="vsub">/app/dev/versions.html</div></div><a class="btn back" href="/app/dev/versions.html">Open</a></div>
   </section>
 </div>
 
-<div id="toast" role="status" aria-live="polite"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 /* Big title: which version is running and when it was last updated (GET /api/version is open). */
@@ -276,21 +252,15 @@ body { font-family: var(--round); background: var(--bg); color: var(--ink); min-
 </script>
 
 <script>
-/* Dev Area registry.
-   /api/flags/all → { env, admin, flags:{ key:{label,description,kind,added,status,where{},destination,url,dev,prod} } }
-   admin === true  → local cockpit: toggles POST /api/flags/set and the add-form POSTs /api/flags/upsert.
-   admin !== true  → hosted dev: everything renders disabled behind a read-only banner. */
+/* Dev Area registry, drawn the way the Release Center draws it.
+   GET /api/flags/all → { env, admin, live_dev, modules:{ id:{label,description,flag} }, flags:{ key:{label,description,kind,module,added,status,where{},destination,url,dev,prod} } }
+   admin === true  → local cockpit: switches POST /api/flags/set and the add-form POSTs /api/flags/upsert.
+   admin !== true  → hosted dev: every switch is a read-only ON / off pill behind a banner. */
 (function () {
-  var featuresBody = document.getElementById('featuresBody');
-  var screensBody  = document.getElementById('screensBody');
-  var roBanner     = document.getElementById('roBanner');
-  var envChip      = document.getElementById('envChip');
-  var addBox       = document.getElementById('addBox');
-  var afSave       = document.getElementById('afSave');
-  var afNote       = document.getElementById('afNote');
-  var toastEl      = document.getElementById('toast');
-  var STATE = { env: '', admin: false, flags: {} };
-  var toastTimer = null;
+  var $ = function (s) { return document.querySelector(s); };
+  var STATE = { env: '', admin: false, liveDev: false, flags: {}, modules: {} };
+  var chosenModule = null, panelTab = 'features', toastTimer = null;
+  var DEFAULT_MODULES = { oracle: { label: 'Oracle', flag: null }, 'kg-oracle': { label: 'Knowledge Graph Oracle', flag: 'graph_oracle' }, science: { label: 'Science', flag: 'science_module' }, ecosystem: { label: 'Ecosystem', flag: 'ecosystem_module' }, platform: { label: 'Platform and tools', flag: null } };
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -299,57 +269,11 @@ body { font-family: var(--round); background: var(--bg); color: var(--ink); min-
   }
 
   function toast(msg, bad) {
-    toastEl.textContent = msg;
-    toastEl.className = 'show' + (bad ? ' bad' : '');
+    var t = $('#toast');
+    t.textContent = msg;
+    t.className = 'toast show' + (bad ? ' bad' : '');
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { toastEl.className = ''; }, 3200);
-  }
-
-  function whereLine(f) {
-    var w = f.where || {};
-    var bits = '';
-    if (w.screen) bits += '<div><b>Screen:</b> ' + esc(w.screen) + '</div>';
-    if (w.spot)   bits += '<div><b>Spot:</b> ' + esc(w.spot) + '</div>';
-    if (w.file)   bits += '<div class="mono">' + esc(w.file) + '</div>';
-    if (!bits)    bits = '<div class="mono">location not recorded yet</div>';
-    return bits;
-  }
-
-  function rowHTML(key, f) {
-    var kind = f.kind === 'screen' ? 'screen' : 'feature';
-    var status = ['live', 'preview', 'placeholder'].indexOf(f.status) >= 0 ? f.status : 'placeholder';
-    var offHere = !f[STATE.env === 'prod' ? 'prod' : 'dev'];
-    var title = esc(f.label || key);
-    if (kind === 'screen' && f.url) title = '<a href="' + esc(f.url) + '" style="color:var(--wine-deep)">' + title + '</a>';
-
-    var meta = whereLine(f);
-    if (kind === 'screen' && f.destination) meta += '<div><b>Destination when ON:</b> ' + esc(f.destination) + '</div>';
-
-    return '<div class="flag-row' + (offHere ? ' off-here' : '') + '" data-key="' + esc(key) + '">' +
-        '<div>' +
-          '<div class="flag-name">' + title +
-            '<span class="badge kind-' + kind + '">' + kind + '</span>' +
-            '<span class="chip ' + status + '">' + status + '</span>' +
-            '<span class="date">added ' + esc(f.added || 'date unknown') + '</span>' +
-            (f.updated ? '<span class="date">· updated ' + esc(f.updated) + '</span>' : '') +
-            '<span class="flag-key">' + esc(key) + '</span>' +
-          '</div>' +
-          (f.description ? '<div class="flag-desc">' + esc(f.description) + '</div>' : '') +
-          '<details class="more"><summary>Details</summary><div class="meta">' + meta + '</div>' +
-          (f.note ? '<div class="flag-note">⚠ ' + esc(f.note) + '</div>' : '') + '</details>' +
-        '</div>' +
-        '<div class="toggles">' +
-          toggleHTML(key, 'dev', !!f.dev) +
-          toggleHTML(key, 'prod', !!f.prod) +
-        '</div>' +
-      '</div>';
-  }
-
-  function toggleHTML(key, env, on) {
-    return '<span class="tg">' + env +
-      '<button class="sw" type="button" role="switch" aria-checked="' + (on ? 'true' : 'false') +
-        '" aria-label="' + esc(key) + ' in ' + env + '" data-key="' + esc(key) + '" data-env="' + env + '"' +
-        (STATE.admin ? '' : ' disabled') + '></button></span>';
+    toastTimer = setTimeout(function () { t.className = 'toast'; }, 3600);
   }
 
   // Newest first: by the date added, then the date updated; same-day entries keep "registered later = newer".
@@ -367,31 +291,142 @@ body { font-family: var(--round); background: var(--bg); color: var(--ink); min-
     });
   }
 
+  // ── Modules: features grouped under the module they belong to (features.json `modules` + flag.module), as in the Release Center ──
+  function modulesInOrder() {
+    var m = STATE.modules && Object.keys(STATE.modules).length ? STATE.modules : DEFAULT_MODULES;
+    return Object.keys(m).map(function (id) { return { id: id, label: m[id].label, description: m[id].description, flag: m[id].flag }; });
+  }
+  function moduleOf(k, f, mods) {
+    var own = mods.filter(function (m) { return m.flag === k; })[0];
+    var id = (f && f.module) || (own && own.id);
+    return mods.some(function (m) { return m.id === id; }) ? id : mods[mods.length - 1].id;
+  }
+  function keysOf(modId, mods) {
+    var flags = STATE.flags, m = mods.filter(function (x) { return x.id === modId; })[0];
+    return newestFirst(Object.keys(flags).filter(function (k) { return moduleOf(k, flags[k], mods) === modId; }), flags)
+      .sort(function (a, b) { return (b === m.flag) - (a === m.flag); });   // the module's own switch first
+  }
+  function isScreen(f) { return (f || {}).kind === 'screen'; }
+  function statusOf(f) { return ['live', 'preview', 'placeholder'].indexOf(f.status) >= 0 ? f.status : 'placeholder'; }
+
+  // One switch, exactly as the Release Center shows it: a toggle on the local cockpit, an ON / off pill on the hosted site.
+  function ctl(key, env, on, label) {
+    if (STATE.admin) return '<div class="sw">' + env + ' · ' + (env === 'dev' && STATE.liveDev ? 'live' : 'saved') +
+      '<button class="toggle" type="button" aria-label="' + esc(label || key) + ' in ' + env + '" aria-pressed="' + (on ? 'true' : 'false') +
+      '" data-key="' + esc(key) + '" data-env="' + env + '"></button></div>';
+    return '<div class="sw">' + env + '<span class="ro ' + (on ? 'on' : '') + '">' + (on ? 'ON' : 'off') + '</span></div>';
+  }
+
+  function whereLine(f) {
+    var w = f.where || {}, bits = [];
+    if (w.screen) bits.push('<b>Screen:</b> ' + esc(w.screen));
+    if (w.spot) bits.push('<b>Spot:</b> ' + esc(w.spot));
+    if (isScreen(f) && f.destination) bits.push('<b>Destination when ON:</b> ' + esc(f.destination));
+    if (w.file) bits.push('<span class="mono">' + esc(w.file) + '</span>');
+    return bits.length ? bits.join('<br>') : '<span class="mono">location not recorded yet</span>';
+  }
+
+  function card(key) {
+    var f = STATE.flags[key] || {}, kind = isScreen(f) ? 'screen' : 'feature', status = statusOf(f);
+    var name = esc(f.label || key);
+    if (kind === 'screen' && f.url) name = '<a href="' + esc(f.url) + '">' + name + '</a>';
+    return '<div class="flag" data-key="' + esc(key) + '">' +
+      '<div class="meta">' +
+        '<div class="head"><span class="name">' + name + '</span><span class="tag kind-' + kind + '">' + kind + '</span><span class="tag st-' + status + '">' + status + '</span></div>' +
+        '<div class="sub">added ' + esc(f.added || 'date unknown') + (f.updated ? ' · updated ' + esc(f.updated) : '') + ' · <span class="mono">' + esc(key) + '</span></div>' +
+        (f.description ? '<div class="desc">' + esc(f.description) + '</div>' : '') +
+        '<details class="more"><summary>Details</summary><div class="where">' + whereLine(f) + '</div>' +
+        (f.note ? '<div class="flag-note">' + esc(f.note) + '</div>' : '') + '</details>' +
+      '</div>' +
+      '<div class="switches">' + ctl(key, 'dev', !!f.dev, f.label) + ctl(key, 'prod', !!f.prod, f.label) + '</div>' +
+    '</div>';
+  }
+
+  function matches(key, q) {
+    if (!q) return true;
+    var f = STATE.flags[key] || {}, w = f.where || {};
+    return [key, f.label, f.description, f.kind, f.status, w.screen, w.spot, f.destination].join(' ').toLowerCase().indexOf(q) >= 0;
+  }
+
+  // "All features": one header per module, then that module's cards.
+  function moduleSections(q) {
+    var mods = modulesInOrder(), flags = STATE.flags, out = '';
+    mods.forEach(function (m) {
+      var list = keysOf(m.id, mods).filter(function (k) { return matches(k, q); });
+      if (!list.length) return;
+      var own = m.flag && flags[m.flag];
+      var env = function (name, on) { return '<span class="menv' + (on ? ' on' : '') + '">' + name + ' ' + (on ? 'ON' : 'off') + '</span>'; };
+      var state = m.flag ? (own ? env('DEV', !!own.dev) + env('PROD', !!own.prod) : '<span class="menv">switch not registered</span>')
+        : (m.id === 'platform' ? '' : env('DEV', true) + env('PROD', true) + '<span class="mcount">always on</span>');
+      out += '<section class="module" data-module="' + esc(m.id) + '"><h2>' + esc(m.label || m.id) + ' ' + state +
+        '<span class="mcount">' + list.length + ' ' + (list.length === 1 ? 'entry' : 'entries') + '</span></h2>' +
+        (m.description ? '<div class="mdesc">' + esc(m.description) + '</div>' : '') + '</section>' + list.map(card).join('');
+    });
+    return out;
+  }
+
+  function renderModuleBar() {
+    var bar = $('#modbar'), flags = STATE.flags, mods = modulesInOrder(), total = Object.keys(flags).length;
+    if (!total) { bar.hidden = true; return; }
+    bar.hidden = false;
+    var dot = function (label, on) { return '<i class="' + (on ? 'on' : '') + '">' + label + '</i>'; };
+    bar.innerHTML = '<button class="modbtn" type="button" data-mod="" aria-pressed="' + (!chosenModule) + '"><b>All features</b><small>' + total + ' switches</small></button>' +
+      mods.map(function (m) {
+        var n = keysOf(m.id, mods).length, own = m.flag && flags[m.flag];
+        var dev = m.flag ? !!(own && own.dev) : true, prod = m.flag ? !!(own && own.prod) : true;
+        return '<button class="modbtn" type="button" data-mod="' + esc(m.id) + '" aria-pressed="' + (chosenModule === m.id) + '"><b>' + esc(m.label || m.id) + '</b>' +
+          '<small>' + n + ' ' + (n === 1 ? 'switch' : 'switches') + '</small>' +
+          (m.id === 'platform' ? '' : '<span class="dots">' + dot('DEV', dev) + dot('PROD', prod) + '</span>') + '</button>';
+      }).join('');
+  }
+
+  // The module view: a header, four numbers, and one tab at a time (Features / Screens).
+  function renderModulePanel() {
+    var panel = $('#modPanel'), mods = modulesInOrder(), flags = STATE.flags;
+    var m = mods.filter(function (x) { return x.id === chosenModule; })[0];
+    if (!m) { panel.hidden = true; panel.innerHTML = ''; return; }
+    var keys = keysOf(m.id, mods);
+    var feats = keys.filter(function (k) { return !isScreen(flags[k]); }), scrs = keys.filter(function (k) { return isScreen(flags[k]); });
+    if (panelTab === 'screens' && !scrs.length) panelTab = 'features';
+    var own = m.flag && flags[m.flag], dev = m.flag ? !!(own && own.dev) : true, prod = m.flag ? !!(own && own.prod) : true;
+    var onDev = keys.filter(function (k) { return flags[k].dev; }).length, onProd = keys.filter(function (k) { return flags[k].prod; }).length;
+    var pill = function (n, on) { return '<span class="pill' + (on ? ' on' : '') + '">' + n + ' ' + (on ? 'ON' : 'OFF') + '</span>'; };
+    var stat = function (n, label) { return '<div class="stat"><b>' + n + '</b><span>' + label + '</span></div>'; };
+    var tab = function (id, label, n) { return '<button class="tab" type="button" role="tab" data-tab="' + id + '" aria-selected="' + (panelTab === id) + '">' + label + '<small>' + n + '</small></button>'; };
+    var row = function (k) {
+      var f = flags[k] || {}, status = statusOf(f);
+      var name = isScreen(f) && f.url ? '<a class="flink" href="' + esc(f.url) + '">' + esc(f.label || k) + '</a>'
+        : '<button class="flink" type="button" data-showfeature="' + esc(k) + '" title="Show its details">' + esc(f.label || k) + '</button>';
+      return '<div class="frow"><div>' + name + ' <span class="tag st-' + status + '">' + status + '</span>' +
+        '<span class="fkey mono">' + esc(k) + (k === m.flag ? ' · module switch' : '') + '</span></div>' +
+        ctl(k, 'dev', !!f.dev, f.label) + ctl(k, 'prod', !!f.prod, f.label) + '</div>';
+    };
+    var list = panelTab === 'screens' ? scrs : feats;
+    panel.hidden = false;
+    panel.innerHTML = '<div class="mhead"><h2>' + esc(m.label || m.id) + '</h2>' + (m.id === 'platform' ? '' : pill('DEV', dev) + pill('PROD', prod)) + '</div>' +
+      (m.description ? '<p class="mdesc">' + esc(m.description) + '</p>' : '') +
+      '<div class="stats">' + stat(feats.length, feats.length === 1 ? 'feature' : 'features') + stat(scrs.length, scrs.length === 1 ? 'screen' : 'screens') +
+        stat(onDev, 'on in dev') + stat(onProd, 'on in production') + '</div>' +
+      '<div class="tabs" role="tablist">' + tab('features', 'Features', feats.length) + tab('screens', 'Screens', scrs.length) + '</div>' +
+      '<div role="tabpanel">' + (list.length ? list.map(row).join('') : '<p class="none">None in this module.</p>') + '</div>';
+  }
+
   function render() {
-    var flags = STATE.flags || {};
-    var keys = Object.keys(flags);
+    var flags = STATE.flags || {}, keys = Object.keys(flags);
     var feats = newestFirst(keys.filter(function (k) { return (flags[k] || {}).kind !== 'screen'; }), flags);
-    var scrs  = newestFirst(keys.filter(function (k) { return (flags[k] || {}).kind === 'screen'; }), flags);
+    var scrs = newestFirst(keys.filter(function (k) { return (flags[k] || {}).kind === 'screen'; }), flags);
+    var q = ($('#featureSearch').value || '').trim().toLowerCase();
+    renderModuleBar();
+    renderModulePanel();
+    $('#featureSearch').hidden = !!chosenModule;
+    if (chosenModule) { $('#flags').innerHTML = ''; }
+    else if (!keys.length) { $('#flags').innerHTML = '<div class="locked">No features registered yet.</div>'; }
+    else { $('#flags').innerHTML = moduleSections(q) || '<div class="locked">Nothing matches “' + esc(q) + '”. ' + feats.length + ' features and ' + scrs.length + ' screens are registered.</div>'; }
 
-    featuresBody.className = feats.length ? '' : 'flags-fallback';
-    featuresBody.innerHTML = feats.length
-      ? feats.map(function (k) { return rowHTML(k, flags[k] || {}); }).join('')
-      : 'No features registered yet — use “Add a new entry” below.';
-
-    screensBody.className = scrs.length ? '' : 'flags-fallback';
-    screensBody.innerHTML = scrs.length
-      ? scrs.map(function (k) { return rowHTML(k, flags[k] || {}); }).join('')
-      : 'No screens registered yet — use “Add a new entry” above (kind = screen).';
-
-    if (!STATE.admin) {
-      roBanner.hidden = false;
-      roBanner.innerHTML = '<b>Read-only here</b> — switches change in the Release Center.';
-      afSave.disabled = true;
-      afNote.textContent = 'Local Release Center only.';
-    } else {
-      roBanner.hidden = true;
-      afSave.disabled = false;
-    }
+    var banner = $('#roBanner');
+    banner.hidden = STATE.admin;
+    if (!STATE.admin) banner.innerHTML = 'This is the <b>read-only</b> hosted view. To change switches, open the Release Center on your Mac: double-click <b>release-center.command</b>.';
+    $('#addBox').hidden = !STATE.admin;
   }
 
   function post(url, payload) {
@@ -408,23 +443,39 @@ body { font-family: var(--round); background: var(--bg); color: var(--ink); min-
   }
 
   document.addEventListener('click', function (ev) {
-    var btn = ev.target.closest ? ev.target.closest('button.sw') : null;
-    if (!btn || btn.disabled) return;
-    var key = btn.getAttribute('data-key'), env = btn.getAttribute('data-env');
-    var next = btn.getAttribute('aria-checked') !== 'true';
+    var t = ev.target.closest ? ev.target : null;
+    if (!t) return;
+    var mod = t.closest('.modbtn');
+    if (mod) { chosenModule = mod.getAttribute('data-mod') || null; panelTab = 'features'; render(); return; }
+    var tab = t.closest('.tab');
+    if (tab) { panelTab = tab.getAttribute('data-tab'); renderModulePanel(); return; }
+    var show = t.closest('[data-showfeature]');
+    if (show) {
+      var key = show.getAttribute('data-showfeature');
+      chosenModule = null; $('#featureSearch').value = ''; render();
+      var el = document.querySelector('.flag[data-key="' + key + '"]');
+      if (el) { el.querySelector('.more').open = true; el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('mark'); }
+      return;
+    }
+    var btn = t.closest('button.toggle');
+    if (!btn || btn.disabled || !STATE.admin) return;
+    var k = btn.getAttribute('data-key'), env = btn.getAttribute('data-env');
+    var next = btn.getAttribute('aria-pressed') !== 'true';
     btn.disabled = true;
-    post('/api/flags/set', { key: key, env: env, value: next })
+    post('/api/flags/set', { key: k, env: env, value: next })
       .then(function (j) {
         STATE.flags = j.flags || STATE.flags;
         render();
-        toast(key + ' · ' + env + ' → ' + (next ? 'ON' : 'off') + ' — saved. Runs on the dev site after deploy-dev.');
+        toast(env === 'dev' && j.live ? k + ': dev → ' + (next ? 'ON' : 'off') + ', live on the dev site now (reload it).'
+          : k + ': ' + env + ' → ' + (next ? 'ON' : 'off') + ' saved. ' + (env === 'prod' ? 'Promote and verify to publish.' : 'Deploy to update staging.'));
       })
       .catch(function (e) { btn.disabled = false; toast('Could not save: ' + e.message, true); });
   });
+  $('#featureSearch').addEventListener('input', render);
 
-  afSave.addEventListener('click', function () {
+  $('#afSave').addEventListener('click', function () {
     function v(id) { return (document.getElementById(id).value || '').trim(); }
-    var key = v('afKey');
+    var afSave = $('#afSave'), key = v('afKey');
     if (!/^[a-z0-9][a-z0-9_]{1,48}$/.test(key)) { toast('Key must be lowercase letters, digits or _', true); return; }
     var payload = {
       key: key, label: v('afLabel') || key, kind: document.getElementById('afKind').value,
@@ -441,41 +492,30 @@ body { font-family: var(--round); background: var(--bg); color: var(--ink); min-
         STATE.flags = j.flags || STATE.flags;
         render();
         afSave.disabled = false;
-        addBox.open = false;
-        toast(key + (j.created ? ' registered' : ' updated') + ' — ON in dev, OFF in prod.');
+        $('#addBox').open = false;
+        toast(key + (j.created ? ' registered' : ' updated') + ': ON in dev, OFF in prod.');
       })
       .catch(function (e) { afSave.disabled = false; toast('Could not register: ' + e.message, true); });
   });
 
   function showFallback() {
-    featuresBody.className = 'flags-fallback';
-    featuresBody.innerHTML =
-      'Could not reach <code>/api/flags/all</code> &mdash; the server is probably not running. ' +
-      'Start it with <code>run_oracle.command</code> (repo root), or <code>release-center.command</code> ' +
-      'for write access. The registry itself lives in <code>Release Center/features.json</code>.';
-    screensBody.className = 'flags-fallback';
-    screensBody.textContent = 'Screens load from the same endpoint — start the server to see them.';
-    afSave.disabled = true;
+    $('#modbar').hidden = true; $('#modPanel').hidden = true; $('#featureSearch').hidden = true;
+    $('#flags').innerHTML = '<div class="locked">Could not reach <code>/api/flags/all</code>. The server is probably not running: ' +
+      'start it with <b>run_oracle.command</b>, or <b>release-center.command</b> for write access.</div>';
   }
 
-  try {
-    fetch('/api/flags/all', { credentials: 'same-origin' })
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function (data) {
-        STATE.env = (data && data.env) || '';
-        STATE.admin = !!(data && data.admin);
-        STATE.flags = (data && data.flags) || {};
-        var dashboardEnabled=STATE.flags.live_testing_dashboard;
-        document.getElementById('research-operations').hidden=!(dashboardEnabled && dashboardEnabled[STATE.env]===true);
-        if (STATE.env) {
-          envChip.textContent = 'server env: ' + STATE.env + ' · ' + (STATE.admin ? 'admin (local cockpit)' : 'read-only');
-        }
-        render();
-      })
-      .catch(showFallback);
-  } catch (e) {
-    showFallback();
-  }
+  fetch('/api/flags/all', { credentials: 'same-origin', cache: 'no-store' })
+    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function (data) {
+      STATE.env = (data && data.env) || '';
+      STATE.admin = !!(data && data.admin);
+      STATE.liveDev = !!(data && data.live_dev);
+      STATE.flags = (data && data.flags) || {};
+      STATE.modules = (data && data.modules) || {};
+      $('#envChip').textContent = STATE.admin ? 'admin · local' : ((STATE.env || 'dev') + ' · read-only');
+      render();
+    })
+    .catch(showFallback);
 })();
 </script>
 </body>

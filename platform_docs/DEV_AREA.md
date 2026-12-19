@@ -1,4 +1,4 @@
-_Last updated: 2026-08-15 · Fullstack Engineer · documented the feature/screen REGISTRY (schema v2), the date + location convention, toggle semantics, and the register-a-new-entry recipe · prev: Advisory · what the Dev Area is, how it's gated, how to add to it_
+_Last updated: 2026-12-19 · Claude (Fable 5.2) for Lior · Release Center look, modules, live dashboard removed · prev: 2026-08-15 · Fullstack Engineer · documented the feature/screen REGISTRY (schema v2), the date + location convention, toggle semantics, and the register-a-new-entry recipe · prev: Advisory · what the Dev Area is, how it's gated, how to add to it_
 
 # The Dev Area — Lior's internal workbench
 
@@ -10,10 +10,24 @@ explorer in `kg/`, screen designs in `UI-UX Designer/`, decision docs in `platfo
 that existed only in chat. The Dev Area puts them all behind one door so Lior (and Daniel, on the dev
 site) can walk through what's coming without any of it leaking into the public product.
 
-It is a **hub page with five sections**:
+It is a **hub page drawn like the Release Center** (same cards, buttons and switches; redesigned 19 Dec 2026):
 
-| Section | What goes in it |
+| Part | What it shows |
 |---|---|
+| **Module buttons** | "All features" plus one button per module (Oracle, Knowledge Graph Oracle, Science, Ecosystem, Platform and tools), each with its number of switches and whether the module is on in dev and prod. |
+| **Module view** | Opens when a module is chosen: the module's numbers and two tabs, **Features** and **Screens**, one row per entry with its dev and prod switch. |
+| **All features** | A search box and every registry entry as a card, grouped under its module. Each card has the entry's kind, status, dates, description, location (under "Details") and its two switches. |
+| **Documents** | Links into the docs that explain the in-progress work. |
+| **User screen flow** | How a user moves through the product. |
+| **Versions** | Promoted production snapshots (read-only on hosted dev; rollback runs from the Mac). |
+
+On the hosted dev site every switch is a read-only ON / off pill. On the local Release Center server the same page shows working toggles and the "Add a new entry" form.
+
+Modules come from the top-level `modules` object in `Release Center/features.json`; each entry names its module in the `module` field. `GET /api/flags/all` returns both.
+
+The "Research operations" entry and the live testing dashboard it opened were removed on 19 Dec 2026.
+
+---|---|
 | **Features** | The **registry** of every flagged feature — what it is, when it was added, where it lives, and a Dev/Prod toggle each. |
 | **Screens** | The same registry, filtered to `kind: "screen"` — each screen also carries its **destination** (where it lands in the product when its switch goes ON). |
 | **Documents** | Links into the docs that explain the in-progress work (`platform_docs/`, decision records). |

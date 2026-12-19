@@ -1,4 +1,5 @@
-# Last updated: 2026-11-22 UTC · Claude (Sonnet 5.5) · Dev Area: big version/last-update title, newest-first lists, trimmed text
+# Last updated: 2026-12-19 UTC · Claude (Fable 5.2) · Release Center look (modules, tabs, switches); live dashboard entry removed
+# Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · Dev Area: big version/last-update title, newest-first lists, trimmed text
 import datetime
 import http.client
 import json
@@ -112,14 +113,57 @@ class PageTests(unittest.TestCase):
                         "Open deliverables for the 31 Aug demo", "Living technical status", "Every promoted snapshot, newest-first",
                         "Production data only", "Saves to features.json"):
             self.assertNotIn(removed, PAGE)
-        ids = re.findall(r'<section class="section" id="([^"]+)"', PAGE)
-        for section in ("research-operations", "features", "screens", "documents", "flows", "versions"):
+        ids = re.findall(r'<section[^>]* id="([^"]+)"', PAGE)
+        for section in ("features", "documents", "flows", "versions"):
             self.assertIn(section, ids)                                              # the sections themselves are all still there
+
+    def test_the_live_dashboard_entry_is_gone(self):
+        for removed in ("research-operations", "Research operations", "Live production testing", "research-dashboard", "live_testing_dashboard"):
+            self.assertNotIn(removed, PAGE)
+        self.assertFalse((ROOT / "app" / "internal" / "research-dashboard.html").exists())
+        self.assertNotIn("live_testing_dashboard", server._read_flags_file())
 
     def test_row_location_and_notes_are_collapsed_not_deleted(self):
         self.assertIn("<details class=\"more\"><summary>Details</summary>", PAGE)
         self.assertIn("flag-note", PAGE)
-        self.assertIn("toggleHTML(key, 'dev'", PAGE)                                # the switches are untouched
+        self.assertIn("ctl(key, 'dev'", PAGE)                                       # the switches are still there
+
+    def test_it_is_drawn_like_the_release_center(self):
+        for needle in ('id="modbar"', 'id="modPanel"', 'id="featureSearch"', "<b>All features</b>", 'class="modbtn"', 'class="toggle"',
+                       'class="ro ', "data-tab", "moduleSections(q)", "function moduleOf(k, f, mods)"):
+            self.assertIn(needle, PAGE)
+        centre = (ROOT / "app" / "release-center.html").read_text(encoding="utf-8")
+        self.assertNotIn("research-dashboard", centre)
+
+    def test_a_hosted_visitor_cannot_switch_anything(self):
+        self.assertIn("if (!btn || btn.disabled || !STATE.admin) return;", PAGE)
+        self.assertIn("$('#addBox').hidden = !STATE.admin;", PAGE)
+
+
+class ModuleTests(unittest.TestCase):
+    """The registry names a module for every entry, and /api/flags/all hands the modules to the page."""
+
+    def test_every_entry_belongs_to_a_listed_module(self):
+        modules = server._read_modules()
+        self.assertEqual(list(modules), ["oracle", "kg-oracle", "science", "ecosystem", "platform"])
+        for key, flag in server._read_flags_file().items():
+            self.assertIn(flag.get("module"), modules, key)
+        for module in modules.values():
+            if module.get("flag"):
+                self.assertIn(module["flag"], server._read_flags_file())
+
+    def test_flags_endpoint_returns_the_modules(self):
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        c = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
+        c.request("GET", "/api/flags/all")
+        body = json.loads(c.getresponse().read())
+        c.close()
+        self.assertEqual(body["modules"]["kg-oracle"], {"label": "Knowledge Graph Oracle", "description": "Answers from the knowledge graph.", "flag": "graph_oracle"})
+        self.assertNotIn("files", body["modules"]["oracle"])                         # the page only needs names and switches
+        self.assertIn("module", body["flags"]["oracle_ab"])
 
 
 if __name__ == "__main__":

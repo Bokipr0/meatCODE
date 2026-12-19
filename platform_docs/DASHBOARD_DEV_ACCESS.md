@@ -1,5 +1,7 @@
 # Live Insights dashboard access
 
+> **Removed on 19 December 2026 (Lior).** The live testing dashboard (`/research-dashboard`, its read routes `/api/research/dashboard`, `/api/research/transcript`, `/api/research/journey`, `/api/research/operations`, and the switch `live_testing_dashboard`) no longer exists; the addresses answer 404. Collection of research data and the data already stored are unchanged. What follows describes the dashboard as it was.
+
 _Last updated: 2026-10-29 17:45 UTC · Codex · owner-requested navigation/access changes_
 
 Dashboard replaces the18 right-side topbar Inventory buttons. Dev Area and Backups remain.

@@ -1,5 +1,7 @@
 # Development research dashboard and isolated journey storage
 
+> **Removed on 19 December 2026 (Lior).** The live testing dashboard (`/research-dashboard`, its read routes `/api/research/dashboard`, `/api/research/transcript`, `/api/research/journey`, `/api/research/operations`, and the switch `live_testing_dashboard`) no longer exists; the addresses answer 404. Collection of research data and the data already stored are unchanged. What follows describes the dashboard as it was.
+
 > Current production-only rule: [one active production cache and internal-browser exclusion](PRODUCTION_RESEARCH_ONLY.md). Development/local collection and the development writer are disabled; the dashboard reads production only. Earlier two-active-database descriptions are historical.
 
 29 October 2026 · Live on both servers. Latest combined runtime `df3fa9cc2e52fed8dd672d23bf6237383ad1a190` verified after Lior’s Release Center promotion.

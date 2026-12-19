@@ -68,12 +68,6 @@ body.ff-new_logo .brand-name::after{ content:"new"; margin-left:6px; padding:1px
 body:not(.ff-inventory) .mc-toolbench-btn { display:none !important; }
 
 
-.mc-dashboard-btn{text-decoration:none;order:20;}
-/* Release Center is authoritative; hidden until its current-environment flag loads. */
-body:not(.ff-live_testing_dashboard) .mc-dashboard-btn{display:none!important;}
-/* 2026-11-22 · Lior: no Dashboard button on the DEV site (body class set by environment-badge.js from /api/version).
-   The dashboard itself is unchanged there and still opens at /research-dashboard; other environments keep the button rule above. */
-body.mc-development-site .mc-dashboard-btn{display:none!important;}
 /* Flag `denver`: an explicit OFF in the Release Center hides the companion and his note tab. */
 body.mc-denver-off #mcDenver,body.mc-denver-off #oracleDenverPeek{display:none!important;}
 /* ── Feature flag: highlight_inventory — draw attention to the Inventory button ── */
@@ -187,23 +181,6 @@ section.scene.active { display: block; }
 .mc-toolbench-btn.on { background: var(--wine-mist); color: var(--wine); border-color: var(--wine-soft); }
 .mc-toolbench-btn svg { width: 16px; height: 16px; flex-shrink: 0; }
 .mc-toolbench-btn .mc-tb-count {
-  background: var(--wine); color: #fff; border-radius: 100px;
-  padding: 1px 7px; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
-}
-
-.mc-dashboard-btn {
-  display: inline-flex; align-items: center; gap: 8px;
-  margin-left: auto;
-  padding: 8px 14px;
-  background: var(--bg-deep); border: 1px solid transparent;
-  border-radius: 10px;
-  font-family: inherit; font-size: 13px; font-weight: 700; color: var(--ink-dim);
-  cursor: pointer; transition: 0.13s;
-}
-.mc-dashboard-btn:hover { background: var(--wine-mist); color: var(--wine); border-color: var(--wine-tint); }
-.mc-dashboard-btn.on { background: var(--wine-mist); color: var(--wine); border-color: var(--wine-soft); }
-.mc-dashboard-btn svg { width: 16px; height: 16px; flex-shrink: 0; }
-.mc-dashboard-btn .mc-tb-count {
   background: var(--wine); color: #fff; border-radius: 100px;
   padding: 1px 7px; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
 }
@@ -2693,7 +2670,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -2801,7 +2777,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -2885,7 +2860,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -2974,7 +2948,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -3122,7 +3095,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -3296,7 +3268,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -3451,7 +3422,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -3558,7 +3528,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -3693,7 +3662,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -3776,7 +3744,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -3810,7 +3777,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -3846,7 +3812,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -3883,7 +3848,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -3917,7 +3881,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -4129,7 +4092,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -4245,7 +4207,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -4510,7 +4471,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -4689,7 +4649,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 
@@ -4742,7 +4701,6 @@ button.oracle-cite-chip { border:0; font-family:inherit; cursor:pointer; }
             <a role="menuitem" href="/api/data-backup"><span>⬇ Data backup <small>(Neon)</small></span></a>
           </div>
         </div>
-        <a class="mc-dashboard-btn" href="/research-dashboard" title="Live insights dashboard" aria-label="Open live insights dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 16v-3m5 3V8m5 8v-6"/></svg><span>Dashboard</span></a>
       </div>
     </header>
 

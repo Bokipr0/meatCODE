@@ -3,7 +3,6 @@ from pathlib import Path
 import sys,os,uuid,unittest
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]/'server')]
 import user_research as research
-import research_dashboard as dashboard
 
 
 def payload():
@@ -20,11 +19,6 @@ class ValidationTests(unittest.TestCase):
    p=payload();p.update(change)
    with self.assertRaises(research.InputError):research.validate_chat(p)
   p=payload();p['answer']='a'*64000;research.validate_chat(p)
- def test_transcript_query_is_private_and_bounded(self):
-  self.assertEqual(dashboard.parameters('/api/research/dashboard?minutes=129600','prod'),('prod',129600,50))
-  cid=str(uuid.uuid4());self.assertEqual(dashboard.transcript_parameters('/api/research/transcript?conversation='+cid,'prod'),('prod',cid,0,20))
-  for suffix in ('&limit=21','&after=-1','&after=1&after=2','&session_id=private'):
-   with self.assertRaises(research.InputError):dashboard.transcript_parameters('/api/research/transcript?conversation='+cid+suffix,'prod')
 
 
 @unittest.skipUnless(os.environ.get('USER_RESEARCH_TEST_DB_URL'),'Rollback-only database checks are opt-in.')
@@ -74,12 +68,5 @@ class DatabaseTests(unittest.TestCase):
   research._withdraw(self.cur,'prod',self.sid)
   self.cur.execute('SELECT count(*) FROM user_research.oracle_turns WHERE session_id=%s AND environment=%s',(self.sid,'prod'));self.assertEqual(self.cur.fetchone()[0],0)
   with self.assertRaises(research.WithdrawnError):research._write_chat(self.cur,'prod',self.sid,self.turn)
- def test_whole_conversation_pages_preserve_turn_order_and_environment(self):
-  research._write_chat(self.cur,'prod',self.sid,self.turn)
-  research._write_chat(self.cur,'prod',self.sid,dict(self.turn,turn_id=str(uuid.uuid4()),turn_index=2,status='clarification',answer='Which temperature?'))
-  first=dashboard.transcript(self.cur,'prod',self.turn['conversation_id'],0,1);self.assertTrue(first['has_more']);self.assertEqual(first['next_after'],1)
-  second=dashboard.transcript(self.cur,'prod',self.turn['conversation_id'],first['next_after'],1);self.assertEqual(second['turns'][0]['index'],2);self.assertFalse(second['has_more'])
-  self.assertNotIn(self.sid,str(first))
-  with self.assertRaises(research.InputError):dashboard.transcript(self.cur,'dev',self.turn['conversation_id'])
 
 if __name__=='__main__':unittest.main()
