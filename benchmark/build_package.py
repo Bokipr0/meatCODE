@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 19:00 UTC · Claude (Fable 5.2) for Lior · paths follow the move of the originals into benchmark/; the package is now a snapshot of the folder
+# Last updated: 2026-12-19 19:00 UTC · Claude (Sonnet 5.5, advisory 2) · package lists the 19 Dec scheme PDFs and the type-tags workbook v0.1 · earlier: 2026-12-19 19:00 UTC · Claude (Fable 5.2) for Lior · paths follow the move of the originals into benchmark/; the package is now a snapshot of the folder
 """Build the benchmark package: one zip holding every file of the Oracle benchmark, with 00_START_HERE.md on top.
 
     python3 -m benchmark.build_package            # from the meatCODE folder
@@ -33,10 +33,12 @@ FILES = [
      "Parameter workbook, repo copy: 40 candidates, six recipes, Scoring method tab, Recipe debug (19 Dec) tab", False),
     ("02_parameters", "benchmark/private/parameters/BENCHMARK_PARAMETERS_DRAFT_with_calculation.xlsx",
      "Lior's working copy of the workbook (source of the repo copy; the Include? marks live in the Google Sheet)", True),
-    ("03_scheme_for_readers", "benchmark/private/scheme/BM doc.pdf",
-     "2 pages: first-run pipeline route (icon strip) and the parameter matrix", True),
-    ("03_scheme_for_readers", "benchmark/private/scheme/BM dev doc.pdf",
-     "3 pages: pipeline cards; two tests, question types, draft weights; judge and open items", True),
+    ("02_parameters", "benchmark/private/parameters/benchmark_type_tags_and_weights_DRAFT.xlsx",
+     "Question type tags and draft weights v0.1 (19 Dec, regenerated; applies D24 and D27); holds question texts", True),
+    ("03_scheme_for_readers", "benchmark/private/scheme/BM doc (19 Dec).pdf",
+     "2 pages, version of 19 Dec (40 parameters, D24 to D27): first-run pipeline route and the parameter matrix", True),
+    ("03_scheme_for_readers", "benchmark/private/scheme/BM dev doc (19 Dec).pdf",
+     "3 pages, version of 19 Dec: pipeline cards; two tests, question types, weights v0.1; judge and open items", True),
     ("04_runner_scaffold", "benchmark/README.md",
      "Runner design, D23 search settings, vendor control table, what the 5-answer pilot must verify", False),
     ("04_runner_scaffold", "benchmark/__init__.py", "Package marker", False),
