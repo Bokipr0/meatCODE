@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
+# Last updated: 2026-12-19 23:11 UTC · Claude (Sonnet 5.5, advisory) · FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
 """A stand-in for `anthropic.Anthropic` that replays canned responses in the shape of
 `Message.model_dump(mode="json")`. All text is synthetic (example.org); nothing here is a real answer."""
 from __future__ import annotations
@@ -345,3 +345,155 @@ class FakeDeepInfraServer:
     def __exit__(self, *exc: Any) -> None:
         self._httpd.shutdown()
         self._httpd.server_close()
+
+
+class _FakeVendorServer:
+    """Base for the loopback stand-ins of the OpenAI and Google APIs. `handle(path, headers, body)` returns
+    (status, content_type, payload_bytes, extra_headers); a server-sent stream is returned as a list of (event, json) pairs."""
+
+    def __init__(self, key: str, mode: str, model: str):
+        self.key, self.mode, self.model = key, mode, model
+        self.requests: list[dict[str, Any]] = []
+        self._count = 0
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a: Any) -> None:
+                pass
+
+            def do_POST(self) -> None:
+                n = int(self.headers.get("Content-Length", "0"))
+                try:
+                    body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+                except ValueError:
+                    body = {}
+                outer.requests.append(dict(method="POST", path=self.path, headers=dict(self.headers), body=body))
+                outer._count += 1
+                status, result = outer.handle(self.path, self.headers, body)
+                try:
+                    if isinstance(result, list):                     # a server-sent stream
+                        self.send_response(status)
+                        self.send_header("Content-Type", "text/event-stream")
+                        self.end_headers()
+                        for name, obj in result:
+                            self.wfile.write(("event: %s\ndata: %s\n\n" % (name, json.dumps(obj))).encode("utf-8"))
+                            self.wfile.flush()
+                        return
+                    data = json.dumps(result).encode()
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self._httpd.server_address[1]
+        self.url = "http://127.0.0.1:%d" % self.port
+        self._thread = threading.Thread(target=self._httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+
+    def handle(self, path: str, headers: Any, body: dict[str, Any]) -> tuple[int, Any]:  # pragma: no cover
+        raise NotImplementedError
+
+    def __enter__(self) -> Any:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
+
+
+class FakeOpenAIServer(_FakeVendorServer):
+    """POST /v1/responses as the OpenAI adapter uses it, answered as a server-sent stream that ends with response.completed.
+    `mode`: ok | no_search | truncated | refusal | failed | content_filter | rate_limit (429 once) | server_error | unauthorized |
+    no_final (a stream with no final event) | plain_json (a JSON body although a stream was asked for)."""
+
+    TEXT = "Synthetic OpenAI answer about thiols. A second claim carries a citation."
+
+    def __init__(self, key: str = "o" * 32, mode: str = "ok", model: str = "gpt-6.2-sol"):
+        super().__init__(key, mode, model)
+
+    def _response(self, body: dict[str, Any], status: str = "completed") -> dict[str, Any]:
+        m = self.mode
+        text = self.TEXT
+        start = text.index("A second claim")
+        out: list[dict[str, Any]] = [{"type": "reasoning", "id": "rs_1", "summary": []}]
+        if m != "no_search":
+            out.append({"type": "web_search_call", "id": "ws_1", "status": "completed",
+                        "action": {"type": "search", "query": "synthetic query one",
+                                   "sources": [{"type": "url", "url": "https://example.org/a"}, {"type": "url", "url": "https://example.org/b"}]}})
+            out.append({"type": "web_search_call", "id": "ws_2", "status": "completed", "action": {"type": "open_page", "url": "https://example.org/a"}})
+        if m == "refusal":
+            content: list[dict[str, Any]] = [{"type": "refusal", "refusal": "I cannot help with that."}]
+        else:
+            content = [{"type": "output_text", "text": text, "annotations": [
+                {"type": "url_citation", "start_index": start, "end_index": len(text), "url": "https://example.org/a", "title": "Synthetic page A"}]}]
+        out.append({"type": "message", "id": "msg_1", "status": "completed", "role": "assistant", "content": content})
+        resp: dict[str, Any] = {"id": "resp_fake", "object": "response", "status": status, "model": body.get("model", self.model),
+                                "output": out, "error": None, "incomplete_details": None,
+                                "usage": {"input_tokens": 24000, "input_tokens_details": {"cached_tokens": 4000}, "output_tokens": 3000,
+                                          "output_tokens_details": {"reasoning_tokens": 2000}, "total_tokens": 27000}}
+        if m == "truncated":
+            resp["status"], resp["incomplete_details"] = "incomplete", {"reason": "max_output_tokens"}
+        elif m == "content_filter":
+            resp["status"], resp["incomplete_details"] = "incomplete", {"reason": "content_filter"}
+        elif m == "failed":
+            resp["status"], resp["error"], resp["output"] = "failed", {"code": "server_error", "message": "synthetic failure"}, []
+        return resp
+
+    def handle(self, path: str, headers: Any, body: dict[str, Any]) -> tuple[int, Any]:
+        if self.mode == "unauthorized" or headers.get("Authorization") != "Bearer " + self.key:
+            return 401, {"error": {"message": "Incorrect API key provided"}}
+        if self.mode == "server_error":
+            return 500, {"error": {"message": "boom"}}
+        if self.mode == "rate_limit" and self._count == 1:
+            return 429, {"error": {"message": "Rate limit reached"}}
+        resp = self._response(body)
+        if self.mode == "plain_json":
+            return 200, resp
+        created = dict(resp, status="in_progress", output=[], usage=None)
+        events: list[tuple[str, Any]] = [("response.created", {"type": "response.created", "response": created})]
+        if self.mode != "no_final":
+            kind = {"incomplete": "response.incomplete", "failed": "response.failed"}.get(resp["status"], "response.completed")
+            events.append((kind, {"type": kind, "response": resp}))
+        return 200, events
+
+
+class FakeGoogleServer(_FakeVendorServer):
+    """POST /v1beta/interactions as the Google adapter uses it (key in x-goog-api-key, header Api-Revision 2026-05-20).
+    `mode`: ok | no_search | incomplete | failed | redirect | empty_answer | bad_shape | rate_limit (429 once) | unauthorized."""
+
+    TEXT = "Synthetic Gemini answer about thiols. A second claim carries a citation."
+
+    def __init__(self, key: str = "g" * 32, mode: str = "ok", model: str = "gemini-4-carbon"):
+        super().__init__(key, mode, model)
+
+    def handle(self, path: str, headers: Any, body: dict[str, Any]) -> tuple[int, Any]:
+        if self.mode == "unauthorized" or headers.get("x-goog-api-key") != self.key:
+            return 403, {"error": {"message": "API key not valid"}}
+        if headers.get("Api-Revision") != "2026-05-20":
+            return 400, {"error": {"message": "Unknown Api-Revision"}}
+        if self.mode == "rate_limit" and self._count == 1:
+            return 429, {"error": {"message": "Resource exhausted"}}
+        if self.mode == "bad_shape":
+            return 200, {"id": "x", "status": "completed", "outputs": []}
+        m, text = self.mode, self.TEXT
+        start = text.index("A second claim")
+        url = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AbCd" if m == "redirect" else "https://example.org/g"
+        steps: list[dict[str, Any]] = [{"type": "thought", "summary": [{"type": "text", "text": "thinking"}], "signature": "sig"}]
+        if m != "no_search":
+            steps.append({"type": "google_search_call", "arguments": {"queries": ["synthetic query one", "synthetic query two"]}})
+            steps.append({"type": "google_search_result", "call_id": "search_001", "result": [{"search_suggestions": "<div>widget</div>"}]})
+        blocks: list[dict[str, Any]] = [] if m == "empty_answer" else [
+            {"type": "text", "text": text, "annotations": [
+                {"type": "url_citation", "url": url, "title": "example.org", "start_index": start, "end_index": len(text)}]}]
+        steps.append({"type": "model_output", "content": blocks})
+        status = {"incomplete": "incomplete", "failed": "failed"}.get(m, "completed")
+        resp: dict[str, Any] = {"id": "v1_fake", "object": "interaction", "status": status, "model": body.get("model", self.model),
+                                "steps": steps, "usage": {"total_tokens": 8400, "total_input_tokens": 6000, "total_output_tokens": 900,
+                                                          "total_thought_tokens": 1500}}
+        if m == "failed":
+            resp["error"] = {"message": "synthetic failure"}
+        return 200, resp
