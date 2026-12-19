@@ -1,9 +1,15 @@
-# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5, advisory) · new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
+# Last updated: 2026-12-19 23:20 UTC · Claude (Sonnet 5.5, advisory) · FakeOracleServer added (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
 """A stand-in for `anthropic.Anthropic` that replays canned responses in the shape of
 `Message.model_dump(mode="json")`. All text is synthetic (example.org); nothing here is a real answer."""
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
+import re
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Optional
 
 
@@ -104,3 +110,138 @@ class FakeAPIError(Exception):
     def __init__(self, status_code: int, message: str = "fake error"):
         super().__init__(message)
         self.status_code = status_code
+
+
+class FakeOracleServer:
+    """A stand-in for the local MeatCODE Oracle on its benchmark path (server/oracle_benchmark.py): the same routes, the same
+    server-sent events for the classic route and the same JSON for the graph route. All text is synthetic. Used by the tests and
+    by `run_pilot` dry runs; it listens on 127.0.0.1 only.
+
+    `mode` picks one behaviour: ok | no_report | error_event | truncated | wrong_model | persona_mismatch | partial | cap |
+    graph_ask | reset | slow. `requests` records every request; `max_in_flight` the largest number at once."""
+
+    def __init__(self, token: str = "t" * 40, mode: str = "ok", model: str = "claude-sonnet-5-5", graph_ready: bool = True,
+                 env: str = "dev"):
+        self.token, self.mode, self.model, self.graph_ready, self.env = token, mode, model, graph_ready, env
+        self.requests: list[dict[str, Any]] = []
+        self.max_in_flight = 0
+        self._in_flight = 0
+        self._lock = threading.Lock()
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a: Any) -> None:
+                pass
+
+            def _json(self, code: int, obj: Any) -> None:
+                data = json.dumps(obj).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self) -> None:
+                outer.requests.append(dict(method="GET", path=self.path, headers=dict(self.headers), body=None))
+                if self.path == "/api/version":
+                    return self._json(200, {"env": outer.env, "commit": "fake0001abcd", "commit_full": "fake0001abcd" + "0" * 28})
+                if self.path == "/api/health":
+                    return self._json(200, {"ok": True, "db": True, "answer_model": outer.model})
+                if self.headers.get("X-Benchmark-Token") != outer.token:
+                    return self._json(401, {"error": "sign_in_required"})
+                return self._json(200, {"ready": outer.graph_ready, "source": "hosted_lightrag_graph", "retrieval": "lightrag_query",
+                                        "graph_version": "fake-graph-v1", "papers": 5})
+
+            def do_POST(self) -> None:
+                if outer.mode == "reset":                       # what the real gate can do to a POST with a body and a wrong token
+                    self.connection.close()
+                    return
+                n = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(n).decode("utf-8") if n else ""
+                try:
+                    body = json.loads(raw or "{}")
+                except ValueError:
+                    body = {}
+                outer.requests.append(dict(method="POST", path=self.path, headers=dict(self.headers), body=body))
+                with outer._lock:
+                    outer._in_flight += 1
+                    outer.max_in_flight = max(outer.max_in_flight, outer._in_flight)
+                try:
+                    self._post(body)
+                finally:
+                    with outer._lock:
+                        outer._in_flight -= 1
+
+            def _post(self, body: dict[str, Any]) -> None:
+                if self.headers.get("X-Benchmark-Token") != outer.token:
+                    return self._json(401, {"error": "sign_in_required"})
+                if outer.mode == "partial":
+                    return self._json(501, {"error": "The partial-corpus cell is not available yet."})
+                if outer.mode == "cap":
+                    return self._json(429, {"error": "The daily benchmark cap is reached."})
+                if outer.mode == "slow":
+                    time.sleep(1.0)
+                bm = body.get("benchmark") or {}
+                extra = (bm.get("system_extra") or "").strip()
+                sha = hashlib.sha256(("changed" if outer.mode == "persona_mismatch" else extra).encode("utf-8")).hexdigest()
+                is_graph = self.path.endswith("/graph-oracle/ask")
+                model = "claude-other-model" if outer.mode == "wrong_model" else outer.model
+                report = {"schema": 1, "run_id": bm.get("run_id"), "cell": bm.get("cell"), "commit": "fake0001abcd",
+                          "settings": {"model": outer.model, "max_tokens": 12000, "effort": "high"},
+                          "calls": [{"kind": "graph-model" if is_graph else "answer", "requested_model": outer.model, "model": model,
+                                     "max_tokens": 12000, "input_tokens": 1000, "output_tokens": 500,
+                                     "stop_reason": "max_tokens" if outer.mode == "truncated" else "end_turn"}],
+                          "timings": {"first_chunk_s": 0.2, "last_chunk_s": 1.1, "total_s": 1.2},
+                          "sources": [] if is_graph else [{"id": 101, "passage_sha256": ["a" * 64]}, {"id": 102, "passage_sha256": []}],
+                          "used_fallback": False, "grounded": True, "consensus": False,
+                          "echo": {"history_turns": 0, "memory": False, "files": 0, "guided": False,
+                                   "system_extra_chars": len(extra), "system_extra_sha256": sha}}
+                if is_graph:
+                    session = self.headers.get("X-KG-Session", "")
+                    if not re.fullmatch(r"[a-zA-Z0-9_-]{30,100}", session):
+                        return self._json(400, {"error": "A valid browser session is required."})
+                    if outer.mode == "graph_ask":
+                        return self._json(200, {"ask": {"question": "Which aspect?", "options": []}, "answer": None, "benchmark": report})
+                    out = {"answer": "Synthetic graph answer about thiols.", "source": "knowledge_graph_only",
+                           "evidence": [{"id": "n1", "title": "Synthetic paper A", "doi": "10.1234/synthetic.a"}, {"id": "n2", "name": "An entity"}]}
+                    if outer.mode != "no_report":
+                        out["benchmark"] = report
+                    return self._json(200, out)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+
+                def send(event: str, data: str) -> None:
+                    payload = "event: %s\n%s\n\n" % (event, "\n".join("data: " + line for line in str(data).split("\n")))
+                    self.wfile.write(payload.encode("utf-8"))
+                    self.wfile.flush()
+                send("status", "retrieving")
+                send("sources", json.dumps([{"id": 101, "title": "Synthetic paper A", "year": 2020, "journal": "J", "doi": "10.1234/Synthetic.A",
+                                             "url": None, "full_text": True},
+                                            {"id": 102, "title": "Synthetic paper B", "year": 2019, "journal": "J", "doi": None, "url": None,
+                                             "full_text": False}]))
+                send("status", "answering")
+                send("chunk", "We read this as: a synthetic question. ")
+                send("chunk", "Synthetic answer about thiols [101].")
+                send("answer_section", '{"section":"detail"}')
+                send("chunk", "Detail with a second source [102].")
+                if outer.mode == "error_event":
+                    return send("error", "The MeatCODE Oracle is unavailable right now.")
+                if outer.mode != "no_report":
+                    send("benchmark", json.dumps(report))
+                send("done", "")
+
+        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._httpd.daemon_threads = True
+
+    @property
+    def url(self) -> str:
+        return "http://127.0.0.1:%d" % self._httpd.server_address[1]
+
+    def __enter__(self) -> "FakeOracleServer":
+        threading.Thread(target=self._httpd.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
