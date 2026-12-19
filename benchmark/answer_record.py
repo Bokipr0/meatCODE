@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5, advisory) · new: common answer record for the benchmark runner (WP3/WP8 scaffold)
+# Last updated: 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · repetition number in the record and the trace seed (D33: three repetitions); schema 2 · earlier 2026-12-19: common answer record for the benchmark runner (WP3/WP8 scaffold)
 """One record per answer, the same shape for every vendor and for the MeatCODE cells.
 
 Design rules (BENCHMARK_DEV_BRIEF.md, 6C.2, 6C.7, D21, D23):
@@ -6,8 +6,9 @@ Design rules (BENCHMARK_DEV_BRIEF.md, 6C.2, 6C.7, D21, D23):
   * every search query and every source the vendor reports is kept, plus the vendor's own
     billed search count, so a gap between "logged" and "billed" is visible;
   * the question text is NOT stored here (only its id), so a record can be shared without it;
-  * a cell is (arm, vendor, model, level); the trace id is derived from run + cell + question,
-    so a Langfuse trace can always be found again.
+  * a cell is (arm, vendor, model, level); the trace id is derived from run + cell + question + repetition,
+    so a Langfuse trace can always be found again and the three repetitions of one question in one cell
+    (D33) keep apart. A scorer groups the repetitions by (question_id, cell_id).
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 from urllib.parse import urlparse
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2   # 2: adds `repetition` (1-based)
 
 _DOI_RE = re.compile(r"10\.\d{4,9}/[^\s\"<>?#]+", re.I)
 
@@ -36,8 +37,8 @@ def cell_id(arm: str, vendor: str, model: str, level: str) -> str:
     return f"{arm}:{vendor}:{model}:{level}"
 
 
-def trace_seed(run_id: str, cell: str, question_id: str) -> str:
-    return f"{run_id}|{cell}|{question_id}"
+def trace_seed(run_id: str, cell: str, question_id: str, repetition: int = 1) -> str:
+    return f"{run_id}|{cell}|{question_id}|rep{int(repetition)}"
 
 
 def domain_of(url: str) -> str:
@@ -94,6 +95,7 @@ class AnswerRecord:
     trace_id: str
     started_at: str
     schema_version: int = SCHEMA_VERSION
+    repetition: int = 1         # 1-based; each (question, cell) is answered once per repetition, each in a blank chat (D25, D33)
     model_returned: str = ""
     status: str = "ok"          # ok | truncated | failed
     stop_reason: str = ""

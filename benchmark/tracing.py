@@ -40,6 +40,7 @@ class AnswerContext:
     settings: dict[str, Any] = field(default_factory=dict)
     question_text: str = ""
     system_text: str = ""
+    repetition: int = 1
 
 
 class AnswerHandle:
@@ -141,9 +142,9 @@ class LangfuseTracer:
         try:
             stack.enter_context(self._propagate(
                 session_id=ctx.run_id,
-                tags=[ctx.arm, ctx.vendor, f"level:{ctx.level}"],
-                trace_name=f"{ctx.cell}|{ctx.question_id}",
-                metadata={"cell": ctx.cell, "question_id": ctx.question_id, "model": ctx.model},
+                tags=[ctx.arm, ctx.vendor, f"level:{ctx.level}", f"rep:{ctx.repetition}"],
+                trace_name=f"{ctx.cell}|{ctx.question_id}|rep{ctx.repetition}",
+                metadata={"cell": ctx.cell, "question_id": ctx.question_id, "model": ctx.model, "repetition": ctx.repetition},
             ))
             root = stack.enter_context(self._lf.start_as_current_observation(
                 trace_context={"trace_id": ctx.trace_id}, name="answer", as_type="span",

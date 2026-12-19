@@ -194,8 +194,8 @@ class OracleAdapter:
         self.client, self.cell, self.raw_dir = client, cell, Path(raw_dir)
         self._sleep, self._clock = sleep, clock
 
-    def trace_id(self, run_id: str, question_id: str) -> str:
-        return trace_id_for(trace_seed(run_id, self.cell.cell, question_id))
+    def trace_id(self, run_id: str, question_id: str, repetition: int = 1) -> str:
+        return trace_id_for(trace_seed(run_id, self.cell.cell, question_id, repetition))
 
     def _save(self, name: str, text: str) -> tuple[str, str]:
         self.raw_dir.mkdir(parents=True, exist_ok=True)
@@ -204,8 +204,9 @@ class OracleAdapter:
         return str(path), sha256_text(text)
 
     # ---- one answer -------------------------------------------------------------------------------------------------
-    def answer(self, *, run_id: str, question_id: str, question_text: str, system_text: Optional[str] = None) -> AnswerRecord:
-        cell, trace_id = self.cell, self.trace_id(run_id, question_id)
+    def answer(self, *, run_id: str, question_id: str, question_text: str, system_text: Optional[str] = None,
+               repetition: int = 1) -> AnswerRecord:
+        cell, trace_id = self.cell, self.trace_id(run_id, question_id, repetition)
         started = datetime.now(timezone.utc).isoformat(timespec="seconds")
         t0 = self._clock()
         persona = (system_text or "").strip()
@@ -213,7 +214,7 @@ class OracleAdapter:
                                                          "system_extra": persona, "consensus": False}}
         headers = {"X-KG-Session": secrets.token_urlsafe(32)} if cell.kind == "graph" else {}   # blank session every time
         rec = AnswerRecord(run_id=run_id, cell_id=cell.cell, arm=ARM, vendor=VENDOR, model_requested=cell.model, level=cell.level,
-                           question_id=question_id, trace_id=trace_id, started_at=started)
+                           question_id=question_id, trace_id=trace_id, started_at=started, repetition=repetition)
         paths: list[str] = []
         hashes: list[str] = []
         p, h = self._save(f"{trace_id}.request.json", json.dumps(body, ensure_ascii=False, indent=1))   # no token, no header

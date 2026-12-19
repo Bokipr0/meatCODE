@@ -198,7 +198,7 @@ def cost_usd(model: str, usage: dict[str, int], billed_searches: Optional[int]) 
 def build_record(cell: AnthropicCell, run_id: str, question_id: str, segments: list[dict[str, Any]],
                  *, started_at: str, latency_s: float, attempts: int, trace_id: str,
                  raw_paths: Optional[list[str]] = None, raw_sha256: Optional[list[str]] = None,
-                 errors: Optional[list[str]] = None) -> AnswerRecord:
+                 errors: Optional[list[str]] = None, repetition: int = 1) -> AnswerRecord:
     parsed = parse_segments(segments)
     last = segments[-1] if segments else {}
     stop = str(last.get("stop_reason") or "")
@@ -206,7 +206,7 @@ def build_record(cell: AnthropicCell, run_id: str, question_id: str, segments: l
               "pause_turn": "paused"}.get(stop, "failed" if not segments else "ok")
     rec = AnswerRecord(
         run_id=run_id, cell_id=cell.cell, arm=ARM, vendor=VENDOR, model_requested=cell.model, level=cell.level,
-        question_id=question_id, trace_id=trace_id, started_at=started_at,
+        question_id=question_id, trace_id=trace_id, started_at=started_at, repetition=repetition,
         model_returned=str(last.get("model") or ""), status=status, stop_reason=stop,
         segments=len(segments), attempts=attempts, latency_s=round(latency_s, 3),
         answer_text=parsed["answer"], pre_search_text=parsed["pre"],
@@ -244,8 +244,8 @@ class AnthropicSearchAdapter:
         self.client, self.cell, self.raw_dir = client, cell, Path(raw_dir)
         self._sleep, self._clock = sleep, clock
 
-    def trace_id(self, run_id: str, question_id: str) -> str:
-        return trace_id_for(trace_seed(run_id, self.cell.cell, question_id))
+    def trace_id(self, run_id: str, question_id: str, repetition: int = 1) -> str:
+        return trace_id_for(trace_seed(run_id, self.cell.cell, question_id, repetition))
 
     def _call(self, req: dict[str, Any]) -> tuple[Any, int]:
         """One streamed API call with a small retry loop that counts its attempts."""
@@ -272,8 +272,8 @@ class AnthropicSearchAdapter:
         return str(path), sha256_text(text)
 
     def answer(self, *, run_id: str, question_id: str, question_text: str,
-               system_text: Optional[str] = None) -> AnswerRecord:
-        trace_id = self.trace_id(run_id, question_id)
+               system_text: Optional[str] = None, repetition: int = 1) -> AnswerRecord:
+        trace_id = self.trace_id(run_id, question_id, repetition)
         started = datetime.now(timezone.utc).isoformat(timespec="seconds")
         t0 = self._clock()
         req = build_request(self.cell, question_text, system_text)
@@ -304,7 +304,7 @@ class AnthropicSearchAdapter:
             errors.append(f"{type(exc).__name__}: {str(exc)[:300]}")
         rec = build_record(self.cell, run_id, question_id, segments, started_at=started,
                            latency_s=self._clock() - t0, attempts=attempts, trace_id=trace_id,
-                           raw_paths=paths, raw_sha256=hashes, errors=errors)
+                           raw_paths=paths, raw_sha256=hashes, errors=errors, repetition=repetition)
         if errors and not segments:
             rec.status = "failed"
         return rec
