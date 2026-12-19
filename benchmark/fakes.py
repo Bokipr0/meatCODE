@@ -168,6 +168,8 @@ class FakeOracleServer:
                     outer.max_in_flight = max(outer.max_in_flight, outer._in_flight)
                 try:
                     self._post(body)
+                except (BrokenPipeError, ConnectionResetError):      # the client gave up (a timeout test): nothing to tell it
+                    pass
                 finally:
                     with outer._lock:
                         outer._in_flight -= 1
