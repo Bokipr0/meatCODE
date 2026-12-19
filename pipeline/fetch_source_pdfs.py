@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-# Last updated: 2026-11-30 UTC · Claude (Fable 5.2) · NEW — fetch the full-text PDF of every source and store it in Neon
+# Last updated: 2026-12-19 UTC · Claude (Haiku 5.5) · adds OpenAlex (every open-access location, no email needed), an exact title+year DOI match for DOI-less sources, and --no-db runs that fill the local cache from a sources export · 2026-11-30 UTC · Claude (Fable 5.2) · NEW — fetch the full-text PDF of every source and store it in Neon
 """Fetch the full-text PDF of each row in `sources` and store it in Neon, one row per source.
 
 What it does
   1. Reads every source (id, DOI, URL) from the chosen branch(es): dev, prod or both.
   2. For each one, looks for a PDF you are allowed to hold:
-       open access   Unpaywall (by DOI) and Europe PMC — free copies that carry a licence
+       open access   OpenAlex (every open-access location it knows: publisher, PubMed Central, arXiv, repositories, with
+                     each licence), Europe PMC, and Unpaywall when --email is given. A source with no DOI is matched to
+                     OpenAlex only on an exact title and year, and only when that gives exactly one work.
        institutional only with --university: the publisher's own PDF, reachable because you run this from your
                      university network / VPN, plus the Elsevier and Wiley text-mining APIs when you supply their keys
   3. Checks the download really is a PDF, extracts its text when a PDF library is installed, and saves it
@@ -110,6 +112,8 @@ class Http:
     def __init__(self, email="", delay=1.5, timeout=20, opener=None, sleep=time.sleep, clock=time.monotonic):
         self.agent = "MeatCODE-source-pdfs/1 (research corpus; %s)" % ("mailto:" + email if email else "no contact given")
         self.delay, self.timeout, self.sleep, self.clock = delay, timeout, sleep, clock
+        # OpenAlex allows about ten requests a second for metadata, so its lookups need far less than the publisher delay
+        self.host_delay = {"api.openalex.org": min(delay, 0.2)}
         self.opener = opener or urllib.request.build_opener()
         self.last = {}
         self.deadline = None             # wall-clock limit for the source being handled (set by process)
@@ -119,7 +123,7 @@ class Http:
         return self.deadline is not None and self.clock() > self.deadline
 
     def _wait(self, host):
-        gap = self.delay - (self.clock() - self.last.get(host, -1e9))
+        gap = self.host_delay.get(host, self.delay) - (self.clock() - self.last.get(host, -1e9))
         if gap > 0:
             self.sleep(gap)
         self.last[host] = self.clock()
@@ -190,10 +194,13 @@ class Candidate:
 @dataclass
 class Lookup:
     doi: str = ""
-    is_oa: bool | None = None        # None = Unpaywall was not asked / did not know this DOI
+    is_oa: bool | None = None        # None = no service said (OpenAlex and Unpaywall both answer for most DOIs)
     oa_status: str = ""
     candidates: list = field(default_factory=list)
     notes: list = field(default_factory=list)
+    title: str = ""                  # the source's title, for matching a DOI-less source to OpenAlex
+    year: object = None
+    openalex_id: str = ""
 
 
 def unpaywall(http, doi, email, lookup):
@@ -260,6 +267,63 @@ def europepmc(http, doi, url, lookup):
         lookup.notes.append("europepmc: not in the open-access subset")
 
 
+def norm_title(text):
+    """Lower-case letters and digits only: the comparison key for titles."""
+    return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
+
+
+def openalex(http, doi, lookup):
+    """Every open-access location OpenAlex knows for the DOI (no account or email needed). Direct PDF links first;
+    OpenAlex lists repository copies (PubMed Central, arXiv, institutional repositories) as well as publisher copies.
+    Its licence field is kept with each location. Landing pages are read for their PDF link, as elsewhere."""
+    status, work = http.get_json("https://api.openalex.org/works/https://doi.org/%s" % urllib.parse.quote(doi, safe="/"))
+    if status != 200 or not isinstance(work, dict):
+        lookup.notes.append("openalex: %s" % ("DOI unknown" if status == 404 else "HTTP %s" % status))
+        return
+    oa = work.get("open_access") or {}
+    if lookup.is_oa is None and "is_oa" in oa:
+        lookup.is_oa = bool(oa.get("is_oa"))
+    lookup.oa_status = lookup.oa_status or str(oa.get("oa_status") or "")
+    lookup.openalex_id = str(work.get("id") or "")
+    lookup.title = lookup.title or str(work.get("title") or "")
+    lookup.year = lookup.year or work.get("publication_year")
+    known, before = {c.url for c in lookup.candidates}, len(lookup.candidates)
+    for loc in [work.get("best_oa_location")] + list(work.get("locations") or []):
+        if not isinstance(loc, dict) or loc.get("is_oa") is False:
+            continue
+        host = re.sub(r"[^a-z0-9]+", "-", str((loc.get("source") or {}).get("display_name") or "unknown").lower()).strip("-")[:40]
+        for url, landing in ((loc.get("pdf_url"), False), (loc.get("landing_page_url"), True)):
+            if url and str(url).startswith("http") and url not in known:
+                known.add(url)
+                lookup.candidates.append(Candidate(url, "openalex/" + host, "open_access", str(loc.get("license") or ""),
+                                                   lookup.oa_status, landing=landing))
+    if len(lookup.candidates) == before:
+        lookup.notes.append("openalex: no open-access location")
+
+
+def openalex_by_title(http, source, lookup):
+    """For a source with no DOI: the OpenAlex work with exactly the same title and year, and its DOI.
+    Strict on purpose: a wrong paper attached to a source is worse than no PDF at all."""
+    title = str(source.get("name") or "").strip()
+    if len(norm_title(title)) < 25:
+        lookup.notes.append("title too short to match")
+        return
+    status, data = http.get_json("https://api.openalex.org/works?" + urllib.parse.urlencode({"search": title, "per-page": 10}))
+    if status != 200 or not isinstance(data, dict):
+        lookup.notes.append("openalex title search: HTTP %s" % status)
+        return
+    year = str(source.get("year") or "")
+    hits = [w for w in (data.get("results") or []) if isinstance(w, dict) and norm_title(w.get("title")) == norm_title(title)
+            and (not year or str(w.get("publication_year") or "") == year)]
+    if len(hits) != 1:
+        lookup.notes.append("openalex title search: %d exact title+year match(es)" % len(hits))
+        return
+    doi = normalize_doi(hits[0].get("doi"))
+    if doi:
+        lookup.doi = doi
+        lookup.notes.append("DOI found by exact title and year")
+
+
 def institutional(doi, source_url, env, lookup):
     """Routes that rely on YOUR subscription. Added only with --university."""
     basis = "open_access" if lookup.is_oa else "institutional"
@@ -287,10 +351,14 @@ def pdf_link_in(html, base):
 
 def find(http, source, env, email, university):
     """Everything worth trying for one source, best first: open access before anything institutional."""
-    lookup = Lookup(doi=normalize_doi(source.get("doi"), source.get("url")))
+    lookup = Lookup(doi=normalize_doi(source.get("doi"), source.get("url")), title=str(source.get("name") or ""), year=source.get("year"))
     by_link = europepmc_ref(source.get("url")) is not None
     if by_link:                                               # a Europe PMC-only source: ask Europe PMC first, it may know the DOI
         europepmc(http, lookup.doi, source.get("url"), lookup)
+    if not lookup.doi:                                        # no DOI anywhere: an exact title and year match may supply one
+        openalex_by_title(http, source, lookup)
+    if lookup.doi:
+        openalex(http, lookup.doi, lookup)
     unpaywall(http, lookup.doi, email, lookup)
     if not by_link:
         europepmc(http, lookup.doi, None, lookup)
@@ -379,6 +447,46 @@ def cache_put(cache_dir, source_id, data, info):
     cache_dir.mkdir(parents=True, exist_ok=True)
     (cache_dir / ("%d.pdf" % source_id)).write_bytes(data)
     (cache_dir / ("%d.json" % source_id)).write_text(json.dumps(info, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+# ─── cache-only runs (--no-db): the same cache, sources read from a JSON export instead of Neon ───────────────────
+FAILURES_FILE = "failures.json"
+
+
+def cache_note_failure(cache_dir, source_id, status, detail):
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    path = cache_dir / FAILURES_FILE
+    book = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    book[str(source_id)] = {"status": status, "detail": (detail or "")[:500], "epoch": time.time()}
+    path.write_text(json.dumps(book, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+def cache_failures(cache_dir):
+    path = cache_dir / FAILURES_FILE
+    try:
+        book = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except ValueError:
+        return {}
+    return {int(k): (v.get("status", ""), v.get("detail", ""), float(v.get("epoch", 0))) for k, v in book.items()}
+
+
+def recent(failures, days):
+    """{source id: (status, detail)} for failures newer than `days`. 0 means nothing counts as recent: always retry."""
+    if not days:
+        return {}
+    cutoff = time.time() - days * 86400
+    return {sid: (status, detail) for sid, (status, detail, when) in failures.items() if when >= cutoff}
+
+
+def load_sources_file(path):
+    """(sources by id, ids already stored in Neon, failures {id: (status, detail, epoch)}) from a JSON export of `sources`."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    sources = {int(s["id"]): {"id": int(s["id"]), "doi": s.get("doi") or "", "url": s.get("url") or "",
+                              "name": s.get("name") or "", "year": s.get("year")} for s in data["sources"]}
+    stored = {int(s["id"]) for s in data["sources"] if s.get("stored")}
+    failures = {int(k): (v.get("status", ""), v.get("detail", ""), float(v.get("epoch", 0)))
+                for k, v in (data.get("attempts") or {}).items()}
+    return sources, stored, failures
 
 
 # ─── Neon ────────────────────────────────────────────────────────────────────
@@ -544,7 +652,7 @@ def process(source, branches, http, options, env, log=print):
                         "license": cand.license, "oa_status": cand.oa_status or lookup.oa_status, "origin": cand.origin,
                         "pdf_url": cand.url, "page_count": pages, "full_text": text, "fetched_at": datetime.now(timezone.utc).isoformat()}
                 cache_put(options.cache_dir, sid, data, info)
-    elif not options.apply:
+    elif not options.apply or not branches:
         row.update(status="cached", access_basis=info["access_basis"], origin=info["origin"], bytes=len(data))
         return row
     if data is None:
@@ -552,6 +660,8 @@ def process(source, branches, http, options, env, log=print):
             for branch in branches.values():                   # remembered WITH the mode, so a later --university run still tries
                 getattr(branch, "fresh", lambda: None)()
                 branch.note_failure(sid, row["status"], (UNIVERSITY_TAG if options.university else "") + (row["detail"] or ""))
+            if not branches:                                   # cache-only run: remember the failure in the cache folder instead
+                cache_note_failure(options.cache_dir, sid, row["status"], (UNIVERSITY_TAG if options.university else "") + (row["detail"] or ""))
         return row
     if info["access_basis"] == "institutional" and not options.university:
         row.update(status="skipped_private", access_basis="institutional", origin=info["origin"],
@@ -559,6 +669,9 @@ def process(source, branches, http, options, env, log=print):
         return row
     row.update(status="stored", access_basis=info["access_basis"], origin=info["origin"], bytes=len(data),
                pages=info.get("page_count") or "", license=info.get("license") or "", doi=info.get("doi") or row["doi"])
+    if not branches:                                           # cache-only run: saved on disk, not yet written to a database
+        row.update(status="downloaded", detail="saved to the local cache; not yet attached in a database")
+        return row
     written = []
     for name, branch in branches.items():
         getattr(branch, "fresh", lambda: None)()
@@ -597,6 +710,9 @@ def parse_args(argv=None):
     p.add_argument("--no-text", dest="text", action="store_false", help="do not extract the text of each PDF")
     p.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE, help="where PDFs are kept on disk (default data/source_pdfs)")
     p.add_argument("--yes-prod", action="store_true", help="skip the typed confirmation before writing to production")
+    p.add_argument("--no-db", action="store_true", help="no database connection: sources come from --sources-file and PDFs go to --cache-dir only "
+                                                       "(attach them later with a normal run, which downloads nothing it already has)")
+    p.add_argument("--sources-file", type=Path, default=None, help="JSON export of the sources table, used with --no-db")
     return p.parse_args(argv)
 
 
@@ -605,34 +721,46 @@ def main(argv=None, environ=None, connector=None, http=None, ask=input, log=prin
     env = dict(os.environ if environ is None else environ)
     names = ["dev", "prod"] if options.env == "both" else [options.env]
     if not options.email:
-        log("Note: no --email, so Unpaywall (the main source of open-access copies) is skipped.")
+        log("Note: no --email, so Unpaywall is skipped. OpenAlex and Europe PMC still run; they need no contact address.")
     if options.apply and "prod" in names and not options.yes_prod:
         if ask("This will WRITE PDFs to the PRODUCTION database. Type PROD to continue: ").strip() != "PROD":
             log("Stopped. Nothing was written.")
             return 1
-    branches = connect(names, env, connector=connector)
     http = http or Http(email=options.email, delay=options.delay)
-    reference = branches[names[0]]
-    sources = reference.sources()
+    if options.no_db:
+        if not options.sources_file:
+            raise SystemExit("--no-db needs --sources-file (a JSON export of the sources table)")
+        sources, stored_ids, file_failures = load_sources_file(options.sources_file)
+        branches, names, stored = {}, [], {}
+        failed = {} if options.refresh else recent({**file_failures, **cache_failures(options.cache_dir)}, options.retry_failed_after_days)
+    else:
+        branches = connect(names, env, connector=connector)
+        reference = branches[names[0]]
+        sources = reference.sources()
+        stored_ids = set()
+        if options.apply:
+            for branch in branches.values():
+                branch.ensure_schema()
+        stored = {name: branch.stored() for name, branch in branches.items()}
+        failed = {} if options.refresh or not options.retry_failed_after_days else reference.failed(options.retry_failed_after_days)
     wanted = {int(x) for x in options.ids.split(",") if x.strip().isdigit()}
     if wanted:
         sources = {sid: s for sid, s in sources.items() if sid in wanted}
-    if options.apply:
-        for branch in branches.values():
-            branch.ensure_schema()
-    stored = {name: branch.stored() for name, branch in branches.items()}
-    failed = {} if options.refresh or not options.retry_failed_after_days else reference.failed(options.retry_failed_after_days)
-    log("%s · %d sources · branches: %s · %s%s" % (VERSION, len(sources), "+".join(names),
-        "APPLY (download + write)" if options.apply else "REPORT ONLY (nothing downloaded or written)",
+
+    def is_stored(sid):
+        return sid in stored_ids if options.no_db else all(sid in stored[name] for name in names)
+
+    log("%s · %d sources · %s · %s%s" % (VERSION, len(sources), ("branches: " + "+".join(names)) if names else "no database (local cache only)",
+        "APPLY (download + write)" if options.apply and names else "APPLY (download to the cache)" if options.apply else "REPORT ONLY (nothing downloaded or written)",
         " · university access ON" if options.university else ""))
     rows, done = [], 0
-    have = sum(1 for sid in sources if all(sid in stored[name] for name in names))
+    have = sum(1 for sid in sources if is_stored(sid))
     skip = sum(1 for sid in sources if sid in failed)
     log("Already stored: %d (skipped) · failed recently: %d · left to try: about %d%s" % (
         have, skip, max(0, len(sources) - have - skip), (" · this run stops after %d" % options.limit) if options.limit else ""))
     try:
         for sid, source in sources.items():
-            if not options.refresh and all(sid in stored[name] for name in names):
+            if not options.refresh and is_stored(sid):
                 rows.append({"source_id": sid, "doi": normalize_doi(source.get("doi"), source.get("url")), "status": "already_stored"})
                 continue
             if sid in failed and (not options.university or failed[sid][1].startswith(UNIVERSITY_TAG)):

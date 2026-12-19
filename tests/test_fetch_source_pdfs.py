@@ -1,4 +1,4 @@
-# Last updated: 2026-11-30 UTC · Claude (Fable 5.2) · pipeline/fetch_source_pdfs.py — lookups, download rules, safety (no network, no database)
+# Last updated: 2026-12-19 UTC · Claude (Haiku 5.5) · adds OpenAlex lookup, exact title+year match and cache-only (--no-db) run tests · 2026-11-30 UTC · Claude (Fable 5.2) · pipeline/fetch_source_pdfs.py — lookups, download rules, safety (no network, no database)
 import email.message
 import io
 import json
@@ -322,6 +322,97 @@ class SafetyTests(unittest.TestCase):
         self.assertRegex(sql, r"VIEW source_pdfs_shareable AS[\s\S]+WHERE access_basis = 'open_access'")
         self.assertNotRegex(sql, r"(?im)^\s*(DROP|TRUNCATE|DELETE|UPDATE)\b")              # no statement removes or rewrites data
         self.assertNotIn("%", sql)
+
+
+class OpenAlexAndCacheOnlyTests(unittest.TestCase):
+    DOI = "10.1000/alpha.beta"
+    TITLE = "Protein-Flavor Interactions in Plant Protein Food Matrix: Molecular Binding Mechanisms"
+
+    def work(self, **extra):
+        base = {"id": "https://openalex.org/W1", "title": self.TITLE, "publication_year": 2025,
+                "doi": "https://doi.org/" + self.DOI, "open_access": {"is_oa": True, "oa_status": "green"},
+                "best_oa_location": None,
+                "locations": [
+                    {"is_oa": True, "pdf_url": "https://repo.test/paper.pdf", "landing_page_url": "https://repo.test/paper",
+                     "license": "cc-by", "source": {"display_name": "PubMed Central"}},
+                    {"is_oa": True, "pdf_url": None, "landing_page_url": "https://pub.test/landing", "license": None,
+                     "source": {"display_name": "Journal of Foods"}},
+                    {"is_oa": False, "pdf_url": "https://closed.test/x.pdf", "landing_page_url": None,
+                     "source": {"display_name": "Closed"}},
+                ]}
+        base.update(extra)
+        return base
+
+    def test_openalex_lists_every_open_location_with_its_licence_and_skips_closed_ones(self):
+        h, _ = http({"api.openalex.org/works/https://doi.org/" + self.DOI: self.work()})
+        lookup = f.Lookup(doi=self.DOI)
+        f.openalex(h, self.DOI, lookup)
+        self.assertEqual([(c.url, c.origin, c.license, c.landing) for c in lookup.candidates], [
+            ("https://repo.test/paper.pdf", "openalex/pubmed-central", "cc-by", False),
+            ("https://repo.test/paper", "openalex/pubmed-central", "cc-by", True),
+            ("https://pub.test/landing", "openalex/journal-of-foods", "", True)])
+        self.assertTrue(all(c.access_basis == "open_access" for c in lookup.candidates))
+        self.assertTrue(lookup.is_oa)
+        self.assertEqual((lookup.oa_status, lookup.title), ("green", self.TITLE))
+
+    def test_unknown_doi_in_openalex_is_a_note_not_an_error(self):
+        h, _ = http({"api.openalex.org/works/https://doi.org/" + self.DOI: 404})
+        lookup = f.Lookup(doi=self.DOI)
+        f.openalex(h, self.DOI, lookup)
+        self.assertEqual(lookup.candidates, [])
+        self.assertIn("openalex: DOI unknown", lookup.notes)
+
+    def test_title_match_needs_the_exact_title_the_same_year_and_exactly_one_work(self):
+        source = {"name": self.TITLE, "year": 2025, "doi": "", "url": ""}
+        exact = self.work(doi="https://doi.org/10.2000/exact")
+        cases = [
+            ("exact title and year", [exact], "10.2000/exact"),
+            ("same title, other year", [self.work(doi="https://doi.org/10.2000/exact", publication_year=2019)], ""),
+            ("title differs by a word", [self.work(title=self.TITLE + " review", doi="https://doi.org/10.2000/exact")], ""),
+            ("two exact matches", [exact, self.work(doi="https://doi.org/10.2000/other")], ""),
+        ]
+        for label, results, expected in cases:
+            with self.subTest(label):
+                h, _ = http({"api.openalex.org/works?search=": {"results": results}})
+                lookup = f.Lookup(title=self.TITLE)
+                f.openalex_by_title(h, source, lookup)
+                self.assertEqual(lookup.doi, expected)
+
+    def test_a_doi_source_is_looked_up_in_openalex_with_no_email_and_no_unpaywall_call(self):
+        source = {"id": 7, "doi": self.DOI, "url": "", "name": self.TITLE, "year": 2025}
+        h, web = http({"api.openalex.org/works/https://doi.org/" + self.DOI: self.work(), "europepmc": 404})
+        lookup = f.find(h, source, {}, "", False)
+        self.assertIn("openalex/pubmed-central", [c.origin for c in lookup.candidates])
+        self.assertFalse(any("unpaywall" in url for url, _ in web.calls))
+
+    def test_cache_only_run_saves_pdfs_remembers_failures_and_never_downloads_twice(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            sources_file = tmp / "sources.json"
+            sources_file.write_text(json.dumps({"sources": [
+                {"id": 1, "doi": self.DOI, "url": "", "name": self.TITLE, "year": 2025, "stored": False},
+                {"id": 2, "doi": "10.1234/closed", "url": "", "name": "Closed paper", "year": 2019, "stored": False},
+                {"id": 3, "doi": "10.1234/done", "url": "", "name": "Already in Neon", "year": 2020, "stored": True}],
+                "attempts": {}}), encoding="utf-8")
+            h, web = http({"api.openalex.org/works/https://doi.org/" + self.DOI: self.work(),
+                           "repo.test/paper.pdf": PDF,
+                           "api.openalex.org/works/https://doi.org/10.1234/closed": 404, "europepmc": 404})
+            argv = ["--apply", "--no-db", "--sources-file", str(sources_file), "--cache-dir", str(tmp / "cache"),
+                    "--no-text", "--delay", "0"]
+            said = []
+            with mock.patch.object(f, "OUT_DIR", tmp / "out"):
+                self.assertEqual(f.main(argv, environ={}, http=h, log=said.append), 0)
+                fetched = sum("repo.test/paper.pdf" in url for url, _ in web.calls)
+                self.assertEqual(fetched, 1)
+                self.assertEqual((tmp / "cache" / "1.pdf").read_bytes(), PDF)
+                info = json.loads((tmp / "cache" / "1.json").read_text(encoding="utf-8"))
+                self.assertEqual((info["origin"], info["access_basis"]), ("openalex/pubmed-central", "open_access"))
+                failures = json.loads((tmp / "cache" / f.FAILURES_FILE).read_text(encoding="utf-8"))
+                self.assertEqual(failures["2"]["status"], "no_access")
+                self.assertTrue(any("no database (local cache only)" in line for line in said))
+                f.main(argv, environ={}, http=h, log=said.append)                       # a second run
+                self.assertEqual(sum("repo.test/paper.pdf" in url for url, _ in web.calls), 1)   # nothing downloaded again
 
 
 if __name__ == "__main__":
