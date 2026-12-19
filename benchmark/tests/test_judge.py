@@ -51,7 +51,7 @@ class CallTests(Case):
         self.assertEqual([i["id"] for i in rec.verdicts["items"]], ["k1", "k2"])
         self.assertEqual((rec.model_requested, rec.model_returned, rec.finish_reason, rec.attempts), (DEFAULT_MODEL, DEFAULT_MODEL, "stop", 1))
         self.assertEqual(rec.usage["prompt_tokens"], 1200)
-        self.assertAlmostEqual(rec.cost_usd, 1200 / 1e6 * 1.30 + 800 / 1e6 * 2.60, places=6)
+        self.assertAlmostEqual(rec.cost_usd, 1200 / 1e6 * 0.20 + 800 / 1e6 * 0.60, places=6)
         self.assertEqual(rec.reported_cost_usd, 0.0036)
         self.assertEqual(len(rec.raw_paths), 2)
         for path in rec.raw_paths:
