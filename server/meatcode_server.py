@@ -440,6 +440,92 @@ def _read_modules():
     except Exception:
         return {}
 
+# ── Each feature's Python code on GitHub (Release Center and Dev Area "Code" links) ───────────────────────────
+GITHUB_REPO = "https://github.com/Bokipr0/meatCODE"
+_PY_PATH_RE = re.compile(r"[\w./-]+\.py\b")
+_feature_code_cache = {"key": None, "data": {}}
+
+
+def _python_sources():
+    """Every Python file under server/ as (repo-relative path, lines). Read once per call; small."""
+    found = []
+    base = os.path.join(REPO_ROOT, "server")
+    for folder, dirs, names in os.walk(base):
+        dirs[:] = sorted(d for d in dirs if d not in ("__pycache__", "node_modules", "tests"))
+        for name in sorted(names):
+            if not name.endswith(".py"):
+                continue
+            full = os.path.join(folder, name)
+            try:
+                with open(full, encoding="utf-8", errors="replace") as handle:
+                    found.append((os.path.relpath(full, REPO_ROOT).replace(os.sep, "/"), handle.read().splitlines()))
+            except OSError:
+                continue
+    return found
+
+
+def _feature_code(flags):
+    """{feature key: [{path, line, url}]}: where each feature's Python code is, as links into GitHub.
+
+    In order: the Python files the registry names for it (`where.file`), then every server file that checks its
+    switch (`_flag_on("<key>")`), each at the first line of code that mentions the feature (header comments are
+    skipped; no line when the file never names it). A feature with no Python gets []: the pages then say so and
+    link its screen file instead. Links are pinned to the commit this server runs
+    (BUILD_COMMIT on a hosted server), so the line numbers are exact; locally they point at the dev branch."""
+    signature = tuple(sorted((k, str(((v or {}).get("where") or {}).get("file") or "")) for k, v in flags.items()))
+    if _feature_code_cache["key"] == signature:
+        return _feature_code_cache["data"]
+    ref = BUILD_COMMIT or "dev"
+    sources = _python_sources()
+    by_path = dict(sources)
+
+    def first_line(lines, pattern):
+        for number, text in enumerate(lines, 1):
+            if pattern.search(text) and not text.lstrip().startswith("#"):     # code, not a header comment
+                return number
+        return None
+
+    def link(path, line):
+        url = "%s/blob/%s/%s" % (GITHUB_REPO, ref, path) + ("#L%d" % line if line else "")
+        return {"path": path, "line": line, "url": url}
+
+    result = {}
+    for key, entry in flags.items():
+        named = re.compile(r"\b%s\b" % re.escape(key))
+        checked = re.compile(r"flag_on\(\s*[\"']%s[\"']" % re.escape(key))
+        links, seen = [], set()
+        for path in _PY_PATH_RE.findall(str(((entry or {}).get("where") or {}).get("file") or "")):
+            if path in by_path and path not in seen:
+                seen.add(path)
+                links.append(link(path, first_line(by_path[path], checked) or first_line(by_path[path], named)))
+        for path, lines in sources:
+            line = first_line(lines, checked)
+            if line and path not in seen:
+                seen.add(path)
+                links.append(link(path, line))
+        if not links:                                # e.g. a look-and-feel switch the server only stamps on the page
+            quoted = re.compile(r"[\"']%s[\"']" % re.escape(key))
+            line = first_line(by_path.get("server/meatcode_server.py", []), quoted)
+            if line:
+                links.append(link("server/meatcode_server.py", line))
+        result[key] = links[:4]
+    _feature_code_cache.update(key=signature, data=result)
+    return result
+
+
+def _screen_links(flags):
+    """{feature key: [{path, url}]}: the screen (HTML) files the registry names for each feature, on GitHub."""
+    ref = BUILD_COMMIT or "dev"
+    out = {}
+    for key, entry in flags.items():
+        paths = []
+        for path in re.findall(r"[\w./-]+\.html\b", str(((entry or {}).get("where") or {}).get("file") or "")):
+            if path not in paths and not path.startswith("/") and ".." not in path and os.path.isfile(os.path.join(REPO_ROOT, path)):
+                paths.append(path)
+        out[key] = [{"path": path, "url": "%s/blob/%s/%s" % (GITHUB_REPO, ref, path)} for path in paths[:3]]
+    return out
+
+
 def save_flags(flags):
     """Write the registry back, PRESERVING any other top-level keys (e.g. `_schema`)."""
     path = _resolve_repo_file("features.json")
@@ -618,6 +704,20 @@ try:
     import release_jobs
 except ImportError:
     release_jobs = None
+
+# Release Center module buttons (GET /api/modules/map, local cockpit only) — reads the code on origin/dev, writes nothing.
+try:
+    import module_map
+except Exception as _e:                      # never let a broken module stop the server
+    module_map = None
+    sys.stderr.write("[module_map] module unavailable: %s\n" % str(_e)[:200])
+
+# Release Center "Last updated" lines (GET /api/flags/updates, local cockpit only) — reads Git, writes nothing.
+try:
+    import feature_updates
+except Exception as _e:                      # never let a broken module stop the server
+    feature_updates = None
+    sys.stderr.write("[feature_updates] module unavailable: %s\n" % str(_e)[:200])
 
 # Papers browser logic (flag `papers_browser`) — pure stdlib; handed pg_rows at call time.
 try:
@@ -1854,10 +1954,36 @@ class Handler(SimpleHTTPRequestHandler):
             return self._send_json({k: bool(v.get(APP_ENV, False)) for k, v in flags.items()})
         if path == "/api/flags/all":
             # Full dev+prod matrix — powers the Release Center dashboard.
-            return self._send_json({"env": APP_ENV, "admin": self._local_admin_ok(), "flags": load_flags(),
+            flags = load_flags()
+            return self._send_json({"env": APP_ENV, "admin": self._local_admin_ok(), "flags": flags,
                                     "modules": {k: {f: v.get(f) for f in ("label", "description", "flag")}
                                                 for k, v in _read_modules().items() if isinstance(v, dict)},
+                                    "code": _feature_code(flags), "screens": _screen_links(flags), "repo": GITHUB_REPO,
                                     "live_dev": _live_dev_available()})
+        if path == "/api/modules/map":
+            # What each module is made of — screens, server code, API routes, database tables, AI models, outside
+            # services, settings — read from the code on GitHub dev (server/module_map.py). Local cockpit only.
+            if not self._local_admin_ok():
+                return self._send_json({"error": "not found"}, 404)
+            if module_map is None:
+                return self._send_json({"ok": False, "error": "module_map module unavailable on this server"}, 503)
+            try:
+                return self._send_json(module_map.snapshot(REPO_ROOT, _read_modules()))
+            except Exception as e:
+                sys.stderr.write("[module_map] failed: %s\n" % str(e)[:200])
+                return self._send_json({"ok": False, "error": "The code could not be read on this Mac."}, 200)
+        if path == "/api/flags/updates":
+            # Each feature's newest code commit on GitHub dev / main and the patch files not pushed yet
+            # (server/feature_updates.py). Local cockpit only, like the switches: anywhere else it does not exist.
+            if not self._local_admin_ok():
+                return self._send_json({"error": "not found"}, 404)
+            if feature_updates is None:
+                return self._send_json({"ok": False, "error": "feature_updates module unavailable on this server"}, 503)
+            try:
+                return self._send_json(feature_updates.snapshot(REPO_ROOT, load_flags()))
+            except Exception as e:
+                sys.stderr.write("[feature_updates] failed: %s\n" % str(e)[:200])
+                return self._send_json({"ok": False, "error": "Git could not be read on this Mac."}, 200)
         # ── Maillard simulator (flag-gated; see server/maillard/CONTRACT.md) ──
         if path == "/api/simulate/health" or path.startswith("/api/simulate/"):
             if not _flag_on("maillard_sim"):
@@ -2976,7 +3102,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _handle_admin_post(self, path):
         """Serialize registry read-modify-write; unrelated release jobs stay asynchronous."""
-        if path in ("/api/flags/set","/api/flags/upsert"):
+        if path in ("/api/flags/set","/api/flags/upsert","/api/flags/delete"):
             with _flags_write_lock:return self._handle_admin_post_locked(path)
         return self._handle_admin_post_locked(path)
 
@@ -3033,6 +3159,34 @@ class Handler(SimpleHTTPRequestHandler):
             save_flags(flags)
             return self._send_json({"ok": True, "created": is_new, "key": key,
                                     "entry": entry, "flags": load_flags()})
+        if path == "/api/open-file":
+            # Opens one Python or HTML file from this repo in the Mac's default app. Local cockpit only (see do_POST).
+            # Confined to files under REPO_ROOT with those endings, so the route can't be used to open anything else.
+            body = self._read_json_body() or {}
+            rel = str(body.get("path", "")).strip()
+            root = os.path.realpath(REPO_ROOT)
+            target = os.path.realpath(os.path.join(root, rel))
+            if not rel or not target.startswith(root + os.sep) or not target.endswith((".py", ".html")) or not os.path.isfile(target):
+                return self._send_json({"error": "not a Python or HTML file in this repo"}, 400)
+            try:
+                subprocess.Popen(["open", target])
+            except OSError as exc:
+                return self._send_json({"error": f"could not open file: {exc}"}, 500)
+            return self._send_json({"ok": True, "opened": os.path.relpath(target, root)})
+        if path == "/api/flags/delete":
+            # Removes the registry entry only (features.json); the code behind it stays in the repo.
+            # Refused while the prod switch is ON, so a live feature can't vanish from the cockpit by accident.
+            body = self._read_json_body() or {}
+            key = str(body.get("key", "")).strip()
+            flags = _read_flags_file()
+            if key not in flags:
+                return self._send_json({"error": "unknown feature"}, 404)
+            if (flags[key] or {}).get("prod") is True:
+                return self._send_json({"error": "Turn the prod switch OFF before deleting this feature."}, 409)
+            del flags[key]
+            save_flags(flags)
+            _clear_flag_override(key)
+            return self._send_json({"ok": True, "deleted": key, "flags": load_flags()})
         if path in ("/api/release/deploy-dev", "/api/release/promote"):
             if not release_jobs.authorized_request(self.headers):
                 return self._send_json({"error":"Use the local Release Center to authorize this action."},403)
@@ -3125,7 +3279,7 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlparse(self.path).path
         # ── Local Release Center admin — exists ONLY on the local cockpit (RELEASE_CENTER=1
         #    + loopback); returns 404 anywhere else, so a hosted server can never be driven. ──
-        if path in ("/api/flags/set", "/api/flags/upsert", "/api/release/deploy-dev",
+        if path in ("/api/flags/set", "/api/flags/upsert", "/api/flags/delete", "/api/open-file", "/api/release/deploy-dev",
                     "/api/release/promote", "/api/release/rollback"):
             if not self._local_admin_ok():
                 self.send_error(404, "Not found"); return

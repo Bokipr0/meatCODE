@@ -25,6 +25,8 @@ On the hosted dev site every switch is a read-only ON / off pill. On the local R
 
 Modules come from the top-level `modules` object in `Release Center/features.json`; each entry names its module in the `module` field. `GET /api/flags/all` returns both.
 
+Inside a module, entries are sorted newest first (date added, then date updated). Every entry shows **Python code** links that open its code on GitHub at the line that names the feature; an entry with no Python of its own links its screen file instead. `GET /api/flags/all` supplies them as `code` and `screens`.
+
 The "Research operations" entry and the live testing dashboard it opened were removed on 19 Dec 2026.
 
 ---|---|

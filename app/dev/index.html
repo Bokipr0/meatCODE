@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Last updated: 2026-12-19 UTC · Claude (Fable 5.2) for Lior · same look and controls as the Release Center: module buttons (All features + one per module), a module view with Features / Screens tabs, Release Center cards and switches, search. The live testing dashboard entry is removed together with the dashboard itself. -->
+<!-- Last updated: 2026-12-19 UTC · Claude (Fable 5.2) for Lior · features newest first inside each module (the module switch is no longer pinned first) and a link from every feature to its Python code on GitHub. Earlier the same day: same look and controls as the Release Center: module buttons (All features + one per module), a module view with Features / Screens tabs, Release Center cards and switches, search. The live testing dashboard entry is removed together with the dashboard itself. -->
 <!-- Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · big version + last-update title, features/screens newest first, explanatory text trimmed (row details collapsed). -->
 <html lang="en">
 <head>
@@ -96,6 +96,12 @@ body { margin:0; font:15px/1.5 var(--round); color:var(--ink); background:var(--
 .tag.kind-screen { background:var(--surface-2); color:var(--ink-dim); }
 .sub { color:var(--ink-faint); font-size:12px; margin-top:3px; }
 .mono { font-family:var(--mono); font-size:12px; color:var(--ink-dim); }
+.ghfiles { font-size:13px; color:var(--ink-dim); margin-top:8px; line-height:1.9; }
+.ghfiles b { color:var(--ink); font-weight:650; }
+.ghfiles .none { color:var(--ink-faint); }
+.ghfile { font-family:var(--mono); font-size:12.5px; color:var(--wine-deep); text-decoration:underline; text-underline-offset:2px; margin-right:10px; white-space:nowrap; }
+.ghfile::after { content:"↗"; margin-left:3px; font-size:11px; }
+.frow .ghfile { font-size:11.5px; }
 .more { margin-top:6px; }
 .more summary { font-size:12px; color:var(--ink-faint); cursor:pointer; width:max-content; }
 .more[open] summary { color:var(--wine-deep); }
@@ -258,7 +264,7 @@ body { margin:0; font:15px/1.5 var(--round); color:var(--ink); background:var(--
    admin !== true  → hosted dev: every switch is a read-only ON / off pill behind a banner. */
 (function () {
   var $ = function (s) { return document.querySelector(s); };
-  var STATE = { env: '', admin: false, liveDev: false, flags: {}, modules: {} };
+  var STATE = { env: '', admin: false, liveDev: false, flags: {}, modules: {}, code: {}, screens: {} };
   var chosenModule = null, panelTab = 'features', toastTimer = null;
   var DEFAULT_MODULES = { oracle: { label: 'Oracle', flag: null }, 'kg-oracle': { label: 'Knowledge Graph Oracle', flag: 'graph_oracle' }, science: { label: 'Science', flag: 'science_module' }, ecosystem: { label: 'Ecosystem', flag: 'ecosystem_module' }, platform: { label: 'Platform and tools', flag: null } };
 
@@ -302,9 +308,8 @@ body { margin:0; font:15px/1.5 var(--round); color:var(--ink); background:var(--
     return mods.some(function (m) { return m.id === id; }) ? id : mods[mods.length - 1].id;
   }
   function keysOf(modId, mods) {
-    var flags = STATE.flags, m = mods.filter(function (x) { return x.id === modId; })[0];
-    return newestFirst(Object.keys(flags).filter(function (k) { return moduleOf(k, flags[k], mods) === modId; }), flags)
-      .sort(function (a, b) { return (b === m.flag) - (a === m.flag); });   // the module's own switch first
+    var flags = STATE.flags;
+    return newestFirst(Object.keys(flags).filter(function (k) { return moduleOf(k, flags[k], mods) === modId; }), flags);   // newest first
   }
   function isScreen(f) { return (f || {}).kind === 'screen'; }
   function statusOf(f) { return ['live', 'preview', 'placeholder'].indexOf(f.status) >= 0 ? f.status : 'placeholder'; }
@@ -326,6 +331,17 @@ body { margin:0; font:15px/1.5 var(--round); color:var(--ink); background:var(--
     return bits.length ? bits.join('<br>') : '<span class="mono">location not recorded yet</span>';
   }
 
+  // Each feature's code on GitHub: its Python files at the line that names the feature, or its screen file when it has no Python.
+  function ghLink(x) {
+    return '<a class="ghfile" href="' + esc(x.url) + '" target="_blank" rel="noopener" title="Open ' + esc(x.path) + (x.line ? ' at line ' + x.line : '') + ' on GitHub">' +
+      esc(x.path.split('/').pop()) + (x.line ? ':' + x.line : '') + '</a>';
+  }
+  function githubLinks(key) {
+    var py = STATE.code[key] || [], html = STATE.screens[key] || [];
+    if (py.length) return '<div class="ghfiles"><b>Python code:</b> ' + py.map(ghLink).join(' ') + '</div>';
+    return '<div class="ghfiles"><b>Python code:</b> <span class="none">none of its own</span>' + (html.length ? ' · <b>Screen code:</b> ' + html.map(ghLink).join(' ') : '') + '</div>';
+  }
+
   function card(key) {
     var f = STATE.flags[key] || {}, kind = isScreen(f) ? 'screen' : 'feature', status = statusOf(f);
     var name = esc(f.label || key);
@@ -335,6 +351,7 @@ body { margin:0; font:15px/1.5 var(--round); color:var(--ink); background:var(--
         '<div class="head"><span class="name">' + name + '</span><span class="tag kind-' + kind + '">' + kind + '</span><span class="tag st-' + status + '">' + status + '</span></div>' +
         '<div class="sub">added ' + esc(f.added || 'date unknown') + (f.updated ? ' · updated ' + esc(f.updated) : '') + ' · <span class="mono">' + esc(key) + '</span></div>' +
         (f.description ? '<div class="desc">' + esc(f.description) + '</div>' : '') +
+        githubLinks(key) +
         '<details class="more"><summary>Details</summary><div class="where">' + whereLine(f) + '</div>' +
         (f.note ? '<div class="flag-note">' + esc(f.note) + '</div>' : '') + '</details>' +
       '</div>' +
@@ -398,7 +415,8 @@ body { margin:0; font:15px/1.5 var(--round); color:var(--ink); background:var(--
       var name = isScreen(f) && f.url ? '<a class="flink" href="' + esc(f.url) + '">' + esc(f.label || k) + '</a>'
         : '<button class="flink" type="button" data-showfeature="' + esc(k) + '" title="Show its details">' + esc(f.label || k) + '</button>';
       return '<div class="frow"><div>' + name + ' <span class="tag st-' + status + '">' + status + '</span>' +
-        '<span class="fkey mono">' + esc(k) + (k === m.flag ? ' · module switch' : '') + '</span></div>' +
+        '<span class="fkey mono">' + esc(k) + (k === m.flag ? ' · module switch' : '') + ' · added ' + esc(f.added || 'date unknown') + '</span>' +
+        ((STATE.code[k] || []).length ? STATE.code[k] : (STATE.screens[k] || [])).slice(0, 2).map(ghLink).join('') + '</div>' +
         ctl(k, 'dev', !!f.dev, f.label) + ctl(k, 'prod', !!f.prod, f.label) + '</div>';
     };
     var list = panelTab === 'screens' ? scrs : feats;
@@ -512,6 +530,8 @@ body { margin:0; font:15px/1.5 var(--round); color:var(--ink); background:var(--
       STATE.liveDev = !!(data && data.live_dev);
       STATE.flags = (data && data.flags) || {};
       STATE.modules = (data && data.modules) || {};
+      STATE.code = (data && data.code) || {};
+      STATE.screens = (data && data.screens) || {};
       $('#envChip').textContent = STATE.admin ? 'admin · local' : ((STATE.env || 'dev') + ' · read-only');
       render();
     })

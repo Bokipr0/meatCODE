@@ -135,6 +135,15 @@ class PageTests(unittest.TestCase):
         centre = (ROOT / "app" / "release-center.html").read_text(encoding="utf-8")
         self.assertNotIn("research-dashboard", centre)
 
+    def test_newest_first_inside_a_module_and_code_links(self):
+        self.assertIn("flags);   // newest first", PAGE)
+        self.assertNotIn("(b === m.flag) - (a === m.flag)", PAGE)                   # the module switch is not pinned first
+        self.assertIn("githubLinks(key)", PAGE)
+        centre = (ROOT / "app" / "release-center.html").read_text(encoding="utf-8")
+        for needle in ('id="modbar"', "githubLinks(k)", "updated(b.k).localeCompare(updated(a.k))", "codeLinks = data.code||{}"):
+            self.assertIn(needle, centre)
+        self.assertNotIn("(b===m.flag)-(a===m.flag)", centre)
+
     def test_a_hosted_visitor_cannot_switch_anything(self):
         self.assertIn("if (!btn || btn.disabled || !STATE.admin) return;", PAGE)
         self.assertIn("$('#addBox').hidden = !STATE.admin;", PAGE)
@@ -152,6 +161,34 @@ class ModuleTests(unittest.TestCase):
             if module.get("flag"):
                 self.assertIn(module["flag"], server._read_flags_file())
 
+    def test_every_feature_gets_code_links_pinned_to_real_lines(self):
+        flags = server._read_flags_file()
+        code, screens = server._feature_code(flags), server._screen_links(flags)
+        self.assertEqual(set(code), set(flags))
+        first = code["oracle_ab"][0]
+        self.assertEqual(first["path"], "server/oracle_ab.py")                       # its own file comes first
+        self.assertTrue(first["url"].startswith("https://github.com/Bokipr0/meatCODE/blob/"))
+        for key, links in code.items():
+            for link in links:
+                source = (ROOT / link["path"]).read_text(encoding="utf-8").splitlines()   # the file exists
+                self.assertTrue(link["path"].endswith(".py"), key)
+                if link["line"]:
+                    self.assertIn(key, source[link["line"] - 1], key)                # the line really names the feature
+                    self.assertTrue(link["url"].endswith("#L%d" % link["line"]))
+        self.assertEqual(code["new_logo"], [])                                       # a page-only switch has no Python
+        self.assertEqual(screens["new_logo"][0]["path"], "app/meatcode_mockup.html")  # so its screen file is linked
+
+    def test_local_only_routes_do_not_exist_for_a_hosted_visitor(self):
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        for method, path in (("GET", "/api/modules/map"), ("GET", "/api/flags/updates"), ("POST", "/api/flags/delete"), ("POST", "/api/open-file")):
+            c = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
+            c.request(method, path, body=b"{}" if method == "POST" else None, headers={"Content-Type": "application/json"})
+            self.assertEqual(c.getresponse().status, 404, path)                      # no RELEASE_CENTER marker here
+            c.close()
+
     def test_flags_endpoint_returns_the_modules(self):
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -164,6 +201,9 @@ class ModuleTests(unittest.TestCase):
         self.assertEqual(body["modules"]["kg-oracle"], {"label": "Knowledge Graph Oracle", "description": "Answers from the knowledge graph.", "flag": "graph_oracle"})
         self.assertNotIn("files", body["modules"]["oracle"])                         # the page only needs names and switches
         self.assertIn("module", body["flags"]["oracle_ab"])
+        self.assertEqual(body["repo"], "https://github.com/Bokipr0/meatCODE")
+        self.assertEqual(body["code"]["oracle_ab"][0]["path"], "server/oracle_ab.py")
+        self.assertIn("screens", body)
 
 
 if __name__ == "__main__":
