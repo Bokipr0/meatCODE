@@ -44,3 +44,5 @@ Links are left at the old paths (`platform_docs/BENCHMARK_DEV_BRIEF.md`, `tests/
 - Decisions that are Lior's are asked in the question dialog with options; record the result as DECIDED and label the rest PROPOSED.
 - Stamp changed files and add an entry to `AGENT_UPDATE_LOG.md` and `PROJECT_STATE.md` (prepend; never overwrite another session's entry).
 - The system is frozen for the benchmark (Lior, 19 Dec 2026): do not change what testers see on dev, and never touch production, without asking him.
+
+- The background job is installed by `tools/install_autocommit.command` and starts by itself at login.
