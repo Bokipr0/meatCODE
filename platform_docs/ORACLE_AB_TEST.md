@@ -1,4 +1,4 @@
-_Last updated: 2026-12-17 UTC · Claude (Fable 5.2) · follow-ups are answered in context and both engines now come back with papers: a follow-up becomes one standalone question for both engines, the corpus engine is told to use the papers it found, the graph engine's own map supplies its sources when its text cites none (migration 0048). Prev 2026-12-12 · NEW: how the blind test works_
+_Last updated: 2026-12-19 16:20 UTC · Claude (Sonnet 5.5) · the log now says which Oracle every answer and vote belongs to (vote.engine + three views, migration 0049); chatty questions no longer lose their papers (phrasing filter + keyword rescue); graph sources resolve to real titles. Prev 2026-12-17 · follow-ups answered in context · 2026-12-12 · NEW: how the blind test works_
 
 # Blind test of the two Oracles in one Ask box
 
@@ -34,20 +34,23 @@ The page is never told which engine wrote an answer. The Graph Oracle tab is hid
 | Welcome pop-up, answer cards, vote banner | `app/assets/oracle-ab.js`, `app/assets/oracle-ab.css` |
 | Hook in the Ask box | `askOracle()` in `app/meatcode_mockup.html` |
 | Tables | `db/migrations/0046_oracle_ab.sql` (schema `oracle_ab`) |
-| Tests | `tests/test_oracle_ab.py` |
+| Chat id and standalone question | `db/migrations/0048_oracle_ab_conversation.sql` |
+| Which Oracle each vote is about, and the three log views | `db/migrations/0049_oracle_ab_clear_log.sql` |
+| Retrieval for chatty questions | `server/retrieval_gate.py` (`search_text`), `server/meatcode_server.py` (`_retrieve_sources`, `_papers_by_doi_hash`), `server/oracle_ab.py` (`add_found_by_keywords`, `graph_resolver`) |
+| Tests | `tests/test_oracle_ab.py`; `tests/test_oracle_ab_pg.py` (needs a throw-away Postgres: set `ORACLE_AB_TEST_DATABASE_URL`, the database name must contain "test"; skipped otherwise) |
 
 ## What is stored (schema `oracle_ab`, staging database)
 
 - `tester`: one row per tester (the signed-in person, or an ID derived from a random browser token; the token itself is not stored), the link code when there is one, the agreed wording version, the visible engine.
 - `turn`: the question, planned and shown mode, which engine was Answer A and Answer B, total time, server commit, switch settings; from 17 Dec 2026 also the chat (`conversation_id`) and, for a follow-up, the standalone question both engines were given (`asked_as`; empty = the tester's own words).
 - `answer`: both engines' answers for every question, with time taken, sources, and engine details (papers retrieved, fallback used, graph version, whether the graph answer went beyond the graph; `retrieved_with` = the earlier question whose papers a follow-up used; `sources_from: map` = the sources were taken from the graph engine's map because the text cited none).
-- `vote`: the choice, the engine it stood for, reasons, comment, time to decide.
+- `vote`: the choice, `chosen_engine` (set only for an A/B choice), `engine` (from 19 Dec 2026: the Oracle the vote is **about**: the preferred one in a pair, the one shown for a thumb, empty for tie / both poor / skip), reasons, comment, time to decide.
 
 The repository is public: questions, answers and votes stay in the database, never in git.
 
 ## Switching it on
 
-1. Apply migrations 0046 and 0048 to the staging database (0046 done on 12 Dec 2026, 0048 on 17 Dec 2026, Neon branch `dev`).
+1. Apply migrations 0046, 0048 and 0049 to the staging database (0046 done on 12 Dec 2026, 0048 on 17 Dec 2026, 0049 on 19 Dec 2026, Neon branch `dev`). Apply 0049 before the code that writes `vote.engine`; the server copes without it (it logs "vote.engine column missing: apply migration 0049" and stores the vote the old way).
 2. Publish the code, then turn on **Blind test of the two Oracles** for staging in the Release Center.
 3. Production: keep it off. Production has no Knowledge Graph Oracle.
 
@@ -70,14 +73,77 @@ Twelve real questions were asked through a local copy of the server connected to
 
 **On the staging site itself, commit `ec82413` (17 Dec 2026, synthetic account `claude-selftest-...@example.invalid`).** Three questions in one chat, the second and third follow-ups. All three were logged with their chat and, for the follow-ups, the standalone question. Both engines found papers each time (corpus 4 to 6 papers, hosted graph 35 to 40 records) and the pair showed sources under both answers (3 and 6). The initials button and personal card (`user_profile`, turned on for dev the same day) showed on the landing page and through the round.
 
+## Reading the log (from 19 Dec 2026)
+
+Three read-only views in schema `oracle_ab` answer "which Oracle, and what did the tester make of it" without joining tables or decoding A/B slots.
+
+| View | One row per | Use it for |
+|---|---|---|
+| `v_answer_log` | Oracle answer (two per question) | `engine` (`corpus` = classic Oracle, `graph` = Knowledge Graph Oracle); `seen_as` (`A`, `B`, `shown`, `hidden`); `shown_to_tester`; `retrieved`, `sources_listed`, `sources_from`, `search_keywords`; `verdict` = `preferred`, `not_preferred`, `thumb_up`, `thumb_down`, `not_rated`, `no_vote`, `tie`, `both_bad`, `skip` |
+| `v_vote_log` | vote | `engine_voted_on` and `engine_passed_over` (pairs), the slots, reasons, comment, time to decide |
+| `v_session_log` | tester x chat x Oracle | each Oracle's own session: questions answered, shown, with sources, average time, times preferred / passed over, thumbs |
+
+The graph engine keeps no memory between questions (it gets no map id; a follow-up reaches it as one standalone question), so "an Oracle's session" is the set of answers that Oracle gave in one chat, which is what `v_session_log` groups.
+
+Example: how often was each Oracle preferred in a pair, and how often did it list a source?
+
+```sql
+SELECT engine,
+       count(*) FILTER (WHERE verdict = 'preferred')     AS preferred,
+       count(*) FILTER (WHERE verdict = 'not_preferred') AS passed_over,
+       round(100.0 * count(*) FILTER (WHERE sources_listed > 0) / count(*)) AS pct_with_sources
+  FROM oracle_ab.v_answer_log
+ WHERE environment = 'dev' AND ok
+ GROUP BY engine;
+```
+
+Checks used on the live rows (all passed on 19 Dec 2026, 0 violations): every question has exactly two answers; slot A differs from slot B; a vote's engine equals the engine in the slot it points to (thumb: the shown engine); no vote belongs to another tester; in a pair both answers were seen as A and B; in a single exactly one answer was shown.
+
+## Why a question could come back with no papers, and what changed (19 Dec 2026)
+
+Lior asked whether both Oracles retrieve sources whenever they answer. In the staging log the classic Oracle listed a source on only 5 of 11 answers (4 of the 6 empty ones had retrieved 0 papers); the graph engine on 9 of 11.
+
+**Cause.** The relevance gate (`server/retrieval_gate.py`) weights question words by how rare they are and keeps a paper only if it covers 40% of the eight most specific words. Phrasing words ("walk me through", "come", "tell") are rare in papers, so they got the highest weight; every content-rich paper then failed the 40% cutoff and the question got no paper. A question like "Where does meaty flavor come from..." found nothing.
+
+**Changes.**
+1. `retrieval_gate.search_text()` removes phrasing words (walk, come, tell, talk, give, show, help, know, need, want, explain, describe, list, overview, summary, ...) before the search, the OR fallback and the gate. The passages shown to the model still use the tester's own words. A question that is only phrasing is left alone. Off switch: `ORACLE_PHRASING_FILTER=0`. **This is in `_retrieve_sources`, which the classic Oracle outside the test also uses** (`/api/ask`, the guided flow and the file-upload answer), so on staging it changes the classic Oracle's retrieval too, not only the test's corpus engine. It only removes words from the search; the gate, the citation rule and the answer prompt are untouched. Decision for Lior before this reaches production: keep it for everyone, or set `ORACLE_PHRASING_FILTER=0` on production when promoting.
+2. `oracle_ab.search_keywords()`: when the plain search finds fewer than 3 papers, one small model call (`claude-haiku-4-5-20251001`, `ORACLE_AB_KEYWORD_MODEL`) turns the question into a few search terms; its papers are added after the plain ones (never more than 6 in total). It answers `NONE` for questions with no searchable subject, and it never raises. What it did is stored in `answer.extra.keywords`. This applies to the A/B corpus engine only; the classic Oracle outside the test is unchanged.
+3. Graph sources named by a hashed file code (`doi-<20 hex>`) are resolved to the paper's real title, journal and year, by matching the first 20 hex digits of SHA-256(DOI) against `sources.doi` (`_papers_by_doi_hash`). 26 of the 35 distinct refs in the staging log resolve; the rest keep "Paper without a stored title (ref ...)".
+
+**Result on a 74-question panel** (48 from the gate calibration set in `analysis/oracle_eval/gate_audit.py`, plus 22 chatty on-topic questions and 4 meta questions), real retrieval code against the staging corpus:
+
+| | Before | Phrasing filter only | + keyword help |
+|---|---|---|---|
+| on-topic questions with at least one paper (of 54) | 43 | 51 | **52** |
+| mixed questions (of 4) | 3 | 4 | 4 |
+| off-topic questions that still got papers (of 16) | 8 | 7 | 7 |
+
+The keyword step helped 16 of the 21 questions where it ran. Still empty: "textured vegetable protein juiciness" and "seared steak" (thin corpus coverage, not a search problem).
+
+End-to-end with real models on a local copy of the server (staging corpus, hosted graph): 11 of 11 checks passed in two runs. The question that retrieved 0 papers live ("Walk me through..."): 6 papers retrieved, 5 sources listed, keywords logged.
+
+## Checked on 19 Dec 2026
+
+- **Logs reach Neon.** Schema `oracle_ab` (branch `dev`, database `neondb`) held 11 turns, 22 answers (both engines every time, all ok) and 2 votes; the newest row was minutes old. A synthetic tester drove the real page on the staging site: consent, 3 turns, 6 answers, 2 thumbs and one pair vote with reasons and comment were all stored.
+- **Votes carry their Oracle.** Before 0049 a thumb row had no engine of its own (only the turn's `slot_a` said which Oracle was shown). Now it does; the 5 existing votes were backfilled.
+- **Network note.** Port 5432 to Neon was blocked on the eduroam network used for the session; the checks used Neon's SQL-over-HTTPS endpoint (port 443).
+
+## Re-running the checks (test agent)
+
+Two scripted agents drove the real page in a headless browser: a first-time visitor (landing banner, sign-up, bottom-left banner; see `USER_LANDING_AND_PROFILE.md`) and an A/B tester (consent, questions, thumb, pair vote, then a read-back of the stored rows and the views). They are in `analysis/ab_test_agent/` with a README. They use a synthetic account (`claude-selftest-...@example.invalid`), keep the site password and the database string out of the output, and write no real user data.
+
 ## Still open
 
 - **A corpus answer can still show no source** when the papers found do not support what it says. That is the citation rule working, not a retrieval failure. Decision for Lior: leave it, or hold a pair back (show one answer, keep the pair due) whenever one side has no source.
 - **The rewrite adds one model call** (about one to two seconds) to every question after the first in a chat.
 
 - **Short answers run over 100 words** in both engines (up to about 145).
-- **Sources still look different.** Graph papers stored under a hashed file name have no title on staging and are listed as "Paper without a stored title (ref ...)"; a careful tester can tell. The titles are in the intake ledger (Neon branch `kg-lightrag`), which the staging server does not read.
+- **Sources can still look different.** Most hashed graph references now resolve to a real title (19 Dec). About 9 of 35 distinct references in the staging log point at papers that are not in the staging corpus and keep "Paper without a stored title (ref ...)"; a careful tester can tell. One graph source, "Meat Flavour - NAMQ2", is an internal document, not a paper, and has no journal or year.
 - **Different papers behind each engine** (brief section 4): a vote still measures corpus as well as engine until the shared frozen corpus exists.
 - **Background knowledge is not flagged.** When the graph engine answers beyond the graph it is recorded (`answer.extra.supplemented`) but not shown, because showing it would name the engine.
-- Conversation memory: each question is answered on its own, without the earlier turns.
-- Analysis queries and a results view are not built.
+- Conversation memory: a follow-up is rewritten into one standalone question (17 Dec); the graph engine keeps no other memory of earlier questions.
+- **Made-up terms.** With the phrasing filter, a question about an invented compound ("blorvenol") now gets 5 papers instead of 2 (a second invented one improved from 1 paper to 0). The cause is the same loosened search. The next step, recorded in the gate's docstring, is a model relevance check over the candidates.
+- **Meta questions** ("how do you work", "share some knowledge") still get 6 unrelated papers through the plain path (as before). Same next step.
+- **The follow-up rewrite sees the answer of the visible engine**, so the rewritten question can carry words from that engine.
+- **`PgStore` opens one database connection per query.** Fine for a few testers; pool it before a larger round.
+- A results view in the page is not built; use the three views above.

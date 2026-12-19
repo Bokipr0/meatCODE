@@ -1,3 +1,8 @@
+## 2026-12-19 · Claude (Sonnet 5.5) · Blind A/B round debugged on staging; fixes on local branch `debug/ab-pipeline`, waiting for Lior's publish
+- **Done and verified:** A/B logs reach Neon (`oracle_ab`, dev); migration 0049 applied to Neon `dev` (vote.engine + views `v_answer_log`, `v_vote_log`, `v_session_log`) so every answer and vote names its Oracle.
+- **Built, tested locally, not deployed:** bottom-left signed-in banner (`user-profile.js`); phrasing filter + keyword rescue for retrieval; real titles for graph sources. Decision pending: phrasing filter also touches the classic Oracle (`ORACLE_PHRASING_FILTER=0` switches it off).
+- **Next:** Lior publishes the queued patch; re-run `analysis/ab_test_agent/` on the live staging site; model relevance check for made-up and meta questions. Details: `AGENT_UPDATE_LOG.md` (2026-12-19), `platform_docs/ORACLE_AB_TEST.md`.
+
 ## 2026-12-19 16:10 UTC · Claude (Fable 5.2) for Lior · Dev Area matches the Release Center; live testing dashboard deleted
 The Dev Area on dev is grouped by module with Release Center cards and switches. The live testing dashboard and its routes, switch and buttons are deleted from `dev`; research data collection and stored data are unchanged. Not on production until the next promotion. Details in AGENT_UPDATE_LOG.
 

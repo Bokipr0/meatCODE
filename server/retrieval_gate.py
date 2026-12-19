@@ -1,4 +1,4 @@
-# Last updated: 2026-12-12 UTC · Claude (Sonnet 5.5) · NEW — relevance gate for the classic Oracle's keyword retrieval
+# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · request-phrasing words ("walk me through", "come from", "tell me") no longer count as specific search terms: search_text() · Prior 2026-12-12 · NEW — relevance gate for the classic Oracle's keyword retrieval
 """Relevance gate: the Oracle no longer hands Claude (and cites to the user) six papers for every question.
 
 THE DEFECT (reproduced 12 Dec 2026 on the dev corpus, 341 citable sources): `_retrieve_sources()` ranks the corpus with
@@ -28,13 +28,59 @@ variant ("juicier" against "juiciness") can lose all of them. The next step for 
 over the candidates (platform_docs/ORACLE_GROUNDED_RETRIEVAL.md).
 
 A failure in the gate never breaks answering: select() falls back to the old query and says so on stderr.
+
+SECOND DEFECT (found 19 Dec 2026 on the staging A/B log): the gate's own weighting punished ordinary questions. A term
+no paper contains gets the HIGHEST weight (that is how a made-up compound is caught), but the same is true of the words
+people use to PHRASE a request. "Where does meaty flavor come from when meat is cooked? Walk me through the roles of
+juice, fat, the meat matrix and processing" has the eight "most specific" terms walk (in 0 papers), come (1 paper),
+juice, matrix, meaty, cook, fat, role: "walk" and "come" alone are 42% of the weight, so no paper reaches the 40% cutoff
+and the answer got NO sources, although the corpus holds papers on every content word. 4 of 11 logged corpus answers had
+retrieved nothing. search_text() removes those phrasing words before the search and before the weights are computed
+(PHRASING below); a question made only of them is left whole. Made-up technical names are untouched: they are not on the
+list, so "zorbylene-7" and "blorvenol" still pull their weight against a paper.
 """
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 MIN_COVERAGE = float(os.environ.get("ORACLE_MIN_COVERAGE", "0.40"))   # 0 turns the gate off (old behaviour)
+PHRASING_FILTER = os.environ.get("ORACLE_PHRASING_FILTER", "1") != "0"  # 0 = keep every word of the question (old behaviour)
+
+# Words that phrase a request and say nothing about the subject. Only words that are RARE in scientific abstracts matter:
+# a common word has a low weight anyway. Whole words, lower case, the usual inflections; deliberately conservative
+# (no "mean", "like", "level", "step": they can be content words in this field).
+PHRASING = frozenset("""
+walk walks walked walking come comes came coming tell tells told telling talk talks talked talking
+give gives gave giving show shows showed showing help helps helped helping know knows knew knowing
+need needs needed want wants wanted please thanks thank wonder wonders wondering curious interested
+understand understanding explain explains explained explaining describe describes described describing
+list lists listing share shares sharing teach teaches guide guides overview summary summarize summarise
+summarizing summarising brief briefly idea ideas suggest suggests suggested suggestion suggestions
+try tries tried trying figure figures figuring tackle going gonna wanna gotta kindly
+""".split())
+
+# Function words: they carry no subject either, so they do not count as "something left" after the phrasing is removed.
+_FUNCTION = frozenset("""
+a an and are as at be been but by can could did do does for from had has have how i if in into is it its me my of on or our
+shall should so some than that the their them then there these they this those through to up us was we were what when where
+which who why will with would you your about
+""".split())
+_WORD = re.compile(r"[^\s]+")
+
+
+def search_text(question):
+    """The question without its request-phrasing words: what the search and the gate's term weights are built from.
+    A question that is nothing BUT phrasing words ("walk me through it") is returned unchanged."""
+    if not PHRASING_FILTER:
+        return question
+    kept = [w for w in _WORD.findall(question) if w.strip(".,;:!?()[]{}\"'").lower() not in PHRASING]
+    text = " ".join(kept).strip()
+    left = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9-]*", text) if w.lower() not in _FUNCTION]
+    return text if left else question
+
+
 MAX_TERMS = 8                                                         # most specific query terms that count
 
 # One statement, named parameters: minrel, question (for the terms), or_query (for the ranking), min_cov, max_terms, limit.

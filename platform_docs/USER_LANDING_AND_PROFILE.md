@@ -1,5 +1,5 @@
 # Sign-up pop-up, personal card + profile, and the new UI
-
+_Last updated: 2026-12-19 16:20 UTC · Claude (Sonnet 5.5) · the signed-in person's banner at the bottom left of the sidebar (with `user_profile` on, the sidebar card shows who is signed in; it opens the same personal card upward). Prev 2026-12-03 22:20 UTC · organisation and role mandatory at sign-up; per-person audit; demo profile card switch; process map starts hidden_
 _Last updated: 2026-12-03 22:20 UTC · Claude (Fable 5.2) · organisation and role mandatory at sign-up; per-person audit; demo profile card switch; process map starts hidden (built and tested locally, not verified on staging)_
 
 Three independent switches in the Release Center. Each can be turned on or off without the others.
@@ -52,6 +52,17 @@ Everything a registered person does under their account is kept in the accounts 
 **Who can open it:** only signed-in people whose email is listed in the environment variable `AUDIT_ADMIN_EMAILS` (comma separated) on that service. Unset means nobody; everyone else gets "not found". Set it in Render (`dev-meatCODE`), then sign in with that email.
 
 The sign-up pop-up tells people that their sessions, questions and answers are saved with their account and can be reviewed by the MeatCODE team.
+
+## The signed-in person's banner, bottom left (19 Dec 2026)
+
+With `user_profile` on, a signed-in person now sees their own banner at the bottom left of the sidebar: initials avatar, name (or the part of the email before the @), role (or the email) and organisation. Click it, or press Enter or Space on it, and the personal card opens **upward** from the banner (it stays on screen); the top-right initials button keeps working as before.
+
+- Before this change that sidebar card was hidden on staging (`sidebar_profile_card` is the hard-coded sample person and is off; `user_accounts` is off), so after sign-up nobody saw "who am I signed in as" at the bottom left.
+- Signed-out people never see it: the sign-up pop-up covers the page, and there is no sample person.
+- It is not drawn when `user_accounts` is on (that switch gives the card its own account menu) or when the card already is one.
+- Code: `personalizeCards()` and `openCard()` in `app/assets/user-profile.js`; one CSS selector in `app/meatcode_mockup.html` (`.user-card:not(.mc-acct):not(.mc-me)`); tests in `tests/test_sidebar_banner.py`.
+
+**Checked on 19 Dec 2026** with a scripted first-time visitor in a headless browser (`analysis/ab_test_agent/visitor.py`): on the live staging site the landing sign-up pop-up shows, with the "Create account" and "Sign in" tabs and the page behind it locked; sign-up works and lands on `/onboarding/memory`; the top-right initials button appears. The bottom-left banner was **missing** on the live site (the finding above). With the new `user-profile.js` and CSS served locally over the live staging backend, all 12 checks passed (banner at the bottom left, 215 x 68 px, initials, name, role, organisation; the card opens above it and stays on screen). It is **not yet verified on the deployed site**: re-run `visitor.py` after the change is published.
 
 ## Other switches and behaviour added with this
 

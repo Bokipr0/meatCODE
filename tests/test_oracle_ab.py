@@ -1,4 +1,4 @@
-# Last updated: 2026-12-17 UTC · Claude (Fable 5.2) · follow-ups: the standalone question, the chat's earlier turns, both engines get the same question, the corpus engine is told to use the papers it found
+# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · keyword help for a thin corpus search, graph papers named by a hashed DOI, votes say which Oracle they are about, phrasing words (see class KeywordHelp, GraphTitles, VoteEngine) · Prior 2026-12-17 · follow-ups: the standalone question, the chat's earlier turns, both engines get the same question, the corpus engine is told to use the papers it found
 # Prev 2026-12-12 UTC · Claude (Fable 5.2) · blind test of the two Oracles: rules of server/oracle_ab.py and the page hooks
 """No network, no database, no model: fake engines and the in-memory store."""
 import json
@@ -404,12 +404,17 @@ class RealEngineCode(unittest.TestCase):
     """The two adapters against the engines' own code: the Graph Oracle on a small local graph, the classic Oracle's
     real grounding prompt. Only the model is a stand-in."""
     class Model:
-        def __init__(self, text):
-            self.text, self.calls = text, []
+        def __init__(self, text, keywords='NONE'):
+            self.text, self.keywords, self.calls, self.keyword_calls = text, keywords, [], []
             self.messages = self
         def create(self, **kw):
-            self.calls.append(kw)
-            block = type('B', (), {'type': 'text', 'text': self.text})()
+            if kw.get('system') == ab.KEYWORD_RULES:                  # the small keyword call, kept apart from the answer calls
+                self.keyword_calls.append(kw)
+                text = self.keywords
+            else:
+                self.calls.append(kw)
+                text = self.text
+            block = type('B', (), {'type': 'text', 'text': text})()
             return type('R', (), {'content': [block], 'stop_reason': 'end_turn'})()
 
     def test_graph_adapter_runs_the_real_graph_oracle(self):
@@ -484,6 +489,166 @@ class RealEngineCode(unittest.TestCase):
                          (1, 'Which sugar browns fastest?', True, 1))
         self.assertIsNone(ab.corpus_engine('Which sugar browns fastest?', self.Model('Ribose [812].'), 'model-x', 900, retrieve,
                                            base.server._grounding_system_prompt, earlier=['x'])()['extra']['retrieved_with'])
+
+
+class KeywordHelp(unittest.TestCase):
+    """19 Dec 2026: a conversational question found no paper although the corpus holds papers on its subject."""
+    class Model(RealEngineCode.Model):
+        pass
+
+    def rows(self, *ids):
+        return [dict(id=i, title='Paper %d' % i, journal='J', year=2020, doi=None, url=None, abstract='a', main_claim=None) for i in ids]
+
+    def test_a_thin_search_is_helped_by_keywords_and_keeps_its_own_papers_first(self):
+        model = self.Model('x', keywords='pea protein, beany off-flavour, legume')
+        seen = []
+        def retrieve(question):
+            seen.append(question)
+            return (self.rows(1), False) if question == 'Why is my burger beany?' else (self.rows(1, 2, 3), True)
+        rows, fallback, keywords = ab.add_found_by_keywords(self.rows(1), False, 'Why is my burger beany?', retrieve, model)
+        self.assertEqual([r['id'] for r in rows], [1, 2, 3])                  # its own paper first, no duplicate
+        self.assertEqual((fallback, keywords), (True, 'pea protein beany off-flavour legume'))
+        self.assertEqual(seen, ['pea protein beany off-flavour legume'])
+        self.assertEqual(model.keyword_calls[0]['model'], ab.KEYWORD_MODEL)
+        self.assertIn('Why is my burger beany?', model.keyword_calls[0]['messages'][0]['content'])
+
+    def test_a_search_that_found_enough_makes_no_model_call(self):
+        model = self.Model('x', keywords='a, b')
+        rows, fallback, keywords = ab.add_found_by_keywords(self.rows(1, 2, 3), False, 'q', lambda q: self.fail('no search'), model)
+        self.assertEqual((len(rows), fallback, keywords, model.keyword_calls), (3, False, None, []))
+
+    def test_no_subject_means_no_papers(self):                                 # "how do you work": the plain search returns six unrelated papers
+        for reply in ('NONE', 'none.', ''):
+            rows, fallback, keywords = ab.add_found_by_keywords([], False, 'how do you work', lambda q: self.fail('no search'),
+                                                                self.Model('x', keywords=reply))
+            self.assertEqual((rows, keywords), ([], None), reply)
+
+    def test_the_helper_never_raises_and_never_returns_a_bad_line(self):
+        class Boom:
+            class messages:
+                @staticmethod
+                def create(**kw):
+                    raise TimeoutError('slow')
+        self.assertEqual(ab.search_keywords('q', Boom), '')
+        self.assertEqual(ab.search_keywords('q', self.Model('x', keywords='one line\nand another')), '')   # not one line
+        self.assertEqual(ab.search_keywords('q', self.Model('x', keywords='x')), '')                       # not enough words
+        self.assertEqual(ab.search_keywords('q', self.Model('x', keywords='  Heme , meat flavour. ')), 'Heme meat flavour')
+        rows, fb, kw = ab.add_found_by_keywords(self.rows(7), False, 'q', lambda q: (_ for _ in ()).throw(RuntimeError('db')),
+                                                self.Model('x', keywords='heme, meat'))
+        self.assertEqual(([r['id'] for r in rows], fb, kw), ([7], False, 'heme meat'))                    # the plain papers stay
+
+    def test_the_papers_are_capped_and_the_engine_logs_the_keywords(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import test_accounts_server as base
+        model = self.Model('Heme gives the note [3].', keywords='heme, meat flavour')
+        out = ab.corpus_engine('Where does it come from?', model, 'model-x', 900,
+                               lambda q: (self.rows(1), False) if 'heme' not in q else (self.rows(*range(1, 11)), True),
+                               base.server._grounding_system_prompt)()
+        self.assertEqual(out['extra']['keywords'], 'heme meat flavour')
+        self.assertEqual(out['extra']['retrieved'], ab.MAX_PAPERS)
+        self.assertTrue(out['extra']['fallback'])
+        self.assertEqual(len(model.keyword_calls), 1)
+        self.assertIn('[3]', model.calls[0]['system'])                          # the answer call sees the added papers
+        plain = ab.corpus_engine('Where does it come from?', self.Model('Heme [1].'), 'model-x', 900, lambda q: (self.rows(1, 2, 3, 4), False),
+                                 base.server._grounding_system_prompt)()
+        self.assertIsNone(plain['extra']['keywords'])
+
+
+class GraphTitles(unittest.TestCase):
+    """The graph names most papers "doi-<20 hex>": sha256 of the DOI. 26 of 35 untitled sources in the staging log were in the corpus."""
+    def test_the_file_name_hash_is_sha256_of_the_doi(self):
+        import hashlib
+        for name, doi in (('doi-facad5af9d3cfaee0333', '10.17113/ftb.62.02.24.8356'), ('doi-05f33602b4226546d780', '10.4014/jmb.2312.12049')):
+            self.assertEqual(ab.doi_hash(name), hashlib.sha256(doi.encode()).hexdigest()[:20])      # the pairs pipeline/kg_neon_sync.py holds
+        self.assertEqual(ab.doi_hash('doi-facad5af9d3cfaee0333.txt'.replace('.txt', '')), 'facad5af9d3cfaee0333')
+        self.assertIsNone(ab.doi_hash('275'))
+        self.assertIsNone(ab.doi_hash('doi-xyz'))
+
+    def test_hashed_names_resolve_to_the_corpus_paper_and_the_rest_stay_neutral(self):
+        nodes = [dict(id='Hexanal', papers=['doi-facad5af9d3cfaee0333.txt', '275.tei.xml']), dict(id='Furfural', papers=['doi-00000000000000000000.txt'])]
+        lookup = lambda ids: [dict(id=275, title='A numbered paper', journal='J1', year=2019, doi='10.1/n', url=None)]
+        by_hash = lambda hashes: [dict(id=41, title='A hashed paper', journal='Food Chem', year=2024, doi='10.17113/ftb.62.02.24.8356', url=None,
+                                       file_hash='facad5af9d3cfaee0333')]
+        resolve = ab.graph_resolver(nodes, lookup, by_hash)
+        hexanal = resolve('Hexanal')
+        self.assertEqual([s['title'] for s in hexanal], ['A hashed paper', 'A numbered paper'])
+        self.assertEqual(hexanal[0]['meta'], 'Food Chem · 2024')
+        self.assertTrue(hexanal[0]['url'].startswith('https://doi.org/'))
+        furfural = resolve('Furfural')
+        self.assertEqual(furfural[0]['title'], 'Paper without a stored title (ref 00000000)')
+        self.assertTrue(furfural[0].get('unresolved'))
+        self.assertEqual(ab.graph_resolver(nodes, lookup, lambda h: (_ for _ in ()).throw(RuntimeError('db')))('Hexanal')[0]['title'],
+                         'Paper without a stored title (ref facad5af)')                            # a failed lookup is not an error
+
+    def test_uncited_map_sources_list_titled_papers_first(self):
+        built = [dict(key='g:a', title='Paper without a stored title (ref aaaaaaaa)', unresolved=True), dict(key='p:1', title='Real title', meta='J · 2020'),
+                 dict(key='g:b', title='Paper without a stored title (ref bbbbbbbb)', unresolved=True), dict(key='p:2', title='Another real title')]
+        out = ab.shaped('graph', 'Short answer without a mark.', '', lambda t: None, built_on=built)
+        self.assertEqual([s['title'] for s in out['sources']][:2], ['Real title', 'Another real title'])
+        self.assertEqual([s['n'] for s in out['sources']], [1, 2, 3, 4])
+        self.assertEqual(out['extra']['sources_from'], 'map')
+
+
+class VoteEngine(unittest.TestCase):
+    """Every vote says which Oracle it is about, thumbs included (migration 0049)."""
+    def setUp(self):
+        self.store = ab.MemoryStore()
+        self.store.tester(KEY)
+        self.store.consent(KEY, ab.CONSENT_VERSION)
+
+    def asked(self, engines_=None):
+        status, reply = ab.ask({'question': 'Which sugar browns fastest?'}, KEY, engines_ or engines(), self.store, environ={'APP_ENV': 'dev'},
+                               rng=random.Random(3))
+        return reply
+
+    def test_a_thumb_is_about_the_oracle_that_was_shown(self):
+        reply = self.asked()
+        ab.vote({'turn_id': reply['turn_id'], 'choice': 'down'}, KEY, self.store)
+        vote = self.store.votes[reply['turn_id']]
+        self.assertEqual((vote['choice'], vote['engine'], vote['chosen_engine']), ('down', 'corpus', None))
+
+    def test_a_choice_in_a_pair_is_about_the_preferred_oracle_and_ties_are_about_none(self):
+        self.asked(); self.asked()
+        pair = self.asked()
+        turn = self.store.turns[pair['turn_id']]
+        ab.vote({'turn_id': pair['turn_id'], 'choice': 'B'}, KEY, self.store)
+        self.assertEqual(self.store.votes[pair['turn_id']]['engine'], turn['slot_b'])
+        ab.vote({'turn_id': pair['turn_id'], 'choice': 'tie'}, KEY, self.store)
+        self.assertIsNone(self.store.votes[pair['turn_id']]['engine'])
+
+
+class PhrasingWords(unittest.TestCase):
+    def test_request_phrasing_is_not_searched_for(self):
+        import retrieval_gate as gate
+        q = 'Where does meaty flavor come from when meat is cooked? Walk me through the roles of juice, fat and the meat matrix.'
+        text = gate.search_text(q)
+        self.assertNotIn('Walk', text); self.assertNotIn('come', text)
+        for word in ('meaty', 'flavor', 'juice', 'fat', 'matrix', 'cooked'):
+            self.assertIn(word, text)
+        self.assertEqual(gate.search_text('Tell me about zorbylene-7, please'), 'me about zorbylene-7,')      # a made-up name stays
+        self.assertEqual(gate.search_text('walk me through it'), 'walk me through it')                         # only phrasing: left whole
+        self.assertEqual(gate.search_text('What is the capital of France?'), 'What is the capital of France?')
+        old, gate.PHRASING_FILTER = gate.PHRASING_FILTER, False
+        try:
+            self.assertEqual(gate.search_text(q), q)
+        finally:
+            gate.PHRASING_FILTER = old
+
+    def test_the_search_uses_the_filtered_text_but_the_passages_use_the_testers_words(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import test_accounts_server as base
+        server, calls, passages = base.server, [], []
+        def rows(sql, params=()):
+            calls.append(params)
+            return [dict(id=1, title='T', year=2020, journal='J', venue=None, doi=None, url=None, abstract='a', main_claim=None, rank=1.0)]
+        old_rows, old_ft = server.pg_rows, server._with_full_text
+        server.pg_rows, server._with_full_text = rows, lambda r, q: (passages.append(q), r)[1]
+        try:
+            server._retrieve_sources('Walk me through how meat gets its flavor')
+        finally:
+            server.pg_rows, server._with_full_text = old_rows, old_ft
+        self.assertNotIn('Walk', calls[0][0])
+        self.assertEqual(passages, ['Walk me through how meat gets its flavor'])
 
 
 if __name__ == '__main__':

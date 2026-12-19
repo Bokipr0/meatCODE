@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-12 16:40 UTC · Claude (Opus 5.5) · the bare-site redirect keeps the query string, so a tester link /?t=<code> reaches the platform with its code
+# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · corpus search ignores request-phrasing words (retrieval_gate.search_text); blind test: graph papers named by a hashed DOI get their real title (_papers_by_doi_hash) · Prior 2026-12-12 16:40 UTC · Claude (Opus 5.5) · the bare-site redirect keeps the query string, so a tester link /?t=<code> reaches the platform with its code
 # Prev 2026-12-12 UTC · Claude (Fable 5.2) · file attachments follow the Release Center switch `oracle_uploads` (features.json).
 # Prev 2026-12-10 15:35 UTC · Claude (Opus 5.5) · the platform page is also sent with its DEV label (staging) and DEMO label (demo_badge) in every brand name, so they no longer pop in after load · prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
 # Prev 2026-12-10 15:20 UTC · Claude (Fable 5.2) · files attached to an Oracle question: POST /api/oracle/uploads stores the file (oracle_uploads.py), /api/ask reads the named files with the answer.
@@ -1049,16 +1049,31 @@ def _retrieve_sources(question, limit=ORACLE_TOP_K):
     failure; the caller (do_POST) treats a raised exception as "retrieval
     unavailable" and degrades to the pre-RAG ungrounded behaviour, distinct from
     a clean empty result."""
+    asked = question                                  # the passages below are picked with the tester's own words
+    question = retrieval_gate.search_text(question)   # 2026-12-19: "walk me through" / "come from" are not search terms
     rows = pg_rows(_RETRIEVAL_SQL, (question, ORACLE_MIN_RELEVANCE, limit))
     if rows:
-        return _with_full_text(rows, question), False
+        return _with_full_text(rows, asked), False
     or_query = " OR ".join(question.split())
     if not or_query:
         return [], False
     rows = retrieval_gate.select(
         pg_rows, question, or_query, ORACLE_MIN_RELEVANCE, limit,
         ungated=lambda: pg_rows(_RETRIEVAL_SQL, (or_query, ORACLE_MIN_RELEVANCE, limit)))
-    return _with_full_text(rows, question), True
+    return _with_full_text(rows, asked), True
+
+
+def _papers_by_doi_hash(hashes):
+    """Corpus papers whose DOI hashes to a file name of the knowledge graph ("doi-" + the first 20 hex characters of
+    SHA-256 of the DOI), with that hash as file_hash. Lets the blind test (server/oracle_ab.py) show the real title,
+    journal and year of a paper the graph knows only by its hashed name (2026-12-19)."""
+    wanted = [str(h) for h in hashes if re.fullmatch(r"[0-9a-f]{20}", str(h))]
+    if not wanted:
+        return []
+    return pg_rows(
+        "SELECT id, name AS title, year, COALESCE(journal, venue) AS journal, doi, url, "
+        "left(encode(sha256(convert_to(doi, 'UTF8')), 'hex'), 20) AS file_hash FROM sources "
+        "WHERE doi IS NOT NULL AND left(encode(sha256(convert_to(doi, 'UTF8')), 'hex'), 20) = ANY(%s)", (wanted,))
 
 
 def _with_full_text(rows, question):
@@ -3302,6 +3317,7 @@ class Handler(SimpleHTTPRequestHandler):
                 uploads=oracle_uploads, commit=BUILD_COMMIT[:12] or None,
                 papers=lambda ids: pg_rows("SELECT id, name AS title, year, COALESCE(journal, venue) AS journal, doi, url "
                                            "FROM sources WHERE id IN (%s)" % ", ".join(["%s"] * len(ids)), tuple(int(i) for i in ids)),
+                papers_by_hash=_papers_by_doi_hash,
                 flags={k: _flag_on(k) for k in ("oracle_guided", "oracle_uploads", "graph_oracle", "ui_refresh")}))
         if path in ("/api/graph-oracle/ask", "/api/graph-oracle/feedback"):
             import graph_oracle

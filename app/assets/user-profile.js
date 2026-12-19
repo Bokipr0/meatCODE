@@ -1,4 +1,4 @@
-/* Last updated: 2026-12-03 UTC · Claude (Fable 5.2) · NEW: personal card and profile (Release Center switch `user_profile`). An initials button at the right of the top bar opens a pop-out card (who you are, sign out); "Profile" opens a dialog to edit name, organisation and role and to change the password. Separate from the sign-up pop-up (user-landing.js): either can be on without the other. */
+/* Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · the sidebar's bottom-left card becomes the signed-in person's own banner (name, role · organisation, initials; click opens the personal card upwards) — without Claude linking. Prior 2026-12-03 · Claude (Fable 5.2) · NEW: personal card and profile (Release Center switch `user_profile`). An initials button at the right of the top bar opens a pop-out card (who you are, sign out); "Profile" opens a dialog to edit name, organisation and role and to change the password. Separate from the sign-up pop-up (user-landing.js): either can be on without the other. */
 (function () {
   'use strict';
   if (window.MCProfile) return;
@@ -55,7 +55,11 @@
       '.mc-profile-dialog .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:520px){.mc-profile-dialog .row{grid-template-columns:1fr}}' +
       '.mc-profile-dialog .msg{min-height:20px;font-size:13.5px;font-weight:600}.mc-profile-dialog .msg.ok{color:#1e6b3a}.mc-profile-dialog .msg.err{color:#a8573a}' +
       '.mc-profile-dialog .foot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 22px}.mc-profile-dialog .note{font-size:12.5px;color:#5c5c5c}' +
-      '.mc-profile-dialog .mc-pbtn{flex:none}';
+      '.mc-profile-dialog .mc-pbtn{flex:none}' +
+      '.user-card.mc-me{cursor:pointer}.user-card.mc-me:hover{box-shadow:0 0 0 2px var(--mcPs)}.user-card.mc-me:focus-visible{outline:3px solid var(--mcP);outline-offset:2px}' +
+      '.user-card.mc-me .user-name,.user-card.mc-me .user-role,.user-card.mc-me .user-org{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+      '.user-card.mc-me .user-org:empty{display:none}' +
+      '.mc-me-initials{display:grid;place-items:center;width:100%;height:100%;background:var(--mcPs);color:var(--mcPd);font:700 15px/1 "IBM Plex Sans",system-ui,sans-serif;letter-spacing:.02em}';
     document.head.appendChild(s);
   }
   function user() { return (ME && ME.user) || {}; }
@@ -91,8 +95,13 @@
     }
     document.body.appendChild(card);
     var r = btn.getBoundingClientRect();
-    card.style.top = Math.round(r.bottom + 8) + 'px';
-    card.style.left = Math.max(12, Math.round(Math.min(r.right - 300, window.innerWidth - 312))) + 'px';
+    if (r.top > window.innerHeight / 2) {                         // the bottom-left banner: the card opens above it
+      card.style.top = Math.max(12, Math.round(r.top - card.offsetHeight - 8)) + 'px';
+      card.style.left = Math.max(12, Math.round(Math.min(r.left, window.innerWidth - 312))) + 'px';
+    } else {
+      card.style.top = Math.round(r.bottom + 8) + 'px';
+      card.style.left = Math.max(12, Math.round(Math.min(r.right - 300, window.innerWidth - 312))) + 'px';
+    }
     btn.setAttribute('aria-expanded', 'true');
     p.focus();
   }
@@ -167,7 +176,28 @@
     dialog.addEventListener('close', function () { dialog.remove(); dialog = null; });
     dialog.showModal();
   }
+  /* The card at the bottom of the left sidebar (.user-card) is the signed-in person's own banner: their name, role and
+     organisation and their initials. Hidden for everyone else (the hard-coded sample person has its own switch).
+     With Individual accounts on, account-menu.js already makes this card the account menu: leave it alone then. */
+  function personalizeCards() {
+    if (!ME || !ME.signed_in || (ME.features && ME.features.accounts)) return;
+    var u = user(), name = u.display_name || String(u.email || '').split('@')[0] || 'You';
+    document.querySelectorAll('.user-card').forEach(function (side) {
+      if (side.classList.contains('mc-acct')) return;
+      var set = function (sel, text) { var n = side.querySelector(sel); if (n) n.textContent = text; };
+      set('.user-name', name); set('.user-role', u.job_title || u.email || ''); set('.user-org', u.organization || '');
+      var av = side.querySelector('.user-avatar');
+      if (av) { av.textContent = ''; av.appendChild(el('span', { class: 'mc-me-initials', 'aria-hidden': 'true' }, initials(name))); }
+      if (side.classList.contains('mc-me')) return;                      // wired once; the texts above refresh after a profile edit
+      side.classList.add('mc-me'); side.setAttribute('role', 'button'); side.tabIndex = 0;
+      side.setAttribute('aria-haspopup', 'dialog'); side.setAttribute('aria-expanded', 'false');
+      side.setAttribute('aria-label', 'Your account: ' + name); side.title = 'Your account';
+      side.addEventListener('click', function (e) { e.stopPropagation(); openCard(side); });
+      side.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openCard(side); } });
+    });
+  }
   function mount() {
+    personalizeCards();
     document.querySelectorAll('.mc-profile-btn').forEach(function (b) { b.remove(); });
     var bars = document.querySelectorAll('.topbar-right');
     bars.forEach(function (bar) {

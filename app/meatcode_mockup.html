@@ -3,7 +3,7 @@
 <head>
 <!-- Last updated: 2026-12-10 10:40 UTC · Claude (Opus 5.5) · the landing icon shows the MeatCODE avatar from the first frame when its switch is on (no "M" first) -->
 <!-- Last updated: 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · loads the UI refresh stylesheet and its switch script (new look only when the ui_refresh switch is on; off = previous UI). -->
-<!-- Last updated: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · Oracle paperclip uploads the file where the server allows it (staging) and the question carries it. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · handles the credits_required event (guided Add-credits card via account-menu.js). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · loads app/assets/account-menu.js: the sidebar profile card becomes the signed-in user's profile pop-out (Claude connection, usage, log out). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · /api/ask 402 (individual not yet connected to Claude) now shows a clear message pointing to /account; nothing else touched. Prior 2026-11-18 09:04 UTC · Codex · Two-source preview, whole-card links and shared answer expansion. -->
+<!-- Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · the signed-in person's own banner shows at the bottom of the left sidebar (class mc-me, set by user-profile.js) · Prior 2026-12-10 01:30 UTC · Claude (Fable 5.2) · Oracle paperclip uploads the file where the server allows it (staging) and the question carries it. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · handles the credits_required event (guided Add-credits card via account-menu.js). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · loads app/assets/account-menu.js: the sidebar profile card becomes the signed-in user's profile pop-out (Claude connection, usage, log out). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · /api/ask 402 (individual not yet connected to Claude) now shows a clear message pointing to /account; nothing else touched. Prior 2026-11-18 09:04 UTC · Codex · Two-source preview, whole-card links and shared answer expansion. -->
 <meta charset="utf-8" />
 <!-- Last updated: 2026-10-28 · Codex UI/UX · optional masked research integration and content-free Oracle lifecycle hooks; no question/answer payloads. -->
 <!-- Prior update: 2026-10-27 11:37 UTC · Codex UI/UX · removed Simulate sidebar recents, SLR families and presets; Analytics zone switch now exposes the Analytics nav chip (legacy alias supported). -->
@@ -286,7 +286,7 @@ body.ff-backup_center .mc-backup-wrap { display: inline-flex; }
 .user-name { font-size: 13px; font-weight: 700; color: var(--ink); }
 /* 2026-12-03 · the demo profile card (hard-coded sample person) shows only when its Release Center switch is on,
    or when the accounts layer has turned it into a real account menu (.mc-acct). No flash while the page loads. */
-body:not(.ff-sidebar_profile_card) .user-card:not(.mc-acct) { display: none; }
+body:not(.ff-sidebar_profile_card) .user-card:not(.mc-acct):not(.mc-me) { display: none; }
 .user-role { font-size: 11.5px; color: var(--ink-dim); }
 .user-org  { font-size: 11px;  color: var(--wine); font-weight: 700; }
 
