@@ -1,4 +1,4 @@
-# Last updated: __STAMP__ · Claude (Sonnet 5.5, advisory) · NEW: the index of the benchmark (weights table, per-answer index, Test 1 and Test 2 from the same scores, per-parameter table, bootstrap) and the `check` command that shows what a weights table does
+# Last updated: 2026-12-19 23:44 UTC · Claude (Sonnet 5.5, advisory) · NEW: the index of the benchmark (weights table, per-answer index, Test 1 and Test 2 from the same scores, per-parameter table, bootstrap) and the `check` command that shows what a weights table does
 """From per-parameter scores to the benchmark's numbers. Code only: no model, no network, no key, no cost.
 
 Brief 6C.5, 6D.3, decisions D13, D24, D27, D33, D35. The judge returns verdicts, the recipes turn them into 0-100 scores per parameter
