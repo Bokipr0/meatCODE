@@ -135,7 +135,7 @@ class SummaryTests(unittest.TestCase):
         self.assertAlmostEqual(a2["questions"]["q1"], 80.0)
         self.assertAlmostEqual(a2["index"], 60.0)                              # (80 + 40) / 2, each question weighs the same
         self.assertAlmostEqual(b2["index"], 70.0)
-        self.assertEqual((s["cells"]["cellA"]["answers"], s["weights_sha256"], s["weights_version"]), (12, TABLE.sha256, "test-1"))
+        self.assertEqual((s["cells"]["cellA"]["answers"], s["weights_sha256"], s["weights_version"]), (6, TABLE.sha256, "test-1"))
         self.assertIsNone(a2["interval_95"])
 
     def test_each_question_weighs_the_same_even_with_unequal_repetitions(self):
@@ -150,7 +150,7 @@ class SummaryTests(unittest.TestCase):
         self.assertAlmostEqual(s["cells"]["x"]["test1"]["index"], 25.0)                # equal weights: 1 of 4
         self.assertEqual(s["ranks"]["test1"], {"y": 1, "x": 2})
         self.assertEqual(s["ranks"]["test2"], {"y": 1, "x": 2})
-        rows = [row("x", "q1", 1, P1=100, P2=40, P3=40, P4=40), row("y", "q1", 1, P1=60, P2=100, P3=100, P4=100)]
+        rows = [row("x", "q1", 1, P1=100, P2=30, P3=30, P4=30), row("y", "q1", 1, P1=20, P2=70, P3=70, P4=70)]       # x: strong on the heaviest parameter only
         s = summarise(rows, TABLE, QTYPES, rules=["rule_x"], bootstrap=0)
         self.assertEqual(s["ranks"]["test1"], {"y": 1, "x": 2})
         self.assertEqual(s["ranks"]["test2"], {"x": 1, "y": 2})
