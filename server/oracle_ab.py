@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · (3) LIKE / DISLIKE under a single answer: a press is stored at once, can be switched or taken back (choice 'clear'), and every press is appended, with its Oracle, to oracle_ab.press (migration 0050). Earlier today: (1) corpus engine: when the search finds fewer than 3 papers, one small model call extracts search keywords and the papers they find are added (answer.extra.keywords); (2) graph engine: papers the graph names by a hashed file name (doi-<sha256(DOI)[:20]>) get their real title, journal and year from the corpus; uncited map sources list titled papers first; (3) every vote row says which Oracle it is about (vote.engine, migration 0049), thumbs included · Prior 2026-12-17 · a follow-up ("please elaborate") is read with the tester's earlier turns of the same chat and both engines get the same standalone question (columns conversation_id, asked_as: migration 0048)
+# Last updated: 2026-12-19 17:38 UTC · Claude (Sonnet 5.5, advisory) · answer step reads ORACLE_ANSWER_MODEL / _MAX_TOKENS / _TIMEOUT / _EFFORT (server/oracle_answer_settings.py; unset = unchanged) · Prior: 2026-12-19 UTC · Claude (Sonnet 5.5) · (3) LIKE / DISLIKE under a single answer: a press is stored at once, can be switched or taken back (choice 'clear'), and every press is appended, with its Oracle, to oracle_ab.press (migration 0050). Earlier today: (1) corpus engine: when the search finds fewer than 3 papers, one small model call extracts search keywords and the papers they find are added (answer.extra.keywords); (2) graph engine: papers the graph names by a hashed file name (doi-<sha256(DOI)[:20]>) get their real title, journal and year from the corpus; uncited map sources list titled papers first; (3) every vote row says which Oracle it is about (vote.engine, migration 0049), thumbs included · Prior 2026-12-17 · a follow-up ("please elaborate") is read with the tester's earlier turns of the same chat and both engines get the same standalone question (columns conversation_id, asked_as: migration 0048)
 # Prev 2026-12-12 UTC · Claude (Fable 5.2) · first version: blind test of the two Oracles behind one Ask box (switch oracle_ab, staging only)
 """Blind test of the two Oracles behind one Ask box (switch `oracle_ab`; platform_docs/ORACLE_AB_TEST.md).
 
@@ -31,6 +31,8 @@ import sys
 import threading
 import time
 import uuid
+
+import oracle_answer_settings
 
 ENGINES = ('corpus', 'graph')
 START_ENGINE = 'corpus'
@@ -683,7 +685,8 @@ def corpus_engine(question, llm, model, max_tokens, retrieve, grounding_prompt, 
         if files and uploads:
             system += uploads.note_for(files)
             messages = uploads.with_files(messages, files)
-        response = llm.messages.create(model=model, max_tokens=max_tokens, system=system, messages=messages, timeout=120)
+        response = llm.messages.create(model=model, max_tokens=max_tokens, system=system, messages=messages,
+                                       timeout=oracle_answer_settings.timeout(120), **oracle_answer_settings.extra_kwargs())
         text = ''.join(b.text for b in response.content if getattr(b, 'type', None) == 'text')
         short, detail = split_detail(text)
         return shaped('corpus', short, detail, corpus_resolver(rows), dict(
@@ -697,8 +700,8 @@ def graph_engine(question, llm, model, graph_oracle, owner, files=None, uploads=
     def reason(prompt, attached=None):                       # the same call the Graph Oracle's own route makes
         response = llm.messages.create(
             model=os.environ.get('KG_ORACLE_MODEL', model),
-            max_tokens=int(os.environ.get('KG_ORACLE_MAX_TOKENS') or (2000 if graph_oracle.funnel_on() else 3500)),
-            timeout=120 if attached else 60,
+            max_tokens=int(os.environ.get('KG_ORACLE_MAX_TOKENS') or oracle_answer_settings.max_tokens(2000 if graph_oracle.funnel_on() else 3500)),
+            timeout=oracle_answer_settings.timeout(120 if attached else 60), **oracle_answer_settings.extra_kwargs(),
             messages=(uploads.with_files([{'role': 'user', 'content': prompt}], attached) if attached and uploads
                       else [{'role': 'user', 'content': prompt}]))
         text = graph_oracle.ModelText(''.join(b.text for b in response.content if getattr(b, 'type', None) == 'text'))

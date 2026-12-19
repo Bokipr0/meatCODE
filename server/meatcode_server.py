@@ -2,6 +2,7 @@
 # Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · corpus search ignores request-phrasing words (retrieval_gate.search_text); blind test: graph papers named by a hashed DOI get their real title (_papers_by_doi_hash) · Prior 2026-12-12 16:40 UTC · Claude (Opus 5.5) · the bare-site redirect keeps the query string, so a tester link /?t=<code> reaches the platform with its code
 # Prev 2026-12-19 UTC · Claude (Sonnet 5.5) · Like / Dislike under the ordinary Oracle's answers, kept per person: route POST /api/oracle-feedback/press (switch oracle_feedback, server/oracle_feedback.py) · Prev 2026-12-12 UTC · Claude (Fable 5.2) · file attachments follow the Release Center switch `oracle_uploads` (features.json).
 # Prev 2026-12-10 15:35 UTC · Claude (Opus 5.5) · the platform page is also sent with its DEV label (staging) and DEMO label (demo_badge) in every brand name, so they no longer pop in after load · prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
+# Prev 2026-12-19 17:38 UTC · Claude (Sonnet 5.5, advisory) · the answer step reads ORACLE_ANSWER_MODEL / _MAX_TOKENS / _TIMEOUT / _EFFORT (server/oracle_answer_settings.py; unset = unchanged); /api/health and /api/version report answer_model
 # Prev 2026-12-10 15:20 UTC · Claude (Fable 5.2) · files attached to an Oracle question: POST /api/oracle/uploads stores the file (oracle_uploads.py), /api/ask reads the named files with the answer.
 # Prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
 # Prev 2026-12-09 UTC · Claude (Opus 5.5) · signed-in person without the site password in the request uses the shared key while user_accounts (per-person billing) is off (was 402 connect_claude on the staging Graph Oracle). Prior: 2026-12-03 UTC · Claude (Fable 5.2) · per-person audit: GET /api/admin/audit/users|user (AUDIT_ADMIN_EMAILS only), signed-in people's questions logged on the team key too (billed_to shared) and Graph Oracle questions with their text; sign-up needs organisation and role when user_landing is on. Prior: 2026-12-03 UTC · Claude (Fable 5.2) · accounts can live in their own database (ACCOUNTS_DATABASE_URL, Neon branch user-accounts); two new switches: user_landing (sign-up / sign-in pop-up; the platform API answers 401 sign_in_required without a personal session; staging sign-up is open to people past the site password) and user_profile (personal card + profile: POST /api/account/profile with organisation and role, POST /api/account/password); /api/account/me reports features, open_signup, min_password. Prior: 2026-11-24 UTC · Yochai (PM) with Claude · GET /api/ecosystem/directory (flag ecosystem_directory, gzip) + bootstrap `directory`. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · /api/version also reports build_time (newest file time) for the Dev Area's last-update title. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · live DEV feature switches (feature_flag_overrides): a Release Center dev toggle takes effect on the dev site without a redeploy. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · free trial sessions on our key, then the person's own Claude credits; credits_required event + usage trial/needs_credits. Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · individual accounts layer (flag user_accounts): landing/account pages, /api/account/*, Claude callback, per-request billing (_resolve_llm) on every LLM route. Prior 2026-11-19 10:58 UTC · Yochai (PM) with Claude · /api/ecosystem/bootstrap also returns
@@ -280,6 +281,10 @@ CONSENSUS_MAX_TOKENS = 600
 ORACLE_TOP_K          = 6    # sources retrieved + handed to Claude per question
 ORACLE_MIN_RELEVANCE  = 60   # relevance_llm gate; sources scored below this are off-topic (PROJECT_STATE.md)
 from oracle_presentation import ANSWER_STYLE, AnswerSections
+import oracle_answer_settings   # env switches for the Oracles' ANSWER step (model, max tokens, timeout, effort); unset = today's behaviour
+ORACLE_ANSWER_MODEL      = oracle_answer_settings.model(MODEL)
+ORACLE_ANSWER_MAX_TOKENS = oracle_answer_settings.max_tokens(MAX_TOKENS)
+ORACLE_ANSWER_KW         = oracle_answer_settings.extra_kwargs()
 import retrieval_gate   # relevance gate for the keyword retrieval (12 Dec 2026): 0..ORACLE_TOP_K sources, not always 6
 SYSTEM_PROMPT = (
     "You are MeatCODE Oracle — a flavor & aroma research assistant for "
@@ -2062,6 +2067,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "has_anthropic_key": bool(API_KEY),
                 "checks": {"database": "configuration_only", "anthropic": "configuration_only"},
                 "model": MODEL,
+                "answer_model": ORACLE_ANSWER_MODEL,   # what the two Oracles answer with (ORACLE_ANSWER_MODEL, else MODEL)
             })
         if path == "/api/flags":
             # What the mockup reads to switch features on/off for THIS environment.
@@ -2194,6 +2200,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "live_switches": True,           # this server follows live switches from its database (dev since 0036, prod since 0045)
                 "build_time": BUILD_TIME,        # when this version's files were last changed (deploy time on Render)
                 "model": MODEL,
+                "answer_model": ORACLE_ANSWER_MODEL,   # what the two Oracles answer with (ORACLE_ANSWER_MODEL, else MODEL)
                 "password_gate": bool(SITE_PASSWORD),
                 "feature_flags": {key: bool(value.get(APP_ENV, False))
                                   for key, value in load_flags().items()},
@@ -2826,8 +2833,9 @@ class Handler(SimpleHTTPRequestHandler):
             answer_parts = []
             presentation = AnswerSections()
             with self._llm_client().messages.stream(
-                model=MODEL,
-                max_tokens=MAX_TOKENS,
+                model=ORACLE_ANSWER_MODEL,
+                max_tokens=ORACLE_ANSWER_MAX_TOKENS,
+                **ORACLE_ANSWER_KW,
                 system=system_prompt,
                 messages=(oracle_uploads.with_files(oracle_guided.answer_messages(history, question), files)
                           if files else oracle_guided.answer_messages(history, question)),
@@ -3417,7 +3425,7 @@ class Handler(SimpleHTTPRequestHandler):
             import graph_oracle
             person = getattr(self, "_session_user", lambda: None)()
             return oracle_ab.handle(self, path.rsplit("/", 1)[-1], dict(
-                person=person, llm=self._resolve_llm, model=MODEL, max_tokens=MAX_TOKENS,
+                person=person, llm=self._resolve_llm, model=ORACLE_ANSWER_MODEL, max_tokens=ORACLE_ANSWER_MAX_TOKENS,
                 retrieve=_retrieve_sources, grounding_prompt=_grounding_system_prompt, graph_oracle=graph_oracle,
                 uploads=oracle_uploads, commit=BUILD_COMMIT[:12] or None,
                 papers=lambda ids: pg_rows("SELECT id, name AS title, year, COALESCE(journal, venue) AS journal, doi, url "
@@ -3435,7 +3443,7 @@ class Handler(SimpleHTTPRequestHandler):
             llm = self._resolve_llm() if path.endswith("/ask") else client   # who pays: see _resolve_llm
             if llm is None:
                 return
-            return graph_oracle.handle(self, path.rsplit("/", 1)[-1], llm, MODEL)
+            return graph_oracle.handle(self, path.rsplit("/", 1)[-1], llm, ORACLE_ANSWER_MODEL)
         if path == "/api/research/operations":            # removed with the live testing dashboard, 2026-12-19
             self.close_connection = True
             return self._send_json({'error':'not found'},404)
@@ -3553,8 +3561,9 @@ class Handler(SimpleHTTPRequestHandler):
             answer_parts = []
             presentation = AnswerSections()
             with self._llm_client().messages.stream(
-                model=MODEL,
-                max_tokens=MAX_TOKENS,
+                model=ORACLE_ANSWER_MODEL,
+                max_tokens=ORACLE_ANSWER_MAX_TOKENS,
+                **ORACLE_ANSWER_KW,
                 system=system_prompt,
                 messages=(oracle_uploads.with_files([{"role": "user", "content": question}], files)
                           if files else [{"role": "user", "content": question}]),
@@ -3648,6 +3657,7 @@ def main():
     print(f"  Mockup:    http://localhost:{PORT}/{mock}")
     print(f"  Templates: http://localhost:{PORT}/templates/   (Claude Design gallery)")
     print(f"  Model:     {MODEL}")
+    if ORACLE_ANSWER_MODEL != MODEL: print(f"  Answers:   {ORACLE_ANSWER_MODEL}  (ORACLE_ANSWER_MODEL)")
     print(f"  Database:  {'connected via DATABASE_URL' if DATABASE_URL else 'NOT set — /api/experts & /api/papers 503; mockup uses demo data'}")
     print(f"  Press Ctrl+C to stop.\n")
     try:
