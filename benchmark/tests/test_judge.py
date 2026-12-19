@@ -139,14 +139,15 @@ class CallTests(Case):
 
     def test_a_connection_that_is_refused_fails_without_a_traceback(self):
         server = FakeDeepInfraServer(key=KEY)
-        url = server.url                                                         # never started: nothing listens there
+        url = server.url
+        server._httpd.server_close()                                             # the port is closed again: connecting is refused
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
         sleeps = []
-        j = Judge(DeepInfraClient(KEY, url), JudgeConfig(max_attempts=2), tmp, sleep=sleeps.append)
+        j = Judge(DeepInfraClient(KEY, url), JudgeConfig(max_attempts=2, timeout_s=5), tmp, sleep=sleeps.append)
         rec = self.call(j)
-        server._httpd.server_close()
         self.assertEqual((rec.status, rec.attempts, sleeps), ("failed", 2, [2.0]))
+        self.assertNotIn(KEY, json.dumps(rec.to_json()))
 
     def test_a_model_that_is_not_in_the_price_table_is_noted_not_priced(self):
         server = self.serve(model="deepseek-ai/Some-New-Model-0101")
