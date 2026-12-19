@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 22:57 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests for the DeepSeek judge through DeepInfra (benchmark/judge.py) against a fake local server; no network, no cost
+# Last updated: 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · compare-effort tests · earlier 2026-12-19 22:57 UTC: NEW: tests for the DeepSeek judge through DeepInfra (benchmark/judge.py) against a fake local server; no network, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_judge.py   (from anywhere)"""
 import contextlib
 import io
@@ -324,7 +324,7 @@ class SmokeCliTests(unittest.TestCase):
 
     def test_a_host_that_ignores_the_effort_is_caught(self):
         with FakeDeepInfraServer(mode="ignores_effort") as fake, tempfile.TemporaryDirectory() as tmp:
-            res = compare_effort(DeepInfraClient("k" * 32, fake.url), JudgeConfig().validate(), Path(tmp), sleep=lambda s: None)
+            res = compare_effort(DeepInfraClient(fake.key, fake.url), JudgeConfig().validate(), Path(tmp), sleep=lambda s: None)
         self.assertFalse(res["honoured"])
         self.assertTrue(res["verdict"].startswith("NOT HONOURED"), res["verdict"])
         self.assertEqual([r["body"]["reasoning_effort"] for r in fake.requests], ["high", "none"])
