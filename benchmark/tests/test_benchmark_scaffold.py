@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5, advisory) · new: tests for the benchmark runner scaffold (no network, no cost)
+# Last updated: 2026-12-19 22:53 UTC · Claude (Sonnet 5.5, advisory) · plan and record tests for repetitions (D33) · earlier 2026-12-19: tests for the benchmark runner scaffold (no network, no cost)
 """Run:  python3 tests/test_benchmark_scaffold.py   (from the repo root or anywhere)"""
 import json
 import sys
@@ -95,11 +95,22 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual((rec.search_count_logged, rec.search_count_billed, rec.zero_search), (2, 2, False))
         self.assertEqual(rec.notes, [])
         self.assertEqual(rec.trace_id, trace_id_for(trace_seed("r1", CELL.cell, "q1")))
+        self.assertEqual((rec.repetition, rec.schema_version), (1, 2))
         self.assertEqual(len(rec.raw_paths), 2)  # request + one segment
         for path in rec.raw_paths:
             self.assertTrue(Path(path).exists())
         self.assertEqual(json.loads(Path(rec.raw_paths[1]).read_text())["usage"]["input_tokens"], 20000)
         self.assertEqual(client.messages.requests[0]["tools"][0]["max_uses"], 5)
+
+    def test_a_repetition_has_its_own_trace_id_and_raw_files(self):
+        ad, client, _ = adapter([fakes.sample_message(), fakes.sample_message()])
+        r1 = ad.answer(run_id="r1", question_id="q1", question_text="Q?", repetition=1)
+        r2 = ad.answer(run_id="r1", question_id="q1", question_text="Q?", repetition=2)
+        self.assertEqual((r1.repetition, r2.repetition), (1, 2))
+        self.assertNotEqual(r1.trace_id, r2.trace_id)
+        self.assertEqual(r2.trace_id, trace_id_for(trace_seed("r1", CELL.cell, "q1", 2)))
+        self.assertTrue(set(r1.raw_paths).isdisjoint(r2.raw_paths))                          # nothing is overwritten
+        self.assertEqual(r1.to_json()["repetition"], 1)
 
     def test_zero_search_is_noted(self):
         ad, _, _ = adapter([fakes.message([fakes.text_block("Answered from memory.")], web_searches=0)])
@@ -181,13 +192,45 @@ class PlanTests(unittest.TestCase):
     def test_deterministic_shuffle_and_resume(self):
         qs = [{"id": f"q{i}", "text": "t"} for i in range(4)]
         cells = parse_cells("sonnet-5-5:low,opus-5-5:high")
-        trace_of = lambda c, qid: trace_id_for(trace_seed("run", c.cell, qid))
+        trace_of = lambda c, qid, rep: trace_id_for(trace_seed("run", c.cell, qid, rep))
         a = plan_run(qs, cells, "run", set(), trace_of)
         b = plan_run(qs, cells, "run", set(), trace_of)
-        self.assertEqual([(q["id"], c.cell) for q, c in a], [(q["id"], c.cell) for q, c in b])
+        self.assertEqual([(q["id"], c.cell, r) for q, c, r in a], [(q["id"], c.cell, r) for q, c, r in b])
         self.assertEqual(len(a), 8)
-        done = {trace_of(a[0][1], a[0][0]["id"])}
+        self.assertEqual({r for _, _, r in a}, {1})
+        done = {trace_of(a[0][1], a[0][0]["id"], 1)}
         self.assertEqual(len(plan_run(qs, cells, "run", done, trace_of)), 7)
+
+    def test_repetitions_are_complete_rounds_in_order(self):
+        qs = [{"id": f"q{i}", "text": "t"} for i in range(5)]
+        cells = parse_cells("sonnet-5-5:low,opus-5-5:high,sonnet-5-5:high")
+        trace_of = lambda c, qid, rep: trace_id_for(trace_seed("run", c.cell, qid, rep))
+        plan = plan_run(qs, cells, "run", set(), trace_of, repetitions=3)
+        self.assertEqual(len(plan), 5 * 3 * 3)
+        self.assertEqual([r for _, _, r in plan], [1] * 15 + [2] * 15 + [3] * 15)       # round 2 starts only when round 1 is complete
+        for rep in (1, 2, 3):
+            pairs = [(q["id"], c.cell) for q, c, r in plan if r == rep]
+            self.assertEqual(len(set(pairs)), 15)                                            # every pair exactly once per round
+        self.assertEqual(len({trace_of(c, q["id"], r) for q, c, r in plan}), 45)              # no two answers share a trace id
+        self.assertNotEqual([(q["id"], c.cell) for q, c, r in plan if r == 1],
+                            [(q["id"], c.cell) for q, c, r in plan if r == 2])                # each round has its own order
+
+    def test_resume_skips_exactly_the_recorded_answers(self):
+        qs = [{"id": "q1", "text": "t"}, {"id": "q2", "text": "t"}]
+        cells = parse_cells("sonnet-5-5:low,opus-5-5:high")
+        trace_of = lambda c, qid, rep: trace_id_for(trace_seed("run", c.cell, qid, rep))
+        full = plan_run(qs, cells, "run", set(), trace_of, repetitions=3)
+        done = {trace_of(c, q["id"], r) for q, c, r in full if r == 1} | {trace_of(cells[0], "q1", 2)}
+        rest = plan_run(qs, cells, "run", done, trace_of, repetitions=3)
+        self.assertEqual(len(rest), 12 - 4 - 1)
+        self.assertNotIn(("q1", cells[0].cell, 2), [(q["id"], c.cell, r) for q, c, r in rest])
+        self.assertIn(("q1", cells[1].cell, 2), [(q["id"], c.cell, r) for q, c, r in rest])   # the same question and cell, another repetition, still to run
+
+    def test_repetitions_out_of_range(self):
+        for bad in (0, -1, 11):
+            with self.assertRaises(ValueError):
+                plan_run([{"id": "q", "text": "t"}], parse_cells("sonnet-5-5:low"), "run", set(), lambda c, q, r: "x", repetitions=bad)
+            self.assertEqual(pilot_main(["--repetitions", str(bad)]), 2)
 
     def test_live_needs_confirmation(self):
         self.assertEqual(pilot_main(["--live"]), 2)

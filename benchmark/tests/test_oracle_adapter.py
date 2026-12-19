@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 22:34 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests for the runner-side adapter of the MeatCODE Oracle cells (benchmark/oracle_adapter.py); a fake local Oracle (benchmark/fakes.py), no network, no cost
+# Last updated: 2026-12-19 22:53 UTC · Claude (Sonnet 5.5, advisory) · repetition tests (D33) · earlier 22:34 UTC: tests for the runner-side adapter of the MeatCODE Oracle cells (benchmark/oracle_adapter.py); a fake local Oracle (benchmark/fakes.py), no network, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_oracle_adapter.py   (from anywhere)"""
 import contextlib
 import io
@@ -281,6 +281,42 @@ class RunPilotTests(Case):
         self.assertEqual(len(rows), 4)
         self.assertEqual({(r["arm"], r["vendor"], r["status"]) for r in rows}, {("meatcode", "meatcode", "ok")})
         self.assertEqual({r["cell_id"] for r in rows}, {"meatcode:meatcode:classic-full:high", "meatcode:meatcode:graph:high"})
+
+    def test_three_repetitions_run_as_three_complete_rounds_and_resume_cleanly(self):
+        argv = ["--cells", "oracle:classic-full,oracle:graph,sonnet-5-5:low", "--no-langfuse", "--run-id", "t3", "--repetitions", "3"]
+        with tempfile.TemporaryDirectory() as d:
+            code, out, err = self.run_pilot(argv + ["--out", d])
+            rows = self.rows(d)
+            code2, out2, err2 = self.run_pilot(argv + ["--out", d])           # same run id again: everything is already recorded
+            rows2 = self.rows(d)
+            raw_files = list((Path(d) / "raw").iterdir())
+        self.assertEqual((code, err, code2, err2), (0, "", 0, ""))
+        self.assertIn("a full run is 2 questions x 3 cells x 3 repetitions = 18", out)
+        self.assertEqual(len(rows), 18)
+        self.assertEqual([r["repetition"] for r in rows], [1] * 6 + [2] * 6 + [3] * 6)       # complete rounds, in order
+        self.assertEqual(len({r["trace_id"] for r in rows}), 18)
+        groups = {}
+        for r in rows:
+            groups.setdefault((r["question_id"], r["cell_id"]), []).append(r["repetition"])
+        self.assertEqual(len(groups), 6)
+        self.assertTrue(all(sorted(v) == [1, 2, 3] for v in groups.values()))               # a scorer can group by (question, cell)
+        self.assertTrue(all(r["status"] == "ok" and r["schema_version"] == 2 for r in rows))
+        self.assertIn("0 answers to run", out2)
+        self.assertEqual(len(rows2), 18)                                                      # nothing was answered twice
+        self.assertEqual(len(raw_files), len({f.name for f in raw_files}))
+
+    def test_one_oracle_cell_keeps_its_repetitions_apart(self):
+        server = self.serve()
+        ad = self.adapter(server, kind="graph")
+        r1 = ad.answer(run_id="bm-test-1", question_id="q1", question_text=QUESTION, system_text=PERSONA, repetition=1)
+        r2 = ad.answer(run_id="bm-test-1", question_id="q1", question_text=QUESTION, system_text=PERSONA, repetition=2)
+        self.assertEqual((r1.status, r2.status, r1.repetition, r2.repetition), ("ok", "ok", 1, 2))
+        self.assertNotEqual(r1.trace_id, r2.trace_id)
+        self.assertTrue(set(r1.raw_paths).isdisjoint(r2.raw_paths))
+        posts = [p for p in server.requests if p["method"] == "POST"]
+        sessions = [p["headers"].get("X-KG-Session") or p["headers"].get("x-kg-session") for p in posts]
+        self.assertEqual(len(set(sessions)), 2)                                               # a blank graph session for each repetition
+        self.assertEqual(posts[0]["body"], posts[1]["body"])                                  # the server is told nothing that tells the repetitions apart
 
     def test_a_live_run_checks_the_server_first_and_records_the_preflight(self):
         server = self.serve()
