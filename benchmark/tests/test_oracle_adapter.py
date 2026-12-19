@@ -1,0 +1,257 @@
+# Last updated: 2026-12-19 23:30 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests for the runner-side adapter of the MeatCODE Oracle cells (benchmark/oracle_adapter.py); a fake local Oracle (benchmark/fakes.py), no network, no cost
+"""Run:  /usr/local/bin/python3 benchmark/tests/test_oracle_adapter.py   (from anywhere)"""
+import json
+import re
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from benchmark.answer_record import sha256_text
+from benchmark.fakes import FakeOracleServer
+from benchmark.oracle_adapter import (OracleAdapter, OracleCell, OracleClient, OracleError, _cited_ids, _safe_run_id,
+                                      load_run_env, preflight)
+
+TOKEN = "t" * 40
+PERSONA = "PERSONA-MARKER: a synthetic persona."
+QUESTION = "A synthetic question about thiols?"
+
+
+class Case(unittest.TestCase):
+    def serve(self, **kw):
+        server = FakeOracleServer(token=TOKEN, **kw)
+        server.__enter__()
+        self.addCleanup(server.__exit__, None, None, None)
+        return server
+
+    def adapter(self, server, kind="classic-full", token=TOKEN, **cell_kw):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        sleeps = []
+        ad = OracleAdapter(OracleClient(server.url, token), OracleCell(kind=kind, **cell_kw), tmp / "raw", sleep=sleeps.append)
+        ad.sleeps, ad.tmp = sleeps, tmp
+        return ad
+
+    def ask(self, ad, qid="q1", persona=PERSONA):
+        return ad.answer(run_id="bm-test-1", question_id=qid, question_text=QUESTION, system_text=persona)
+
+
+class ClassicTests(Case):
+    def test_an_answer_becomes_a_record(self):
+        server = self.serve()
+        ad = self.adapter(server)
+        rec = self.ask(ad)
+        self.assertEqual((rec.status, rec.errors), ("ok", []))
+        self.assertEqual((rec.arm, rec.vendor, rec.cell_id, rec.level), ("meatcode", "meatcode", "meatcode:meatcode:classic-full:high", "high"))
+        self.assertEqual((rec.model_requested, rec.model_returned, rec.stop_reason), ("claude-sonnet-5-5", "claude-sonnet-5-5", "end_turn"))
+        self.assertIn("We read this as", rec.answer_text)
+        self.assertIn("Detail with a second source [102].", rec.answer_text)
+        self.assertIn("\n\n", rec.answer_text)                                       # the detail boundary is kept readable
+        self.assertEqual(rec.usage, {"input_tokens": 1000, "output_tokens": 500})
+        self.assertAlmostEqual(rec.cost_usd["total"], 1000 / 1e6 * 2 + 500 / 1e6 * 10, places=6)
+        self.assertEqual([s.title for s in rec.sources], ["Synthetic paper A", "Synthetic paper B"])
+        self.assertEqual([s.doi for s in rec.sources], ["10.1234/synthetic.a", None])  # DOIs are lower-cased
+        self.assertEqual([s.cited for s in rec.sources], [True, True])
+        self.assertEqual(len(rec.citations), 2)
+        self.assertEqual((rec.search_count_logged, rec.zero_search, rec.segments, rec.attempts), (0, False, 1, 1))
+        self.assertEqual(rec.settings["persona_sha256"], sha256_text(PERSONA))
+        self.assertEqual((rec.settings["server_commit"], rec.settings["cell"], rec.settings["effort"]), ("fake0001abcd", "classic-full", "high"))
+        self.assertEqual(rec.settings["source_ids_in_event"], rec.settings["source_ids_in_report"])
+        self.assertEqual(rec.settings["timings"]["first_chunk_s"], 0.2)
+        self.assertEqual(rec.trace_id, ad.trace_id("bm-test-1", "q1"))
+
+    def test_what_is_sent_is_narrow_and_blank(self):
+        server = self.serve()
+        ad = self.adapter(server)
+        self.ask(ad)
+        post = [r for r in server.requests if r["method"] == "POST"][0]
+        self.assertEqual(post["path"], "/api/ask")
+        self.assertEqual(sorted(post["body"]), ["benchmark", "question"])             # no history, no files, no guided
+        self.assertEqual(post["body"]["benchmark"], {"cell": "classic-full", "run_id": "bm-test-1", "system_extra": PERSONA, "consensus": False})
+        self.assertEqual(post["body"]["question"], QUESTION)
+        self.assertEqual(post["headers"].get("X-Benchmark-Token"), TOKEN)
+        self.assertNotIn("X-KG-Session", post["headers"])
+
+    def test_the_token_is_in_no_record_and_no_raw_file(self):
+        server = self.serve()
+        ad = self.adapter(server)
+        rec = self.ask(ad)
+        self.assertNotIn(TOKEN, json.dumps(rec.to_json()))
+        raws = list((ad.tmp / "raw").iterdir())
+        self.assertEqual(len(raws), 2)
+        for f in raws:
+            self.assertNotIn(TOKEN, f.read_text(encoding="utf-8"))
+        self.assertEqual(len(rec.raw_paths), 2)
+        self.assertEqual([sha256_text(Path(p).read_text(encoding="utf-8")) for p in rec.raw_paths], rec.raw_sha256)
+
+    def test_an_empty_persona_is_allowed_and_hashed_as_empty(self):
+        server = self.serve()
+        rec = self.ask(self.adapter(server), persona=None)
+        self.assertEqual((rec.status, rec.errors), ("ok", []))
+        self.assertEqual(rec.settings["persona_sha256"], sha256_text(""))
+
+
+class GraphTests(Case):
+    def test_an_answer_and_a_fresh_session_each_time(self):
+        server = self.serve()
+        ad = self.adapter(server, "graph")
+        first, second = self.ask(ad, "q1"), self.ask(ad, "q2")
+        self.assertEqual((first.status, first.errors), ("ok", []))
+        self.assertEqual(first.cell_id, "meatcode:meatcode:graph:high")
+        self.assertEqual(first.answer_text, "Synthetic graph answer about thiols.")
+        self.assertEqual([s.title for s in first.sources], ["Synthetic paper A", "An entity"])
+        self.assertEqual(first.sources[0].doi, "10.1234/synthetic.a")
+        self.assertEqual(first.sources[0].url, "https://doi.org/10.1234/synthetic.a")
+        self.assertTrue(any("best-effort" in n for n in first.notes))
+        self.assertEqual(first.settings["graph_source"], "knowledge_graph_only")
+        posts = [r for r in server.requests if r["method"] == "POST"]
+        self.assertEqual({p["path"] for p in posts}, {"/api/graph-oracle/ask"})
+        sessions = [p["headers"]["X-KG-Session"] for p in posts]
+        self.assertEqual(len(set(sessions)), 2)                                         # a blank session per answer (D25)
+        for s in sessions:
+            self.assertTrue(re.fullmatch(r"[a-zA-Z0-9_-]{30,100}", s))
+        self.assertEqual(sorted(posts[0]["body"]), ["benchmark", "question"])
+
+    def test_a_clarifying_question_is_not_an_answer(self):
+        rec = self.ask(self.adapter(self.serve(mode="graph_ask"), "graph"))
+        self.assertEqual(rec.status, "failed")
+        self.assertTrue(any("asked a question instead of answering" in e for e in rec.errors))
+
+
+class FailureTests(Case):
+    def failed(self, mode, kind="classic-full", needle=""):
+        rec = self.ask(self.adapter(self.serve(mode=mode), kind))
+        self.assertEqual(rec.status, "failed", (mode, rec.errors))
+        self.assertTrue(any(needle in e for e in rec.errors), (mode, rec.errors))
+        self.assertNotIn(TOKEN, json.dumps(rec.to_json()))
+        return rec
+
+    def test_a_missing_report_fails_the_answer_even_if_there_is_text(self):
+        rec = self.failed("no_report", needle="No benchmark report")
+        self.assertTrue(rec.answer_text)
+        self.failed("no_report", "graph", "No benchmark report")
+
+    def test_the_report_is_checked_against_what_was_sent(self):
+        self.failed("wrong_model", needle="was requested")
+        self.failed("persona_mismatch", needle="hash differs")
+        self.failed("persona_mismatch", "graph", "hash differs")
+
+    def test_an_error_event_and_http_refusals(self):
+        self.failed("error_event", needle="reported error")
+        self.failed("partial", needle="HTTP 501")
+        self.failed("cap", needle="HTTP 429")
+        self.failed("cap", "graph", "HTTP 429")
+
+    def test_a_wrong_token_or_a_cut_connection_is_refused_not_retried_forever(self):
+        rec = self.ask(self.adapter(self.serve(), token="wrong-" + TOKEN))
+        self.assertEqual(rec.status, "failed")
+        self.assertTrue(any("HTTP 401" in e for e in rec.errors))
+        server = self.serve(mode="reset")
+        ad = self.adapter(server)
+        rec = self.ask(ad)
+        self.assertEqual((rec.status, rec.attempts), ("failed", 2))                      # one retry, then stop
+        self.assertEqual(ad.sleeps, [3.0])
+        self.assertTrue(any("No reply from the Oracle" in e for e in rec.errors))
+        self.assertNotIn(TOKEN, json.dumps(rec.to_json()))
+
+    def test_a_timeout_is_not_retried(self):
+        server = self.serve(mode="slow")
+        ad = self.adapter(server, timeout_s=0.3)
+        rec = self.ask(ad)
+        self.assertEqual((rec.status, rec.attempts), ("failed", 1))
+        self.assertTrue(any("timeout" in e for e in rec.errors))
+        self.assertEqual(len([r for r in server.requests if r["method"] == "POST"]), 1)  # the question was sent once
+
+    def test_a_truncated_answer_is_marked_not_failed(self):
+        rec = self.ask(self.adapter(self.serve(mode="truncated")))
+        self.assertEqual((rec.status, rec.errors), ("truncated", []))
+        self.assertTrue(any("max_tokens" in n for n in rec.notes))
+
+    def test_the_partial_cell_is_flagged_when_the_server_does_answer(self):
+        rec = self.ask(self.adapter(self.serve(), "classic-partial"))
+        self.assertEqual(rec.cell_id, "meatcode:meatcode:classic-partial:high")
+        self.assertTrue(any("Partial-corpus" in n for n in rec.notes))
+
+
+class SafetyTests(Case):
+    def test_one_request_at_a_time(self):
+        server = self.serve()
+        ad = self.adapter(server)
+        done = []
+        threads = [threading.Thread(target=lambda i=i: done.append(self.ask(ad, "q%d" % i))) for i in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        self.assertEqual(len(done), 4)
+        self.assertEqual(server.max_in_flight, 1)
+
+    def test_the_token_goes_only_to_a_loopback_address(self):
+        for url in ("http://example.org:8765", "https://127.0.0.1:8765", "http://192.168.1.20:8765", "http://0.0.0.0:8765"):
+            with self.assertRaises(OracleError) as ctx:
+                OracleClient(url, TOKEN)
+            self.assertNotIn(TOKEN, str(ctx.exception))
+        OracleClient("http://127.0.0.1:8765", TOKEN)
+        OracleClient("http://localhost:8765", TOKEN)
+
+    def test_unknown_cell_kind(self):
+        with self.assertRaises(ValueError):
+            OracleCell(kind="nope").validate()
+
+    def test_helpers(self):
+        self.assertEqual(_cited_ids("a [101] b [102, 103] c [7][8] [x] [1;2]"), {101, 102, 103, 7, 8, 1, 2})
+        self.assertEqual(_safe_run_id("bm pilot/2026 12:19"), "bm-pilot-2026-12:19")
+        self.assertEqual(len(_safe_run_id("x" * 100)), 64)
+
+    def test_the_run_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "run.env"
+            with self.assertRaises(OracleError):
+                load_run_env(f)
+            f.write_text("BENCHMARK_ORACLE_URL=http://127.0.0.1:8765\n")
+            with self.assertRaises(OracleError) as ctx:
+                load_run_env(f)
+            self.assertIn("BENCHMARK_TOKEN", str(ctx.exception))
+            f.write_text("BENCHMARK_ORACLE_URL=http://127.0.0.1:8765\nBENCHMARK_TOKEN=%s\nOTHER=1\n" % TOKEN)
+            env = load_run_env(f)
+            self.assertEqual((env["BENCHMARK_ORACLE_URL"], env["BENCHMARK_TOKEN"]), ("http://127.0.0.1:8765", TOKEN))
+
+
+class PreflightTests(Case):
+    def test_a_good_server(self):
+        server = self.serve()
+        out = preflight(OracleClient(server.url, TOKEN))
+        self.assertEqual((out["answer_model"], out["graph_source"], out["graph_version"]), ("claude-sonnet-5-5", "hosted_lightrag_graph", "fake-graph-v1"))
+        self.assertTrue(out["commit"].startswith("fake0001abcd"))
+
+    def test_each_way_it_can_be_wrong(self):
+        cases = [
+            (dict(), "wrong-" + TOKEN, "refused the benchmark token"),
+            (dict(model="claude-sonnet-4-6"), TOKEN, "not 'claude-sonnet-5-5'"),
+            (dict(graph_ready=False), TOKEN, "graph is not connected"),
+            (dict(env="prod"), TOKEN, "not say it is a dev server"),
+        ]
+        for kw, token, needle in cases:
+            server = self.serve(**kw)
+            with self.assertRaises(OracleError) as ctx:
+                preflight(OracleClient(server.url, token))
+            self.assertIn(needle, str(ctx.exception))
+            self.assertNotIn(TOKEN, str(ctx.exception))
+        self.assertEqual(preflight(OracleClient(self.serve(graph_ready=False).url, TOKEN), need_graph=False)["answer_model"], "claude-sonnet-5-5")
+
+    def test_a_server_that_is_not_running(self):
+        import socket
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        with self.assertRaises(OracleError) as ctx:
+            preflight(OracleClient("http://127.0.0.1:%d" % port, TOKEN))
+        self.assertIn("run_oracle_local.command", str(ctx.exception))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
