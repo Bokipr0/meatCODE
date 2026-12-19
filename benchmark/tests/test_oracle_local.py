@@ -81,7 +81,7 @@ class PureHelperTests(unittest.TestCase):
                                 "ACCOUNTS_DATABASE_URL": "x"}, {"KG_ORACLE_REMOTE_URL": FAKE["graph_url"]}, "T" * 43, 8765, "c0ffee" * 6)
         self.assertEqual(env["APP_ENV"], "dev")
         self.assertEqual((env["ORACLE_ANSWER_MODEL"], env["ORACLE_ANSWER_EFFORT"], env["ORACLE_ANSWER_MAX_TOKENS"],
-                          env["ORACLE_ANSWER_TIMEOUT"]), ("claude-sonnet-5-5", "high", "12000", "300"))
+                          env["ORACLE_ANSWER_TIMEOUT"]), ("claude-sonnet-5-5", "high", "16000", "300"))
         self.assertEqual(env["BENCHMARK_ORACLE_URL"], "http://127.0.0.1:8765")
         self.assertEqual((env["BENCHMARK_TOKEN"], env["RENDER_GIT_COMMIT"]), ("T" * 43, "c0ffee" * 6))
         self.assertEqual(env["KG_ORACLE_REMOTE_URL"], FAKE["graph_url"])

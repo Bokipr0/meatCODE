@@ -49,6 +49,7 @@ class OracleCell:
     kind: str
     level: str = "high"                  # the effort the launcher sets on the server (recorded, verified by the report)
     model: str = "claude-sonnet-5-5"     # the answer model the launcher asks the server for (D26)
+    max_tokens: int = 16000              # the output cap the launcher sets on the server; the same as the model cells (advisory 2, 20 Dec)
     timeout_s: float = 420.0
     max_attempts: int = 2                # only when the connection is refused or cut before any reply byte
 
@@ -363,6 +364,16 @@ class OracleAdapter:
             rec.errors.append(f"The server answered with {sorted(models)}, but {rec.model_requested!r} was requested.")
         if expect_calls is not None and len(calls) != expect_calls:
             rec.errors.append(f"Expected {expect_calls} model call(s) for this answer, the server reports {len(calls)}.")
+        shown = report.get("settings") or {}
+        for name, want in (("effort", self.cell.level), ("max_tokens", self.cell.max_tokens)):
+            got = shown.get(name)
+            if got is None:
+                rec.notes.append(f"The server report does not show its {name}: it is unverified.")
+            elif got != want:
+                rec.errors.append(f"The server ran with {name}={got!r}, but this cell needs {want!r}.")
+        capped = {c.get("max_tokens") for c in calls if c.get("max_tokens") is not None}
+        if capped and capped != {self.cell.max_tokens}:
+            rec.errors.append(f"The server's calls used max_tokens {sorted(capped)}, but this cell needs {self.cell.max_tokens}.")
         if report.get("cell") != self.cell.kind:
             rec.errors.append("The report names a different cell than the one asked.")
         echo = report.get("echo") or {}

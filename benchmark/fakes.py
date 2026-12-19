@@ -189,9 +189,9 @@ class FakeOracleServer:
                 is_graph = self.path.endswith("/graph-oracle/ask")
                 model = "claude-other-model" if outer.mode == "wrong_model" else outer.model
                 report = {"schema": 1, "run_id": bm.get("run_id"), "cell": bm.get("cell"), "commit": "fake0001abcd",
-                          "settings": {"model": outer.model, "max_tokens": 12000, "effort": "high"},
+                          "settings": {"model": outer.model, "max_tokens": outer.max_tokens, "effort": outer.effort},
                           "calls": [{"kind": "graph-model" if is_graph else "answer", "requested_model": outer.model, "model": model,
-                                     "max_tokens": 12000, "input_tokens": 1000, "output_tokens": 500,
+                                     "max_tokens": outer.max_tokens, "input_tokens": 1000, "output_tokens": 500,
                                      "stop_reason": "max_tokens" if outer.mode == "truncated" else "end_turn"}],
                           "timings": {"first_chunk_s": 0.2, "last_chunk_s": 1.1, "total_s": 1.2},
                           "sources": [] if is_graph else [{"id": 101, "passage_sha256": ["a" * 64]}, {"id": 102, "passage_sha256": []}],
