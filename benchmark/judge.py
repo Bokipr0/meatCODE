@@ -8,13 +8,14 @@ checks the verdicts (shape, the quoted sentence really is in the answer) and com
 What is here:
   * `JudgeConfig`: the pinned model id, reasoning effort, temperature, token cap; its sha256 goes into every record so a freeze
     can be checked afterwards. PROPOSED defaults (the version and the mode are Lior's choice, open item 6D-a): the dated checkpoint
-    `deepseek-ai/DeepSeek-V4-Pro-0813`, reasoning effort high, temperature 0.
+    `deepseek-ai/DeepSeek-V4-Pro-0813`, reasoning effort high, temperature 0 (sent and recorded, but a model in thinking mode may
+    ignore it, and a host may ignore `reasoning_effort`: `smoke --compare-effort` checks the second against the reasoning tokens).
   * `DeepInfraClient`: stdlib HTTPS to api.deepinfra.com only (loopback http for the tests). The key goes in one header, never in a
     record, a raw file or an error text. Retries 429 and 5xx with a back-off, never a 401 or a bad request.
   * `Judge.call`: one request, one `JudgeRecord` (status ok | invalid | truncated | failed), raw request and reply kept in the run's
     raw folder (they hold answer texts and keys: private, `data/` is git-ignored).
   * `check_schema`, `check_quotes`, `agreement`, `run_two_passes`: the code-side checks. Pass 2 shows the items in reversed order,
-    so at temperature 0 the second pass is a real order-swap and test-retest, not a repeat of the same call.
+    so even if temperature is ignored the second pass is a real order-swap and test-retest, not a repeat of the same call.
   * `python3 -m benchmark.judge smoke`: one tiny synthetic request (dry by default against a fake local server; `--live
     --confirm-spend` calls DeepInfra once and costs a fraction of a cent).
 
@@ -482,6 +483,31 @@ SMOKE_ANSWER = ("Synthetic example. Two sulfur compounds are named as contributo
 SMOKE_POINTS = [("k1", "The answer names at least two aroma compounds."), ("k2", "The answer gives an odour threshold for a compound.")]
 
 
+def reasoning_tokens(usage: dict[str, Any]) -> Optional[int]:
+    """The reasoning tokens a reply reports (`completion_tokens_details.reasoning_tokens`), or None when it reports none."""
+    value = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens") if isinstance(usage, dict) else None
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def compare_effort(client: DeepInfraClient, config: JudgeConfig, out_dir: Path, *,
+                   sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
+    """Run the smoke request at the configured effort and again with reasoning off ("none") and compare the reasoning tokens.
+    A host that ignores `reasoning_effort` shows the same count both times; the judge freeze must not rely on a setting that does nothing."""
+    if config.reasoning_effort == "none":
+        raise JudgeError("--compare-effort compares the chosen effort with none; choose another --effort.")
+    with_effort = smoke(client, config, out_dir / "effort", sleep=sleep)
+    without = smoke(client, replace(config, reasoning_effort="none"), out_dir / "none", sleep=sleep)
+    a, b = with_effort["reasoning_tokens"], without["reasoning_tokens"]
+    if a is None or b is None:
+        verdict = "unknown: the reply reports no reasoning token count"
+    elif a > b:
+        verdict = "honoured: more reasoning tokens at %s than at none" % config.reasoning_effort
+    else:
+        verdict = "NOT HONOURED: %s reasoning tokens at %s, %s at none" % (a, config.reasoning_effort, b)
+    return {"with_effort": with_effort, "with_none": without, "reasoning_tokens": {config.reasoning_effort: a, "none": b},
+            "verdict": verdict, "honoured": bool(a is not None and b is not None and a > b)}
+
+
 def smoke(client: DeepInfraClient, config: JudgeConfig, out_dir: Path, *, sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
     """One synthetic request: does the key work, does the pinned model exist and answer in the requested JSON form, do the checks
     pass? Only safe fields are returned (no key, no text)."""
@@ -493,6 +519,7 @@ def smoke(client: DeepInfraClient, config: JudgeConfig, out_dir: Path, *, sleep:
     (out_dir / "judge_smoke.json").write_text(json.dumps(rec.to_json(), indent=1, ensure_ascii=False), encoding="utf-8")
     return {"status": rec.status, "model_requested": rec.model_requested, "model_returned": rec.model_returned,
             "structured": config.structured, "reasoning_effort": config.reasoning_effort, "finish_reason": rec.finish_reason,
+            "reasoning_tokens": reasoning_tokens(rec.usage),
             "attempts": rec.attempts, "latency_s": rec.latency_s, "usage": rec.usage, "cost_usd_estimate": rec.cost_usd,
             "cost_usd_reported": rec.reported_cost_usd, "schema_problems": rec.schema_problems, "quote_problems": rec.quote_problems,
             "errors": rec.errors, "config_sha256": rec.config_sha256[:16]}
@@ -506,6 +533,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     sm.add_argument("--confirm-spend", action="store_true", help="required together with --live")
     sm.add_argument("--model", default=DEFAULT_MODEL)
     sm.add_argument("--effort", default="high", choices=EFFORTS)
+    sm.add_argument("--compare-effort", action="store_true", help="also run with reasoning off and compare the reasoning tokens")
     sm.add_argument("--structured", default="json_schema", choices=("json_schema", "json_object"))
     sm.add_argument("--out", help="output folder (default: a temporary one for a dry run, data/benchmark/judge_smoke for --live)")
     args = ap.parse_args(argv)

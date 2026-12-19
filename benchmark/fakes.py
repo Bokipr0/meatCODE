@@ -259,7 +259,7 @@ class FakeDeepInfraServer:
 
     `mode`: ok | bad_json | fenced | think | schema_bad | truncated | rate_limit (429 twice, then ok) | always_500 | unauthorized |
     wrong_model | quote_wrong | no_choices | flip (the first key point changes its verdict when the list is reversed) |
-    catalog_missing. `verdicts` maps an id to yes | partly | no (default yes). `requests` records every request."""
+    catalog_missing | ignores_effort (reasoning tokens do not follow reasoning_effort). `verdicts` maps an id to yes | partly | no (default yes). `requests` records every request."""
 
     def __init__(self, key: str = "fake-key-for-the-dry-run", mode: str = "ok", model: str = "deepseek-ai/DeepSeek-V4-Pro-0813",
                  verdicts: Optional[dict[str, str]] = None):
@@ -333,7 +333,9 @@ class FakeDeepInfraServer:
                          "model": "some-other/Model" if outer.mode == "wrong_model" else outer.model,
                          "choices": [{"index": 0, "finish_reason": "length" if outer.mode == "truncated" else "stop",
                                       "message": {"role": "assistant", "content": content, "reasoning_content": "synthetic reasoning"}}],
-                         "usage": {"prompt_tokens": 1200, "completion_tokens": 800, "total_tokens": 2000, "estimated_cost": 0.0036}}
+                         "usage": {"prompt_tokens": 1200, "completion_tokens": 800, "total_tokens": 2000, "estimated_cost": 0.0036,
+                                   "completion_tokens_details": {"reasoning_tokens": 0 if (body.get("reasoning_effort") == "none"
+                                                                                         and outer.mode != "ignores_effort") else 600}}}
                 self._json(200, reply)
 
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
