@@ -118,11 +118,14 @@ class FakeOracleServer:
     by `run_pilot` dry runs; it listens on 127.0.0.1 only.
 
     `mode` picks one behaviour: ok | no_report | error_event | truncated | wrong_model | persona_mismatch | partial | cap |
-    graph_ask | reset | slow. `requests` records every request; `max_in_flight` the largest number at once."""
+    graph_ask | reset | slow | wrong_effort | wrong_cap. `requests` records every request; `max_in_flight` the largest number at once.
+    `effort` and `max_tokens` are what the fake server reports it ran with (a real server reports its own switches)."""
 
     def __init__(self, token: str = "t" * 40, mode: str = "ok", model: str = "claude-sonnet-5-5", graph_ready: bool = True,
                  env: str = "dev"):
         self.token, self.mode, self.model, self.graph_ready, self.env = token, mode, model, graph_ready, env
+        self.effort = "medium" if mode == "wrong_effort" else "high"
+        self.max_tokens = 12000 if mode == "wrong_cap" else 16000
         self.requests: list[dict[str, Any]] = []
         self.max_in_flight = 0
         self._in_flight = 0

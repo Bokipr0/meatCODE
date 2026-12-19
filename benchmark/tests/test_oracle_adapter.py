@@ -142,6 +142,24 @@ class FailureTests(Case):
         self.failed("persona_mismatch", needle="hash differs")
         self.failed("persona_mismatch", "graph", "hash differs")
 
+    def test_the_effort_and_the_cap_the_server_ran_with_must_match_the_cell(self):
+        self.failed("wrong_effort", needle="effort='medium', but this cell needs 'high'")
+        self.failed("wrong_effort", "graph", "effort='medium'")
+        rec = self.failed("wrong_cap", needle="max_tokens=12000, but this cell needs 16000")
+        self.assertTrue(any("calls used max_tokens [12000]" in e for e in rec.errors))
+        ok = self.ask(self.adapter(self.serve()))
+        self.assertEqual((ok.status, ok.errors, ok.settings["max_tokens"], ok.settings["effort"]), ("ok", [], 16000, "high"))
+        low = self.ask(self.adapter(self.serve(), level="low"))                               # a cell asking for another effort sees the mismatch
+        self.assertEqual(low.status, "failed")
+
+    def test_a_report_that_hides_its_settings_is_noted_not_failed(self):
+        server = self.serve()
+        server.effort = server.max_tokens = None
+        rec = self.ask(self.adapter(server))
+        self.assertEqual(rec.status, "ok")
+        self.assertTrue(any("does not show its effort" in n for n in rec.notes))
+        self.assertTrue(any("does not show its max_tokens" in n for n in rec.notes))
+
     def test_an_error_event_and_http_refusals(self):
         self.failed("error_event", needle="reported error")
         self.failed("partial", needle="HTTP 501")
