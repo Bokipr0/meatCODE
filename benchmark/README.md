@@ -1,4 +1,4 @@
-_Last updated: 2026-12-19 22:34 UTC · Claude (Sonnet 5.5, advisory) · oracle_adapter.py and the oracle:<kind> cells in run_pilot added; local launcher for the MeatCODE Oracle cells; Not built yet updated · earlier 2026-12-19: runner scaffold for the benchmark's model arm (answer record, Anthropic adapter, Langfuse tracing, leak check)_
+_Last updated: 2026-12-19 23:02 UTC · Claude (Sonnet 5.5, advisory) · judge.py (DeepSeek through DeepInfra) added; --repetitions N and a repetition number in every record and trace id (D33); Not built yet updated · earlier 22:34 UTC: oracle_adapter.py and the oracle:<kind> cells in run_pilot, local launcher for the MeatCODE Oracle cells · earlier 2026-12-19: runner scaffold for the benchmark's model arm (answer record, Anthropic adapter, Langfuse tracing, leak check)_
 
 # Benchmark runner scaffold (WP3 / WP8, started 19 Dec 2026)
 
@@ -10,21 +10,24 @@ Local scaffold for the model arm of the benchmark (`platform_docs/BENCHMARK_DEV_
 
 | File | What it does |
 |---|---|
-| `answer_record.py` | The one record per answer, the same shape for every vendor: queries, sources, citations, the vendor's billed search count next to the logged one, usage, cost, settings, notes, raw-file hashes. Trace id from run + cell + question (same algorithm as `Langfuse.create_trace_id(seed=...)`). |
+| `answer_record.py` | The one record per answer, the same shape for every vendor: queries, sources, citations, the vendor's billed search count next to the logged one, usage, cost, settings, notes, raw-file hashes. Trace id from run + cell + question + repetition (same algorithm as `Langfuse.create_trace_id(seed=...)`). Schema 2 adds `repetition` (1-based), so a scorer can group the three repetitions of one question in one cell. |
 | `anthropic_adapter.py` | Sonnet 5.5 / Opus 5.5 with Anthropic's own `web_search` tool. `build_request` pins every setting; raw JSON is saved before parsing; `pause_turn` is resumed (capped); transient errors retried with attempts counted; truncation and refusal recorded as results (no fallback model). |
 | `fakes.py` | Fake client and response builders (synthetic text, `example.org`). |
 | `leak_check.py` | After each answer, compares every returned URL with a deny list (our repo and site, plus `--deny-file`). Flags are stored on the record. |
 | `tracing.py` | `JsonlSink` (always) and `LangfuseTracer` (optional, Langfuse Python SDK v5): one trace per answer, a generation spanning the real API call, one `tool` child per search, usage and cost attached. Default text policy `hashes` sends no question, answer or query text. |
-| `run_pilot.py` | Pilot runner. Dry run by default; live needs `--live --confirm-spend` and a private questions file. |
+| `run_pilot.py` | Pilot runner. Dry run by default; live needs `--live --confirm-spend` and a private questions file. `--repetitions N` (default 1, at most 10; D33 uses 3) runs N complete rounds of every question x cell, round 2 only after round 1, each answer in its own blank chat; a re-run with the same run id skips exactly the answers already recorded as ok. |
 | `oracle_adapter.py` | Runner side of the three MeatCODE cells (`oracle:classic-full`, `oracle:classic-partial`, `oracle:graph`): sends the question and the shared persona to the local Oracle's token-gated benchmark path (a blank session every time, one request at a time, the token only to 127.0.0.1), reads the server's own `benchmark` report, checks it against what was sent (persona hash, no history or memory, the answer model) and fills the same `AnswerRecord`. A missing or contradicting report makes the answer `failed`. Also `preflight` (version, health, graph). |
 | `tools/run_oracle_local.command` | Double-click on Lior's Mac (decision D31): clean checkout of the dev code, network check for the dev database, a private run file with a fresh token, the server on 127.0.0.1 only, then a preflight. It needs the dev branch to hold the benchmark path (`server/oracle_benchmark.py`) and stops with a message until it does. Nothing is set on Render. |
 | `tools/oracle_local.py` | Its helper (stdlib only; never prints a key, token or address): `check-neon`, `env`, `serve` (loopback only), `preflight`. |
 | `tests/test_oracle_local.py` | 16 tests for the helper, with local stub servers: `python3 benchmark/tests/test_oracle_local.py` |
-| `tests/test_oracle_adapter.py` | 25 tests for the adapter and the pilot's Oracle cells against `fakes.FakeOracleServer` (synthetic, loopback, no cost): `python3 benchmark/tests/test_oracle_adapter.py` |
-| `../tests/test_benchmark_scaffold.py` | 24 tests, no network: `python3 tests/test_benchmark_scaffold.py` |
+| `tests/test_oracle_adapter.py` | 27 tests for the adapter and the pilot's Oracle cells (including three repetitions and resume) against `fakes.FakeOracleServer` (synthetic, loopback, no cost): `python3 benchmark/tests/test_oracle_adapter.py` |
+| `judge.py` | The judge: DeepSeek (open weights) through DeepInfra's OpenAI-compatible API (decisions D18, D20, and Lior's 19 Dec choice of DeepInfra as the provider). `JudgeConfig` pins the model id, reasoning effort, temperature and token cap (its sha256 is in every record); the key goes only to api.deepinfra.com (or loopback in tests) and never into a record or file; 429 and 5xx are retried; a reply from another model than the pinned one fails the call. Code checks what comes back: the JSON shape, that every quoted sentence is really in the answer, and the agreement of two passes (pass 2 shows the items in reversed order). PROPOSED defaults, open item 6D-a: checkpoint `deepseek-ai/DeepSeek-V4-Pro-0813`, effort high, temperature 0. Has one EXAMPLE recipe to prove the harness; the real recipes of the judged parameters are not written. `python3 -m benchmark.judge smoke` (dry against a fake server; `--live --confirm-spend` calls DeepInfra once). |
+| `tests/test_judge.py` | 32 tests for the judge against `fakes.FakeDeepInfraServer` (synthetic, loopback, no cost): `python3 benchmark/tests/test_judge.py` |
+| `../tests/test_benchmark_scaffold.py` | 28 tests, no network: `python3 tests/test_benchmark_scaffold.py` |
 
 ```
 python3 -m benchmark.run_pilot                      # dry run, fake client, no cost
+python3 -m benchmark.run_pilot --repetitions 3      # three complete rounds (D33), dry run
 python3 -m benchmark.run_pilot --live --confirm-spend \
     --questions data/benchmark/questions.jsonl --system-file data/benchmark/persona.txt --max-answers 5
 ```
@@ -32,7 +35,7 @@ Live runs read `ANTHROPIC_API_KEY` from the environment (use a dedicated benchma
 
 ## Settings (D23, 19 Dec 2026)
 
-DECIDED by Lior: vendor defaults; the same search cap (5) and the same `user_location` country on every vendor; an answer where the model did not search is kept, scored, and flagged in its notes; one repetition.
+DECIDED by Lior: vendor defaults; the same search cap (5) and the same `user_location` country on every vendor; an answer where the model did not search is kept, scored, and flagged in its notes; one repetition (**changed by D33 on 19 Dec: three repetitions, 5 questions**).
 DECIDED later the same day: country `US` (OpenAI falls back to it when omitted; Google has no setting); this folder stays local and untracked.
 PROPOSED: tool version `web_search_20260318`.
 Left at the default on purpose: no domain lists, no `search_context_size` change, `tool_choice` auto, live web (no cached mode), no temperature/top_p/top_k (rejected on the two Claude models), thinking not configured, effort set explicitly, **no fallback model**.
@@ -56,7 +59,7 @@ Left at the default on purpose: no domain lists, no `search_context_size` change
 - One short window, round-robin order, raw responses kept so scoring can be re-run (DiscoBench, arXiv 2606.27669). `run_pilot` shuffles pairs with the run id as seed.
 - Log every source and audit for leakage; URL filtering alone is not enough (arXiv 2508.13180). No vendor blocklist here: Google cannot filter and a list would send project names out.
 - Judge whether a source supports the claim, not how many citations there are (Liu et al. 2023; Search Arena; arXiv 2605.28565). The vendors return little or no page text, so the scorer must fetch cited pages itself (not built).
-- One run hides retrieval variance (NeurIPS 2026, "multi-run evaluation"). The first run stays at one repetition (D22); read its ranking with that caveat.
+- One run hides retrieval variance (NeurIPS 2026, "multi-run evaluation"). D33 (19 Dec) set the first run to three repetitions of 5 questions to lower that noise; repetitions do not add independent questions, so read the intervals with the 5 questions as the sample.
 
 ## To verify in the 5-answer pilot (not stated on the vendor pages)
 
@@ -68,7 +71,7 @@ Left at the default on purpose: no domain lists, no `search_context_size` change
 
 ## Not built yet
 
-OpenAI and Google adapters, a live run of the three MeatCODE Oracle cells (the adapter, the launcher and the server side, a token-gated path, are built; the server patch waits to be published and nothing has been run against the real server yet), the judge and scorer (WP4), the page fetcher for citation checks, the frozen persona and question files (private drafts exist; not frozen), the Langfuse project (host, region, retention still open: keep `hashes` until decided), prompt management links. Langfuse's legacy REST endpoints were removed on Cloud on 16 Nov 2026: read data back with the v2 observations and v3 scores endpoints or `npx @langfuse/cli api`.
+OpenAI and Google adapters, a live run of the three MeatCODE Oracle cells (the adapter, the launcher and the server side, a token-gated path, are built; the server patch waits to be published and nothing has been run against the real server yet), the scoring recipes of the judged parameters (WP4: `judge.py` is the client and the checks; the recipes need Daniel's answer keys and the workbook's recipes A to F), the Langfuse wiring of judge calls, a live judge call (needs a DeepInfra key and Lior's yes; DeepInfra's legal data terms are not read and the rights check, open item 2, still applies), the page fetcher for citation checks, the frozen persona and question files (private drafts exist; not frozen), the Langfuse project (host, region, retention still open: keep `hashes` until decided), prompt management links. Langfuse's legacy REST endpoints were removed on Cloud on 16 Nov 2026: read data back with the v2 observations and v3 scores endpoints or `npx @langfuse/cli api`.
 
 ## Ownership
 
