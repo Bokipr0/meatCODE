@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · repetition number in the record and the trace seed (D33: three repetitions); schema 2 · earlier 2026-12-19: common answer record for the benchmark runner (WP3/WP8 scaffold)
+# Last updated: 2026-12-19 23:09 UTC · Claude (Sonnet 5.5, advisory) · Citation gets claim_text, start_index, end_index (OpenAI and Google cite spans of the ANSWER, Anthropic quotes the source) · earlier: repetition in the record and trace seed (schema 2); common answer record for the benchmark runner
 """One record per answer, the same shape for every vendor and for the MeatCODE cells.
 
 Design rules (BENCHMARK_DEV_BRIEF.md, 6C.2, 6C.7, D21, D23):
@@ -79,8 +79,11 @@ class Source:
 class Citation:
     url: str
     title: str = ""
-    cited_text: str = ""   # Anthropic: 150 characters at most
-    block_index: int = -1  # index of the text block that carries the citation
+    cited_text: str = ""   # Anthropic: the SOURCE passage, 150 characters at most; empty for OpenAI and Google
+    block_index: int = -1  # index of the text block (or output item) that carries the citation
+    claim_text: str = ""   # OpenAI and Google: the span of the ANSWER the citation is attached to (start_index to end_index)
+    start_index: int = -1
+    end_index: int = -1
 
 
 @dataclass
