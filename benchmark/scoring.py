@@ -10,6 +10,9 @@ Brief 6C.5, 6D.3, decisions D13, D24, D27, D33, D35. The judge returns verdicts,
     whose weight is 0 is out of the index (reported, not counted). A parameter that `requires` a prompt rule counts only when that rule
     is in the prompt that was run (a model cannot be scored on a rule it was never given). Test 1 gives every in-index parameter weight 1,
     Test 2 uses the table; both read the same scores.
+  * References: a parameter may need a reference (an answer key, a coverage flag, a list). `references` says which kinds exist for the run; a
+    parameter whose kind is missing is left out of both tests but still reported. With none, the reference-free core is scored (D37/D38:
+    run 1 has no answer keys from Daniel).
   * `answer_index`: sum(w x score) / sum(w) over the in-index parameters that have a score. A parameter with no score because the key says
     N/A is left out; one that is missing is counted in `missing` and also left out, so the report shows how complete the answer is.
   * `summarise`: per cell, the index of every answer, the mean of the repetitions of a question, the mean over questions (each question
@@ -19,7 +22,7 @@ Brief 6C.5, 6D.3, decisions D13, D24, D27, D33, D35. The judge returns verdicts,
 There is NO pass/fail gate (D35, 20 Dec 2026). The self-check numbers of the judge (planted errors, padding and order-swap probes,
 two-pass agreement, quote check) travel beside the scores in `checks` and are reported; they never drop, flag or change a score.
 
-    python3 -m benchmark.scoring check --weights <weights.json> --types AP,TRAP [--rules reading_line,paraphrase_only]
+    python3 -m benchmark.scoring check --weights <weights.json> --types AP,TRAP [--rules reading_line,paraphrase_only] [--references type_tag,...]
 """
 from __future__ import annotations
 
@@ -46,7 +49,8 @@ class ParamSpec:
     id: str
     tab: str
     weights: Mapping[str, float]
-    requires: tuple[str, ...] = ()
+    requires: tuple[str, ...] = ()      # prompt rules that must have been in the prompt that was run
+    reference: Optional[str] = None     # the kind of reference the recipe needs (a key, a flag, a list); None: it scores from the answer alone
 
 
 @dataclass(frozen=True)
@@ -82,7 +86,8 @@ def table_from_dict(data: Mapping[str, Any], sha256: Optional[str] = None) -> We
                 raise ScoringError(f"Parameter {pid}: the weight for {t} must be a number of at least 0.")
             clean[t] = float(w)
         params[pid] = ParamSpec(id=pid, tab=str(item.get("tab", "")), weights=clean,
-                                requires=tuple(str(r) for r in (item.get("requires") or ())))
+                                requires=tuple(str(r) for r in (item.get("requires") or ())),
+                                reference=(str(item["reference"]) if item.get("reference") else None))
     if not params:
         raise ScoringError("A weights table needs at least one parameter.")
     digest = sha256 or hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
@@ -99,19 +104,25 @@ def load_weights(path: str | Path) -> WeightTable:
 
 
 def question_weights(table: WeightTable, primary: str, secondary: Optional[str] = None, *,
-                     rules: Optional[Iterable[str]] = None, test: int = 2) -> dict[str, float]:
-    """The weight of every parameter for one question. `rules`: the prompt rules that were really in the prompt (None: all of them)."""
+                     rules: Optional[Iterable[str]] = None, references: Optional[Iterable[str]] = None,
+                     test: int = 2) -> dict[str, float]:
+    """The weight of every parameter for one question. `rules`: the prompt rules that were really in the prompt (None: all of them).
+    `references`: the kinds of reference that exist for this run (None: all of them); a parameter whose reference is not among them is
+    left out of both tests, so a run without answer keys can still be scored on what needs none."""
     if test not in (1, 2):
         raise ScoringError("test must be 1 (every in-index weight 1) or 2 (the table).")
     for t in (primary, secondary):
         if t is not None and t not in table.types:
             raise ScoringError(f"Unknown question type {t!r}; the table has {list(table.types)}.")
     present = None if rules is None else set(rules)
+    have = None if references is None else set(references)
     out: dict[str, float] = {}
     for pid, spec in table.params.items():
         wp = spec.weights.get(primary, 0.0)
         w = wp if secondary is None else (2.0 * wp + spec.weights.get(secondary, 0.0)) / 3.0
         if present is not None and any(r not in present for r in spec.requires):
+            w = 0.0
+        if have is not None and spec.reference is not None and spec.reference not in have:
             w = 0.0
         out[pid] = (1.0 if w > 0 else 0.0) if test == 1 else w
     return out
@@ -181,10 +192,12 @@ def _bootstrap(per_question: Mapping[str, Sequence[float]], seed: str, n: int) -
 
 
 def summarise(answers: Iterable[Mapping[str, Any]], table: WeightTable, question_types: Mapping[str, Sequence[Optional[str]]], *,
-              rules: Optional[Iterable[str]] = None, run_id: str = "", bootstrap: int = BOOTSTRAP_DEFAULT) -> dict[str, Any]:
+              rules: Optional[Iterable[str]] = None, references: Optional[Iterable[str]] = None, run_id: str = "",
+              bootstrap: int = BOOTSTRAP_DEFAULT) -> dict[str, Any]:
     """answers: dicts with cell, question_id, repetition, scores {parameter: 0-100 or None} (the judge's passes already averaged) and
     optionally checks {...}. question_types: {question_id: (primary, secondary or None)}."""
     rules = None if rules is None else sorted(set(rules))
+    references = None if references is None else sorted(set(references))
     rows = list(answers)
     cells: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -197,7 +210,7 @@ def summarise(answers: Iterable[Mapping[str, Any]], table: WeightTable, question
         entry["checks"] += 1 if row.get("checks") else 0                     # carried and counted, never used to change a score
         scores = row.get("scores") or {}
         for test in (1, 2):
-            res = answer_index(scores, question_weights(table, primary, secondary, rules=rules, test=test))
+            res = answer_index(scores, question_weights(table, primary, secondary, rules=rules, references=references, test=test))
             if res.index is not None:
                 entry["idx"][test].setdefault(qid, []).append(res.index)
             if test == 2 and res.missing:
@@ -231,18 +244,20 @@ def summarise(answers: Iterable[Mapping[str, Any]], table: WeightTable, question
                          key=lambda c: -result_cells[c][f"test{test}"]["index"])
         ranks[f"test{test}"] = {c: i + 1 for i, c in enumerate(ordered)}
     changed = {c: [ranks["test1"][c], ranks["test2"][c]] for c in ranks["test1"] if c in ranks["test2"] and ranks["test1"][c] != ranks["test2"][c]}
-    return {"weights_version": table.version, "weights_sha256": table.sha256, "rules_in_prompt": rules, "run_id": run_id,
+    return {"weights_version": table.version, "weights_sha256": table.sha256, "rules_in_prompt": rules, "references_available": references, "run_id": run_id,
             "gate": "none (D35): checks are reported beside the scores and never change them", "cells": result_cells,
             "ranks": ranks, "rank_changes_test1_to_test2": changed}
 
 
 # ---------------------------------------------------------------- check: what does a weights table do? --------------------------------
-def check_table(table: WeightTable, types: Sequence[str], rules: Optional[Iterable[str]] = None) -> dict[str, Any]:
+def check_table(table: WeightTable, types: Sequence[str], rules: Optional[Iterable[str]] = None,
+                references: Optional[Iterable[str]] = None) -> dict[str, Any]:
     """For each question type: the in-index parameters, the weight per tab, the heaviest parameters, and how far Test 2 is from Test 1."""
     out: dict[str, Any] = {"weights_version": table.version, "weights_sha256": table.sha256,
-                           "rules_in_prompt": None if rules is None else sorted(set(rules)), "types": {}}
+                           "rules_in_prompt": None if rules is None else sorted(set(rules)),
+                           "references_available": None if references is None else sorted(set(references)), "types": {}}
     for t in types:
-        w2 = question_weights(table, t, rules=rules, test=2)
+        w2 = question_weights(table, t, rules=rules, references=references, test=2)
         inx = {p: w for p, w in w2.items() if w > 0}
         total = sum(inx.values())
         tabs: dict[str, dict[str, float]] = {}
@@ -259,7 +274,8 @@ def check_table(table: WeightTable, types: Sequence[str], rules: Optional[Iterab
                          "share_test1": round(v["params"] / n, 4) if n else None} for k, v in tabs.items()},
             "heaviest": sorted(((p, w) for p, w in inx.items()), key=lambda x: (-x[1], x[0]))[:8],
             "cosine_test1_test2": round(cosine, 4) if cosine is not None else None,
-            "out_by_rule": sorted(p for p, s in table.params.items() if s.weights.get(t, 0) > 0 and w2[p] == 0),
+            "out_by_rule_or_reference": sorted(p for p, s in table.params.items() if s.weights.get(t, 0) > 0 and w2[p] == 0),
+            "references_needed": sorted({s.reference for p, s in table.params.items() if p in inx and s.reference}),
             "zero_weight": sorted(p for p, s in table.params.items() if s.weights.get(t, 0) == 0)}
     return out
 
@@ -270,12 +286,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     ck = sub.add_parser("check", help="show what a weights table does for the chosen question types")
     ck.add_argument("--weights", required=True, help="the private weights JSON")
     ck.add_argument("--types", required=True, help="comma-separated question types, e.g. AP,TRAP")
+    ck.add_argument("--references", default=None, help="comma-separated kinds of reference that exist (omit: all; empty: none, the reference-free core)")
     ck.add_argument("--rules", default=None, help="comma-separated prompt rules that were in the prompt (omit: all count; empty: none)")
     args = ap.parse_args(argv)
     try:
         table = load_weights(args.weights)
         rules = None if args.rules is None else [r for r in args.rules.split(",") if r.strip()]
-        report = check_table(table, [t.strip() for t in args.types.split(",") if t.strip()], rules)
+        refs = None if args.references is None else [r for r in args.references.split(",") if r.strip()]
+        report = check_table(table, [t.strip() for t in args.types.split(",") if t.strip()], rules, refs)
     except (ScoringError, OSError) as exc:
         sys.stderr.write("STOPPED: %s\n" % exc)
         return 2
