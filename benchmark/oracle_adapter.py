@@ -288,7 +288,9 @@ class OracleAdapter:
         rec.answer_text = "".join(text).strip()
         rec.segments = 1
         rec.block_types = {"chunk": names.count("chunk")}
-        self._sources(rec, sources if isinstance(sources, list) else [])
+        rows = sources if isinstance(sources, list) else []
+        rec.settings["source_ids_in_event"] = sorted(r["id"] for r in rows if isinstance(r, dict) and isinstance(r.get("id"), int))
+        self._sources(rec, rows)
         self._report(rec, report, persona, expect_calls=1)
 
     # ---- graph: one JSON reply ---------------------------------------------------------------------------------------
@@ -347,8 +349,7 @@ class OracleAdapter:
                             persona_sha256=sha256_text(persona), report_schema=report.get("schema"))
         usage = {"input_tokens": sum(c.get("input_tokens") or 0 for c in calls), "output_tokens": sum(c.get("output_tokens") or 0 for c in calls)}
         rec.usage = usage
-        rec.timings_note = None if False else None  # (no timing field on the record: timings go to settings)
-        rec.settings["timings"] = report.get("timings")
+        rec.settings["timings"] = report.get("timings")          # the record has no timing field: they go with the settings
         models = {c.get("model") for c in calls if c.get("model")}
         rec.model_returned = ",".join(sorted(models))
         rec.stop_reason = str((calls[0].get("stop_reason") if calls else "") or "")
@@ -372,10 +373,11 @@ class OracleAdapter:
             rec.notes.append("The consensus call was on for this answer (it should be off in the benchmark).")
         if rec.stop_reason == "max_tokens":
             rec.status = "truncated"
-        sent = {s.get("id") for s in report.get("sources", []) if isinstance(s, dict)}
-        shown = {s for s in (rec.sources and [x.url for x in rec.sources]) or []}
-        rec.settings["source_ids_in_report"] = sorted(i for i in sent if isinstance(i, int))
-        _ = shown
+        in_report = sorted(i for i in (s.get("id") for s in report.get("sources", []) if isinstance(s, dict)) if isinstance(i, int))
+        rec.settings["source_ids_in_report"] = in_report
+        in_event = rec.settings.get("source_ids_in_event")
+        if in_event is not None and in_event != in_report:
+            rec.notes.append("The sources event and the benchmark report list different source ids.")
 
     def _finish(self, rec: AnswerRecord, persona: str) -> None:
         if rec.errors:
