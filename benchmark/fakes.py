@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 22:34 UTC · Claude (Sonnet 5.5, advisory) · FakeOracleServer added (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
+# Last updated: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
 """A stand-in for `anthropic.Anthropic` that replays canned responses in the shape of
 `Message.model_dump(mode="json")`. All text is synthetic (example.org); nothing here is a real answer."""
 from __future__ import annotations
@@ -242,6 +242,104 @@ class FakeOracleServer:
 
     def __enter__(self) -> "FakeOracleServer":
         threading.Thread(target=lambda: self._httpd.serve_forever(poll_interval=0.02), daemon=True).start()   # quick shutdown
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
+
+
+class FakeDeepInfraServer:
+    """A stand-in for DeepInfra's OpenAI-compatible API as the judge uses it (`/v1/openai/chat/completions` and `/v1/openai/models`).
+    Loopback only, synthetic text. The reply follows the example recipe of benchmark/judge.py: it reads the `KEY POINT <id>:` lines
+    of the user message and answers one item per key point, in the order shown, quoting the first sentence of the ANSWER.
+
+    `mode`: ok | bad_json | fenced | think | schema_bad | truncated | rate_limit (429 twice, then ok) | always_500 | unauthorized |
+    wrong_model | quote_wrong | no_choices | flip (the first key point changes its verdict when the list is reversed) |
+    catalog_missing. `verdicts` maps an id to yes | partly | no (default yes). `requests` records every request."""
+
+    def __init__(self, key: str = "fake-key-for-the-dry-run", mode: str = "ok", model: str = "deepseek-ai/DeepSeek-V4-Pro-0813",
+                 verdicts: Optional[dict[str, str]] = None):
+        self.key, self.mode, self.model, self.verdicts = key, mode, model, dict(verdicts or {})
+        self.requests: list[dict[str, Any]] = []
+        self._rate_limited = 0
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a: Any) -> None:
+                pass
+
+            def _json(self, code: int, obj: Any, extra: Optional[dict[str, str]] = None) -> None:
+                data = json.dumps(obj).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                for k, v in (extra or {}).items():
+                    self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self) -> None:
+                outer.requests.append(dict(method="GET", path=self.path, headers=dict(self.headers), body=None))
+                if self.path.endswith("/models"):
+                    rows = [] if outer.mode == "catalog_missing" else [{"id": outer.model, "metadata": {"pricing": {"input_tokens": 1.3, "output_tokens": 2.6}}}]
+                    return self._json(200, {"object": "list", "data": rows})
+                self._json(404, {"error": "not found"})
+
+            def do_POST(self) -> None:
+                n = int(self.headers.get("Content-Length", "0"))
+                try:
+                    body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+                except ValueError:
+                    body = {}
+                outer.requests.append(dict(method="POST", path=self.path, headers=dict(self.headers), body=body))
+                if outer.mode == "unauthorized" or self.headers.get("Authorization") != "Bearer " + outer.key:
+                    return self._json(401, {"error": {"message": "Invalid token"}})
+                if outer.mode == "always_500":
+                    return self._json(500, {"error": {"message": "boom"}})
+                if outer.mode == "rate_limit" and outer._rate_limited < 2:
+                    outer._rate_limited += 1
+                    return self._json(429, {"error": {"message": "Rate limited"}}, {"Retry-After": "7"})
+                if outer.mode == "no_choices":
+                    return self._json(200, {"id": "x", "object": "chat.completion", "model": outer.model, "choices": []})
+                user = next((m["content"] for m in body.get("messages", []) if m.get("role") == "user"), "")
+                answer = user.split("ANSWER:", 1)[-1].split("KEY POINTS:", 1)[0].strip()
+                ids = re.findall(r"^KEY POINT (\S+?):", user, re.M)
+                reversed_order = len(ids) > 1 and ids == sorted(ids, reverse=True)
+                first_sentence = answer.split(". ")[0].strip() + "."
+                items = []
+                for i in ids:
+                    v = outer.verdicts.get(i, "yes")
+                    if outer.mode == "flip" and reversed_order and i == min(ids):
+                        v = "partly"
+                    q = "" if v == "no" else first_sentence
+                    if outer.mode == "quote_wrong" and v != "no":
+                        q = "This sentence was never written by the answer."
+                    items.append({"id": i, "verdict": v, "quote": q})
+                payload: Any = {"items": items}
+                if outer.mode == "schema_bad":
+                    payload = {"items": [{"id": "k1", "verdict": "maybe", "quote": ""}]}
+                content = json.dumps(payload)
+                if outer.mode == "bad_json":
+                    content = "I think the answer states both points, but here is no JSON."
+                elif outer.mode == "fenced":
+                    content = "```json\n" + content + "\n```"
+                elif outer.mode == "think":
+                    content = "<think>checking the first key point</think>" + content
+                reply = {"id": "fake-1", "object": "chat.completion", "created": 0,
+                         "model": "some-other/Model" if outer.mode == "wrong_model" else outer.model,
+                         "choices": [{"index": 0, "finish_reason": "length" if outer.mode == "truncated" else "stop",
+                                      "message": {"role": "assistant", "content": content, "reasoning_content": "synthetic reasoning"}}],
+                         "usage": {"prompt_tokens": 1200, "completion_tokens": 800, "total_tokens": 2000, "estimated_cost": 0.0036}}
+                self._json(200, reply)
+
+        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self._httpd.server_address[1]
+        self.url = "http://127.0.0.1:%d/v1/openai" % self.port
+        self._thread = threading.Thread(target=self._httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+
+    def __enter__(self) -> "FakeDeepInfraServer":
+        self._thread.start()
         return self
 
     def __exit__(self, *exc: Any) -> None:

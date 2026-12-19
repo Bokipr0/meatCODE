@@ -1,4 +1,4 @@
-# Last updated: __STAMP__ · Claude (Sonnet 5.5, advisory) · NEW: the DeepSeek judge through DeepInfra (client, verdict record, schema and quote checks, two passes with the item order swapped, smoke test); no scoring recipes yet; stdlib only
+# Last updated: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · NEW: the DeepSeek judge through DeepInfra (client, verdict record, schema and quote checks, two passes with the item order swapped, smoke test); no scoring recipes yet; stdlib only
 """The judge: DeepSeek (open weights) called through DeepInfra's OpenAI-compatible API.
 
 Decisions: D18 (one judge outside the Claude family, no human, two passes per answer), D20 (DeepSeek), 19 Dec 2026 (Lior: "deepseek
