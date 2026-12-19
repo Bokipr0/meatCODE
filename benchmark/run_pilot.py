@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · --repetitions N (D33: one complete round of all cells per repetition, each answer in a blank chat; the repetition is in every record and trace id) · earlier 22:34 UTC: the three MeatCODE Oracle cells can be run too (--cells oracle:classic-full,oracle:classic-partial,oracle:graph; --oracle-env; dry run uses a fake local Oracle) · earlier 2026-12-19: pilot runner for the Anthropic cells (dry-run by default; live needs --live --confirm-spend)
+# Last updated: 2026-12-19 23:12 UTC · Claude (Sonnet 5.5, advisory) · the OpenAI and Google cells (gpt-6.2-sol:<level>, gemini-4-carbon:<level>, gemini-4-hydrogen:<level>) and --check-env (names of missing environment variables, never values) · earlier: 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · --repetitions N (D33: one complete round of all cells per repetition, each answer in a blank chat; the repetition is in every record and trace id) · earlier 22:34 UTC: the three MeatCODE Oracle cells can be run too (--cells oracle:classic-full,oracle:classic-partial,oracle:graph; --oracle-env; dry run uses a fake local Oracle) · earlier 2026-12-19: pilot runner for the Anthropic cells (dry-run by default; live needs --live --confirm-spend)
 """Run the Anthropic model cells on a few questions and write one AnswerRecord per answer.
 
     python3 -m benchmark.run_pilot                       # dry run: fake client, no network, no cost
@@ -6,6 +6,9 @@
         --system-file data/benchmark/persona.txt --max-answers 5
     python3 -m benchmark.run_pilot --cells oracle:classic-full,oracle:graph          # MeatCODE cells, dry run (fake Oracle)
 
+A cell named `gpt-6.2-sol:<low|high>` runs on OpenAI (Responses API, web_search), `gemini-4-carbon:<level>` and `gemini-4-hydrogen:<level>` on Google
+(Interactions API, google_search); live runs read BENCHMARK_OPENAI_API_KEY (or OPENAI_API_KEY) and BENCHMARK_GEMINI_API_KEY (or GEMINI_API_KEY),
+and `--check-env` lists the names that are missing without printing any value.
 A cell named `oracle:<kind>` (kind = classic-full | classic-partial | graph) is answered by the MeatCODE Oracle running on this
 Mac (benchmark/tools/run_oracle_local.command writes benchmark/private/run.env with its address and token). A live run checks
 the server first (version, health, graph) and writes the result to oracle_preflight.json.
@@ -30,8 +33,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from . import google_adapter, judge as judge_mod, openai_adapter
 from .anthropic_adapter import ARM, VENDOR, AnthropicCell, AnthropicSearchAdapter, cost_usd, settings_for
-from .fakes import FakeAnthropicClient, FakeOracleServer, sample_message
+from .fakes import FakeAnthropicClient, FakeGoogleServer, FakeOpenAIServer, FakeOracleServer, sample_message
+from .google_adapter import GoogleAdapter, GoogleCell
+from .openai_adapter import OpenAIAdapter, OpenAICell
+from .vendor_http import VendorError
 from .leak_check import check_record, load_deny
 from .oracle_adapter import ARM as ORACLE_ARM, DEFAULT_ENV_FILE, KINDS as ORACLE_KINDS, VENDOR as ORACLE_VENDOR
 from .oracle_adapter import OracleAdapter, OracleCell, OracleClient, OracleError, load_run_env
@@ -42,6 +49,7 @@ REPO = Path(__file__).resolve().parent.parent
 ALIASES = {"sonnet-5-5": "claude-sonnet-5-5", "opus-5-5": "claude-opus-5-5"}
 # Assumed size of one web-search answer, from the 17 Dec cost model (an estimate to be replaced by pilot numbers).
 ASSUMED = {"input_tokens": 25000, "output_low": 2000, "output_high": 8000, "searches": 5}
+ASSUMED_GOOGLE = {"input_tokens": 6000, "output_tokens": 1200, "thought_low": 800, "thought_high": 5000, "queries": 5}   # grounding results are not billed as input
 ASSUMED_ORACLE = {"input_tokens": 12000, "output_tokens": 6000}     # a MeatCODE answer: 6 papers' passages in, a long answer out
 
 
@@ -54,8 +62,12 @@ def parse_cells(spec: str, **kw: Any) -> list[Any]:
             cells.append(OracleCell(kind=item[len("oracle:"):]))
             continue
         name, _, level = item.partition(":")
-        model = ALIASES.get(name, name)
-        cells.append(AnthropicCell(model=model, level=level or "high", **kw))
+        if name.startswith("gpt-"):                      # D23: the same cap of searches and the same country as the Anthropic cells
+            cells.append(OpenAICell(model=name, level=level or "high", max_tool_calls=kw.get("max_uses", 5), country=kw.get("country", "US")))
+        elif name.startswith("gemini-"):
+            cells.append(GoogleCell(model=name, level=level or "high"))
+        else:
+            cells.append(AnthropicCell(model=ALIASES.get(name, name), level=level or "high", **kw))
     for c in cells:
         c.validate()
     return cells
@@ -89,9 +101,65 @@ def plan_run(questions: list[dict[str, str]], cells: list[Any], run_id: str,
 def estimate(cell: Any) -> float:
     if isinstance(cell, OracleCell):
         return cost_usd(cell.model, ASSUMED_ORACLE, 0)["total"]
-    usage = {"input_tokens": ASSUMED["input_tokens"],
-             "output_tokens": ASSUMED["output_low"] if cell.level == "low" else ASSUMED["output_high"]}
+    low = cell.level == "low"
+    if isinstance(cell, GoogleCell):
+        usage = {"input_tokens": ASSUMED_GOOGLE["input_tokens"], "output_tokens": ASSUMED_GOOGLE["output_tokens"],
+                 "thought_tokens": ASSUMED_GOOGLE["thought_low"] if low else ASSUMED_GOOGLE["thought_high"]}
+        return google_adapter.cost_usd(cell.model, usage, ASSUMED_GOOGLE["queries"])["total"]
+    usage = {"input_tokens": ASSUMED["input_tokens"], "output_tokens": ASSUMED["output_low"] if low else ASSUMED["output_high"]}
+    if isinstance(cell, OpenAICell):
+        return openai_adapter.cost_usd(cell.model, usage, ASSUMED["searches"])["total"]
     return cost_usd(cell.model, usage, ASSUMED["searches"])["total"]
+
+
+def arm_vendor(cell: Any) -> tuple[str, str]:
+    if isinstance(cell, OracleCell):
+        return ORACLE_ARM, ORACLE_VENDOR
+    if isinstance(cell, OpenAICell):
+        return openai_adapter.ARM, openai_adapter.VENDOR
+    if isinstance(cell, GoogleCell):
+        return google_adapter.ARM, google_adapter.VENDOR
+    return ARM, VENDOR
+
+
+def settings_of(cell: Any) -> dict[str, Any]:
+    if isinstance(cell, OracleCell):
+        return {"cell": cell.kind, "level": cell.level, "answer_model_requested": cell.model}
+    if isinstance(cell, OpenAICell):
+        return openai_adapter.settings_for(cell)
+    if isinstance(cell, GoogleCell):
+        return google_adapter.settings_for(cell)
+    return settings_for(cell)
+
+
+def env_report(cells: list[Any], *, langfuse: bool, judge: bool, oracle_env: Path,
+               environ: Optional[dict[str, str]] = None) -> list[tuple[str, bool]]:
+    """(name, is_set) for every environment variable a live run with these cells needs, in the order of the D35 list. NAMES ONLY:
+    no value is read into the result. An alternative name (`A or B`) counts as set if either is."""
+    env = os.environ if environ is None else environ
+    out: list[tuple[str, bool]] = []
+
+    def either(*names: str) -> None:
+        out.append((" or ".join(names), any(bool(env.get(n)) for n in names)))
+    if any(isinstance(c, AnthropicCell) for c in cells):
+        either("ANTHROPIC_API_KEY")
+    if any(isinstance(c, OpenAICell) for c in cells):
+        either(*openai_adapter.ENV_KEYS)
+    if any(isinstance(c, GoogleCell) for c in cells):
+        either(*google_adapter.ENV_KEYS)
+    if any(isinstance(c, OracleCell) for c in cells):
+        try:
+            run_env = load_run_env(oracle_env)
+        except OracleError:
+            run_env = {}
+        for name in ("BENCHMARK_TOKEN", "BENCHMARK_ORACLE_URL"):
+            out.append((name + " (in the Oracle run file)", bool(run_env.get(name))))
+    if judge:
+        either(*judge_mod.ENV_KEYS)
+    if langfuse:
+        for name in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL"):
+            either(name)
+    return out
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -113,6 +181,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--no-langfuse", action="store_true")
     ap.add_argument("--text-policy", choices=["hashes", "full"], default=None)
     ap.add_argument("--deny-file", help="extra leak-check patterns, one per line")
+    ap.add_argument("--check-env", action="store_true",
+                    help="list the environment variable NAMES this run needs (cells, the judge, Langfuse) and which are missing; no value is printed")
     ap.add_argument("--oracle-env", default=str(DEFAULT_ENV_FILE),
                     help="run file of the local Oracle (address and token), written by tools/run_oracle_local.command")
     args = ap.parse_args(argv)
@@ -127,6 +197,24 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.direct_only:
         kw["allowed_callers"] = ("direct",)
     cells = parse_cells(args.cells, **kw)
+
+    if args.check_env or args.live:
+        report = env_report(cells, langfuse=not args.no_langfuse and (args.live or args.check_env), judge=args.check_env,
+                            oracle_env=Path(args.oracle_env))
+        missing = [n for n, ok in report if not ok]
+        if args.check_env:
+            for name, ok in report:
+                print(f"  {'set    ' if ok else 'MISSING'}  {name}")
+            print("environment complete" if not missing else f"{len(missing)} name(s) missing: set them before a live run")
+            return 0 if not missing else 2
+        if missing:
+            hint = ""
+            if any("Oracle run file" in n for n in missing):
+                hint += " The Oracle run file is written by benchmark/tools/run_oracle_local.command (start it first)."
+            if any(n.startswith("LANGFUSE") for n in missing):
+                hint += " Pass --no-langfuse to run without Langfuse."
+            sys.stderr.write("STOPPED: these environment names are not set: " + "; ".join(missing) + "." + hint + "\n")
+            return 2
 
     if args.questions:
         questions = load_questions(Path(args.questions))
@@ -155,6 +243,20 @@ def main(argv: Optional[list[str]] = None) -> int:
             client = anthropic.Anthropic(api_key=key, max_retries=0, timeout=900.0)
         else:
             client = FakeAnthropicClient(factory=sample_message)
+    http_clients: dict[str, Any] = {}
+    try:
+        for kind, adapter_mod, fake_cls, cls in (("openai", openai_adapter, FakeOpenAIServer, OpenAICell),
+                                                  ("google", google_adapter, FakeGoogleServer, GoogleCell)):
+            if not any(isinstance(c, cls) for c in cells):
+                continue
+            if args.live:
+                http_clients[kind] = adapter_mod.make_client(adapter_mod.api_key_from_env())
+            else:
+                fake = stack.enter_context(fake_cls())
+                http_clients[kind] = adapter_mod.make_client(fake.key, fake.url)
+    except VendorError as exc:
+        sys.stderr.write(f"STOPPED: {exc}\n")
+        return 2
     oracle_client: Optional[OracleClient] = None
     if oracle_cells:
         try:
@@ -175,8 +277,11 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     adapters: dict[str, Any] = {}
     for c in cells:
-        adapters[c.cell] = (OracleAdapter(oracle_client, c, out_dir / "raw") if isinstance(c, OracleCell)
-                            else AnthropicSearchAdapter(client, c, out_dir / "raw"))
+        raw = out_dir / "raw"
+        adapters[c.cell] = (OracleAdapter(oracle_client, c, raw) if isinstance(c, OracleCell)
+                            else OpenAIAdapter(http_clients["openai"], c, raw) if isinstance(c, OpenAICell)
+                            else GoogleAdapter(http_clients["google"], c, raw) if isinstance(c, GoogleCell)
+                            else AnthropicSearchAdapter(client, c, raw))
     trace_of = lambda c, qid, rep: adapters[c.cell].trace_id(args.run_id, qid, rep)  # noqa: E731
     plan = plan_run(questions, cells, args.run_id, tracer.done_trace_ids(), trace_of, args.repetitions)
     cap = args.max_answers if args.max_answers is not None else (2 if args.live else len(plan))
@@ -192,9 +297,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     for q, c, rep in plan:
         ad = adapters[c.cell]
         mine = isinstance(c, OracleCell)
-        ctx = AnswerContext(run_id=args.run_id, cell=c.cell, arm=ORACLE_ARM if mine else ARM, vendor=ORACLE_VENDOR if mine else VENDOR,
+        arm, vendor = arm_vendor(c)
+        ctx = AnswerContext(run_id=args.run_id, cell=c.cell, arm=arm, vendor=vendor,
                             model=c.model, level=c.level, question_id=q["id"], trace_id=ad.trace_id(args.run_id, q["id"], rep), repetition=rep,
-                            settings=({"cell": c.kind, "level": c.level, "answer_model_requested": c.model} if mine else settings_for(c)),
+                            settings=settings_of(c),
                             question_text=q["text"], system_text=system_text or "")
         with tracer.answer(ctx) as handle:
             rec = ad.answer(run_id=args.run_id, question_id=q["id"], question_text=q["text"], system_text=system_text, repetition=rep)
