@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 16:30 UTC · Claude (Sonnet 5.5) · NEW: scripted test agent for the blind A/B round and the sign-up / banner check (secrets come from private files named by env vars; nothing is printed)
+# Last updated: 2026-12-19 18:52 UTC · Claude (Sonnet 5.5) · checks that no consent / sharing pop-up opens after sign-in (the round has no welcome step any more). Prev: 2026-12-19 16:30 UTC · Claude (Sonnet 5.5) · NEW: scripted test agent for the blind A/B round and the sign-up / banner check (secrets come from private files named by env vars; nothing is printed)
 """Scripted first-time visitor ("test agent") for the MeatCODE dev site.
 Checks: (1) a signed-out visitor sees the sign-up / sign-in banner on the landing page,
         (2) after signing up the visitor sees their own user banner in the bottom-left of the screen.
@@ -113,10 +113,9 @@ def run():
             check("3d banner sits in the bottom-left area", bottom_left, "x=%d y=%d w=%d h=%d of %dx%d" % (c["x"], c["y"], c["w"], c["h"], card["vw"], card["vh"]))
             shows_me = email.split("@")[0][:8] in c["text"] or email in c["text"] or "Test visitor" in c["text"] or "claude" in c["text"].lower()
             check("3e banner shows THIS person (not a sample person)", shows_me, c["text"])
-        if os.environ.get("AB_DISMISS_WELCOME", "1") == "1":
-            try:
-                if page.query_selector("dialog.ab-welcome[open]"): page.click("[data-ab=later]"); page.wait_for_timeout(500)
-            except Exception: pass
+        page.wait_for_timeout(2500)
+        check("3h no consent or sharing pop-up covers the Oracle page after sign-in (no consent step since 19 Dec 2026)",
+              page.evaluate("() => document.querySelectorAll('dialog[open]').length") == 0)
         page.screenshot(path=SHOTS + "/04_platform_signed_in.png")
         if vis:
             # click the banner: the personal card should open above it with name, e-mail, role and Sign out

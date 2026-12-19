@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · LikeDislikePressLog: every like / dislike / take-back is appended to oracle_ab.press with its tester and Oracle (migration 0050). Earlier today: 2026-12-19 UTC · Claude (Sonnet 5.5) · NEW: the A/B log on a real Postgres: every answer, vote and preference is tied to the Oracle it belongs to (migration 0049 views, vote.engine, the missing-column fallback)
+# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · NoConsentStep: a tester who never agreed is answered and stored with consent_version = NO_CONSENT_ASKED on the real tables. Prev: 2026-12-19 UTC · Claude (Sonnet 5.5) · LikeDislikePressLog: every like / dislike / take-back is appended to oracle_ab.press with its tester and Oracle (migration 0050). Earlier today: 2026-12-19 UTC · Claude (Sonnet 5.5) · NEW: the A/B log on a real Postgres: every answer, vote and preference is tied to the Oracle it belongs to (migration 0049 views, vote.engine, the missing-column fallback)
 """Needs a throwaway Postgres: set ORACLE_AB_TEST_DATABASE_URL (the database name must contain "test"). It applies
 migrations 0046, 0048, 0049 and 0050, EMPTIES schema oracle_ab, then drives the real PgStore with fake engines.
     ORACLE_AB_TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:55432/ab_test python3 -m unittest tests.test_oracle_ab_pg
@@ -94,6 +94,20 @@ class ClearLog(unittest.TestCase):
             status, out = ab.vote({'turn_id': reply['turn_id'], 'choice': choice, 'reasons': ['clearer'] if choice == 'B' else []}, self.key, self.store)
             self.assertEqual(status, 200, out)
         return first, second, pair
+
+    def test_a_tester_who_never_agreed_is_answered_and_the_row_says_no_consent_was_asked(self):
+        """Lior, 19 Dec 2026: no consent step. The log must say what happened, not pretend an agreement."""
+        newcomer = ab.tester_key(None, 'n' * 32)
+        status, reply = ab.ask({'question': 'A question from someone who was never asked?'}, newcomer, self.engines(), self.store,
+                               environ={'APP_ENV': 'dev'}, rng=random.Random(5), conversation='chat-9')
+        self.assertEqual(status, 200, reply)
+        row = sql('SELECT consent_version, consented_at FROM oracle_ab.tester WHERE tester_key = %s', (newcomer,))[0]
+        self.assertEqual(row['consent_version'], ab.NO_CONSENT_ASKED)
+        self.assertIsNotNone(row['consented_at'])
+        old = sql('SELECT consent_version FROM oracle_ab.tester WHERE tester_key = %s', (self.key,))[0]
+        self.assertEqual(old['consent_version'], ab.CONSENT_VERSION)                      # someone who agreed to the old wording keeps it
+        self.ask('Still fine for the one who agreed?')
+        self.assertEqual(sql('SELECT consent_version FROM oracle_ab.tester WHERE tester_key = %s', (self.key,))[0]['consent_version'], ab.CONSENT_VERSION)
 
     def test_every_answer_row_names_its_oracle_how_it_was_met_and_what_the_tester_made_of_it(self):
         first, second, pair = self.session()

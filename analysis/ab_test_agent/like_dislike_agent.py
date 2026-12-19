@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 17:40 UTC · Claude (Sonnet 5.5) · NEW: scripted check of the like / dislike buttons under a single answer and of the press log they write
+# Last updated: 2026-12-19 18:52 UTC · Claude (Sonnet 5.5) · no welcome pop-up to click any more (no consent step since 19 Dec 2026). Prev: 2026-12-19 17:40 UTC · Claude (Sonnet 5.5) · NEW: scripted check of the like / dislike buttons under a single answer and of the press log they write
 """Scripted tester for the Like / Dislike buttons of the blind A/B round (signed-in synthetic account on staging, or a local rig).
 Asks ONE question (the first question of a tester is always a single answer), then presses the buttons through the real page
 and, after every press, reads the stored rows back: oracle_ab.vote (the state that stands), oracle_ab.press (every press, with
@@ -82,9 +82,8 @@ def main():
             key = "u:%s" % uid
         check("tester identified", key not in ("u:None", "s:"), key[:12] + "...")
 
-        page.wait_for_selector("dialog.ab-welcome[open]", timeout=30000)
-        page.click("[data-ab=agree]")
-        page.wait_for_function("() => !document.querySelector('dialog.ab-welcome[open]')", timeout=15000); page.wait_for_timeout(800)
+        page.wait_for_timeout(3000)                      # no consent step since 19 Dec 2026: nothing to agree to
+        check("no pop-up covers the Oracle page on landing", page.evaluate("() => document.querySelectorAll('dialog[open]').length") == 0)
 
         # ── one question; a tester's first question is always a single answer ──
         before = len(page.query_selector_all(".ab-turn"))

@@ -1,11 +1,11 @@
-# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · NEW: scripted check of the per-person Like / Dislike under the answers of the ORDINARY Oracle and of the log it writes
+# Last updated: 2026-12-19 18:52 UTC · Claude (Sonnet 5.5) · no decline step (the round has no pop-up now): where oracle_ab is on, the agent says so and stops. Prev: 2026-12-19 UTC · Claude (Sonnet 5.5) · NEW: scripted check of the per-person Like / Dislike under the answers of the ORDINARY Oracle and of the log it writes
 """Scripted check of the Like / Dislike buttons under an answer of the ordinary Oracle (switch oracle_feedback; the blind test
-is declined or off) and of what they write to schema oracle_feedback.
+is off) and of what they write to schema oracle_feedback.
 Asks ONE question through the real page, then presses the buttons and, after every press, reads the stored rows back:
 oracle_feedback.item (the question, the answer text, the sources and the rating that stands), oracle_feedback.press (every press)
 and the view v_feedback_log. Also: a failed save lights nothing, the keyboard works, a reopened chat shows the lit button.
 usage: feedback_agent.py [base_url] ["question"]      env: AB_MODE=local  (local throw-away Postgres, no sign-in)
-On the staging site it signs in with the synthetic account (see README), so the log rows must carry that account's key (u:<id>).
+Where oracle_ab is on (the staging site since 15 Dec) it stops with a SKIP: use AB_MODE=local. Signed in, the rows carry the account's key (u:<id>).
 No secrets are printed. Cost: one ordinary Oracle answer."""
 import json, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -74,14 +74,13 @@ def main():
             page.fill("#mcLanding input[name=email]", acct["email"]); page.fill("#mcLanding input[name=password]", acct["password"])
             with page.expect_navigation(timeout=60000, wait_until="domcontentloaded"): page.click("#mcLanding button.go")
             page.goto(BASE + "/app/meatcode_mockup.html#oracle", wait_until="load", timeout=60000); page.reload(wait_until="load"); page.wait_for_timeout(3000)
-        # the blind test, where it is on, has its own buttons: decline it so the ordinary Oracle answers
-        try:
-            page.wait_for_selector("dialog.ab-welcome[open]", timeout=8000)
-            page.click("[data-ab=later]"); page.wait_for_timeout(800)
-            declined = True
-        except Exception:
-            declined = False
-        check("ordinary Oracle session (blind test declined or off)", True, "declined the blind-test welcome" if declined else "no blind test here")
+        # Since 19 Dec 2026 the blind round has no consent step and answers EVERY question wherever the switch oracle_ab is on, so the
+        # ordinary Oracle (and its Like / Dislike) is not reachable there. Run this agent against a server with oracle_ab off (AB_MODE=local).
+        page.wait_for_timeout(3000)
+        if page.evaluate("() => document.body.classList.contains('ff-oracle_ab')"):
+            print("SKIP  the blind round is on here and answers every question: the ordinary Oracle's buttons are not reachable. Use AB_MODE=local (oracle_ab off).")
+            browser.close(); sys.exit(0)
+        check("ordinary Oracle session (the blind round is off)", True)
 
         # ── who is pressing ──
         import hashlib

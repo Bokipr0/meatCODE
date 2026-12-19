@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<!-- Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · Like / Dislike under the ordinary Oracle's answers (switch oracle_feedback): oracle-feedback.js/css, attach() from finalizeAnswer and mcRenderConversation; blind-test turns are marked ab; mcLoadOracleChats keeps fb, fb_id and ab so a reopened chat shows the lit button -->
+<!-- Last updated: 2026-12-19 18:52 UTC · Claude (Sonnet 5.5) · askOracle no longer waits for the blind-round welcome (no consent step, 19 Dec 2026). Prev: 2026-12-19 UTC · Claude (Sonnet 5.5) · Like / Dislike under the ordinary Oracle's answers (switch oracle_feedback): oracle-feedback.js/css, attach() from finalizeAnswer and mcRenderConversation; blind-test turns are marked ab; mcLoadOracleChats keeps fb, fb_id and ab so a reopened chat shows the lit button -->
 <!-- Last updated: 2026-12-10 10:40 UTC · Claude (Opus 5.5) · the landing icon shows the MeatCODE avatar from the first frame when its switch is on (no "M" first) -->
 <!-- Last updated: 2026-12-03 UTC · Claude (Fable 5.2, UI agent) · loads the UI refresh stylesheet and its switch script (new look only when the ui_refresh switch is on; off = previous UI). -->
 <!-- Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · the signed-in person's own banner shows at the bottom of the left sidebar (class mc-me, set by user-profile.js) · Prior 2026-12-10 01:30 UTC · Claude (Fable 5.2) · Oracle paperclip uploads the file where the server allows it (staging) and the question carries it. Prior: 2026-11-22 UTC · Claude (Sonnet 5.5) · handles the credits_required event (guided Add-credits card via account-menu.js). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · loads app/assets/account-menu.js: the sidebar profile card becomes the signed-in user's profile pop-out (Claude connection, usage, log out). Prior: 2026-11-21 UTC · Claude (Sonnet 5.5) · /api/ask 402 (individual not yet connected to Claude) now shows a clear message pointing to /account; nothing else touched. Prior 2026-11-18 09:04 UTC · Codex · Two-source preview, whole-card links and shared answer expansion. -->
@@ -6028,8 +6028,7 @@ function askOracle() {
   var q = oracleTextarea.value.trim();
   if (!q) { oracleTextarea.focus(); return; }
   if (window.mcOracleFiles && window.mcOracleFiles.busy()) { mcSetMicStatus('Wait for the file to finish uploading, then ask.'); return; }
-  /* 2026-12-12 · blind test of the two Oracles (switch oracle_ab): agree first, then the question is asked again. */
-  if (window.MCOracleAB && window.MCOracleAB.needsWelcome()) { window.MCOracleAB.welcome(askOracle); return; }
+  /* 2026-12-12 · blind test of the two Oracles (switch oracle_ab). Since 19 Dec 2026 nothing is asked first (no consent step). */
   window.mcOracleFilesNow = window.mcOracleFiles ? window.mcOracleFiles.take() : { ids: [], names: [] };   // files attached to THIS question
   mcOracleActiveQuestion = q;     // remember it for the Related-molecules lookup on completion
   stopOracleDictation();          // asking ends any in-progress dictation

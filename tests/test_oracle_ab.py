@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · LikeDislike: like / dislike buttons under a single answer, press log, take-back. Earlier today: 2026-12-19 UTC · Claude (Sonnet 5.5) · keyword help for a thin corpus search, graph papers named by a hashed DOI, votes say which Oracle they are about, phrasing words (see class KeywordHelp, GraphTitles, VoteEngine) · Prior 2026-12-17 · follow-ups: the standalone question, the chat's earlier turns, both engines get the same question, the corpus engine is told to use the papers it found
+# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · NO CONSENT STEP: a tester who never agreed is answered and logged as NO_CONSENT_ASKED; no pop-up in the page or the styles. Prev: 2026-12-19 UTC · Claude (Sonnet 5.5) · LikeDislike: like / dislike buttons under a single answer, press log, take-back. Earlier today: 2026-12-19 UTC · Claude (Sonnet 5.5) · keyword help for a thin corpus search, graph papers named by a hashed DOI, votes say which Oracle they are about, phrasing words (see class KeywordHelp, GraphTitles, VoteEngine) · Prior 2026-12-17 · follow-ups: the standalone question, the chat's earlier turns, both engines get the same question, the corpus engine is told to use the papers it found
 # Prev 2026-12-12 UTC · Claude (Fable 5.2) · blind test of the two Oracles: rules of server/oracle_ab.py and the page hooks
 """No network, no database, no model: fake engines and the in-memory store."""
 import json
@@ -52,11 +52,20 @@ class Rules(unittest.TestCase):
         return ab.ask({'question': question}, KEY, kw.pop('engines', engines()), self.store, environ=self.env,
                       rng=kw.pop('rng', random.Random(1)))
 
-    def test_nothing_is_asked_before_agreement(self):
+    def test_nobody_is_asked_to_agree_first_and_the_log_says_so(self):
+        """Lior, 19 Dec 2026: the service does not depend on the user's consent. A tester who never agreed is answered, and the
+        tester row records that no consent was asked; one who agreed to the earlier wording keeps that version."""
         other, calls = ab.tester_key(None, 'b' * 32), []
         status, reply = ab.ask({'question': 'q'}, other, engines(calls=calls), self.store, environ=self.env)
-        self.assertEqual((status, reply), (403, {'error': 'consent_required'}))
-        self.assertEqual(calls, [])
+        self.assertEqual(status, 200)
+        self.assertTrue(reply['answers'])
+        self.assertEqual(self.store.testers[other]['consent_version'], ab.NO_CONSENT_ASKED)
+        self.assertNotEqual(ab.NO_CONSENT_ASKED, ab.CONSENT_VERSION)
+        self.assertTrue(calls)                                                          # the engines were really called
+        ab.ask({'question': 'again'}, KEY, engines(), self.store, environ=self.env)     # KEY agreed to the old wording
+        self.assertEqual(self.store.testers[KEY]['consent_version'], ab.CONSENT_VERSION)
+        ab.ask({'question': 'once more'}, other, engines(), self.store, environ=self.env)
+        self.assertEqual(self.store.testers[other]['consent_version'], ab.NO_CONSENT_ASKED)   # not overwritten
 
     def test_two_single_answers_then_a_pair(self):
         modes = []
@@ -292,7 +301,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('/app/assets/oracle-ab.js', page)
         self.assertIn('/app/assets/oracle-ab.css', page)
         ask = page[page.index('function askOracle()'):page.index('function streamSSE(')]
-        self.assertLess(ask.index('MCOracleAB.needsWelcome()'), ask.index('mcRecordOracleQuestion(q)'))    # nothing is filed before agreement
+        self.assertNotIn('needsWelcome', ask)                                  # no consent step: a question never waits for a pop-up
+        self.assertNotIn('welcome(', ask)
         self.assertLess(ask.index('MCOracleAB.active()'), ask.index("fetch(API_BASE + '/api/ask'"))
 
     def test_page_script_cannot_name_an_engine(self):
@@ -307,7 +317,12 @@ class Wiring(unittest.TestCase):
         self.assertIn('Which answer do you prefer?', script)               # the banner asks and explains, without buttons
         self.assertNotIn('data-choice="tie"', script)
         css = (ROOT / 'app' / 'assets' / 'oracle-ab.css').read_text(encoding='utf-8')
-        self.assertIn('body.ff-oracle_ab:not(.ab-declined) [data-mod-chip="graphoracle"]', css)
+        self.assertIn('body.ff-oracle_ab [data-mod-chip="graphoracle"]', css)
+        self.assertNotIn('ab-welcome', css)                                    # no welcome / consent pop-up styles left
+        self.assertNotIn('ab-welcome', script)
+        self.assertNotIn("showModal", script.split('function notePopup(')[0])   # nothing modal opens on landing; only the vote note does
+        self.assertNotIn("'consent'", script)
+        self.assertNotIn('consent_required', script)
 
     def test_migration_matches_the_store(self):
         sql = (ROOT / 'db' / 'migrations' / '0046_oracle_ab.sql').read_text(encoding='utf-8')
@@ -354,11 +369,8 @@ class OverTheRealServer(unittest.TestCase):
     def test_a_round_through_http(self):
         self.assertEqual(self.post('state', token='')[0], 400)                      # no tester session
         status, state = self.post('state')
-        self.assertEqual((status, state['consented'], state['consent_version']), (200, False, ab.CONSENT_VERSION))
-        self.assertEqual(self.post('ask', {'question': 'Why?'}), (403, {'error': 'consent_required'}))
-        self.assertEqual(self.post('consent', {'agree': True, 'version': 'old'})[0], 400)
-        self.assertEqual(self.post('consent', {'agree': True, 'version': ab.CONSENT_VERSION}), (200, {'ok': True, 'consented': True}))
-        self.assertTrue(self.post('state')[1]['consented'])
+        self.assertEqual((status, state['consented'], state['consent_required']), (200, True, False))   # a cached old page must not open its pop-up
+        self.assertEqual(self.post('consent', {'agree': True, 'version': 'old'})[0], 400)               # the old endpoint still refuses a wrong wording
         modes = []
         for _ in range(3):
             status, reply = self.post('ask', {'question': 'Which precursors give a roasted note?', 'tester_code': 'lab-07'})
@@ -386,7 +398,6 @@ class OverTheRealServer(unittest.TestCase):
         rewrite = lambda question, history, llm, model: 'How to cook a burger in more detail?' if history else question
         with patch.object(ab, 'corpus_engine', record('corpus')), patch.object(ab, 'graph_engine', record('graph')), \
                 patch.object(ab, 'standalone', rewrite):
-            self.post('consent', {'agree': True, 'version': ab.CONSENT_VERSION})
             asked = [('How to cook a burger?', 'oq-1'), ('please elaborate', 'oq-1'), ('please elaborate', 'oq-2'), ('please elaborate', None)]
             turns = []
             for question, chat in asked:

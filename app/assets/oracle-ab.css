@@ -1,9 +1,9 @@
-/* Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · like / dislike buttons under a single answer (.ab-like). Prev 2026-12-12 UTC · Claude (Fable 5.2) · first version: welcome pop-up, answer cards and note pop-up of the blind Oracle test (switch oracle_ab).
+/* Last updated: 2026-12-19 18:51 UTC · Claude (Sonnet 5.5) · the welcome pop-up's rules are removed (no consent step since 19 Dec 2026); the Graph Oracle chip is hidden whenever the switch is on. Prev: 2026-12-19 UTC · Claude (Sonnet 5.5) · like / dislike buttons under a single answer (.ab-like). Prev 2026-12-12 UTC · Claude (Fable 5.2) · first version: welcome pop-up, answer cards and note pop-up of the blind Oracle test (switch oracle_ab).
    Uses the page's own colour names (--wine, --surface, --line, --ink...), so it follows the current look and the
    new look (ui_refresh) without separate rules. Every rule is scoped to .ab-* or to body.ff-oracle_ab. */
 
 /* The Graph Oracle tab is part of the one Ask box while the test is on. */
-body.ff-oracle_ab:not(.ab-declined) [data-mod-chip="graphoracle"] { display: none !important; }
+body.ff-oracle_ab [data-mod-chip="graphoracle"] { display: none !important; }
 
 /* ── Buttons ─────────────────────────────────────────────────────────────────────────────────────────── */
 .ab-btn {
@@ -23,37 +23,6 @@ body.ff-oracle_ab:not(.ab-declined) [data-mod-chip="graphoracle"] { display: non
 .ab-btn.ab-quiet { background: transparent; color: var(--ink-dim, #4a4a4a); }
 .ab-btn.ab-link { border-color: transparent; background: transparent; color: var(--ink-dim, #4a4a4a); text-decoration: underline; padding-inline: 8px; }
 .ab-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-
-/* ── Welcome pop-up ──────────────────────────────────────────────────────────────────────────────────── */
-.ab-welcome {
-  border: 0; padding: 0; border-radius: 20px; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px);
-  background: var(--surface, #fff); color: var(--ink, #111); box-shadow: 0 24px 64px rgba(0, 0, 0, .28); overflow: auto;
-}
-.ab-welcome::backdrop { background: rgba(17, 17, 17, .45); backdrop-filter: blur(2px); }
-.ab-welcome[open] { animation: ab-pop .22s ease-out; }
-.ab-welcome-box { margin: 0; padding: 28px 28px 22px; border-top: 6px solid var(--wine, #367b88); }
-.ab-eyebrow {
-  display: inline-block; font-family: var(--mono, ui-monospace, Menlo, monospace); font-size: 11px; font-weight: 500;
-  letter-spacing: .08em; text-transform: uppercase; padding: 4px 8px; border-radius: 4px;
-  background: var(--wine-mist, #dbedf0); color: var(--wine-deep, #265b64);
-}
-.ab-welcome h2 { margin: 14px 0 8px; font-size: 24px; line-height: 1.2; letter-spacing: -.2px; text-wrap: balance; }
-.ab-lead { margin: 0 0 16px; font-size: 15px; line-height: 1.5; color: var(--ink-dim, #4a4a4a); }
-.ab-points { list-style: none; margin: 0 0 16px; padding: 0; counter-reset: ab; display: grid; gap: 10px; }
-.ab-points li {
-  counter-increment: ab; display: grid; grid-template-columns: 30px 1fr; column-gap: 12px; align-items: start;
-  padding: 12px 14px; border-radius: 12px; background: var(--surface-2, #faf8f0);
-}
-.ab-points li::before {
-  content: counter(ab); grid-row: 1 / span 2; width: 30px; height: 30px; border-radius: 50%;
-  display: grid; place-items: center; font-weight: 700; font-size: 14px;
-  background: var(--wine, #367b88); color: #fff;
-}
-.ab-points b { font-size: 14.5px; }
-.ab-points span { grid-column: 2; font-size: 13.5px; line-height: 1.45; color: var(--ink-dim, #4a4a4a); }
-.ab-consent { margin: 0 0 18px; font-size: 12.5px; line-height: 1.5; color: var(--ink-faint, #5c5c5c); }
-.ab-welcome-error { margin: 0 0 12px; font-size: 13px; color: #a3261a; }
-.ab-welcome-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
 
 /* ── Answer cards ────────────────────────────────────────────────────────────────────────────────────── */
 .ab-turn { display: grid; gap: 14px; }
@@ -191,11 +160,9 @@ body.ff-oracle_ab:not(.ab-declined) [data-mod-chip="graphoracle"] { display: non
 @keyframes ab-pop { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
 @media (max-width: 760px) {
   .ab-grid { grid-template-columns: 1fr; }
-  .ab-welcome-box { padding: 22px 18px 18px; }
-  .ab-welcome h2 { font-size: 21px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ab-vote, .ab-welcome[open], .ab-note[open] { animation: none; }
+  .ab-vote, .ab-note[open] { animation: none; }
   .ab-btn, .ab-card, .ab-like { transition: none; }
   .ab-card.ab-selectable:hover, .ab-card.ab-selectable:focus-visible { animation: none; transform: none; }
   .ab-card.ab-selectable:hover::after, .ab-card.ab-selectable:focus-visible::after { animation: none; }

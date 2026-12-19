@@ -1,17 +1,15 @@
-/* Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · a single answer carries LIKE / DISLIKE buttons (instead of "Was this answer useful? Yes / No"): pressed state, take it back, saved before it lights. Prev 2026-12-12 UTC · Claude (Fable 5.2) · first version: blind test of the two Oracles in the Oracle's own Ask box (switch oracle_ab).
+/* Last updated: 2026-12-19 18:51 UTC · Claude (Sonnet 5.5) · NO WELCOME POP-UP and no consent step (Lior, 19 Dec 2026: the service does not depend on the user's consent): the round runs for everyone as soon as the switch is on. Prev: 2026-12-19 UTC · Claude (Sonnet 5.5) · a single answer carries LIKE / DISLIKE buttons (instead of "Was this answer useful? Yes / No"): pressed state, take it back, saved before it lights. Prev 2026-12-12 UTC · Claude (Fable 5.2) · first version: blind test of the two Oracles in the Oracle's own Ask box (switch oracle_ab).
    What it does (server/oracle_ab.py holds the rules):
-   - a welcome pop-up asks the tester to agree before the first question;
+   - nothing is asked first: no pop-up, no agreement (19 Dec 2026); the server records that no consent was asked;
    - a question goes to POST /api/oracle-ab/ask, which answers with one answer, or with two ("Answer A", "Answer B");
    - two answers are shown side by side: the tester clicks the answer they prefer and a small note pop-up submits it
      (2026-12-12, Lior: the answer itself is the button); one answer carries like / dislike buttons;
    - the page never learns which engine wrote an answer, so nothing here can show it.
-   The Oracle page calls MCOracleAB.needsWelcome() / welcome() / active() / ask() from askOracle(). Switch off, or
-   "Not now" in the pop-up: active() is false and the Oracle works exactly as before. */
+   The Oracle page calls MCOracleAB.active() / ask() from askOracle(). Switch off: active() is false and the Oracle works exactly as before.
+   needsWelcome() and welcome() stay as no-ops for a page cached from before 19 Dec. */
 (function () {
   'use strict';
-  var TOKEN_KEY = 'mc_oracle_ab_token_v1', DECLINED_KEY = 'mc_oracle_ab_declined_v1', CODE_KEY = 'mc_research_tester_code_v1';
-  var CONSENT_VERSION = '2026-12-12';
-  var state = { known: false, consented: false, loading: null };
+  var TOKEN_KEY = 'mc_oracle_ab_token_v1', CODE_KEY = 'mc_research_tester_code_v1';
   var memoryToken = '';
 
   var POSITIVE = [['more_accurate', 'More accurate'], ['better_sources', 'Better sources'], ['clearer', 'Clearer'],
@@ -37,8 +35,7 @@
     return /^[A-Za-z0-9_-]{1,40}$/.test(code) ? code : undefined;
   }
   function switchOn() { return document.body.classList.contains('ff-oracle_ab'); }
-  function declined() { return read(window.sessionStorage, DECLINED_KEY) === '1' || document.body.classList.contains('ab-declined'); }
-  function active() { return switchOn() && !declined(); }
+  function active() { return switchOn(); }
   function escape(text) {
     return String(text == null ? '' : text).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -53,85 +50,8 @@
       });
   }
 
-  /* ── Welcome pop-up ─────────────────────────────────────────────────────────────────────────────────── */
-  function loadState() {
-    if (!state.loading) {
-      state.loading = post('state').then(function (reply) {
-        state.known = reply.ok;
-        state.consented = !!(reply.ok && reply.data.consented);
-        if (!reply.ok) state.loading = null;
-      }).catch(function () { state.loading = null; });
-    }
-    return state.loading || Promise.resolve();
-  }
-  function needsWelcome() { return active() && !state.consented; }
-
-  var dialog = null, afterWelcome = null;
-  function buildWelcome() {
-    dialog = document.createElement('dialog');
-    dialog.className = 'ab-welcome';
-    dialog.setAttribute('aria-labelledby', 'abWelcomeTitle');
-    dialog.innerHTML =
-      '<form method="dialog" class="ab-welcome-box">' +
-        '<span class="ab-eyebrow">Oracle test round</span>' +
-        '<h2 id="abWelcomeTitle">Help us find the better Oracle</h2>' +
-        '<p class="ab-lead">MeatCODE has two ways of answering a question. In this round you help us compare them.</p>' +
-        '<ol class="ab-points">' +
-          '<li><b>Ask as usual.</b><span>Your answer may come from either one. We do not say which.</span></li>' +
-          '<li><b>Now and then, two answers.</b><span>They appear side by side as Answer A and Answer B. Tell us which you prefer.</span></li>' +
-          '<li><b>Your choice counts.</b><span>The next answers come from the one you preferred, until the next comparison.</span></li>' +
-        '</ol>' +
-        '<p class="ab-consent">Your questions, the answers and your choices are saved for the MeatCODE team, to improve the Oracle. ' +
-          'Please do not enter confidential information.</p>' +
-        '<p class="ab-welcome-error" role="alert" hidden></p>' +
-        '<div class="ab-welcome-actions">' +
-          '<button type="button" class="ab-btn ab-quiet" data-ab="later">Not now</button>' +
-          '<button type="button" class="ab-btn ab-primary" data-ab="agree">I agree, start</button>' +
-        '</div>' +
-      '</form>';
-    document.body.appendChild(dialog);
-    dialog.addEventListener('cancel', function (event) { event.preventDefault(); decline(); });
-    dialog.querySelector('[data-ab="later"]').addEventListener('click', decline);
-    dialog.querySelector('[data-ab="agree"]').addEventListener('click', agree);
-  }
-  function closeWelcome() {
-    if (dialog && dialog.open) dialog.close();
-    var next = afterWelcome; afterWelcome = null;
-    if (typeof next === 'function') next();
-  }
-  function decline() {
-    write(window.sessionStorage, DECLINED_KEY, '1');
-    document.body.classList.add('ab-declined');
-    closeWelcome();
-  }
-  function agree() {
-    var button = dialog.querySelector('[data-ab="agree"]'), error = dialog.querySelector('.ab-welcome-error');
-    button.disabled = true; error.hidden = true;
-    post('consent', { agree: true, version: CONSENT_VERSION }).then(function (reply) {
-      if (!reply.ok) throw new Error('refused');
-      state.consented = true; state.known = true;
-      closeWelcome();
-    }).catch(function () {
-      error.textContent = 'That could not be saved. Check your connection and try again.';
-      error.hidden = false;
-    }).then(function () { button.disabled = false; });
-  }
-  /* Shows the pop-up; `then` runs once the tester agreed or chose "Not now". */
-  function welcome(then) {
-    if (!dialog) buildWelcome();
-    if (typeof then === 'function') afterWelcome = then;
-    if (dialog.open) return;
-    if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', '');
-    var first = dialog.querySelector('[data-ab="agree"]');
-    if (first) first.focus();
-  }
-  function onOracleScene() { return location.hash === '' || location.hash === '#' || location.hash === '#oracle'; }
-  function maybeWelcome() {
-    if (!active() || !onOracleScene()) return;
-    loadState().then(function () {
-      if (state.known && needsWelcome() && onOracleScene() && !(dialog && dialog.open)) welcome();
-    });
-  }
+  function needsWelcome() { return false; }                      // no pop-up since 19 Dec 2026
+  function welcome(then) { if (typeof then === 'function') then(); }
 
   /* ── Answers ────────────────────────────────────────────────────────────────────────────────────────── */
   function prose(text) {
@@ -363,11 +283,6 @@
     return post('ask', body, options.headers).then(function (reply) {
       if (reply.status === 401) return fail(slot, 'Your sign-in expired. Refresh the page and sign in again, then re-ask your question.');
       if (reply.status === 402) return fail(slot, 'To ask the Oracle, link your own Claude organization first: open /connect and choose "Link your Claude organization".');
-      if (reply.status === 403 && reply.data.error === 'consent_required') {
-        state.consented = false;
-        fail(slot, 'Please agree to the test round first, then ask again.');
-        return welcome();
-      }
       if (!reply.ok || !reply.data.answers || !reply.data.answers.length) {
         return fail(slot, reply.data.error && reply.data.error !== 'not found' ? reply.data.error : 'The Oracle is unavailable right now. Please try again in a moment.');
       }
@@ -381,12 +296,5 @@
     });
   }
 
-  function start() {
-    if (declined()) document.body.classList.add('ab-declined');
-    maybeWelcome();
-    try { new MutationObserver(maybeWelcome).observe(document.body, { attributes: true, attributeFilter: ['class'] }); } catch (e) { /* first load still works */ }
-    window.addEventListener('hashchange', maybeWelcome);
-  }
   window.MCOracleAB = { active: active, needsWelcome: needsWelcome, welcome: welcome, ask: ask, render: render };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

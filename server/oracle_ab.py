@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 17:38 UTC · Claude (Sonnet 5.5, advisory) · answer step reads ORACLE_ANSWER_MODEL / _MAX_TOKENS / _TIMEOUT / _EFFORT (server/oracle_answer_settings.py; unset = unchanged) · Prior: 2026-12-19 UTC · Claude (Sonnet 5.5) · (3) LIKE / DISLIKE under a single answer: a press is stored at once, can be switched or taken back (choice 'clear'), and every press is appended, with its Oracle, to oracle_ab.press (migration 0050). Earlier today: (1) corpus engine: when the search finds fewer than 3 papers, one small model call extracts search keywords and the papers they find are added (answer.extra.keywords); (2) graph engine: papers the graph names by a hashed file name (doi-<sha256(DOI)[:20]>) get their real title, journal and year from the corpus; uncited map sources list titled papers first; (3) every vote row says which Oracle it is about (vote.engine, migration 0049), thumbs included · Prior 2026-12-17 · a follow-up ("please elaborate") is read with the tester's earlier turns of the same chat and both engines get the same standalone question (columns conversation_id, asked_as: migration 0048)
+# Last updated: 2026-12-19 18:51 UTC · Claude (Sonnet 5.5) · NO CONSENT STEP (Lior, 19 Dec 2026: the service does not depend on the user's consent): the round runs for everyone, nothing is asked first, and the log records consent_version = NO_CONSENT_ASKED instead of pretending. Prev 2026-12-19 17:38 UTC · Claude (Sonnet 5.5, advisory) · answer step reads ORACLE_ANSWER_MODEL / _MAX_TOKENS / _TIMEOUT / _EFFORT (server/oracle_answer_settings.py; unset = unchanged) · Prior: 2026-12-19 UTC · Claude (Sonnet 5.5) · (3) LIKE / DISLIKE under a single answer: a press is stored at once, can be switched or taken back (choice 'clear'), and every press is appended, with its Oracle, to oracle_ab.press (migration 0050). Earlier today: (1) corpus engine: when the search finds fewer than 3 papers, one small model call extracts search keywords and the papers they find are added (answer.extra.keywords); (2) graph engine: papers the graph names by a hashed file name (doi-<sha256(DOI)[:20]>) get their real title, journal and year from the corpus; uncited map sources list titled papers first; (3) every vote row says which Oracle it is about (vote.engine, migration 0049), thumbs included · Prior 2026-12-17 · a follow-up ("please elaborate") is read with the tester's earlier turns of the same chat and both engines get the same standalone question (columns conversation_id, asked_as: migration 0048)
 # Prev 2026-12-12 UTC · Claude (Fable 5.2) · first version: blind test of the two Oracles behind one Ask box (switch oracle_ab, staging only)
 """Blind test of the two Oracles behind one Ask box (switch `oracle_ab`; platform_docs/ORACLE_AB_TEST.md).
 
@@ -16,7 +16,9 @@ Rules kept here:
   * a paired question waits for both answers and shows them together (speed would otherwise name the engine);
   * the engine behind A and B is stored with the turn and never sent to the browser;
   * a tester is the signed-in person, else an ID derived from a random browser token (the token is not stored);
-  * nothing is asked before the tester agreed to the test wording (CONSENT_VERSION);
+  * nothing is asked of the tester first (Lior, 19 Dec 2026: no consent step, no pop-up; the service does not depend on it).
+    A tester who never agreed is stored with consent_version = NO_CONSENT_ASKED, so the log tells the truth;
+    a tester who agreed to the earlier wording keeps CONSENT_VERSION;
   * a follow-up is first rewritten as one standalone question from the earlier turns of the same chat, and BOTH
     engines get that same question (stored as turn.asked_as), so neither has more context than the other.
 
@@ -36,7 +38,8 @@ import oracle_answer_settings
 
 ENGINES = ('corpus', 'graph')
 START_ENGINE = 'corpus'
-CONSENT_VERSION = '2026-12-12'
+CONSENT_VERSION = '2026-12-12'                 # the wording of the pop-up that was shown until 19 Dec 2026 (kept for those who agreed to it)
+NO_CONSENT_ASKED = 'none-2026-12-19'          # what the log says for everybody else: no consent was asked
 PAIRED_CHOICES = ('A', 'B', 'tie', 'both_bad', 'skip')
 SINGLE_CHOICES = ('up', 'down')      # like / dislike under a single answer
 SINGLE_ACTIONS = SINGLE_CHOICES + ('clear',)   # 'clear' = the tester takes the like or dislike back (press the lit button again)
@@ -530,8 +533,9 @@ def ask(body, key, engines, backend, environ=None, commit=None, flags=None, rng=
         return 400, dict(error='Enter a question of up to 2,000 characters.')
     question = question.strip()
     tester = backend.tester(key, clean_code(body.get('tester_code')))
-    if tester['consent_version'] != CONSENT_VERSION:
-        return 403, dict(error='consent_required')
+    if not tester['consent_version']:
+        backend.consent(key, NO_CONSENT_ASKED)            # nothing is asked first; the row says so
+        tester['consent_version'] = NO_CONSENT_ASKED
     gap = pair_after(environ)
     planned, visible = plan(tester, gap), tester['visible_engine'] if tester['visible_engine'] in ENGINES else START_ENGINE
     turn_id, started = str(uuid.uuid4()), time.time()
@@ -756,7 +760,7 @@ def handle(handler, action, deps):
     try:
         if action == 'state':
             tester = backend.tester(key, clean_code(body.get('tester_code')))
-            return handler._send_json(dict(on=True, consented=tester['consent_version'] == CONSENT_VERSION,
+            return handler._send_json(dict(on=True, consented=True, consent_required=False,      # a page cached from before 19 Dec must not open its pop-up
                                            consent_version=CONSENT_VERSION, reasons=list(REASONS)))
         if action == 'consent':
             if body.get('agree') is not True or body.get('version') != CONSENT_VERSION:
@@ -768,9 +772,6 @@ def handle(handler, action, deps):
             status, reply = vote(body, key, backend)
             return handler._send_json(reply, status)
         if action == 'ask':
-            tester = backend.tester(key, clean_code(body.get('tester_code')))
-            if tester['consent_version'] != CONSENT_VERSION:        # before any model client is chosen or paid for
-                return handler._send_json(dict(error='consent_required'), 403)
             llm = deps['llm']()
             if llm is None:                                         # the server already answered (for example 402)
                 return
