@@ -1,4 +1,4 @@
-_Last updated: 2026-12-19 22:35 UTC · Claude (Sonnet 5.5, advisory) · local launcher for the MeatCODE Oracle cells added to Files, Not built yet updated · earlier 2026-12-19: runner scaffold for the benchmark's model arm (answer record, Anthropic adapter, Langfuse tracing, leak check)_
+_Last updated: 2026-12-19 23:45 UTC · Claude (Sonnet 5.5, advisory) · oracle_adapter.py and the oracle:<kind> cells in run_pilot added; local launcher for the MeatCODE Oracle cells; Not built yet updated · earlier 2026-12-19: runner scaffold for the benchmark's model arm (answer record, Anthropic adapter, Langfuse tracing, leak check)_
 
 # Benchmark runner scaffold (WP3 / WP8, started 19 Dec 2026)
 
@@ -16,9 +16,11 @@ Local scaffold for the model arm of the benchmark (`platform_docs/BENCHMARK_DEV_
 | `leak_check.py` | After each answer, compares every returned URL with a deny list (our repo and site, plus `--deny-file`). Flags are stored on the record. |
 | `tracing.py` | `JsonlSink` (always) and `LangfuseTracer` (optional, Langfuse Python SDK v5): one trace per answer, a generation spanning the real API call, one `tool` child per search, usage and cost attached. Default text policy `hashes` sends no question, answer or query text. |
 | `run_pilot.py` | Pilot runner. Dry run by default; live needs `--live --confirm-spend` and a private questions file. |
+| `oracle_adapter.py` | Runner side of the three MeatCODE cells (`oracle:classic-full`, `oracle:classic-partial`, `oracle:graph`): sends the question and the shared persona to the local Oracle's token-gated benchmark path (a blank session every time, one request at a time, the token only to 127.0.0.1), reads the server's own `benchmark` report, checks it against what was sent (persona hash, no history or memory, the answer model) and fills the same `AnswerRecord`. A missing or contradicting report makes the answer `failed`. Also `preflight` (version, health, graph). |
 | `tools/run_oracle_local.command` | Double-click on Lior's Mac (decision D31): clean checkout of the dev code, network check for the dev database, a private run file with a fresh token, the server on 127.0.0.1 only, then a preflight. It needs the dev branch to hold the benchmark path (`server/oracle_benchmark.py`) and stops with a message until it does. Nothing is set on Render. |
 | `tools/oracle_local.py` | Its helper (stdlib only; never prints a key, token or address): `check-neon`, `env`, `serve` (loopback only), `preflight`. |
 | `tests/test_oracle_local.py` | 16 tests for the helper, with local stub servers: `python3 benchmark/tests/test_oracle_local.py` |
+| `tests/test_oracle_adapter.py` | 25 tests for the adapter and the pilot's Oracle cells against `fakes.FakeOracleServer` (synthetic, loopback, no cost): `python3 benchmark/tests/test_oracle_adapter.py` |
 | `../tests/test_benchmark_scaffold.py` | 24 tests, no network: `python3 tests/test_benchmark_scaffold.py` |
 
 ```
@@ -66,7 +68,7 @@ Left at the default on purpose: no domain lists, no `search_context_size` change
 
 ## Not built yet
 
-OpenAI and Google adapters, the adapter that lets the runner call the three MeatCODE Oracle cells (the server side, a token-gated path, is built and waits to be published; the local launcher above exists), the judge and scorer (WP4), the page fetcher for citation checks, the frozen persona and question files (private drafts exist; not frozen), the Langfuse project (host, region, retention still open: keep `hashes` until decided), prompt management links. Langfuse's legacy REST endpoints were removed on Cloud on 16 Nov 2026: read data back with the v2 observations and v3 scores endpoints or `npx @langfuse/cli api`.
+OpenAI and Google adapters, a live run of the three MeatCODE Oracle cells (the adapter, the launcher and the server side, a token-gated path, are built; the server patch waits to be published and nothing has been run against the real server yet), the judge and scorer (WP4), the page fetcher for citation checks, the frozen persona and question files (private drafts exist; not frozen), the Langfuse project (host, region, retention still open: keep `hashes` until decided), prompt management links. Langfuse's legacy REST endpoints were removed on Cloud on 16 Nov 2026: read data back with the v2 observations and v3 scores endpoints or `npx @langfuse/cli api`.
 
 ## Ownership
 
