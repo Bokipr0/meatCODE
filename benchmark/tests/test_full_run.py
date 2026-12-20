@@ -601,7 +601,7 @@ class MeasuredCostTests(Case):
         self.assertAlmostEqual(est["by_cell_usd"][self.GEMINI], 1.4 * 15)
         self.assertEqual(est["google"]["queries"], 66 * 15)
 
-    def test_the_plan_prints_the_worst_case_of_the_one_re_ask_of_a_cut_off_cell(self):                                   # D56 (advisory's suggestion)
+    def test_the_plan_prints_the_worst_case_of_the_one_re_ask_of_a_cut_off_cell(self):                                   # D56 (advisory's suggestion), per question lane since D57
         path = self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok", "latency_s": 9.0}),
                             (self.GEMINI, {"cost_usd": 1.4, "status": "truncated", "latency_s": 360.0, "searches": 66})])
         rc, out, _ = run(self.args("plan", "--cells", "sonnet-5-5:low,gemini-4-carbon:high", "--latency-from", str(path), "--time-limit-min", "5"))
@@ -609,10 +609,21 @@ class MeasuredCostTests(Case):
         line = next(l for l in out.splitlines() if "worst case if every answer of gemini-4-carbon:high" in l)
         self.assertIn("asked once more", line)
         self.assertIn("up to about +$", line)
-        self.assertIn("OVER: that lane would need splitting by question", line)
+        self.assertIn("OVER: that lane would need splitting further, or a longer window", line)
         self.assertIn("Google queries", line)
+        # D57: the high cell has one lane per question (two questions in this fixture, two repetitions each): a lane holds 2 answers of 360 s, 12 min, 24 min with its re-asks
+        self.assertIn("(2 lanes, the longest 24 min with its re-asks)", line)
+        self.assertIn("+24 min of lane time in all", line)                       # 4 answers x 360 s, spread over the two lanes
+        self.assertIn("google:gemini-4-carbon:high:%s  " % self.questions_ids()[0], out)
+        self.assertIn("so the answers stage would take about 24 min against the 5 min limit", line)
+        rc, out, _ = run(self.args("plan", "--cells", "sonnet-5-5:low,gemini-4-carbon:high", "--latency-from", str(path)))
+        line = next(l for l in out.splitlines() if "worst case if every answer of gemini-4-carbon:high" in l)
+        self.assertIn("against the 120 min limit (within)", line)               # the whole point of the split: one lane of 4 answers would need 48 min here, five questions' lanes hold the window
         rc, out, _ = run(self.args("plan", "--cells", "sonnet-5-5:low", "--latency-from", str(self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok", "latency_s": 9.0})], name="x.json"))))
         self.assertNotIn("worst case if every answer", out)
+
+    def questions_ids(self):
+        return [json.loads(l)["id"] for l in Path(self.q).read_text(encoding="utf-8").splitlines() if l.strip()]
 
     def test_a_failed_smoke_answer_is_still_not_counted(self):
         path = self.report([(self.GEMINI, {"cost_usd": 1.4, "status": "failed", "searches": 66})])
