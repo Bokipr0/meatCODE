@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 10:30 UTC · Claude (Sonnet 5.5, advisory) · schema_reply(): a generic judge reply that satisfies any recipe schema (used by the dry run of benchmark/smoke.py) · earlier 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · the judge fake can return scripted replies (`reply=`) · earlier 2026-12-19 23:41 UTC: judge fake defaults to the V4.1 Flash checkpoint · earlier 2026-12-19 23:18 UTC: Oracle fake reports effort/max_tokens (wrong_effort, wrong_cap modes), judge fake reports reasoning tokens (ignores_effort mode) · earlier 2026-12-19 23:11 UTC: FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
+# Last updated: 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · the Oracle fake reports `corpus` for the classic cells (M3) and has the modes no_list (503), wrong_pool, corpus_wrong, corpus_drift, corpus_missing · earlier 2026-12-20 10:30 UTC · Claude (Sonnet 5.5, advisory) · schema_reply(): a generic judge reply that satisfies any recipe schema (used by the dry run of benchmark/smoke.py) · earlier 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · the judge fake can return scripted replies (`reply=`) · earlier 2026-12-19 23:41 UTC: judge fake defaults to the V4.1 Flash checkpoint · earlier 2026-12-19 23:18 UTC: Oracle fake reports effort/max_tokens (wrong_effort, wrong_cap modes), judge fake reports reasoning tokens (ignores_effort mode) · earlier 2026-12-19 23:11 UTC: FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
 """A stand-in for `anthropic.Anthropic` that replays canned responses in the shape of
 `Message.model_dump(mode="json")`. All text is synthetic (example.org); nothing here is a real answer."""
 from __future__ import annotations
@@ -117,8 +117,10 @@ class FakeOracleServer:
     server-sent events for the classic route and the same JSON for the graph route. All text is synthetic. Used by the tests and
     by `run_pilot` dry runs; it listens on 127.0.0.1 only.
 
-    `mode` picks one behaviour: ok | no_report | error_event | truncated | wrong_model | persona_mismatch | partial | cap |
-    graph_ask | reset | slow | wrong_effort | wrong_cap. `requests` records every request; `max_in_flight` the largest number at once.
+    `mode` picks one behaviour: ok | no_report | error_event | truncated | wrong_model | persona_mismatch | no_list (the partial cell
+    answers 503: no list is loaded) | cap | graph_ask | reset | slow | wrong_effort | wrong_cap | wrong_pool (a classic cell reports another
+    pool) | corpus_wrong (the partial cell reports 233 papers, none excluded) | corpus_drift (the manifest hash changes from the second
+    answer on) | corpus_missing (no `corpus` in the report). `requests` records every request; `max_in_flight` the largest number at once.
     `effort` and `max_tokens` are what the fake server reports it ran with (a real server reports its own switches)."""
 
     def __init__(self, token: str = "t" * 40, mode: str = "ok", model: str = "claude-sonnet-5-5", graph_ready: bool = True,
@@ -126,6 +128,7 @@ class FakeOracleServer:
         self.token, self.mode, self.model, self.graph_ready, self.env = token, mode, model, graph_ready, env
         self.effort = "medium" if mode == "wrong_effort" else "high"
         self.max_tokens = 12000 if mode == "wrong_cap" else 16000
+        self.answers = 0                                  # reports built so far (the drift mode needs the count)
         self.requests: list[dict[str, Any]] = []
         self.max_in_flight = 0
         self._in_flight = 0
@@ -180,8 +183,8 @@ class FakeOracleServer:
             def _post(self, body: dict[str, Any]) -> None:
                 if self.headers.get("X-Benchmark-Token") != outer.token:
                     return self._json(401, {"error": "sign_in_required"})
-                if outer.mode == "partial":
-                    return self._json(501, {"error": "The partial-corpus cell is not available yet."})
+                if outer.mode == "no_list" and (body.get("benchmark") or {}).get("cell") == "classic-partial":
+                    return self._json(503, {"error": "The partial-corpus list is not loaded on this server."})
                 if outer.mode == "cap":
                     return self._json(429, {"error": "The daily benchmark cap is reached."})
                 if outer.mode == "slow":
@@ -201,6 +204,18 @@ class FakeOracleServer:
                           "used_fallback": False, "grounded": True, "consensus": False,
                           "echo": {"history_turns": 0, "memory": False, "files": 0, "guided": False,
                                    "system_extra_chars": len(extra), "system_extra_sha256": sha}}
+                kind = bm.get("cell")
+                if kind in ("classic-full", "classic-partial") and outer.mode != "corpus_missing":
+                    outer.answers += 1
+                    if kind == "classic-partial":
+                        sha = ("deadbeef" if outer.mode == "corpus_drift" and outer.answers > 1 else "6c4e3f21d6cafc18") .ljust(64, "0")
+                        big = outer.mode == "corpus_wrong"
+                        report["corpus"] = {"corpus_id": "classic-full" if outer.mode == "wrong_pool" else "classic-partial",
+                                            "papers": 233 if big else 172, "excluded_papers": 0 if big else 61, "manifest_sha256": sha,
+                                            "rule": "listed papers only; term-coverage gate, no relevance cut"}
+                    else:
+                        report["corpus"] = {"corpus_id": "classic-partial" if outer.mode == "wrong_pool" else "classic-full",
+                                            "rule": "citable pool: relevance gate"}
                 if is_graph:
                     session = self.headers.get("X-KG-Session", "")
                     if not re.fullmatch(r"[a-zA-Z0-9_-]{30,100}", session):
