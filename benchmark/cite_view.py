@@ -53,11 +53,11 @@ def _groups(citations: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [by[k] for k in order]
 
 
-def _place(text: str, groups: list[dict[str, Any]]) -> tuple[list[tuple[int, dict[str, Any]]], int]:
-    """-> ([(end position in the answer text, group)], number of groups whose span is not in the answer text).
+def _place(text: str, groups: list[dict[str, Any]]) -> tuple[list[tuple[int, int, dict[str, Any]]], int]:
+    """-> ([(start, end position in the answer text, group)], number of groups whose span is not in the answer text).
     A span is found by its text (claim_text), searched forward from the last one found; the true length comes from the indices when the stored
     text was cut at MAX_CLAIM."""
-    placed: list[tuple[int, dict[str, Any]]] = []
+    placed: list[tuple[int, int, dict[str, Any]]] = []
     missing, cursor = 0, 0
     for g in groups:
         claim = g["claim"]
@@ -72,9 +72,14 @@ def _place(text: str, groups: list[dict[str, Any]]) -> tuple[list[tuple[int, dic
             continue
         span = g["end"] - g["start"]
         end = pos + (span if g["start"] >= 0 and span > len(claim) else len(claim))
-        placed.append((min(end, len(text)), g))
+        placed.append((pos, min(end, len(text)), g))
         cursor = pos + 1
     return placed, missing
+
+
+def _inside_word(text: str, pos: int) -> bool:
+    """True when a cut at `pos` falls between two letters or digits: a span boundary there means the offsets are not in characters."""
+    return 0 < pos < len(text) and text[pos - 1].isalnum() and text[pos].isalnum()
 
 
 def marked(rec: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -83,7 +88,7 @@ def marked(rec: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     text = str(rec.get("answer_text") or "")
     citations = rec.get("citations") or []
     inline = len(recipes.citations_in(text))
-    rep: dict[str, Any] = {"structured": len(citations), "spans": 0, "markers": 0, "link_form": 0, "not_in_answer": 0, "inline": inline,
+    rep: dict[str, Any] = {"structured": len(citations), "spans": 0, "markers": 0, "link_form": 0, "not_in_answer": 0, "mid_word_cuts": 0, "inline": inline,
                            "retrieved": len(rec.get("sources") or []), "cited_sources": 0, "form": "none", "notes": []}
     if rec.get("arm") == "meatcode" or not citations or not text:
         rep["form"] = "inline" if inline else "none"
@@ -96,11 +101,17 @@ def marked(rec: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     placed, rep["not_in_answer"] = _place(text, groups)
     at: dict[int, list[tuple[str, str]]] = {}
     cited: set[str] = set()
-    for end, g in placed:
+    inside = 0
+    for start, end, g in placed:
+        inside += _inside_word(text, start) or _inside_word(text, end)
         for url, title in g["urls"]:
             at.setdefault(end, []).append((url, title))
             cited.add(recipes._norm_url(url))
     rep["cited_sources"] = len(cited)
+    rep["mid_word_cuts"] = inside
+    if len(placed) >= 3 and inside * 4 > len(placed):
+        rep["notes"].append("%d of %d cited spans begin or end inside a word: the vendor's offsets are probably not characters of the stored text (bytes? "
+                            "UTF-16?); the markers may sit in the wrong place" % (inside, len(placed)))
     out = text
     for end in sorted(at, reverse=True):
         nums, links, seen = [], [], set()

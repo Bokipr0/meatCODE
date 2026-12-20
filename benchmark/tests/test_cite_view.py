@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from benchmark import cite_view as C, fakes, recipes
 from benchmark.anthropic_adapter import parse_segments
+from benchmark.google_adapter import _char_span, parse_interaction
 
 A, B, X = "https://example.org/a", "https://www.example.org/b/", "https://example.org/x"
 TEXT = "First claim is here. Second claim has more words.\n\nThird claim ends the answer."
@@ -145,6 +146,51 @@ class AnthropicTextBlocks(unittest.TestCase):
                   "citations": [{"url": x.url, "title": x.title, "block_index": x.block_index, "claim_text": x.claim_text, "start_index": x.start_index,
                                  "end_index": x.end_index} for x in parsed["citations"]]}
         self.assertEqual(C.marked_text(record), "Final answer text. [1]")
+
+
+class OffsetSelfCheck(unittest.TestCase):
+    def test_spans_cut_inside_words_raise_a_note(self):
+        t = "alpha beta gamma delta epsilon zeta eta theta iota kappa"
+        cites = []
+        for sub in ("lpha beta", "amma delt", "psilon zet", "heta iot"):      # every one starts or ends inside a word
+            cites += span(sub, A, text=t)
+        out, rep = C.marked(rec(cites, text=t))
+        self.assertEqual(rep["mid_word_cuts"], 4)
+        self.assertTrue(any("inside a word" in n for n in rep["notes"]))
+
+    def test_clean_spans_raise_no_note(self):
+        cites = span("First claim is here.", A) + span("Second claim has more words.", B)
+        self.assertEqual(C.report(rec(cites))["mid_word_cuts"], 0)
+        self.assertFalse([n for n in C.report(rec(cites))["notes"] if "inside a word" in n])
+
+
+class GoogleCountsBytes(unittest.TestCase):
+    def test_char_span_converts_utf8_byte_offsets(self):
+        text = "caf\u00e9 \u2014 grilled steak is rich. Next sentence."          # two multi-byte characters before the span
+        raw = text.encode("utf-8")
+        s = raw.index(b"grilled")
+        e = s + len(b"grilled steak is rich.")
+        cs, ce = _char_span(text, s, e)
+        self.assertEqual(text[cs:ce], "grilled steak is rich.")
+        self.assertNotEqual((cs, ce), (s, e))
+        self.assertEqual(_char_span(text, -1, 3), (-1, -1))
+        self.assertEqual(_char_span(text, 0, len(raw) + 1), (-1, -1))
+
+    def test_the_parser_stores_character_offsets_and_the_right_claim(self):
+        text = "Caf\u00e9 \u2014 intro. Grilled steak is rich. Closing words."
+        raw = text.encode("utf-8")
+        s = raw.index(b"Grilled")
+        e = s + len(b"Grilled steak is rich.")
+        resp = {"steps": [{"type": "google_search_call", "arguments": {"queries": ["q"]}}, {"type": "google_search_result"},
+                          {"type": "model_output", "content": [{"type": "text", "text": text, "annotations": [
+                              {"type": "url_citation", "url": A, "title": "T", "start_index": s, "end_index": e}]}]}]}
+        c = parse_interaction(resp)["citations"][0]
+        self.assertEqual(c.claim_text, "Grilled steak is rich.")
+        self.assertEqual(text[c.start_index:c.end_index], c.claim_text)
+        record = {"arm": "models", "status": "ok", "answer_text": text, "sources": [{"url": A, "title": "T"}],
+                  "citations": [{"url": c.url, "title": c.title, "block_index": c.block_index, "claim_text": c.claim_text,
+                                 "start_index": c.start_index, "end_index": c.end_index}]}
+        self.assertEqual(C.marked_text(record), "Caf\u00e9 \u2014 intro. Grilled steak is rich. [1] Closing words.")
 
 
 if __name__ == "__main__":
