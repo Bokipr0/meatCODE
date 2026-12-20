@@ -1,0 +1,239 @@
+# Last updated: 2026-12-20 11:31 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/report.py (sections, caveats built from facts, D40 four-recipe line, no gate words, no question or answer text)
+"""Run:  /usr/local/bin/python3 benchmark/tests/test_report.py   (from anywhere)"""
+import contextlib
+import io
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from benchmark import recipes, report, run_check, run_pilot, score_run
+
+FULL, PARTIAL, GRAPH = "meatcode:meatcode:classic-full:high", "meatcode:meatcode:classic-partial:high", "meatcode:meatcode:graph:high"
+SLOW, SHIGH = "models:anthropic:claude-sonnet-5-5:low", "models:anthropic:claude-sonnet-5-5:high"
+
+
+def cell(index, iv, answers=6, params=None):
+    return {"answers": answers, "answers_with_missing_scores": 1, "test1": {"index": index, "interval_95": iv, "questions": {"q1": index, "q2": index}},
+            "test2": {"index": index, "interval_95": iv, "questions": {"q1": index, "q2": index}}, "parameters": params or {"ST-B1": {"scored": 6, "na": 0, "mean": 50.0, "sd": 1.0}}}
+
+
+def results(mode="live", unscorable=None, refs=None, changes=None):
+    cells = {FULL: cell(60.0, [55.0, 65.0]), PARTIAL: cell(58.0, [52.0, 64.0]), GRAPH: cell(40.0, [34.0, 46.0]), SLOW: cell(50.0, [44.0, 56.0]), SHIGH: cell(52.0, [47.0, 57.0])}
+    cells[FULL]["parameters"]["QN-S2a"] = {"scored": 0, "na": 0, "mean": None, "sd": None}
+    return {"run_id": "r9", "mode": mode, "judge_spend_usd_this_call": 1.234, "stopped_by_cap": False, "skipped_by_status": {},
+            "summary": {"weights_version": "v0.2", "weights_sha256": "ab" * 32, "rules_in_prompt": ["reading_line"], "references_available": refs or [], "cells": cells,
+                        "ranks": {"test1": {FULL: 1, PARTIAL: 2, SHIGH: 3, SLOW: 4, GRAPH: 5}, "test2": {FULL: 1, PARTIAL: 3, SHIGH: 2, SLOW: 4, GRAPH: 5}},
+                        "rank_changes_test1_to_test2": changes if changes is not None else {PARTIAL: [2, 3], SHIGH: [3, 2]}},
+            "stats": {"answers_scored": 30, "answers_with_error": 0, "recipes_failed": 0, "judge_calls": 700, "judge_calls_not_ok": 2, "quote_problems": 3, "schema_problems": 1,
+                      "flipped_verdicts_between_passes": 4, "judge_cost_usd": 1.2, "unscorable_by_parameter": unscorable if unscorable is not None else
+                      {"QN-S2a": 30, "QN-S2b": 30, "QN-S5": 30, "QL-B3": 30, "QL-S5": 5}}}
+
+
+def check_doc(by_cell=None, verdict="warn"):
+    checks = [{"name": "grid", "level": "pass", "detail": "all 30 planned answers are there with status ok"},
+              {"name": "leaks", "level": "warn", "detail": "1 answer(s) whose web search reached our own material"}]
+    if by_cell is not None:
+        checks.append({"name": "held back (note)", "level": "pass", "detail": "note: ...", **({"data": {"by_cell": by_cell}} if by_cell else {})})
+    return {"verdict": verdict, "answers_in_file": 31, "superseded_lines": 1, "plan": {"cells": [FULL], "questions": ["inv-02", "inv-03"], "repetitions": 3}, "checks": checks,
+            "readings": {FULL: {"answers_ok": 6, "latency_median_s": 12.34, "latency_p90_s": 20.0, "cost_per_answer_usd": 0.0123, "cost_total_usd": 0.07, "searches_median": None,
+                                "answer_chars_median": 3000, "answers_with_retries": 1}}}
+
+
+class SectionTests(unittest.TestCase):
+    def test_cell_labels_are_readable(self):
+        self.assertEqual(report.cell_label(FULL), "MeatCODE classic, full pool")
+        self.assertEqual(report.cell_label(PARTIAL), "MeatCODE classic, 172 listed papers")
+        self.assertEqual(report.cell_label(GRAPH), "MeatCODE graph")
+        self.assertEqual(report.cell_label(SLOW), "claude-sonnet-5-5 (low)")
+        self.assertEqual(report.cell_label("odd"), "odd")
+
+    def test_the_ranking_is_in_rank_order_with_the_overlap_against_the_leader(self):
+        text = report.ranking(results(), 1)
+        rows = [l for l in text.splitlines() if l.startswith("| ") and "rank" not in l][0:]
+        order = [r.split("|")[2].strip() for r in rows]
+        self.assertEqual(order[0], "MeatCODE classic, full pool")
+        self.assertEqual(order[-1], "MeatCODE graph")
+        self.assertIn("| 60.0 | [55.0, 65.0] |", text)
+        graph = next(r for r in rows if "graph" in r)
+        self.assertTrue(graph.rstrip().endswith("below |"), graph)            # [34, 46] does not touch [55, 65]
+        partial = next(r for r in rows if "172" in r)
+        self.assertTrue(partial.rstrip().endswith("not separated |"), partial)
+        self.assertNotIn("pass", text.replace("Neither is a pass or a fail", ""))
+        self.assertNotIn("FAIL", text)
+
+    def test_test_2_uses_its_own_ranks(self):
+        text = report.ranking(results(), 2)
+        rows = [l for l in text.splitlines() if l.startswith("| ") and "rank" not in l]
+        self.assertEqual([r.split("|")[2].strip() for r in rows][:3], ["MeatCODE classic, full pool", "claude-sonnet-5-5 (high)", "MeatCODE classic, 172 listed papers"])
+
+    def test_rank_changes_and_the_no_change_sentence(self):
+        self.assertIn("2 → 3", report.rank_changes(results()))
+        self.assertIn("No cell changes rank", report.rank_changes(results(changes={})))
+
+    def test_the_effort_table_pairs_low_and_high_of_a_model(self):
+        text = report.effort_table(results())
+        self.assertIn("claude-sonnet-5-5 | 50.0 | 52.0 | 2.0 | overlap", text)
+        self.assertEqual(report.effort_table({"summary": {"cells": {FULL: cell(1.0, [0.0, 2.0])}}}), "")
+
+    def test_overlap_without_an_interval_never_claims_a_separation(self):
+        self.assertTrue(report.overlap(None, [1, 2]))
+        self.assertTrue(report.overlap([1, 2], [2, 3]))
+        self.assertFalse(report.overlap([1, 2], [3, 4]))
+
+    def test_the_parameter_matrix_says_why_the_four_are_not_scored(self):
+        text = report.parameter_matrix(results())
+        self.assertIn("| ST-B1 | 50.0 (6) |", text)
+        qn = next(l for l in text.splitlines() if l.startswith("| QN-S2a"))
+        self.assertEqual(qn.count("not scored: no source text"), 5)               # one per cell, with or without a row of its own
+        self.assertNotIn("not scored: no source text", next(l for l in text.splitlines() if l.startswith("| ST-B1")))
+        self.assertIn("never scored", text)
+
+    def test_the_readings_integrity_judge_and_probes_sections(self):
+        self.assertIn("12.3", report.readings_table(check_doc()))
+        self.assertIn("0.0123", report.readings_table(check_doc()))
+        self.assertIn("not run on this folder", report.readings_table(None))
+        integ = report.integrity(check_doc())
+        self.assertIn("**warn**", integ)
+        self.assertIn("| warn | leaks |", integ)
+        self.assertIn("UNCHECKED", report.integrity(None))
+        judge = report.judge_section(results(), "some/Judge-1")
+        for want in ("some/Judge-1", "| calls not ok | 2 |", "| quote problems | 3 |", "| schema problems | 1 |", "between the two passes | 4 |", "1.23"):
+            self.assertIn(want, judge)
+        self.assertIn("UNMEASURED", report.probes_section(None))
+        probes = report.probes_section({"planted": {"caught": 0.8, "n": 30}, "padding": {"delta": 1.5}})
+        self.assertIn("planted › caught: 0.800", probes)
+        self.assertIn("padding › delta: 1.500", probes)
+
+
+class CaveatTests(unittest.TestCase):
+    def text(self, res, check=None, judge="J"):
+        return "\n".join(report.caveats(res, check, judge))
+
+    def test_a_dry_run_is_flagged_and_a_live_run_is_not(self):
+        self.assertIn("THIS IS A DRY RUN", self.text(results(mode="dry")))
+        self.assertNotIn("DRY RUN", self.text(results(mode="live")))
+
+    def test_the_judge_is_named_and_the_draft_status_and_sample_are_stated(self):
+        t = self.text(results(), judge="deepseek/X")
+        self.assertIn("deepseek/X", t)
+        self.assertIn("no human check", t)
+        self.assertIn("`v0.2`", t)
+        self.assertIn("2 question(s)", t)
+
+    def test_the_partial_corpus_caveat_only_when_the_partial_cell_is_there(self):
+        self.assertIn("61 papers held back", self.text(results()))
+        no_partial = results()
+        del no_partial["summary"]["cells"][PARTIAL]
+        self.assertNotIn("61 papers", self.text(no_partial))
+
+    def test_answers_citing_a_held_back_paper_are_named_with_their_cells(self):
+        t = self.text(results(), check_doc(by_cell={GRAPH: ["t1", "t2"]}))
+        self.assertIn("MeatCODE graph: 2", t)
+        self.assertNotIn("MeatCODE graph: ", self.text(results(), check_doc(by_cell={})))
+        self.assertNotIn("held-back papers (by DOI)", self.text(results(), None))
+
+    def test_the_four_recipes_without_source_text_are_one_line(self):
+        t = self.text(results())
+        line = [l for l in t.splitlines() if l.startswith("Not scored: no source text")]
+        self.assertEqual(len(line), 1)
+        self.assertIn("QN-S2a, QN-S2b, QN-S5, QL-B3", line[0])
+        self.assertIn("D40", line[0])
+        self.assertIn("QL-S5 5", t)                                              # the other unscorable parameter keeps its count
+        self.assertNotIn("QN-S2a 30", t)
+        self.assertEqual([l for l in self.text(results(unscorable={})).splitlines() if "no source text" in l], [])
+
+    def test_a_run_with_references_does_not_claim_a_keyless_core(self):
+        self.assertIn("keyless core", self.text(results()))
+        self.assertNotIn("keyless core", self.text(results(refs=["question_parts"])))
+
+    def test_scoring_errors_and_skipped_answers_are_stated(self):
+        res = results()
+        res["stats"]["answers_with_error"] = 2
+        res["skipped_by_status"] = {"truncated": 3}
+        t = self.text(res)
+        self.assertIn("2 answer(s) had a scoring error", t)
+        self.assertIn("truncated", t)
+
+
+class ReportTests(unittest.TestCase):
+    def test_the_whole_report_has_every_section_and_no_gate_words(self):
+        res = results()
+        text = report.build_report(res, check_doc(by_cell={}), {"commit": "abcdef1234567890", "answer_model": "m", "graph_source": "knowledge_graph_only", "graph_version": "v7", "graph_papers": 233},
+                                   {"manifest_sha256": "6c4e3f21d6cafc18" + "0" * 48, "papers": 172, "excluded_papers": 61}, "J", None, now="2026-12-20 12:00 UTC")
+        for head in ("# Benchmark report · run `r9`", "## Run", "## Read this first", "## Test 1", "## Test 2", "### Rank changes", "### Low against high effort", "## Per parameter",
+                     "## Speed and cost", "## Run integrity", "## The judge", "## Judge probes", "## Not measured"):
+            self.assertIn(head, text)
+        self.assertIn("2026-12-20 12:00 UTC", text)
+        self.assertIn("`abcdef123456`", text)
+        self.assertIn("6c4e3f21d6cafc18…", text)
+        self.assertIn("questions: inv-02, inv-03", text)
+        self.assertIn("No gate (D35)", text)
+        self.assertNotIn("passed", text.lower())
+
+    def test_a_report_without_the_run_check_says_what_is_unchecked(self):
+        text = report.build_report(results(), None, None, None, None, None)
+        self.assertIn("UNCHECKED", text)
+        self.assertIn("no raw readings", text.lower())
+        self.assertIn("Run integrity (the run check was not run)", text)
+
+
+class CommandTests(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.d, ignore_errors=True))
+
+    def main(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = report.main(argv)
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_a_folder_without_results_stops(self):
+        rc, out, err = self.main(["--run", str(self.d)])
+        self.assertEqual(rc, 2)
+        self.assertIn("score_run", err)
+        (self.d / "scoring").mkdir()
+        (self.d / "scoring" / "results.json").write_text(json.dumps({"summary": {"cells": {}}}), encoding="utf-8")
+        self.assertEqual(self.main(["--run", str(self.d)])[0], 2)
+
+    def test_the_whole_chain_in_dry_mode_ends_in_a_report_without_question_or_answer_text(self):
+        run = self.d / "run"
+        marker = "QMARK-the question text must not reach the report"
+        with contextlib.redirect_stdout(io.StringIO()):
+            run_pilot.main(["--out", str(run), "--run-id", "r1", "--cells", "sonnet-5-5:low,oracle:classic-full,oracle:classic-partial", "--repetitions", "2", "--no-langfuse"])
+        q = self.d / "q.jsonl"
+        q.write_text(json.dumps({"id": "sample-q1", "text": marker, "class": "answerable"}) + "\n" + json.dumps({"id": "sample-q2", "text": "Another synthetic question?", "class": "trap"}) + "\n", encoding="utf-8")
+        w = self.d / "w.json"
+        w.write_text(json.dumps({"version": "synthetic", "types": ["AP", "TRAP"], "params": [{"id": p, "tab": "x", "weights": {"AP": 2, "TRAP": 1}} for p in list(recipes.RECIPES) + ["ST-S6"]]}), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(run_check.main(["--answers", str(run), "--questions", str(q), "--cells", "sonnet-5-5:low,oracle:classic-full,oracle:classic-partial", "--repetitions", "2"]), 0)
+            self.assertEqual(score_run.main(["--answers", str(run), "--questions", str(q), "--weights", str(w)]), 0)
+        rc, out, err = self.main(["--run", str(run)])
+        self.assertEqual(rc, 0, err)
+        text = (run / "report.md").read_text(encoding="utf-8")
+        self.assertNotIn(marker, text)
+        self.assertNotIn("Another synthetic question", text)
+        self.assertIn("THIS IS A DRY RUN", text)
+        self.assertIn("Run check verdict", text)
+        self.assertIn("questions: sample-q1, sample-q2", text)
+        self.assertIn("Not scored: no source text", text)
+        self.assertIn("MeatCODE classic, 172 listed papers", text)
+
+    def test_out_and_probes_are_honoured(self):
+        (self.d / "scoring").mkdir()
+        (self.d / "scoring" / "results.json").write_text(json.dumps(results()), encoding="utf-8")
+        probes = self.d / "p.json"
+        probes.write_text(json.dumps({"planted": {"caught": 0.5}}), encoding="utf-8")
+        dest = self.d / "elsewhere" / "r.md"
+        rc, out, err = self.main(["--run", str(self.d), "--out", str(dest), "--probes", str(probes)])
+        self.assertEqual(rc, 0)
+        self.assertIn("planted › caught: 0.500", dest.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

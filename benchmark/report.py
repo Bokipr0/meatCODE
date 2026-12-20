@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · NEW: the report writer: one readable report.md per run from scoring/results.json and run_check.json, with the caveats first and every number beside its checks
+# Last updated: 2026-12-20 11:31 UTC · Claude (Sonnet 5.5, advisory) · D40: the four source-text recipes are one 'not scored: no source text' line; the held-back line is a note · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · NEW: the report writer: one readable report.md per run from scoring/results.json and run_check.json, with the caveats first and every number beside its checks
 """The report of a benchmark run.
 
     python3 -m benchmark.report --run <run folder> [--out report.md] [--probes <probes json>]
