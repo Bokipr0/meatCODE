@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 11:17 UTC · Claude (Sonnet 5.5, advisory 2) · lists oracle-benchmark-passages.patch · earlier: 2026-12-20 10:34 UTC · Claude (Sonnet 5.5, advisory 2) · package also lists oracle-benchmark-path.patch (partial-corpus cell) · earlier: 2026-12-19 23:58 UTC · Claude (Sonnet 5.5, advisory 2) · package lists the 20 Dec scheme PDFs, the judge/adapter/scoring code, the private audit and design notes, both prompt drafts and the run-1 questions (no keys file) · earlier: 2026-12-19 19:00 UTC · package lists the 19 Dec scheme PDFs and the type-tags workbook v0.1 · earlier: 2026-12-19 19:00 UTC · Claude (Fable 5.2) for Lior · paths follow the move of the originals into benchmark/; the package is now a snapshot of the folder
+# Last updated: 2026-12-20 14:22 UTC · Claude (Sonnet 5.5) · lists model_note.py, its tests, the judge-route PDF and the 640-word prompt (D43) · earlier 2026-12-20 11:17 UTC · Claude (Sonnet 5.5, advisory 2) · lists oracle-benchmark-passages.patch · earlier: 2026-12-20 10:34 UTC · Claude (Sonnet 5.5, advisory 2) · package also lists oracle-benchmark-path.patch (partial-corpus cell) · earlier: 2026-12-19 23:58 UTC · Claude (Sonnet 5.5, advisory 2) · package lists the 20 Dec scheme PDFs, the judge/adapter/scoring code, the private audit and design notes, both prompt drafts and the run-1 questions (no keys file) · earlier: 2026-12-19 19:00 UTC · package lists the 19 Dec scheme PDFs and the type-tags workbook v0.1 · earlier: 2026-12-19 19:00 UTC · Claude (Fable 5.2) for Lior · paths follow the move of the originals into benchmark/; the package is now a snapshot of the folder
 """Build the benchmark package: one zip holding every file of the Oracle benchmark, with 00_START_HERE.md on top.
 
     python3 -m benchmark.build_package            # from the meatCODE folder
@@ -38,7 +38,9 @@ FILES = [
     ("03_scheme_for_readers", "benchmark/private/scheme/BM doc (20 Dec).pdf",
      "2 pages, version of 20 Dec (D35 to D38: judge V4.1-Flash-1214 on DeepInfra, about $43, 172-paper partial corpus): pipeline route and the parameter matrix", True),
     ("03_scheme_for_readers", "benchmark/private/scheme/BM dev doc (20 Dec).pdf",
-     "3 pages, version of 20 Dec: pipeline cards; two tests, question types, weights; judge, keyless scoring and open items", True),
+     "3 pages, version of 20 Dec (updated for D43, notes): pipeline cards; two tests, question types, weights; judge, keyless scoring and open items", True),
+    ("03_scheme_for_readers", "benchmark/private/scheme/BM judge route (20 Dec).pdf",
+     "1 page, 20 Dec: the route of one answer from the open-weights judge to a scored parameter (what the model does, what code does; notes never scored)", True),
     ("01_instructions", "benchmark/private/briefs/RUN_PARAMETERS_AUDIT_20Dec.md",
      "Every run parameter of the first run, checked against code and brief, with ranked findings (20 Dec)", False),
     ("01_instructions", "benchmark/private/briefs/WEIGHTS_CHECK_20Dec.md", "Check of the Test 2 weights, weights v0.2 PROPOSED (20 Dec)", False),
@@ -47,7 +49,7 @@ FILES = [
     ("02_parameters", "benchmark/private/parameters/weights_v0.2_PROPOSED.json", "Weights v0.2 PROPOSED as a table the scorer reads", False),
     ("06_questions_PRIVATE", "benchmark/private/questions/oracle_run1_questions_DRAFT.jsonl", "The 5 questions of run 1 (D33). PRIVATE: question texts", True),
     ("06_questions_PRIVATE", "benchmark/private/questions/trap_must_not_include_DRAFT.md", "Must-not-include references for the two traps (DRAFT, 20 Dec)", True),
-    ("06_questions_PRIVATE", "benchmark/private/prompts/shared_prompt_DRAFT.txt", "The CHOSEN shared prompt (persona plus answer rules, 543 words; not yet frozen). PRIVATE", True),
+    ("06_questions_PRIVATE", "benchmark/private/prompts/shared_prompt_DRAFT.txt", "The CHOSEN shared prompt (persona, answer rules and the closing MODEL NOTE section, 640 words since D43; not yet frozen). PRIVATE", True),
     ("06_questions_PRIVATE", "benchmark/private/prompts/persona_only_DRAFT.txt", "The other persona draft (417 words, no answer rules); kept, not chosen. PRIVATE", True),
     ("04_runner_scaffold", "benchmark/README.md",
      "Runner design, D23 search settings, vendor control table, what the 5-answer pilot must verify", False),
@@ -68,6 +70,8 @@ FILES = [
     ("04_runner_scaffold", "benchmark/START_HERE.md", "Map of the benchmark folder and the rules for agents", False),
     ("04_runner_scaffold", "benchmark/tools/autocommit.py", "Commits the public part of the folder to GitHub dev", False),
     ("04_runner_scaffold", "benchmark/tests/test_benchmark_scaffold.py", "Tests of the scaffold, no network", False),
+    ("04_runner_scaffold", "benchmark/model_note.py", "The answering model's own note (D43): cut off the answer before scoring; notes.md beside the judge's notes", False),
+    ("04_runner_scaffold", "benchmark/tests/test_model_note.py", "Tests of the model note", False),
     ("04_runner_scaffold", "benchmark/tests/test_judge.py", "Tests of the judge", False),
     ("04_runner_scaffold", "benchmark/tests/test_scoring.py", "Tests of the scorer", False),
     ("04_runner_scaffold", "benchmark/tests/test_oracle_adapter.py", "Tests of the Oracle-cell adapter", False),
