@@ -1,0 +1,360 @@
+# Last updated: 2026-12-20 11:19 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/run_check.py (grid, settings, model drift, Oracle commit/persona/pin/manifest, held-back DOIs, leaks, readings, exit codes)
+"""Run:  /usr/local/bin/python3 benchmark/tests/test_run_check.py   (from anywhere)"""
+import contextlib
+import copy
+import io
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from benchmark import run_check, run_pilot
+
+CELLS = "sonnet-5-5:low,gpt-6.2-sol:low,oracle:classic-full,oracle:classic-partial,oracle:graph"
+PARTIAL = "meatcode:meatcode:classic-partial:high"
+FULL = "meatcode:meatcode:classic-full:high"
+GRAPH = "meatcode:meatcode:graph:high"
+SONNET = "models:anthropic:claude-sonnet-5-5:low"
+HELD_DOI = "10.9999/held.back.one"
+
+
+def quiet(argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = run_check.main(argv)
+    return rc, out.getvalue(), err.getvalue()
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.d, ignore_errors=True))
+        self.run_dir = self.d / "run"
+        with contextlib.redirect_stdout(io.StringIO()):
+            run_pilot.main(["--out", str(self.run_dir), "--run-id", "r1", "--cells", CELLS, "--repetitions", "3", "--no-langfuse"])
+        self.q = self.d / "q.jsonl"
+        self.q.write_text(json.dumps({"id": "sample-q1", "text": "synthetic one"}) + "\n" + json.dumps({"id": "sample-q2", "text": "synthetic two"}) + "\n", encoding="utf-8")
+        self.manifest = self.d / "manifest.json"
+        self.write_manifest()
+
+    def write_manifest(self, sha=None):
+        sha = sha or "6c4e3f21d6cafc18".ljust(64, "0")
+        self.manifest.write_text(json.dumps({"corpus_id": "classic-partial", "manifest_sha256": sha, "included": ["a"] * 172, "excluded": ["b"] * 61,
+                                             "papers": [{"doi": "10.1234/synthetic.a", "source_id": 1, "excluded": False},
+                                                        {"doi": HELD_DOI, "source_id": None, "excluded": True}]}), encoding="utf-8")
+
+    def rows(self):
+        return [json.loads(l) for l in (self.run_dir / "answers.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+
+    def save(self, rows):
+        (self.run_dir / "answers.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    def edit(self, fn, where=None):
+        rows = self.rows()
+        for r in rows:
+            if where is None or where(r):
+                fn(r)
+        self.save(rows)
+
+    def check(self, extra=(), manifest=True):
+        argv = ["--answers", str(self.run_dir), "--questions", str(self.q), "--cells", CELLS, "--repetitions", "3", *extra]
+        if manifest:
+            argv += ["--manifest", str(self.manifest)]
+        rc, out, err = quiet(argv)
+        result = json.loads((self.run_dir / "run_check.json").read_text(encoding="utf-8")) if (self.run_dir / "run_check.json").exists() else None
+        return rc, out, err, result
+
+    def level(self, result, name):
+        return next(c["level"] for c in result["checks"] if c["name"] == name)
+
+    def detail(self, result, name):
+        return next(c["detail"] for c in result["checks"] if c["name"] == name)
+
+
+class GridTests(Case):
+    def test_a_complete_clean_run_passes_with_no_fail(self):
+        rc, out, err, res = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertNotEqual(res["verdict"], "FAIL")
+        self.assertEqual(self.level(res, "grid"), "pass")
+        self.assertIn("all 30 planned answers", self.detail(res, "grid"))     # 5 cells x 2 questions x 3 repetitions
+
+    def test_a_missing_answer_is_a_fail_and_exit_1(self):
+        rows = [r for r in self.rows() if not (r["cell_id"] == SONNET and r["question_id"] == "sample-q2" and r["repetition"] == 3)]
+        self.save(rows)
+        rc, out, err, res = self.check()
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.level(res, "grid"), "FAIL")
+        self.assertEqual(res["checks"][0]["data"]["by_status"]["missing"], 1)
+        self.assertIn("sample-q2/", self.detail(res, "grid"))
+
+    def test_a_failed_or_truncated_answer_is_a_hole_not_a_result(self):
+        for status in ("failed", "truncated"):
+            with self.subTest(status=status):
+                rows = self.rows()
+                rows[0]["status"] = status
+                self.save(rows)
+                rc, _, _, res = self.check()
+                self.assertEqual(rc, 1)
+                self.assertEqual(res["checks"][0]["data"]["by_status"][status], 1)
+                self.setUp()      # fresh run for the next status
+
+    def test_the_last_line_wins_when_an_answer_was_run_again(self):
+        rows = self.rows()
+        bad = copy.deepcopy(rows[0])
+        bad["status"] = "failed"
+        self.save([bad] + rows)                  # a failed first try, then the good one
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 0)
+        self.assertEqual(res["superseded_lines"], 1)
+        # and the other way round: a good answer overwritten by a later failure is a hole
+        self.save(rows + [bad])
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 1)
+
+    def test_an_answer_outside_the_plan_is_a_warning_not_a_failure(self):
+        rows = self.rows()
+        extra = copy.deepcopy(rows[0])
+        extra["repetition"] = 7
+        self.save(rows + [extra])
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.level(res, "extras"), "warn")
+        self.assertEqual(res["checks"][1]["data"]["extra"][0][2], 7)
+
+    def test_question_ids_narrow_the_plan(self):
+        rc, out, err, res = self.check(["--question-ids", "sample-q1"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(res["plan"]["questions"], ["sample-q1"])
+        self.assertEqual(self.level(res, "extras"), "warn")                   # the q2 answers are now outside the plan
+        rc, out, err, res = self.check(["--question-ids", "nope"])
+        self.assertEqual(rc, 2)
+        self.assertIn("nope", err)
+
+    def test_bad_inputs_stop_with_exit_2(self):
+        self.assertEqual(quiet(["--answers", str(self.d / "nothing"), "--questions", str(self.q)])[0], 2)
+        self.assertEqual(quiet(["--answers", str(self.run_dir), "--questions", str(self.q), "--repetitions", "0"])[0], 2)
+        self.assertEqual(quiet(["--answers", str(self.run_dir), "--questions", str(self.d / "missing.jsonl")])[0], 2)
+
+
+class SettingsTests(Case):
+    def test_settings_that_change_inside_a_cell_fail_but_per_answer_values_do_not(self):
+        rc, _, _, res = self.check()
+        self.assertEqual(self.level(res, "settings (within a cell)"), "pass")          # timings and source ids differ per answer by nature
+        rows = self.rows()
+        hit = [r for r in rows if r["cell_id"] == SONNET][0]
+        hit["settings"]["effort"] = "high"
+        self.save(rows)
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.level(res, "settings (within a cell)"), "FAIL")
+        self.assertIn("effort", self.detail(res, "settings (within a cell)"))
+
+    def test_a_model_name_that_moved_is_a_warning(self):
+        rows = self.rows()
+        [r for r in rows if r["cell_id"] == SONNET][0]["model_returned"] = "claude-sonnet-5-5-later"
+        self.save(rows)
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.level(res, "model (within a cell)"), "warn")
+        self.assertIn("claude-sonnet-5-5-later", self.detail(res, "model (within a cell)"))
+
+    def test_different_search_caps_across_vendors_are_a_warning(self):
+        self.edit(lambda r: r["settings"].__setitem__("max_uses", 9), where=lambda r: r["cell_id"] == SONNET)
+        rc, _, _, res = self.check()
+        self.assertEqual(self.level(res, "settings (across model cells)"), "warn")
+        self.assertIn("search cap", self.detail(res, "settings (across model cells)"))
+
+
+class OracleTests(Case):
+    def test_two_server_commits_fail(self):
+        rows = self.rows()
+        [r for r in rows if r["cell_id"] == GRAPH][0]["settings"]["server_commit"] = "other0002"
+        self.save(rows)
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.level(res, "oracle: server commit"), "FAIL")
+
+    def test_the_preflight_commit_must_be_the_one_in_the_answers(self):
+        (self.run_dir / "oracle_preflight.json").write_text(json.dumps({"commit": "fake0001abcdef1234"}), encoding="utf-8")
+        self.assertEqual(self.level(self.check()[3], "oracle: server commit"), "pass")
+        (self.run_dir / "oracle_preflight.json").write_text(json.dumps({"commit": "ffffffffffff"}), encoding="utf-8")
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 1)
+        self.assertIn("preflight", self.detail(res, "oracle: server commit"))
+
+    def test_two_persona_hashes_fail(self):
+        self.edit(lambda r: r["settings"].__setitem__("persona_sha256", "b" * 64), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q2")
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.level(res, "oracle: persona"), "FAIL")
+
+    def test_the_partial_cell_must_show_172_and_61_and_one_hash_equal_to_pin_and_manifest(self):
+        self.assertEqual(self.level(self.check()[3], "oracle: partial corpus"), "pass")
+        # counts wrong
+        self.edit(lambda r: r["settings"]["corpus"].__setitem__("papers", 233), where=lambda r: r["cell_id"] == PARTIAL)
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 1)
+        self.assertIn("233", self.detail(res, "oracle: partial corpus"))
+
+    def test_a_hash_that_changes_during_the_run_fails(self):
+        rows = self.rows()
+        [r for r in rows if r["cell_id"] == PARTIAL][-1]["settings"]["corpus"]["manifest_sha256"] = "a" * 64
+        self.save(rows)
+        rc, _, _, res = self.check(manifest=False)
+        self.assertEqual(rc, 1)
+        self.assertIn("different manifest hashes", self.detail(res, "oracle: partial corpus"))
+
+    def test_the_pin_file_must_exist_and_equal_the_answers(self):
+        pin = self.run_dir / "oracle_corpus_pin.json"
+        data = json.loads(pin.read_text(encoding="utf-8"))
+        pin.write_text(json.dumps({**data, "manifest_sha256": "c" * 64}), encoding="utf-8")
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 1)
+        self.assertIn("pin", self.detail(res, "oracle: partial corpus"))
+        pin.unlink()
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 1)
+        self.assertIn("no oracle_corpus_pin.json", self.detail(res, "oracle: partial corpus"))
+
+    def test_the_manifest_file_hash_must_be_the_one_the_server_used(self):
+        self.write_manifest("d" * 64)
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 1)
+        self.assertIn("manifest file", self.detail(res, "oracle: partial corpus"))
+
+    def test_missing_corpus_block_in_a_partial_answer_fails(self):
+        self.edit(lambda r: r["settings"].pop("corpus"), where=lambda r: r["cell_id"] == PARTIAL and r["question_id"] == "sample-q1")
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 1)
+        self.assertIn("no manifest hash", self.detail(res, "oracle: partial corpus"))
+
+    def test_the_full_cell_must_report_its_own_pool(self):
+        self.edit(lambda r: r["settings"]["corpus"].__setitem__("corpus_id", "classic-partial"), where=lambda r: r["cell_id"] == FULL)
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.level(res, "oracle: full corpus"), "FAIL")
+
+    def test_a_run_without_meatcode_cells_has_no_oracle_checks(self):
+        res = run_check.run_checks([r for r in self.rows() if r["cell_id"] == SONNET],
+                                   run_check.plan_keys([SONNET], ["sample-q1", "sample-q2"], 3), self.run_dir, None)
+        self.assertFalse([c for c in res["checks"] if c["name"].startswith("oracle")])
+
+
+class HeldBackTests(Case):
+    def cite(self, cell, doi=None, url=None, only=None):
+        def f(r):
+            r["sources"].append({"url": url or "https://example.org/x", "title": "t", "domain": "example.org", "doi": doi, "cited": True})
+        self.edit(f, where=lambda r: r["cell_id"] == cell and (only is None or r["question_id"] == only))
+
+    def test_without_a_manifest_the_check_says_it_did_not_look(self):
+        rc, _, _, res = self.check(manifest=False)
+        self.assertEqual(self.level(res, "held back"), "warn")
+        self.assertIn("NOT looked for", self.detail(res, "held back"))
+
+    def test_nobody_cites_a_held_back_paper_passes(self):
+        self.assertEqual(self.level(self.check()[3], "held back"), "pass")
+
+    def test_a_graph_answer_citing_a_held_back_paper_is_flagged_by_normalised_doi(self):
+        self.cite(GRAPH, doi="https://doi.org/" + HELD_DOI.upper() + ".", only="sample-q1")
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.level(res, "held back"), "warn")
+        data = next(c for c in res["checks"] if c["name"] == "held back")["data"]
+        self.assertEqual(sorted(data["by_cell"]), [GRAPH])
+        self.assertEqual(len(data["by_cell"][GRAPH]), 3)                       # q1 x 3 repetitions
+
+    def test_a_doi_inside_a_url_counts_and_a_model_cell_is_checked_too(self):
+        self.cite(SONNET, url="https://doi.org/" + HELD_DOI, only="sample-q2")
+        res = self.check()[3]
+        data = next(c for c in res["checks"] if c["name"] == "held back")["data"]
+        self.assertEqual(sorted(data["by_cell"]), [SONNET])
+
+    def test_a_listed_paper_is_not_flagged(self):
+        self.cite(PARTIAL, doi="10.1234/synthetic.a")
+        self.assertEqual(self.level(self.check()[3], "held back"), "pass")
+
+    def test_doi_normalisation_matches_the_rule_of_the_corpus_tool(self):
+        n = run_check.normalise_doi
+        self.assertEqual(n("https://doi.org/10.1/ABC."), "10.1/abc")
+        self.assertEqual(n("DOI:10.1/Abc)"), "10.1/abc")
+        self.assertEqual(n("http://dx.doi.org/10.1/abc"), "10.1/abc")
+        self.assertEqual(n(None), "")
+
+    def test_load_manifest_reads_only_the_hash_and_the_held_back_dois(self):
+        m = run_check.load_manifest(self.manifest)
+        self.assertEqual(m["held_back"], {HELD_DOI})
+        self.assertEqual(m["manifest_sha256"][:16], "6c4e3f21d6cafc18")
+        self.assertIsNone(run_check.load_manifest(None))
+
+
+class ContentAndReadingsTests(Case):
+    def test_leaks_are_listed_with_trace_ids_not_dropped(self):
+        rows = self.rows()
+        hit = [r for r in rows if r["cell_id"] == SONNET][0]
+        hit["leak_flags"] = ["own-site"]
+        self.save(rows)
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.level(res, "leaks"), "warn")
+        self.assertEqual(next(c for c in res["checks"] if c["name"] == "leaks")["data"]["trace_ids"], [hit["trace_id"]])
+
+    def test_a_model_answer_with_no_search_and_a_very_short_answer_are_warnings(self):
+        self.edit(lambda r: r.__setitem__("search_count_logged", 0), where=lambda r: r["cell_id"] == SONNET)
+        res = self.check()[3]
+        self.assertEqual(self.level(res, "searches"), "warn")
+        self.edit(lambda r: r.__setitem__("answer_text", "x" * 400))
+        res = self.check()[3]
+        self.assertEqual(self.level(res, "short answers"), "pass")
+        self.edit(lambda r: r.__setitem__("answer_text", "tiny"), where=lambda r: r["cell_id"] == GRAPH)
+        res = self.check()[3]
+        self.assertEqual(self.level(res, "short answers"), "warn")
+
+    def test_the_readings_per_cell_are_numbers_from_the_ok_answers(self):
+        rows = self.rows()
+        for i, r in enumerate([r for r in rows if r["cell_id"] == SONNET]):
+            r["latency_s"] = float(i + 1)             # 1..6
+            r["cost_usd"] = {"total": 0.5}
+        [r for r in rows if r["cell_id"] == SONNET][0]["attempts"] = 2
+        self.save(rows)
+        rd = self.check()[3]["readings"][SONNET]
+        self.assertEqual(rd["answers_ok"], 6)
+        self.assertEqual(rd["latency_median_s"], 3.5)
+        self.assertEqual(rd["latency_p90_s"], 5.0 + 0.0)           # nearest rank on 6 values: index round(0.9*5)=4 -> 5.0
+        self.assertEqual(rd["cost_total_usd"], 3.0)
+        self.assertEqual(rd["cost_per_answer_usd"], 0.5)
+        self.assertEqual(rd["answers_with_retries"], 1)
+        self.assertEqual(rd["searches_median"], 2)
+        self.assertIsNone(self.check()[3]["readings"][GRAPH]["searches_median"])       # only model cells search
+
+    def test_failed_answers_do_not_count_in_the_readings(self):
+        rows = self.rows()
+        [r for r in rows if r["cell_id"] == SONNET][0]["status"] = "failed"
+        self.save(rows)
+        rd = self.check()[3]["readings"][SONNET]
+        self.assertEqual((rd["answers_ok"], rd["answers_all"]), (5, 6))
+
+    def test_the_output_has_ids_and_numbers_but_no_question_or_answer_text(self):
+        rows = self.rows()
+        rows[0]["answer_text"] = "ANSWER-MARKER-text that must not be copied"
+        self.save(rows)
+        rc, out, err, res = self.check()
+        blob = out + (self.run_dir / "run_check.json").read_text(encoding="utf-8")
+        self.assertNotIn("ANSWER-MARKER", blob)
+        self.assertNotIn("synthetic one", blob)                  # the question text
+        self.assertNotIn("synthetic two", blob)
+
+    def test_out_can_be_somewhere_else_and_exit_code_follows_the_verdict(self):
+        dest = self.d / "elsewhere" / "rc.json"
+        rc, out, err, _ = self.check(["--out", str(dest)])
+        self.assertEqual(rc, 0)
+        self.assertTrue(dest.exists())
+        self.assertIn("RUN CHECK RESULT", out)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
