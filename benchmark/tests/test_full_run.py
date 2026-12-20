@@ -357,6 +357,8 @@ class ReferenceStageTests(Case):
             run(self.args("score", "--must-not-include", self.mni()))
             argv = sc.call_args[0][0]
             self.assertEqual(argv[argv.index("--must-not-include") + 1], str(self.d / "mni.json"))
+            run(self.args("score", "--must-not-include", str(self.d / "does_not_exist.json")))           # a path with no file: left out, the preflight says so
+            self.assertNotIn("--must-not-include", sc.call_args[0][0])
             run(self.args("score", "--no-references", "--must-not-include", self.mni()))
             self.assertNotIn("--references-dir", sc.call_args[0][0])
             self.assertNotIn("--must-not-include", sc.call_args[0][0])
