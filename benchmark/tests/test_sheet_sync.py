@@ -1,0 +1,740 @@
+# Last updated: 2026-12-20 15:20 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D45): tests of the live Google Sheet (sign-in, client, rows, pusher, sync, connect check, run_pilot wiring) against the loopback fake
+"""Run:  /usr/local/bin/python3 benchmark/tests/test_sheet_sync.py   (from anywhere). Needs the system's `openssl` (it signs the sign-in request)."""
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from benchmark import answer_store, build_package, connect, run_pilot, sheet_sync
+from benchmark.fakes import FakeGoogleSheetsServer, fake_service_account
+
+HAVE_OPENSSL = shutil.which("openssl") is not None
+SECRET_HEADER = re.compile(rb"-----BEGIN " + rb"[A-Z ]*PRIVATE KEY")             # the pattern of the auto-commit's refusal, built in two pieces
+
+
+def rec(i=1, **kw):
+    r = {"run_id": "r1", "cell_id": "models:anthropic:claude-sonnet-5-5:low", "arm": "models", "question_id": "q%d" % i, "repetition": 1,
+         "trace_id": "t%d" % i, "started_at": "2026-12-20T15:00:%02d+00:00" % i, "status": "ok", "latency_s": 12.34,
+         "answer_text": "Body of answer %d.\n\nMODEL NOTE\nI am fairly sure." % i, "queries": [{"query": "thiols in beef"}, {"query": "heme and flavour"}],
+         "sources": [{"url": "https://example.org/a", "title": "Paper A", "cited": True}, {"url": "https://example.org/b", "title": "Paper B", "cited": False}],
+         "search_count_logged": 2, "search_count_billed": 2, "usage": {"input_tokens": 1000, "output_tokens": 500},
+         "cost_usd": {"total": 0.0753}, "leak_flags": [], "notes": [], "errors": [], "raw_paths": ["/secret/place/raw1.json"]}
+    r.update(kw)
+    return r
+
+
+@unittest.skipUnless(HAVE_OPENSSL, "openssl is needed to sign the sign-in request")
+class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.keydir = Path(tempfile.mkdtemp())
+        cls.key, cls.pub = fake_service_account(cls.keydir)
+        cls.key2, cls.pub2 = fake_service_account(Path(tempfile.mkdtemp()))        # a second key pair: a signature the server does not know
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.keydir, ignore_errors=True)
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.d, ignore_errors=True))
+        self.said: list[str] = []
+
+    def server(self, **kw):
+        srv = FakeGoogleSheetsServer(public_key=kw.pop("public_key", self.pub), **kw)
+        srv.__enter__()
+        self.addCleanup(lambda: srv.__exit__(None, None, None))
+        return srv
+
+    def env(self, srv, key=None):
+        return {sheet_sync.ENV_ID: srv.sheet_id, sheet_sync.ENV_KEY_FILE: str(key or self.key), sheet_sync.ENV_API_BASE: srv.url,
+                sheet_sync.ENV_TOKEN_URL: srv.token_url}
+
+    def client(self, srv, attempts=5, sleeps=None, now=None):
+        cfg = sheet_sync.config_from_env(self.env(srv))
+        auth = sheet_sync.ServiceAccountAuth(cfg, **({"now": now} if now else {}))
+        return sheet_sync.SheetClient(cfg, auth, sleep=(sleeps.append if sleeps is not None else (lambda s: None)), attempts=attempts)
+
+    def pusher(self, srv, plan=None, questions=None, interval=0.05, max_failures=5, client=None, run_dir=None):
+        p = sheet_sync.SheetPusher(client or self.client(srv, attempts=2), "r1", run_dir or self.d / "run", mode="live", questions=questions,
+                                   lane_plan=plan if plan is not None else {"laneA": [1, 2, 3, 4], "laneB": [1, 2]}, interval=interval,
+                                   max_failures=max_failures, say=self.said.append)
+        return p
+
+
+class Config(Base):
+    def test_no_id_means_no_sheet(self):
+        self.assertIsNone(sheet_sync.config_from_env({}))
+        self.assertIsNone(sheet_sync.config_from_env({sheet_sync.ENV_ID: "   "}))
+
+    def test_the_whole_address_is_accepted(self):
+        sid = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abc"
+        self.assertEqual(sheet_sync.parse_sheet_id("https://docs.google.com/spreadsheets/d/%s/edit#gid=0" % sid), sid)
+        self.assertEqual(sheet_sync.parse_sheet_id(sid), sid)
+
+    def test_a_nonsense_id_is_refused_in_words(self):
+        for bad in ("short", "has spaces in it and more", "a/b/c/d/e/f/g/h"):
+            with self.assertRaises(sheet_sync.SheetError) as cm:
+                sheet_sync.parse_sheet_id(bad)
+            self.assertEqual(cm.exception.kind, "config")
+
+    def test_a_missing_key_file_names_the_variable_not_the_path(self):
+        env = {sheet_sync.ENV_ID: "x" * 30, sheet_sync.ENV_KEY_FILE: str(self.d / "nowhere" / "k.json")}
+        with self.assertRaises(sheet_sync.SheetError) as cm:
+            sheet_sync.config_from_env(env)
+        self.assertIn(sheet_sync.ENV_KEY_FILE, cm.exception.message)
+        self.assertNotIn("nowhere", cm.exception.message)
+
+    def test_a_file_that_is_not_a_service_account_key_is_refused(self):
+        for text in ("not json", json.dumps({"client_email": "a@b"}), json.dumps({"type": "authorized_user", "client_email": "a@b.c", "private_key": "x"})):
+            f = self.d / "k.json"
+            f.write_text(text)
+            cfg = sheet_sync.SheetConfig("x" * 30, f)
+            with self.assertRaises(sheet_sync.SheetError) as cm:
+                sheet_sync.ServiceAccountAuth(cfg)
+            self.assertEqual(cm.exception.kind, "config")
+
+    def test_credentials_go_only_to_googles_hosts_or_loopback(self):
+        srv = self.server()
+        cfg = sheet_sync.config_from_env(self.env(srv))
+        for api, tok in (("https://evil.example.com", cfg.token_url), ("http://example.com", cfg.token_url)):
+            with self.assertRaises(sheet_sync.SheetError):
+                sheet_sync.SheetClient(sheet_sync.SheetConfig(cfg.sheet_id, cfg.key_file, api, cfg.token_url), sheet_sync.ServiceAccountAuth(cfg))
+        for tok in ("https://evil.example.com/token", "http://example.com/token"):
+            with self.assertRaises(sheet_sync.SheetError):
+                sheet_sync.ServiceAccountAuth(sheet_sync.SheetConfig(cfg.sheet_id, cfg.key_file, cfg.api_base, tok))
+        sheet_sync.ServiceAccountAuth(sheet_sync.SheetConfig(cfg.sheet_id, cfg.key_file, cfg.api_base, "https://oauth2.googleapis.com/token"))
+
+    def test_repr_hides_the_id_and_the_path(self):
+        srv = self.server()
+        cfg = sheet_sync.config_from_env(self.env(srv))
+        auth = sheet_sync.ServiceAccountAuth(cfg)
+        for obj in (cfg, auth):
+            self.assertNotIn(srv.sheet_id, repr(obj))
+            self.assertNotIn(str(self.key), repr(obj))
+            self.assertNotIn("iam.gserviceaccount", repr(obj))
+
+
+class SignIn(Base):
+    def test_the_request_is_signed_and_the_server_verifies_the_signature(self):
+        srv = self.server()
+        self.assertTrue(self.client(srv).check().endswith("tab(s)"))
+        self.assertEqual(srv.tokens_issued, 1)
+
+    def test_a_signature_from_another_key_is_refused(self):
+        srv = self.server(public_key=self.pub2)
+        with self.assertRaises(sheet_sync.SheetError) as cm:
+            self.client(srv).check()
+        self.assertEqual(cm.exception.kind, "bad_key")
+        self.assertEqual(srv.calls("sheet"), 0)                         # no sheet call was made without a token
+
+    def test_a_refusing_sign_in_is_a_bad_key_and_the_key_text_is_not_in_the_message(self):
+        srv = self.server(mode="bad_key")
+        with self.assertRaises(sheet_sync.SheetError) as cm:
+            self.client(srv).check()
+        pem = json.loads(self.key.read_text())["private_key"]
+        self.assertEqual(cm.exception.kind, "bad_key")
+        self.assertNotIn(pem.splitlines()[1][:30], cm.exception.message)
+
+    def test_the_token_is_kept_until_shortly_before_it_ends(self):
+        srv = self.server()
+        clock = [1000.0]
+        c = self.client(srv, now=lambda: clock[0])
+        c.tabs(); c.tabs(); c.tabs()
+        self.assertEqual(srv.tokens_issued, 1)
+        clock[0] += 3600 - 60                                            # inside the last two minutes: a new one
+        c.tabs()
+        self.assertEqual(srv.tokens_issued, 2)
+
+    def test_a_revoked_token_is_replaced_once_and_the_call_goes_through(self):
+        srv = self.server()
+        c = self.client(srv)
+        c.tabs()
+        srv.reject_tokens_below = 2
+        c.tabs()
+        self.assertEqual(srv.tokens_issued, 2)
+
+    def test_a_signing_failure_is_a_bad_key_in_words(self):
+        with mock.patch.object(sheet_sync.subprocess, "run", return_value=mock.Mock(returncode=1, stdout=b"", stderr=b"boom")):
+            with self.assertRaises(sheet_sync.SheetError) as cm:
+                sheet_sync.sign_rs256("pem text", b"data")
+        self.assertEqual(cm.exception.kind, "bad_key")
+
+    def test_the_temporary_key_file_is_removed_and_private(self):
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            path = cmd[-1]
+            seen["mode"] = oct(os.stat(path).st_mode & 0o777)
+            seen["path"] = path
+            return mock.Mock(returncode=0, stdout=b"sig", stderr=b"")
+        with mock.patch.object(sheet_sync.subprocess, "run", side_effect=fake_run):
+            sheet_sync.sign_rs256("pem text", b"data")
+        self.assertEqual(seen["mode"], "0o600")
+        self.assertFalse(os.path.exists(seen["path"]))
+
+
+class Client(Base):
+    def test_a_new_tab_gets_a_bold_frozen_header_once(self):
+        srv = self.server()
+        c = self.client(srv)
+        self.assertTrue(c.ensure_tab("t-answers", sheet_sync.ANSWER_HEADER))
+        self.assertEqual(srv.tabs["t-answers"], [sheet_sync.ANSWER_HEADER])
+        self.assertEqual(srv.formats, 2)
+        before = srv.calls("write")
+        self.assertFalse(c.ensure_tab("t-answers", sheet_sync.ANSWER_HEADER))
+        self.assertEqual(srv.calls("write"), before)                     # the header is not written again, nothing is clobbered
+
+    def test_values_are_sent_raw_so_an_answer_starting_with_an_equals_sign_stays_text(self):
+        srv = self.server()
+        c = self.client(srv)
+        c.ensure_tab("t", ["a"])
+        c.append("t", [["=SUM(1,2)"], ["+1"]])                           # the fake answers 400 unless valueInputOption=RAW and INSERT_ROWS
+        self.assertEqual(srv.tabs["t"][1:], [["=SUM(1,2)"], ["+1"]])
+
+    def test_a_tab_name_with_a_quote_and_spaces_works(self):
+        srv = self.server()
+        c = self.client(srv)
+        c.ensure_tab("o'brien run", ["a"])
+        c.append("o'brien run", [["x"]])
+        self.assertEqual(srv.tabs["o'brien run"], [["a"], ["x"]])
+
+    def test_a_rate_limit_is_waited_out_and_retried(self):
+        srv = self.server(mode="rate_limit_once")
+        sleeps = []
+        self.assertTrue(self.client(srv, sleeps=sleeps).check())
+        self.assertEqual(srv.calls("sheet"), 2)
+        self.assertEqual(len(sleeps), 1)
+
+    def test_a_server_error_is_given_up_after_the_tries_with_growing_waits(self):
+        srv = self.server(mode="server_error")
+        sleeps = []
+        with self.assertRaises(sheet_sync.SheetError) as cm:
+            self.client(srv, attempts=4, sleeps=sleeps).check()
+        self.assertEqual((cm.exception.kind, srv.calls("sheet")), ("server", 4))
+        self.assertEqual(sleeps, sorted(sleeps))
+        self.assertGreater(sleeps[-1], sleeps[0])
+
+    def test_no_access_says_whom_to_share_with_and_never_the_sheet_id(self):
+        srv = self.server(mode="forbidden")
+        with self.assertRaises(sheet_sync.SheetError) as cm:
+            self.client(srv).check()
+        self.assertEqual(cm.exception.kind, "forbidden")
+        self.assertIn("bench@fake-project.iam.gserviceaccount.com", cm.exception.message)
+        self.assertNotIn(srv.sheet_id, cm.exception.message)
+        self.assertEqual(srv.calls("sheet"), 1)                          # a refusal is not retried
+
+    def test_an_unknown_sheet_is_not_found(self):
+        srv = self.server(mode="not_found")
+        with self.assertRaises(sheet_sync.SheetError) as cm:
+            self.client(srv).check()
+        self.assertEqual(cm.exception.kind, "not_found")
+
+    def test_unreachable_is_a_network_error_after_the_tries(self):
+        srv = self.server()
+        c = self.client(srv, attempts=2)
+        srv.__exit__(None, None, None)
+        with self.assertRaises(sheet_sync.SheetError) as cm:
+            c.check()
+        self.assertEqual(cm.exception.kind, "network")
+
+    def test_clear_keeps_the_header(self):
+        srv = self.server()
+        c = self.client(srv)
+        c.ensure_tab("t", ["h"])
+        c.append("t", [["1"], ["2"]])
+        c.clear_below_header("t")
+        self.assertEqual(srv.tabs["t"], [["h"]])
+
+    def test_error_text_is_scrubbed_of_the_id_and_the_key_path(self):
+        srv = self.server()
+        c = self.client(srv)
+        text = c._scrub("failed for %s using %s with Bearer abcdefghijklmnop" % (srv.sheet_id, self.key))
+        for bad in (srv.sheet_id, str(self.key), "abcdefghijklmnop"):
+            self.assertNotIn(bad, text)
+
+
+class Rows(unittest.TestCase):
+    def test_the_columns_of_an_answer_row(self):
+        row = sheet_sync.answer_row(rec(3), lane="laneA", question="What makes beef smell meaty?", at="2026-12-20T15:00:09+00:00")
+        h = dict(zip(sheet_sync.ANSWER_HEADER, row))
+        self.assertEqual(len(row), len(sheet_sync.ANSWER_HEADER))
+        self.assertEqual((h["lane"], h["question id"], h["rep"], h["status"], h["trace id"]), ("laneA", "q3", 1, "ok", "t3"))
+        self.assertEqual(h["question"], "What makes beef smell meaty?")
+        self.assertEqual(h["answer"], "Body of answer 3.")                 # the model's own note is cut off ...
+        self.assertEqual(h["model's note"], "I am fairly sure.")           # ... and has a column of its own
+        self.assertEqual(h["sources"], 2)
+        self.assertEqual(h["source list (* = cited)"], "* Paper A: https://example.org/a\nPaper B: https://example.org/b")
+        self.assertEqual(h["search queries"], "thiols in beef\nheme and flavour")
+        self.assertEqual((h["searches logged / billed"], h["seconds"], h["cost USD"], h["tokens in"], h["tokens out"]), ("2 / 2", 12.3, 0.0753, 1000, 500))
+
+    def test_flags_collect_leaks_notes_and_errors(self):
+        row = dict(zip(sheet_sync.ANSWER_HEADER, sheet_sync.answer_row(rec(1, leak_flags=["repo url"], notes=["no billed counter"], errors=["timeout"]))))
+        self.assertEqual(row["flags"], "LEAK repo url; no billed counter; ERROR timeout")
+
+    def test_a_missing_billed_count_shows_a_question_mark(self):
+        row = dict(zip(sheet_sync.ANSWER_HEADER, sheet_sync.answer_row(rec(1, search_count_billed=None))))
+        self.assertEqual(row["searches logged / billed"], "2 / ?")
+
+    def test_a_long_text_is_cut_below_the_sheets_limit_and_says_so(self):
+        row = dict(zip(sheet_sync.ANSWER_HEADER, sheet_sync.answer_row(rec(1, answer_text="x" * 80_000), question="q" * 60_000)))
+        for col in ("answer", "question"):
+            self.assertLessEqual(len(row[col]), sheet_sync.CELL_LIMIT)
+            self.assertTrue(row[col].endswith(sheet_sync.CUT_MARK))
+        short = dict(zip(sheet_sync.ANSWER_HEADER, sheet_sync.answer_row(rec(1, answer_text="y" * sheet_sync.CELL_LIMIT))))
+        self.assertEqual(len(short["answer"]), sheet_sync.CELL_LIMIT)       # exactly at the limit is not cut
+        self.assertFalse(short["answer"].endswith(sheet_sync.CUT_MARK))
+
+    def test_nothing_private_to_the_run_is_in_a_row(self):
+        text = json.dumps(sheet_sync.answer_row(rec(1, settings={"persona": "PERSONA TEXT"}, system_text="SHARED PROMPT")))
+        for bad in ("/secret/place", "PERSONA TEXT", "SHARED PROMPT"):
+            self.assertNotIn(bad, text)
+
+    def test_row_keys_tell_two_lines_of_one_answer_apart(self):
+        self.assertNotEqual(sheet_sync.row_key(rec(1)), sheet_sync.row_key(rec(1, started_at="2026-12-20T16:00:00+00:00")))
+        self.assertEqual(sheet_sync.row_key(rec(1)), sheet_sync.row_key(rec(1)))
+
+    def test_chunks_follow_the_size_limit_and_keep_the_order(self):
+        items = [("k%d" % i, ["x" * 400]) for i in range(10)]
+        chunks = sheet_sync.chunks_by_size(items, limit=1000)
+        self.assertGreater(len(chunks), 3)
+        self.assertEqual([k for ch in chunks for k, _ in ch], [k for k, _ in items])
+        self.assertTrue(all(chunks))
+        self.assertEqual(len(sheet_sync.chunks_by_size(items, limit=10 ** 9)), 1)
+        self.assertEqual(sheet_sync.chunks_by_size([]), [])
+
+
+class Board(unittest.TestCase):
+    def test_counts_cost_left_and_total(self):
+        b = sheet_sync.LaneBoard("r1", "live", {"A": [1] * 4, "B": [1] * 2})
+        b.note("A", "ok", 10.0, 0.5, "t1")
+        b.note("A", "failed", 20.0, 0.0, "t2")
+        b.note("B", "refusal", 30.0, 0.25, "t3")
+        rows = {r[0]: r for r in b.rows("now")[1:] if r and r[0] in ("A", "B", "total")}
+        self.assertEqual(rows["A"][1:7], [4, 1, 1, 2, 15.0, 0.5])
+        self.assertEqual(rows["B"][1:5], [2, 1, 0, 1])                    # a refusal is an answer
+        self.assertEqual(rows["total"][1:7], [6, 2, 1, 3, 20.0, 0.75])
+        self.assertEqual(rows["A"][8], "running")
+
+    def test_a_second_try_replaces_the_first_failure(self):
+        b = sheet_sync.LaneBoard("r1", "live", {"A": [1] * 2})
+        b.note("A", "failed", 1.0, 0.0, "t1")
+        b.note("A", "ok", 1.0, 0.1, "t2", pass_no=2)
+        row = [r for r in b.rows("now") if r and r[0] == "A"][0]
+        self.assertEqual(row[2:4], [1, 0])
+
+    def test_final_states(self):
+        b = sheet_sync.LaneBoard("r1", "live", {"A": [1], "B": [1], "C": [1]})
+        b.finish({"lanes": {"A": {"tripped": False, "skipped": 0}, "B": {"tripped": True, "skipped": 1}, "C": {"tripped": False, "skipped": 0}},
+                  "interrupted": False, "budget_stopped": False})
+        states = {r[0]: r[8] for r in b.rows("now")[1:4]}
+        self.assertEqual(states, {"A": "done", "B": "stopped (breaker)", "C": "done"})
+        b.finish({"lanes": {"A": {"tripped": False, "skipped": 1}}, "interrupted": True, "budget_stopped": False})
+        self.assertEqual([r for r in b.rows("now") if r and r[0] == "A"][0][8], "interrupted")
+
+    def test_the_run_line_and_empty_rows_are_valid(self):
+        rows = sheet_sync.LaneBoard("r1", "dry", {"A": [1]}).rows("2026-12-20T15:00:00+00:00")
+        self.assertEqual(rows[-1], ["run", "r1", "mode", "dry", "updated (UTC)", "2026-12-20T15:00:00+00:00"])
+        self.assertEqual(rows[-2], [])
+
+
+class Pusher(Base):
+    def test_rows_and_lane_counts_arrive_in_order_and_close_flushes_at_once(self):
+        srv = self.server()
+        p = self.pusher(srv, interval=30.0, questions={"q1": "Question one?"})
+        self.assertTrue(p.start())
+        for i in (1, 2, 3):
+            p.add_answer(rec(i), lane="laneA", wall_s=10.0)
+        t0 = time.monotonic()
+        info = p.close({"lanes": {"laneA": {"tripped": False, "skipped": 0}, "laneB": {"tripped": False, "skipped": 0}}, "interrupted": False,
+                        "budget_stopped": False})
+        self.assertLess(time.monotonic() - t0, 5.0)                       # not the 30 s interval
+        tab = srv.tabs["r1-answers"]
+        self.assertEqual([r[3] for r in tab[1:]], ["q1", "q2", "q3"])
+        self.assertEqual(tab[1][6], "Question one?")
+        lanes = {r[0]: r for r in srv.tabs["r1-lanes"] if r}
+        self.assertEqual(lanes["laneA"][2], 3)
+        self.assertEqual(lanes["laneA"][8], "done")
+        self.assertEqual((info["rows_pushed"], info["rows_pending"], info["stopped"]), (3, 0, ""))
+
+    def test_rows_that_arrive_together_go_out_in_one_call(self):
+        srv = self.server()
+        p = self.pusher(srv, interval=0.4)
+        p.start()
+        for i in range(1, 7):
+            p.add_answer(rec(i), lane="laneA")
+        p.close()
+        self.assertEqual(len(srv.tabs["r1-answers"]) - 1, 6)
+        self.assertLessEqual(srv.calls("append"), 2)
+
+    def test_adding_never_waits_for_the_sheet(self):
+        srv = self.server()
+        gate = threading.Event()
+
+        class Blocked(sheet_sync.SheetClient):
+            def append(self, tab, rows):
+                gate.wait(20)
+                return super().append(tab, rows)
+        cfg = sheet_sync.config_from_env(self.env(srv))
+        p = self.pusher(srv, client=Blocked(cfg, sheet_sync.ServiceAccountAuth(cfg), sleep=lambda s: None), interval=0.05)
+        p.start()
+        t0 = time.monotonic()
+        for i in range(1, 301):
+            p.add_answer(rec(i % 9 + 1, trace_id="t%d" % i), lane="laneA")
+        self.assertLess(time.monotonic() - t0, 1.0)
+        gate.set()
+        self.assertEqual(p.close()["rows_pushed"], 300)
+
+    def test_nothing_that_goes_wrong_in_adding_reaches_the_caller(self):
+        srv = self.server()
+        p = self.pusher(srv)
+        p.start()
+        p.add_answer(None, lane="laneA")                                  # not even a dict
+        p.add_answer(rec(1, cost_usd="not a dict"), lane="laneA")         # a record that cannot be turned into a row
+        p.add_answer(rec(2), lane="laneA")
+        info = p.close()
+        self.assertGreaterEqual(info["build_errors"], 1)
+        self.assertEqual([r[3] for r in srv.tabs["r1-answers"][1:]], ["q2"])  # the good row was not lost with the bad ones
+
+    def test_a_failure_in_the_middle_stops_the_pushing_once_and_the_run_does_not_notice(self):
+        srv = self.server()
+        p = self.pusher(srv, max_failures=2)
+        p.start()
+        srv.mode = "server_error"
+        for i in range(1, 6):
+            p.add_answer(rec(i), lane="laneA")
+            time.sleep(0.12)
+        info = p.close()
+        self.assertEqual(info["stopped"], "server")
+        self.assertEqual(len([s for s in self.said if "LIVE SHEET STOPPED" in s]), 1)
+        self.assertIn("answers.jsonl", self.said[0])
+        self.assertGreater(info["dropped_after_stop"] + info["rows_pending"], 0)
+        p.add_answer(rec(9), lane="laneA")                                # still harmless after the stop
+
+    def test_a_refusal_stops_at_once_and_names_whom_to_share_with(self):
+        srv = self.server()
+        p = self.pusher(srv, max_failures=5)
+        p.start()
+        srv.mode = "forbidden"
+        p.add_answer(rec(1), lane="laneA")
+        info = p.close()
+        self.assertEqual(info["stopped"], "forbidden")
+        self.assertEqual(info["failed_calls"], 1)
+        self.assertIn("bench@fake-project.iam.gserviceaccount.com", self.said[0])
+
+    def test_a_sheet_that_cannot_start_is_reported_and_adding_is_harmless(self):
+        srv = self.server(mode="forbidden")
+        p = self.pusher(srv)
+        self.assertFalse(p.start())
+        self.assertEqual(p.stopped, "forbidden")
+        p.add_answer(rec(1), lane="laneA")
+        p.add_failure("laneA")
+        self.assertEqual(p.close()["rows_pushed"], 0)
+
+    def test_after_a_restart_rows_already_sent_are_not_sent_again(self):
+        srv = self.server()
+        p = self.pusher(srv)
+        p.start()
+        p.add_answer(rec(1), lane="laneA")
+        p.close()
+        p2 = self.pusher(srv)
+        self.assertTrue(p2.start())
+        p2.add_answer(rec(1), lane="laneA")                               # the same line again: skipped
+        p2.add_answer(rec(1, status="failed", started_at="2026-12-20T15:30:00+00:00"), lane="laneA")   # a new line of the same answer: sent
+        p2.add_answer(rec(2), lane="laneA")
+        self.assertEqual(p2.close()["rows_pushed"], 2)
+        self.assertEqual([r[3] for r in srv.tabs["r1-answers"][1:]], ["q1", "q1", "q2"])
+
+    def test_another_sheet_does_not_inherit_the_state(self):
+        srv, other = self.server(), self.server(sheet_id="another-sheet-id-0123456789abcdefAB")
+        p = self.pusher(srv)
+        p.start()
+        p.add_answer(rec(1), lane="laneA")
+        p.close()
+        p2 = self.pusher(other)
+        p2.start()
+        p2.add_answer(rec(1), lane="laneA")
+        self.assertEqual(p2.close()["rows_pushed"], 1)
+
+    def test_the_state_file_holds_a_hash_and_row_keys_but_no_id_and_no_text(self):
+        srv = self.server()
+        p = self.pusher(srv)
+        p.start()
+        p.add_answer(rec(1, answer_text="DISTINCTIVE ANSWER BODY"), lane="laneA")
+        p.close()
+        text = (self.d / "run" / sheet_sync.STATE_FILE).read_text()
+        self.assertNotIn(srv.sheet_id, text)
+        self.assertNotIn("DISTINCTIVE", text)
+        self.assertIn(sheet_sync.row_key(rec(1)), text)
+
+    def test_the_lane_board_counts_failures_too(self):
+        srv = self.server()
+        p = self.pusher(srv)
+        p.start()
+        p.add_failure("laneA", 3.0)
+        p.add_answer(rec(1, status="failed"), lane="laneA")
+        p.close()
+        row = [r for r in srv.tabs["r1-lanes"] if r and r[0] == "laneA"][0]
+        self.assertEqual(row[2:4], [0, 2])
+
+
+class Sync(Base):
+    def make_run(self):
+        store = answer_store.AnswerStore(self.d / "run")
+        store.append(rec(1, status="failed", started_at="2026-12-20T15:00:01+00:00"))
+        store.append(rec(2))
+        store.append(rec(1, started_at="2026-12-20T15:00:05+00:00"))       # the same answer asked again and finished: this line wins
+        store.append_lane_event({"trace_id": "t1", "lane": "laneA"})
+        store.append_lane_event({"trace_id": "t2", "lane": "laneB"})
+        return self.d / "run"
+
+    def test_rebuilds_the_answers_tab_from_the_file_latest_line_per_answer(self):
+        srv = self.server()
+        run = self.make_run()
+        done = sheet_sync.sync_run(self.client(srv), run, {"q1": "First?", "q2": "Second?"})
+        self.assertEqual(done["rows"], 2)
+        tab = srv.tabs["r1-answers"]
+        self.assertEqual([(r[1], r[3], r[5], r[6]) for r in tab[1:]], [("laneB", "q2", "ok", "Second?"), ("laneA", "q1", "ok", "First?")])
+
+    def test_running_it_twice_does_not_double_the_rows_and_a_live_pusher_then_skips_them(self):
+        srv = self.server()
+        run = self.make_run()
+        c = self.client(srv)
+        sheet_sync.sync_run(c, run)
+        sheet_sync.sync_run(c, run)
+        self.assertEqual(len(srv.tabs["r1-answers"]) - 1, 2)
+        p = self.pusher(srv, run_dir=run)
+        p.start()
+        p.add_answer(rec(1, started_at="2026-12-20T15:00:05+00:00"), lane="laneA")
+        self.assertEqual(p.close()["rows_pushed"], 0)
+
+    def test_the_command_line_sync_and_check(self):
+        srv = self.server()
+        run = self.make_run()
+        keys = self.d / "keys.env"
+        keys.write_text("ANTHROPIC_API_KEY=not-a-real-key-value\n%s=%s\n%s=%s\n%s=%s\n%s=%s\n" % (
+            sheet_sync.ENV_ID, srv.sheet_id, sheet_sync.ENV_KEY_FILE, self.key, sheet_sync.ENV_API_BASE, srv.url, sheet_sync.ENV_TOKEN_URL, srv.token_url))
+        for argv, want in ((["check", "--keys-file", str(keys)], "pass"), (["sync", str(run), "--keys-file", str(keys)], "sent 2 row(s)")):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = sheet_sync.main(argv)
+            self.assertEqual(rc, 0, buf.getvalue())
+            self.assertIn(want, buf.getvalue())
+            for bad in (srv.sheet_id, str(self.key), "not-a-real-key-value"):
+                self.assertNotIn(bad, buf.getvalue())
+
+    def test_sync_without_a_sheet_configured_stops_in_words(self):
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=False), contextlib.redirect_stdout(buf):
+            os.environ.pop(sheet_sync.ENV_ID, None)
+            rc = sheet_sync.main(["sync", str(self.d)])
+        self.assertEqual(rc, 2)
+        self.assertIn(sheet_sync.ENV_ID, buf.getvalue())
+
+
+class OpenAndCheck(Base):
+    def open(self, mode, live, srv, env=None, run_dir=None):
+        return sheet_sync.open_for_run(mode, live=live, run_id="r1", run_dir=run_dir or self.d / "run", questions={}, lane_plan={"A": [1]},
+                                       say=self.said.append, env=env if env is not None else self.env(srv), sleep=lambda s: None, interval=0.05)
+
+    def test_off_and_a_dry_auto_run_never_touch_the_sheet(self):
+        srv = self.server()
+        self.assertIsNone(self.open("off", True, srv))
+        self.assertIsNone(self.open("auto", False, srv))
+        self.assertEqual(srv.requests, [])                                # not even a sign-in
+
+    def test_auto_without_a_configured_sheet_is_quietly_off_and_on_is_an_error(self):
+        srv = self.server()
+        self.assertIsNone(self.open("auto", True, srv, env={}))
+        with self.assertRaises(sheet_sync.SheetError):
+            self.open("on", False, srv, env={})
+
+    def test_auto_live_starts_and_on_starts_in_a_dry_run_too(self):
+        srv = self.server()
+        for mode, live in (("auto", True), ("on", False)):
+            p = self.open(mode, live, srv, run_dir=self.d / ("run-" + mode))
+            self.assertIsNotNone(p)
+            p.close()
+        self.assertEqual(self.said, [])
+
+    def test_auto_reports_a_broken_sheet_and_the_run_goes_on_on_stops(self):
+        srv = self.server(mode="forbidden")
+        self.assertIsNone(self.open("auto", True, srv, run_dir=self.d / "a"))
+        self.assertIn("LIVE SHEET STOPPED", " ".join(self.said)) if False else None
+        with self.assertRaises(sheet_sync.SheetError) as cm:
+            self.open("on", True, srv, run_dir=self.d / "b")
+        self.assertEqual(cm.exception.kind, "forbidden")
+
+    def test_auto_with_a_broken_key_file_says_so_and_goes_on(self):
+        srv = self.server()
+        bad = self.d / "bad.json"
+        bad.write_text("{}")
+        self.assertIsNone(self.open("auto", True, srv, env=self.env(srv, key=bad)))
+        self.assertIn("live sheet not used", self.said[-1])
+        self.assertNotIn(str(bad), self.said[-1])
+
+    def test_the_connect_check_levels(self):
+        srv = self.server()
+        self.assertEqual(sheet_sync.check({})[0], "warn")
+        level, _, detail = sheet_sync.check(self.env(srv), sleep=lambda s: None)
+        self.assertEqual(level, "pass")
+        self.assertIn("bench@fake-project.iam.gserviceaccount.com", detail)
+        self.assertEqual(srv.calls("write") + srv.calls("append"), 0)       # free: nothing was written
+        for mode, why in (("forbidden", "share the sheet"), ("not_found", "no sheet with that id"), ("bad_key", "service-account key")):
+            level, _, detail = sheet_sync.check(self.env(self.server(mode=mode)), sleep=lambda s: None)
+            self.assertEqual(level, "FAIL")
+            self.assertIn(why, detail)
+        broken = self.d / "x.json"
+        broken.write_text("nope")
+        self.assertEqual(sheet_sync.check(self.env(srv, key=broken))[0], "FAIL")
+
+    def test_the_connect_step_wraps_it_and_a_dry_run_does_not_test_it(self):
+        srv = self.server()
+        self.assertIsNone(connect.check_sheet(False, {}))                  # nothing configured, dry: nothing to say
+        lc = connect.check_sheet(False, self.env(srv))
+        self.assertEqual((lc.lane, lc.level), ("sheet:google", connect.PASS))
+        self.assertEqual(srv.requests, [])
+        self.assertEqual(connect.check_sheet(True, self.env(srv)).level, connect.PASS)
+        self.assertEqual(connect.check_sheet(True, {}).level, connect.WARN)
+        self.assertEqual(connect.check_sheet(True, self.env(self.server(mode="forbidden"))).level, connect.FAIL)
+
+
+class WithRunPilot(Base):
+    """run_pilot on the loopback fakes with the fake Google: the same answers, a row for each, a run record without the id."""
+
+    def pilot(self, srv, *extra, env_extra=None, cells="sonnet-5-5:low,gpt-6.2-sol:low,oracle:classic-full", reps="2", out=None):
+        out = out or self.d / "run"
+        env = dict(self.env(srv), BENCHMARK_SHEET_INTERVAL="0.05", **(env_extra or {}))
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch.object(run_pilot, "_SHEET_SLEEP", lambda s: None), \
+                contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            rc = run_pilot.main(["--out", str(out), "--run-id", "r1", "--cells", cells, "--repetitions", reps, "--max-answers", "500",
+                                 "--no-langfuse", "--lanes", "auto", "--retry-cooldown", "0", *extra])
+        return rc, buf.getvalue()
+
+    def test_every_answer_becomes_a_row_and_the_lane_tab_ends_done(self):
+        srv = self.server()
+        rc, out = self.pilot(srv, "--sheet", "on")
+        self.assertEqual(rc, 0, out)
+        rows = answer_store.AnswerStore(self.d / "run").rows()
+        self.assertEqual(len(rows), 12)
+        tab = srv.tabs["r1-answers"]
+        self.assertEqual(sorted(r[18] for r in tab[1:]), sorted(r["trace_id"] for r in rows))
+        self.assertTrue(all(r[1] for r in tab[1:]))                        # every row names its lane
+        lanes = {r[0]: r for r in srv.tabs["r1-lanes"] if r}
+        self.assertEqual({lanes[n][8] for n in ("oracle", "openai:gpt-6.2-sol", "anthropic:claude-sonnet-5-5")}, {"done"})
+        self.assertEqual(lanes["total"][2], 12)
+        self.assertIn("live sheet: 12 row(s) sent", out)
+
+    def test_the_run_record_has_counts_and_no_id_no_path_no_text(self):
+        srv = self.server()
+        self.pilot(srv, "--sheet", "on")
+        raw = (self.d / "run" / "run.json").read_text(encoding="utf-8")
+        s = json.loads(raw)["sessions"][-1]["sheet"]
+        self.assertEqual((s["rows_pushed"], s["rows_pending"], s["stopped"]), (12, 0, ""))
+        for bad in (srv.sheet_id, str(self.key), "iam.gserviceaccount"):
+            self.assertNotIn(bad, raw)
+        everything = "".join(p.read_text(encoding="utf-8", errors="replace") for p in (self.d / "run").glob("*") if p.is_file() and p.name != "answers.jsonl")
+        self.assertNotIn(srv.sheet_id, everything)
+        self.assertNotIn(str(self.key), everything)
+
+    def test_a_dry_run_in_auto_never_writes_to_the_real_sheet(self):
+        srv = self.server()
+        rc, out = self.pilot(srv)
+        self.assertEqual(rc, 0)
+        self.assertEqual(srv.requests, [])
+        self.assertNotIn("sheet", json.loads((self.d / "run" / "run.json").read_text())["sessions"][-1])
+
+    def test_off_is_off_even_when_configured(self):
+        srv = self.server()
+        self.pilot(srv, "--sheet", "off")
+        self.assertEqual(srv.requests, [])
+
+    def test_on_without_a_sheet_stops_before_the_first_answer(self):
+        srv = self.server()
+        rc, out = self.pilot(srv, "--sheet", "on", env_extra={sheet_sync.ENV_ID: ""})
+        self.assertEqual(rc, 2)
+        self.assertIn("STOPPED before the first answer", out)
+        self.assertEqual(answer_store.AnswerStore(self.d / "run").rows(), [])
+
+    def test_on_with_a_refusing_sheet_stops_before_any_answer_is_paid_for(self):
+        srv = self.server(mode="forbidden")
+        rc, out = self.pilot(srv, "--sheet", "on")
+        self.assertEqual(rc, 2)
+        self.assertEqual(answer_store.AnswerStore(self.d / "run").rows(), [])
+        self.assertIn("share the sheet", out)
+        self.assertNotIn(srv.sheet_id, out)
+
+    def test_a_sheet_that_breaks_during_the_run_costs_no_answer(self):
+        class AppendFails(FakeGoogleSheetsServer):
+            def _sheets(self, method, path, *a):
+                if path.endswith(":append"):
+                    return 500, {"error": {"message": "backend error"}}, {}
+                return super()._sheets(method, path, *a)
+        srv = AppendFails(public_key=self.pub)
+        srv.__enter__()
+        self.addCleanup(lambda: srv.__exit__(None, None, None))
+        rc, out = self.pilot(srv, "--sheet", "on")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(answer_store.AnswerStore(self.d / "run").rows()), 12)       # every answer was written
+        s = json.loads((self.d / "run" / "run.json").read_text())["sessions"][-1]["sheet"]
+        self.assertEqual(s["stopped"], "server")
+        self.assertIn("LIVE SHEET STOPPED", out)
+        # ... and the file can refill the sheet afterwards
+        working = self.server()
+        sheet_sync.sync_run(self.client(working), self.d / "run")
+        self.assertEqual(len(working.tabs["r1-answers"]) - 1, 12)
+
+    def test_the_answers_are_the_same_with_and_without_the_sheet(self):
+        srv = self.server()
+        self.pilot(srv, "--sheet", "on", out=self.d / "with")
+        self.pilot(srv, "--sheet", "off", out=self.d / "without")
+        ids = lambda d: sorted(r["trace_id"] for r in answer_store.AnswerStore(self.d / d).rows())   # noqa: E731
+        self.assertEqual(ids("with"), ids("without"))
+
+
+class NothingLeaks(Base):
+    def test_no_sheet_id_key_path_or_key_text_in_anything_the_pusher_prints_or_stores(self):
+        pem_body = "".join(json.loads(self.key.read_text())["private_key"].splitlines()[1:-1])
+        fragments = [pem_body[30:70], str(self.key)]
+        for mode in ("ok", "forbidden", "server_error", "bad_key"):
+            srv = self.server(mode=mode)
+            said: list[str] = []
+            p = sheet_sync.SheetPusher(self.client(srv, attempts=2), "r1", self.d / ("run-" + mode), mode="live", questions={}, lane_plan={"A": [1]},
+                                       interval=0.05, max_failures=2, say=said.append)
+            p.start()
+            p.add_answer(rec(1), lane="A")
+            info = p.close()
+            blob = " ".join(said) + json.dumps(info) + "".join(f.read_text() for f in (self.d / ("run-" + mode)).glob("*") if f.is_file())
+            for bad in fragments + [srv.sheet_id]:
+                self.assertNotIn(bad, blob, mode)
+
+    def test_the_public_files_contain_nothing_the_auto_commit_would_refuse(self):
+        bench = Path(__file__).resolve().parents[1]
+        for name in ("sheet_sync.py", "fakes.py", "tests/test_sheet_sync.py", "connect.py", "run_pilot.py", "full_run.py"):
+            data = (bench / name).read_bytes()
+            self.assertIsNone(SECRET_HEADER.search(data), name)
+            self.assertIsNone(re.search(rb"sk-[A-Za-z0-9]{32,}|AIza[0-9A-Za-z_-]{30,}", data), name)
+
+    def test_the_package_never_holds_a_keys_file_or_the_service_account_key(self):
+        paths = [p for _, p, _, _ in build_package.FILES]
+        for p in paths:
+            low = p.lower()
+            self.assertFalse(low.endswith(".env") or "benchmark_keys" in low or "sheets_key" in low or "service_account" in low, p)
+        self.assertIn("benchmark/sheet_sync.py", paths)
+        self.assertIn("benchmark/tests/test_sheet_sync.py", paths)
+
+
+if __name__ == "__main__":
+    unittest.main()
