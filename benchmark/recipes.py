@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · NEW: the scoring recipes of the 22 reference-free parameters (judge prompts DRAFT, code checks, the arithmetic, the judge's note); tested on a stub and a fake judge only
+# Last updated: 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, references agent) · NEW: 7 recipes that consume the frozen references of benchmark/references.py (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), the frozen question parts of QL-S2, new optional AnswerInputs fields, `unscorable` (never 0) for a missing reference; all earlier recipes and tests unchanged · earlier 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · NEW: the scoring recipes of the 22 reference-free parameters (judge prompts DRAFT, code checks, the arithmetic, the judge's note); tested on a stub and a fake judge only
 """From one answer to the 0-100 scores of the parameters that need no answer key (WP4). Brief 6C.5 and 6D.4, the workbook's "Scoring method"
 tab (recipes A, B, F and the pass/fail rows), decisions D18, D24, D27, D33, D35, D37.
 
