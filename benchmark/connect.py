@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · free live-sheet check and free Langfuse auth check (D45) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
+# Last updated: 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · free live-sheet check and free Langfuse auth check (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
 """The connect step: before any answer is asked, every lane proves its connection WITHOUT spending anything (D44).
 
 For each lane of benchmark/lanes.py (the Oracle lane has its own preflight in full_run) and for the judge:
@@ -140,7 +140,7 @@ def check_langfuse(live: bool, *, names_set: Optional[bool] = None, factory: Any
 
 
 def check_sheet(live: bool, env: Optional[dict[str, str]] = None) -> Optional[LaneCheck]:
-    """The live Google Sheet (D45): free (one token, one metadata read, no row written). None in a dry run with no sheet configured.
+    """The live Google Sheet (D46): free (one token, one metadata read, no row written). None in a dry run with no sheet configured.
     A sheet that is configured but cannot work is a FAIL when live, so it is fixed before any money is spent (`--sheet off` skips it)."""
     lc = LaneCheck("sheet:google")
     if not live:

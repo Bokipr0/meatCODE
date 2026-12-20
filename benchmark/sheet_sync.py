@@ -1,5 +1,5 @@
-# Last updated: 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D45, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
-"""The live Google Sheet (D45): every answer appears as a row within seconds of being delivered, a second tab shows each lane's progress.
+# Last updated: 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
+"""The live Google Sheet (D46): every answer appears as a row within seconds of being delivered, a second tab shows each lane's progress.
 
 The answers file of the run (`answers.jsonl`, see answer_store.py) stays the ONE record. The sheet is a view of it: it can be thrown away and
 rebuilt at any time with `python3 -m benchmark.sheet_sync sync <run folder>`. Whatever happens to the sheet (no network, a revoked key, a full
@@ -654,7 +654,7 @@ def _env_from_keys_file(path: str) -> dict[str, str]:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description="The live Google Sheet of the benchmark (D45). Nothing here prints a sheet id, a key or a row.")
+    ap = argparse.ArgumentParser(description="The live Google Sheet of the benchmark (D46). Nothing here prints a sheet id, a key or a row.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p_check = sub.add_parser("check", help="free: is the key accepted and the sheet reachable?")
     p_check.add_argument("--keys-file", help="read %s and %s from this file (default: the environment)" % (ENV_ID, ENV_KEY_FILE))
