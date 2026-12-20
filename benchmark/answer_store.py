@@ -72,6 +72,23 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def latest_rows(rows: Iterable[dict[str, Any]], keep_cells: Optional[Iterable[str]] = None) -> list[dict[str, Any]]:
+    """One row per trace id: the LAST line written for it (a re-asked answer replaces the failed one), except that a finished answer
+    (ok, refusal) is final: a stray later failed line never undoes it, so nothing that was paid for is asked or paid for twice. Order of
+    first appearance. Rows without a trace id are dropped (the runner always writes one). `keep_cells` limits the result to those cell ids."""
+    keep = set(keep_cells) if keep_cells is not None else None
+    seen: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        key = r.get("trace_id")
+        if not key or (keep is not None and r.get("cell_id") not in keep):
+            continue
+        old = seen.get(str(key))
+        if old is not None and old.get("status") in DONE_STATUSES and r.get("status") not in DONE_STATUSES:
+            continue
+        seen[str(key)] = r
+    return list(seen.values())
+
+
 class AnswerStore:
     """One run's answers. Reads are plain functions of the file; `append` is the only write and is safe from any thread."""
 
@@ -124,18 +141,9 @@ class AnswerStore:
         """Every line of answers.jsonl, in file order (a re-run answer appears twice: use `latest` for the current state)."""
         return read_jsonl(self.path)
 
-    def latest(self) -> list[dict[str, Any]]:
-        """One row per trace id: the LAST line written for it (a re-asked answer replaces the failed one), except that a finished answer
-        (ok, refusal) is final: a stray later failed line never undoes it, so nothing that was paid for is asked or paid for twice.
-        Order of first appearance."""
-        seen: dict[str, dict[str, Any]] = {}
-        for i, r in enumerate(self.rows()):
-            key = str(r.get("trace_id") or "no-trace-id-%d" % i)      # a row without a trace id (never written by the runner) stays as it is
-            old = seen.get(key)
-            if old is not None and old.get("status") in DONE_STATUSES and r.get("status") not in DONE_STATUSES:
-                continue
-            seen[key] = r
-        return list(seen.values())
+    def latest(self, keep_cells: Optional[Iterable[str]] = None) -> list[dict[str, Any]]:
+        """The current state of every answer: see `latest_rows`."""
+        return latest_rows(self.rows(), keep_cells)
 
     def done_trace_ids(self) -> set[str]:
         return {str(r.get("trace_id")) for r in self.latest() if r.get("status") in DONE_STATUSES}

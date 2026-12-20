@@ -31,7 +31,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from . import model_note, run_pilot
+from . import answer_store, model_note, run_pilot
+from .answer_store import latest_rows, read_jsonl      # the one reader of the answers (D43)
 from .answer_record import doi_from_url
 from .oracle_adapter import CORPUS_PIN_FILE, PARTIAL_EXCLUDED, PARTIAL_PAPERS
 
@@ -51,18 +52,6 @@ def normalise_doi(value: Any) -> str:
         if s.startswith(prefix):
             s = s[len(prefix):]
     return s.strip().rstrip(".,;)]}>\"'")
-
-
-def read_jsonl(path: Path) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                try:
-                    rows.append(json.loads(line))
-                except json.JSONDecodeError:
-                    continue
-    return rows
 
 
 def load_manifest(path: Optional[Path]) -> Optional[dict[str, Any]]:
@@ -85,10 +74,8 @@ def plan_keys(cell_ids: Iterable[str], question_ids: Iterable[str], repetitions:
 
 
 def latest_by_key(rows: list[dict[str, Any]]) -> dict[tuple[str, str, int], dict[str, Any]]:
-    out: dict[tuple[str, str, int], dict[str, Any]] = {}
-    for rec in rows:
-        out[(str(rec.get("cell_id")), str(rec.get("question_id")), int(rec.get("repetition") or 1))] = rec     # a re-run: the last line wins
-    return out
+    return {(str(rec.get("cell_id")), str(rec.get("question_id")), int(rec.get("repetition") or 1)): rec
+            for rec in latest_rows(rows)}                                  # a re-run: the last line wins; a finished answer is final
 
 
 def _fmt_keys(keys: list[tuple[str, str, int]], limit: int = 6) -> str:
@@ -297,7 +284,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--out", help="where to write run_check.json (default: next to the answers)")
     args = ap.parse_args(argv)
     src = Path(args.answers)
-    answers_path = src / "answers.jsonl" if src.is_dir() else src
+    answers_path = answer_store.answers_path(src)
     run_dir = answers_path.parent
     try:
         qids = [str(r["id"]) for r in read_jsonl(Path(args.questions))]

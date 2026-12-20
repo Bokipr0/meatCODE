@@ -845,18 +845,6 @@ def dry_reply(body: dict[str, Any]) -> Any:
 
 
 # ================================================================================================================================ CLI
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                try:
-                    rows.append(json.loads(line))
-                except json.JSONDecodeError:
-                    continue
-    return rows
-
-
 def _types(questions: dict[str, dict[str, Any]], types_file: Optional[Path]) -> dict[str, str]:
     """The primary question type per id: from --types-file, the row's `types`, or its `class` (trap -> TRAP, else AP): the rule score_run uses."""
     override = json.loads(types_file.read_text(encoding="utf-8")) if types_file else {}
@@ -940,7 +928,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
     out_dir = Path(args.out)
     try:
-        questions = {str(r["id"]): r for r in _read_jsonl(Path(args.questions))}
+        questions = {str(r["id"]): r for r in read_jsonl(Path(args.questions))}
         if not questions:
             raise ValueError("no questions found in %s" % args.questions)
         types = _types(questions, Path(args.types_file) if args.types_file else None)
@@ -952,13 +940,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         answers_by_q: dict[str, list[PoolAnswer]] = {}
         if args.cmd == "build-pool":
             src = Path(args.answers)
-            rows = _read_jsonl(src / "answers.jsonl" if src.is_dir() else src)
+            rows = read_jsonl(answer_store.answers_path(src))
             keep = {c.strip() for c in args.only_cells.split(",")} if args.only_cells else None
-            latest: dict[str, dict[str, Any]] = {}
-            for r in rows:                                      # a re-run of an answer: the last line wins
-                if r.get("trace_id") and (keep is None or r.get("cell_id") in keep):
-                    latest[str(r["trace_id"])] = r
-            for r in latest.values():
+            for r in latest_rows(rows, keep):                   # a re-run of an answer: the last line wins
                 if r.get("status") == "ok" and str(r.get("answer_text") or "").strip():
                     answers_by_q.setdefault(str(r.get("question_id")), []).append(
                         PoolAnswer(str(r.get("cell_id")), model_note.body(str(r["answer_text"])), int(r.get("repetition") or 1)))

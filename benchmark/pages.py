@@ -1194,19 +1194,6 @@ def fulltext_file_provider(path: Any, exclude: Any = None) -> FulltextProvider:
 
 
 # ============================================================================================================== the fetch command
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    rows = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(row, dict):
-                rows.append(row)
-    return rows
-
-
 def collect_fetch_urls(rows: Iterable[dict[str, Any]], *, exclude: Any = None, cited_only: bool = False,
                        allow_web_fetch: bool = False) -> tuple[list[str], dict[str, int]]:
     """The unique URLs the fetch command would fetch. Model cells: the source urls of answers with status ok (the sources the vendor returned, or
@@ -1286,9 +1273,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         sys.stderr.write("--workers must be 1 to 16.\n")
         return 2
     src = Path(args.answers)
-    answers_path = src / "answers.jsonl" if src.is_dir() else src
+    answers_path = answer_store.answers_path(src)
     try:
-        rows = _read_jsonl(answers_path)
+        rows = read_jsonl(answers_path)
         if not rows:
             raise ValueError("no answers found in %s" % answers_path)
         held = ExcludeSet()

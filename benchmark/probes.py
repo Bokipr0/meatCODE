@@ -928,7 +928,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             return 2
 
     src = Path(args.answers)
-    answers_path = src / "answers.jsonl" if src.is_dir() else src
+    answers_path = answer_store.answers_path(src)
     out_dir = Path(args.out) if args.out else answers_path.parent / "probes"
     try:
         _refuse_public_out(out_dir)

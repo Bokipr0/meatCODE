@@ -31,7 +31,8 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
-from . import judge as judge_mod, model_note, recipes, references as refs_mod, scoring
+from . import answer_store, judge as judge_mod, model_note, recipes, references as refs_mod, scoring
+from .answer_store import latest_rows, read_jsonl      # the one reader of the answers (D43)
 from .fakes import FakeDeepInfraServer, schema_reply
 
 DEFAULT_RULES = ("reading_line", "paraphrase_only")      # D38: the shared prompt states both
@@ -40,18 +41,6 @@ CLASS_TYPES = {"answerable": "AP", "trap": "TRAP"}
 
 
 # ------------------------------------------------------------------------------------------------------------------------ inputs
-def read_jsonl(path: Path) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                try:
-                    rows.append(json.loads(line))
-                except json.JSONDecodeError:
-                    continue
-    return rows
-
-
 def load_types(questions: dict[str, dict[str, Any]], types_file: Optional[Path] = None) -> dict[str, tuple[str, Optional[str]]]:
     override = json.loads(types_file.read_text(encoding="utf-8")) if types_file else {}
     out: dict[str, tuple[str, Optional[str]]] = {}
@@ -248,7 +237,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         sys.stderr.write("--workers must be 1 to 16.\n")
         return 2
     src = Path(args.answers)
-    answers_path = src / "answers.jsonl" if src.is_dir() else src
+    answers_path = answer_store.answers_path(src)
     out_dir = Path(args.out) if args.out else answers_path.parent / "scoring"
     try:
         questions = {str(r["id"]): r for r in read_jsonl(Path(args.questions))}
@@ -274,10 +263,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
 
     keep = {c.strip() for c in args.only_cells.split(",")} if args.only_cells else None
-    latest: dict[str, dict[str, Any]] = {}
-    for rec in answers:                                           # a re-run of an answer: the last line wins
-        if rec.get("trace_id") and (keep is None or rec.get("cell_id") in keep):
-            latest[rec["trace_id"]] = rec
+    latest = {rec["trace_id"]: rec for rec in latest_rows(answers, keep)}      # a re-run of an answer: the last line wins
     skipped: dict[str, int] = {}
     todo_all = []
     for rec in latest.values():
