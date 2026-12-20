@@ -985,7 +985,8 @@ class RefusalTests(CliCase):
 
     def test_an_out_folder_in_the_public_part_of_the_package_is_refused(self):
         run, qf = self.make()
-        for bad in (P.PACKAGE / "probes_out", P.PACKAGE / "tests" / "x"):
+        for bad in (P.PACKAGE / "probes_out", P.PACKAGE / "tests" / "probes_out_x"):
+            self.assertFalse(bad.exists(), "a leftover folder of an earlier broken run: remove %s" % bad)
             code, _, err = quiet(self.args(run, qf, "--out", str(bad)))
             self.assertEqual(code, 2)
             self.assertIn("public part", err)
