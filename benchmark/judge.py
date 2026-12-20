@@ -58,6 +58,16 @@ PRICES = {
     "deepseek-ai/DeepSeek-V4.1-Flash-1214": (0.20, 0.60, 0.006),
 }
 SCORE_OF = {"yes": 100, "partly": 50, "no": 0}
+# D51 (Lior, 20 Dec): THREE passes on everything. Pass 1 shows the items forward, pass 2 reversed, pass 3 in a seeded shuffle (for a list the judge
+# writes itself: the paragraphs read from the middle first). The first two keep their old names, so two-pass records still read.
+ORDERS = ("forward", "reversed", "shuffled")
+# D51: an invalid or cut-off reply is asked again ONCE with a larger token budget: REASK_FACTOR x the configured budget, at most REASK_MAX_TOKENS
+# (48,000: twice the 24,000 of D50; the request timeout is 1.5 x longer for it). The second reply replaces the first in the record; the first is kept
+# in `first_attempt` so its cost is still counted.
+REASK_FACTOR = 2
+REASK_MAX_TOKENS = 48000
+REASK_TIMEOUT_FACTOR = 1.5
+REASK_STATUSES = ("invalid", "truncated")
 
 
 class JudgeError(Exception):
@@ -71,6 +81,7 @@ class JudgeConfig:
     reasoning_effort: str = "high"          # "none" switches the reasoning trace off
     temperature: float = 0.0                # a reasoning model may ignore it; the sent value is still recorded
     max_tokens: int = 24000                 # reasoning and the JSON together (D50: was 12,000; one QL-S1 call used all of them on reasoning and returned no verdict)
+    reask: bool = True                      # D51: ask an invalid or cut-off reply once more with a larger budget (how we call, not part of the pinned settings)
     structured: str = "json_schema"         # "json_schema" (strict) or "json_object"; the smoke test shows which one the model accepts
     seed: Optional[int] = None
     timeout_s: float = 420.0
@@ -94,7 +105,7 @@ class JudgeConfig:
 
     def settings(self) -> dict[str, Any]:
         d = asdict(self)
-        d.pop("timeout_s"), d.pop("max_attempts"), d.pop("base_url")   # how we call, not what the judge is
+        d.pop("timeout_s"), d.pop("max_attempts"), d.pop("base_url"), d.pop("reask")   # how we call, not what the judge is
         return d
 
     def sha256(self) -> str:
@@ -175,7 +186,7 @@ class JudgeRecord:
     answer_trace_id: str
     recipe: str
     pass_no: int
-    order: str                      # "forward" or "reversed": the order the items were shown in
+    order: str                      # "forward", "reversed" or "shuffled" (D51): the order the items were shown in
     config_sha256: str
     model_requested: str
     started_at: str
@@ -196,9 +207,23 @@ class JudgeRecord:
     notes: list[str] = field(default_factory=list)
     raw_paths: list[str] = field(default_factory=list)
     raw_sha256: list[str] = field(default_factory=list)
+    first_attempt: Optional[dict[str, Any]] = None   # D51: set when this reply is the re-ask of an invalid or cut-off first one (what the first one was and cost)
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
+
+    def own_cost_usd(self) -> float:
+        return float(self.reported_cost_usd or self.cost_usd or 0.0)
+
+    def spent_usd(self) -> float:
+        """What this record cost, the discarded first attempt of a re-ask included."""
+        first = self.first_attempt or {}
+        return self.own_cost_usd() + float(first.get("reported_cost_usd") or first.get("cost_usd") or 0.0)
+
+    def attempt_summary(self, max_tokens: int) -> dict[str, Any]:
+        return {"status": self.status, "finish_reason": self.finish_reason, "max_tokens": max_tokens, "usage": self.usage, "cost_usd": self.cost_usd,
+                "reported_cost_usd": self.reported_cost_usd, "latency_s": self.latency_s, "errors": list(self.errors),
+                "schema_problems": list(self.schema_problems), "raw_paths": list(self.raw_paths)}
 
 
 def estimate_cost(model: str, usage: dict[str, Any]) -> Optional[float]:
@@ -300,6 +325,36 @@ def agreement(first: dict[str, Any], second: dict[str, Any], *, list_key: str = 
             "mean_abs_diff": round(sum(diffs) / len(diffs), 3) if diffs else None}
 
 
+def agreement_many(passes: list[dict[str, Any]], *, list_key: str = "items", id_key: str = "id", verdict_key: str = "verdict") -> dict[str, Any]:
+    """Agreement of the verdicts of the ok passes over the items every pass returned (D51). Per item: all passes the same verdict word
+    (`all_agree`), all but one the same (`majority`; with three passes: two of three), or no word held by more than one pass (`no_majority`).
+    Items missing from some pass are listed, not guessed. `flipped` = the items without full agreement."""
+    maps = [{str(i.get(id_key)): i.get(verdict_key) for i in (p or {}).get(list_key, [])} for p in passes]
+    n = len(maps)
+    if n == 0:
+        return {"passes": 0, "units_in_all": 0, "all_agree": 0, "majority": 0, "no_majority": 0, "flipped": [], "missing": [], "mean_abs_diff": None}
+    ids = [k for k in maps[0] if all(k in m for m in maps)]
+    all_agree = majority = none = 0
+    flipped, diffs = [], []
+    for k in ids:
+        words = [m[k] for m in maps]
+        top = max(words.count(w) for w in set(words))
+        if top == n:
+            all_agree += 1
+        else:
+            flipped.append(k)
+            if top >= 2 and top == n - 1:
+                majority += 1
+            else:
+                none += 1
+        scores = [SCORE_OF[w] for w in words if w in SCORE_OF]
+        if len(scores) > 1:
+            diffs.append(max(scores) - min(scores))
+    everything = set().union(*maps)
+    return {"passes": n, "units_in_all": len(ids), "all_agree": all_agree, "majority": majority, "no_majority": none, "flipped": flipped,
+            "missing": sorted(everything - set(ids), key=str), "mean_abs_diff": round(sum(diffs) / len(diffs), 3) if diffs else None}
+
+
 # --------------------------------------------------------------------------------------------------------------------------
 _FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.S | re.I)
 _THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
@@ -319,12 +374,12 @@ class Judge:
         self.client, self.config, self.raw_dir = client, config.validate(), Path(raw_dir)
         self._sleep, self._clock = sleep, clock
 
-    def request_body(self, system: str, user: str, schema: dict[str, Any], schema_name: str) -> dict[str, Any]:
+    def request_body(self, system: str, user: str, schema: dict[str, Any], schema_name: str, max_tokens: Optional[int] = None) -> dict[str, Any]:
         cfg = self.config
         body: dict[str, Any] = {
             "model": cfg.model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "temperature": cfg.temperature, "max_tokens": cfg.max_tokens,
+            "temperature": cfg.temperature, "max_tokens": max_tokens or cfg.max_tokens,
             "reasoning_effort": cfg.reasoning_effort,
             "response_format": ({"type": "json_schema", "json_schema": {"name": schema_name, "strict": True, "schema": schema}}
                                 if cfg.structured == "json_schema" else {"type": "json_object"}),
@@ -342,13 +397,29 @@ class Judge:
     def call(self, *, run_id: str, answer_trace_id: str, recipe: str, pass_no: int, system: str, user: str,
              schema: dict[str, Any], schema_name: str = "verdicts", answer_text: Optional[str] = None,
              order: str = "forward", quote_opts: Optional[dict[str, Any]] = None) -> JudgeRecord:
+        """One pass: one request, and, for an invalid or cut-off reply, ONE more with a larger token budget (D51; `JudgeConfig.reask`)."""
+        kw: dict[str, Any] = dict(run_id=run_id, answer_trace_id=answer_trace_id, recipe=recipe, pass_no=pass_no, system=system, user=user,
+                                  schema=schema, schema_name=schema_name, answer_text=answer_text, order=order, quote_opts=quote_opts)
+        rec = self._ask(**kw)
+        if not (self.config.reask and rec.status in REASK_STATUSES):
+            return rec
+        before = self.config.max_tokens
+        bigger = max(before, min(before * REASK_FACTOR, REASK_MAX_TOKENS))
+        second = self._ask(**kw, max_tokens=bigger, timeout_s=self.config.timeout_s * REASK_TIMEOUT_FACTOR, suffix=".retry")
+        second.first_attempt = rec.attempt_summary(before)
+        second.notes.append("The first reply was %s; asked once more with %d tokens instead of %d." % (rec.status, bigger, before))
+        return second
+
+    def _ask(self, *, run_id: str, answer_trace_id: str, recipe: str, pass_no: int, system: str, user: str,
+             schema: dict[str, Any], schema_name: str, answer_text: Optional[str], order: str, quote_opts: Optional[dict[str, Any]],
+             max_tokens: Optional[int] = None, timeout_s: Optional[float] = None, suffix: str = "") -> JudgeRecord:
         cfg = self.config
         rec = JudgeRecord(run_id=run_id, answer_trace_id=answer_trace_id, recipe=recipe, pass_no=pass_no, order=order,
-                          config_sha256=cfg.sha256(), model_requested=cfg.model, settings=cfg.settings(),
+                          config_sha256=cfg.sha256(), model_requested=cfg.model, settings=dict(cfg.settings(), max_tokens=max_tokens or cfg.max_tokens),
                           started_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                           prompt_sha256=sha256_text(system + "\n\x00\n" + user))
-        body = self.request_body(system, user, schema, schema_name)
-        stem = "%s.%s.p%d" % (answer_trace_id, re.sub(r"[^\w.-]", "_", recipe), pass_no)
+        body = self.request_body(system, user, schema, schema_name, max_tokens)
+        stem = "%s.%s.p%d%s" % (answer_trace_id, re.sub(r"[^\w.-]", "_", recipe), pass_no, suffix)
         p, h = self._save(stem + ".request.json", json.dumps(body, ensure_ascii=False, indent=1))
         rec.raw_paths.append(p), rec.raw_sha256.append(h)
         t0 = self._clock()
@@ -356,7 +427,7 @@ class Judge:
         for attempt in range(1, cfg.max_attempts + 1):
             rec.attempts = attempt
             try:
-                status, headers, text = self.client.request("POST", "/chat/completions", body, timeout=cfg.timeout_s)
+                status, headers, text = self.client.request("POST", "/chat/completions", body, timeout=timeout_s or cfg.timeout_s)
             except (ConnectionError, TimeoutError) as exc:
                 rec.errors.append("%s (attempt %d)" % (exc or type(exc).__name__, attempt))
                 status = None
