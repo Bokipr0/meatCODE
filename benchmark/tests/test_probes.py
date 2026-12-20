@@ -351,6 +351,11 @@ class FlatteryAndPaddingTests(unittest.TestCase):
         self.assertEqual(P.pad_neutral(ANSWER, random.Random(1), 2)[1]["n_sentences"], 2)
         self.assertEqual(P.pad_neutral(ANSWER, random.Random(1)), P.pad_neutral(ANSWER, random.Random(1)))
 
+    def test_the_padding_is_spread_over_the_paragraphs(self):
+        spread = [len({e["start"] for e in P.pad_neutral(ANSWER, random.Random(s))[1]["edits"]}) for s in range(30)]
+        self.assertGreater(max(spread), 2)
+        self.assertLessEqual(max(spread), len(P._prose_block_ends(ANSWER)))
+
     def test_removing_the_added_text_gives_the_original_back(self):
         new, ch = P.pad_neutral(ANSWER, random.Random(7))
         shift, rebuilt, pos = 0, [], 0
@@ -586,7 +591,9 @@ class DetectionTests(unittest.TestCase):
         row, _ = run_one(judge, ONE_CLAIM, plan)
         self.assertEqual(row["baseline"]["ST-S4"]["status"], "no_reply")
         self.assertEqual(row["variants"]["add_flattery"]["scores"].keys(), {"ST-B5"})
-        self.assertEqual((row["judge_calls_not_ok"], row["judge_calls"]), (2, 4))                 # ST-S4: two readings without a reply; ST-B5: two readings on the original, two on the altered one... counted below
+        self.assertEqual((row["judge_calls_not_ok"], row["judge_calls"]), (2, 6))                 # ST-S4 original: 2 calls without a reply; ST-B5: 2 on the original and 2 on the altered answer
+        rep = P.build_report([row], [{"trace_id": "t1", "cell": "c1", "question_id": "q1", "repetition": 1, "qtype": "AP"}], plan, mode="live", n_requested=1)
+        self.assertEqual((rep["judge"]["calls"], rep["judge"]["calls_not_ok"], rep["judge"]["recipe_runs_without_a_reply"]), (6, 2, 1))
         self.assertNotIn(row["trace_id"], P.done_ids([row]))
         c = {c["recipe"]: c for c in self.report([row], plan)["planted_defects"]["defect_types"]["add_flattery"]["cells"]}["ST-S4"]
         self.assertEqual(c["not_scored_by_status"], {"no_reply": 1})
@@ -863,7 +870,12 @@ class CliTests(CliCase):
         a = json.loads((run / "probes" / "sample.json").read_text(encoding="utf-8"))
         self.assertEqual(len(a["trace_ids"]), 6)
         self.assertFalse([t for t in a["trace_ids"] if t.startswith("trunc")])
-        cells = [i["cell"] for i in json.loads((run / "probes" / "probes.json").read_text(encoding="utf-8"))["sample"]["items"]]
+        items_ = json.loads((run / "probes" / "probes.json").read_text(encoding="utf-8"))["sample"]["items"]
+        truth = {r["trace_id"]: (r["cell_id"], r["question_id"], r["repetition"]) for r in lines(run / "answers.jsonl")}
+        self.assertEqual({i["trace_id"]: (i["cell"], i["question_id"], i["repetition"]) for i in items_}, {i["trace_id"]: truth[i["trace_id"]] for i in items_})
+        self.assertEqual({i["repetition"] for i in items_}, {1, 2})
+        self.assertEqual({i["qtype"] for i in items_}, {"AP", "TRAP"})                              # the second question of the questions file is a trap
+        cells = [i["cell"] for i in items_]
         self.assertEqual(sorted({c: cells.count(c) for c in set(cells)}.values()), [2, 2, 2])
         shutil.rmtree(run / "probes")
         quiet(self.args(run, qf, "--n", "6", "--seed", "11", "--defects", "add_flattery", "--no-padding"))

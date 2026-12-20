@@ -1,5 +1,8 @@
-# Last updated: 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, pages agent) · NEW: page fetcher and passage filter that give the four source-text recipes (QN-S2a, QN-S2b, QN-S5, QL-B3) their SourceView.text; held-back list keyed on normalised DOI; private full-text provider; web route for the graph cell OFF by default
-"""Source text for the recipes that ask "does the cited source really support the claim?".
+# Last updated: 2026-12-20 11:37 UTC · Claude (Sonnet 5.5, advisory) · PARKED by D40: unfinished, untested, not used by the run · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, pages agent) · NEW: page fetcher and passage filter that give the four source-text recipes (QN-S2a, QN-S2b, QN-S5, QL-B3) their SourceView.text; held-back list keyed on normalised DOI; private full-text provider; web route for the graph cell OFF by default
+"""PARKED (D40, 20 Dec 2026): not used by any stage of the run, and not tested. Lior dropped the licence and full-PDF work, no source text goes to the judge, and
+nothing imports this module. Read it as an unfinished start, not as a working fetcher.
+
+Source text for the recipes that ask "does the cited source really support the claim?".
 
 The vendors return titles and (for Anthropic) 150 characters of the source, never the page. This module gets the page text, keeps it in a
 private cache, and cuts it down to the few passages around the claim, so the judge sees something it can check a claim against.
