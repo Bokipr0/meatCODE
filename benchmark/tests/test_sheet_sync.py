@@ -682,6 +682,35 @@ class WithRunPilot(Base):
         self.assertEqual(lanes["total"][2], 12)
         self.assertIn("live sheet: 12 row(s) sent", out)
 
+    def test_the_dry_smoke_test_with_the_sheet_on_sends_its_answers_and_says_so_in_the_report(self):                 # Lior, 20 Dec: dry smoke test with the sheet on
+        from benchmark import smoke
+        srv = self.server()
+        q = self.d / "q.jsonl"
+        q.write_text(json.dumps({"id": "inv-x", "text": "a synthetic question", "class": "answerable"}) + "\n", encoding="utf-8")
+        out = self.d / "smoke"
+        env = dict(self.env(srv), BENCHMARK_SHEET_INTERVAL="0.05")
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch.object(run_pilot, "_SHEET_SLEEP", lambda s: None), \
+                contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            rc = smoke.main(["--out", str(out), "--run-id", "bm-smoke-sheet", "--questions", str(q), "--question-id", "inv-x", "--only", "anthropic", "--sheet", "on"])
+        self.assertEqual(rc, 0, buf.getvalue())
+        self.assertGreaterEqual(len(srv.tabs["bm-smoke-sheet-answers"]), 3)                          # the header and a row for each of the two Anthropic answers
+        report = json.loads((out / "smoke_report.json").read_text(encoding="utf-8"))
+        checks = {c["name"]: c for c in report["stages"]["store"]["checks"]}
+        self.assertEqual(checks["live sheet"]["level"], smoke.PASS)
+        self.assertNotIn(srv.sheet_id, json.dumps(report) + (out / "run.json").read_text(encoding="utf-8"))
+
+    def test_the_dry_smoke_test_without_the_switch_never_touches_the_sheet(self):
+        from benchmark import smoke
+        srv = self.server()
+        q = self.d / "q.jsonl"
+        q.write_text(json.dumps({"id": "inv-x", "text": "a synthetic question", "class": "answerable"}) + "\n", encoding="utf-8")
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, self.env(srv)), contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            rc = smoke.main(["--out", str(self.d / "smoke2"), "--run-id", "bm-smoke-nosheet", "--questions", str(q), "--question-id", "inv-x", "--only", "anthropic"])
+        self.assertEqual(rc, 0, buf.getvalue())
+        self.assertNotIn("bm-smoke-nosheet-answers", srv.tabs)
+
     def test_the_run_record_has_counts_and_no_id_no_path_no_text(self):
         srv = self.server()
         self.pilot(srv, "--sheet", "on")

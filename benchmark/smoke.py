@@ -517,6 +517,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--mode", choices=("families", "together"), default="families",
                     help="families (default): one family at a time, a stop in one never hides the others; together: every cell in ONE call, all lanes at the same time (needs the Oracle)")
     ap.add_argument("--split-oracle", action="store_true", help="the graph cell on its own lane (as the full run would with --split-oracle)")
+    ap.add_argument("--sheet", choices=("auto", "on", "off"), default="auto",
+                    help="the live Google Sheet, as in run_pilot: auto = on for a live run when BENCHMARK_SHEET_ID is set; on = also for a dry run (the fake answers "
+                         "become rows in two tabs named after --run-id, so give the dry run its own id) and the test stops before the first answer if the sheet "
+                         "does not work; off = never")
     ap.add_argument("--time-limit-min", type=int, default=120, help="the limit the projected answers time is compared with")
     ap.add_argument("--full-questions", type=int, default=5, help="questions of the full run, for the projection (D33: 5)")
     ap.add_argument("--full-repetitions", type=int, default=3, help="repetitions of the full run, for the projection (D33: 3)")
@@ -576,6 +580,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         argv_f += ["--live", "--confirm-spend"] if args.live else []
         argv_f += [] if args.langfuse else ["--no-langfuse"]
         argv_f += ["--deny-file", args.deny_file] if args.deny_file else []
+        argv_f += ["--sheet", args.sheet]
         rc, out, err = run_family(argv_f)
         (out_dir / ("smoke_%s.log" % fam)).write_text(out + (("\n--- stderr ---\n" + err) if err else ""), encoding="utf-8")
         print("  %-9s exit %d · %d cell(s)" % (fam, rc, len(fam_specs)))
