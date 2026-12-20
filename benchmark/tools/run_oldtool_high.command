@@ -1,0 +1,71 @@
+#!/bin/bash
+# Last updated: 2026-12-20 20:15 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50/D54, Lior: compare both Anthropic search tools at the high cells in smoke test 2): double-click launcher; contains no secret
+# ============================================================================
+# run_oldtool_high.command: Sonnet 5.5 high and Opus 5.5 high with the OLDER Anthropic search tool (web_search_20250305), the same question and the
+# same shared prompt as the smoke test, in a run folder of their own (so the lanes and the answer store of smoke test 2 are untouched). Run it next
+# to smoke test 2. About 1.50 USD, about 4 minutes. Afterwards it prints, per answer (counts only, no text): time, cost, searches, structured citations
+# and the [n] markers the citation view makes of them; under it the default-tool answers of the first smoke test for the same two cells, so the
+# two tools can be read side by side. Loads the keys from benchmark/private/benchmark_keys.env (names and values never printed). Langfuse is off.
+# The answers go to data/benchmark/runs/bm-oldtool-<time>/ (git-ignored).
+# ============================================================================
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$HERE/../.." && pwd)"
+PY=/usr/local/bin/python3
+KEYS="$REPO/benchmark/private/benchmark_keys.env"
+QUESTIONS="$REPO/benchmark/private/questions/oracle_run1_questions_DRAFT.jsonl"
+PROMPT="$REPO/benchmark/private/prompts/shared_prompt_DRAFT.txt"
+BASELINE="$REPO/data/benchmark/runs/bm-smoke-20261220-1549/answers.jsonl"
+cd "$REPO" || exit 1
+[ -x "$PY" ] || { echo "STOPPED: $PY not found."; exit 1; }
+[ -f "$KEYS" ] || { echo "STOPPED: $KEYS is missing."; exit 1; }
+[ -f "$QUESTIONS" ] || { echo "STOPPED: the questions file is missing."; exit 1; }
+[ -f "$PROMPT" ] || { echo "STOPPED: the shared prompt file is missing."; exit 1; }
+RUN="bm-oldtool-$(date -u +%Y%m%d-%H%M)"
+OUT="$REPO/data/benchmark/runs/$RUN"
+echo "This is a LIVE test: Sonnet 5.5 high and Opus 5.5 high on the older search tool, about 1.50 USD, about 4 minutes. Nothing goes to Langfuse or the sheet."
+read -r -p "Press Enter to start, or Ctrl+C to stop. " _
+set -a; source "$KEYS"; set +a
+mkdir -p "$OUT" || exit 1
+"$PY" - "$QUESTIONS" "$OUT/question.jsonl" <<'PYEOF' || { echo "STOPPED: could not prepare the question."; exit 1; }
+import json, sys
+src, dst = sys.argv[1], sys.argv[2]
+rows = [json.loads(l) for l in open(src, encoding="utf-8") if l.strip()]
+row = next(r for r in rows if str(r.get("id")) == "inv-02")
+open(dst, "w", encoding="utf-8").write(json.dumps(row, ensure_ascii=False) + "\n")
+PYEOF
+"$PY" -m benchmark.run_pilot --live --confirm-spend --no-langfuse --run-id "$RUN" --out "$OUT" \
+  --cells sonnet-5-5:high,opus-5-5:high --tool-version web_search_20250305 \
+  --questions "$OUT/question.jsonl" --system-file "$PROMPT" --max-answers 2 --max-cost 4 2>&1 | grep -v "ydantic\|__pydantic_serializer"
+rc=${PIPESTATUS[0]}
+echo
+echo "---- older tool (web_search_20250305), then the default tool of the first smoke test (counts only, no text) ----"
+"$PY" - "$OUT/answers.jsonl" "$BASELINE" "$REPO" <<'PYEOF'
+import json, sys
+sys.path.insert(0, sys.argv[3])
+from benchmark import cite_view
+def rows(path):
+    try:
+        return [json.loads(l) for l in open(path, encoding="utf-8") if l.strip()]
+    except OSError:
+        return []
+def show(tag, r):
+    rep = cite_view.report(r); c = r.get("cost_usd") or {}; u = r.get("usage") or {}
+    print("%-8s %-24s %-9s %5.0f s | cost $%.3f | searches %s | input tokens %s | structured citations %d | markers %d | links the model wrote %d"
+          % (tag, r.get("cell_id", "?").split("models:")[-1], r.get("status"), r.get("latency_s") or 0, c.get("total", 0), r.get("search_count_logged"),
+             u.get("input_tokens"), rep["structured"], rep["markers"], rep["inline"]))
+    for e in (r.get("errors") or [])[:2]:
+        print("    error:", str(e)[:160])
+new = rows(sys.argv[1])
+for r in new:
+    show("older", r)
+if not new:
+    print("no answers were written")
+for r in rows(sys.argv[2]):
+    if r.get("vendor") == "anthropic" and str(r.get("cell_id", "")).endswith(":high") and r.get("status") == "ok":
+        show("default", r)
+PYEOF
+echo
+echo "Done (exit code $rc). Tell Claude: the lines above are all that is needed."
+read -r -p "Press Enter to close this window. " _
+exit $rc
