@@ -116,6 +116,37 @@ class GridTests(Case):
         rc, _, _, res = self.check()
         self.assertEqual(rc, 1)
 
+    def test_an_answer_cut_off_even_after_its_re_ask_counts_and_is_listed_per_cell(self):             # D56 (Lior, 20 Dec): changes 6C.7
+        rows = self.rows()
+        rows[0]["status"] = "truncated"
+        again = copy.deepcopy(rows[0])
+        again["asks"] = 2
+        self.save([rows[0], again] + rows[1:])                      # the first ask and its one re-ask, both cut off
+        rc, out, _, res = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.level(res, "grid"), "pass")
+        self.assertIn("1 cut off after their re-ask", self.detail(res, "grid"))
+        self.assertEqual(self.level(res, "cut off"), "warn")
+        self.assertIn("marked truncated", self.detail(res, "cut off"))
+        cell = rows[0]["cell_id"]
+        self.assertEqual(res["readings"][cell]["answers_cut_off"], 1)
+        self.assertEqual(sum(r["answers_cut_off"] for r in res["readings"].values()), 1)
+        self.assertNotEqual(res["verdict"], "FAIL")
+
+    def test_a_cut_off_answer_without_its_re_ask_is_still_a_hole_and_so_is_a_missing_one(self):
+        rows = self.rows()
+        rows[0]["status"] = "truncated"
+        self.save(rows)                                              # one line only: its re-ask has not happened
+        rc, _, _, res = self.check()
+        self.assertEqual((rc, self.level(res, "grid")), (1, "FAIL"))
+        both = copy.deepcopy(rows[0])
+        gone = [r for r in rows[1:] if not (r["cell_id"] == rows[1]["cell_id"] and r["question_id"] == rows[1]["question_id"] and r["repetition"] == rows[1]["repetition"])]
+        self.save([rows[0], both] + gone)                            # the cut-off one now counts, but another answer is missing
+        rc, _, _, res = self.check()
+        self.assertEqual((rc, self.level(res, "grid")), (1, "FAIL"))
+        self.assertIn("1 missing", self.detail(res, "grid"))
+        self.assertNotIn("truncated", self.detail(res, "grid").split(":")[0])
+
     def test_an_answer_outside_the_plan_is_a_warning_not_a_failure(self):
         rows = self.rows()
         extra = copy.deepcopy(rows[0])

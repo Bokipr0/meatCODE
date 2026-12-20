@@ -325,6 +325,34 @@ class MainTests(Case):
         res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))
         self.assertEqual((res["skipped_by_status"], res["stats"]["answers_scored"]), ({"truncated": 1}, 1))
 
+    def test_an_answer_cut_off_even_after_its_re_ask_is_scored_on_its_partial_text_and_counted_per_cell(self):         # D56
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        rows = self.lines(run / "answers.jsonl")
+        cut = dict(rows[0], status="truncated", asks=1)
+        again = dict(rows[0], status="truncated", asks=2)
+        (run / "answers.jsonl").write_text("\n".join(json.dumps(r) for r in [cut, again] + rows[1:]) + "\n", encoding="utf-8")
+        rc, out, _ = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w)])
+        self.assertEqual(rc, 0)
+        res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual((res["skipped_by_status"], res["stats"]["answers_scored"]), ({}, 2))
+        cell = rows[0]["cell_id"]
+        self.assertEqual(res["stats"]["answers_cut_off_by_cell"], {cell: {"answers_scored": 2, "cut_off": 1}})
+        scored = {r["trace_id"]: r for r in self.lines(run / "scoring" / "scores.jsonl")}
+        self.assertTrue(scored[rows[0]["trace_id"]]["answer_cut_off"])
+        self.assertNotIn("answer_cut_off", scored[rows[1]["trace_id"]])
+        self.assertIn("cut off at the output cap even after their one re-ask", out)
+        self.assertIn("scores may be lower than complete answers would earn", out)
+
+    def test_a_cut_off_answer_whose_re_ask_has_not_happened_is_listed_not_scored(self):
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        rows = self.lines(run / "answers.jsonl")
+        rows[0]["status"] = "truncated"
+        rows[0]["asks"] = 1
+        (run / "answers.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w)])
+        res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual((res["skipped_by_status"], res["stats"]["answers_scored"], res["stats"]["answers_cut_off_by_cell"]), ({"truncated": 1}, 1, {}))
+
     def test_the_cap_stops_the_run_and_the_same_command_finishes_it(self):
         run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low,sonnet-5-5:high,opus-5-5:low")
         base = ["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "1"]
