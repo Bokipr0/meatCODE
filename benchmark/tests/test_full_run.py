@@ -333,6 +333,11 @@ class ReferenceStageTests(Case):
         self.assertEqual((res["references"], res["reference_hashes"]), ([], {}))
         rc, out, err = run(self.args("plan", "--no-references"))
         self.assertIn("no references (--no-references: the keyless core only)", out)
+        self.assertIn("assumed 23 calls", out)                                                         # the keyless core: no reference recipes, no references to build
+        self.assertNotIn("building the references", out)
+        rc, out, err = run(self.args("plan"))
+        self.assertIn("assumed 30 calls", out)
+        self.assertIn("building the references", out)
 
     def test_all_runs_the_stages_in_order_and_the_score_uses_the_frozen_references(self):
         rc, out, err = run(self.args("all", "--must-not-include", self.mni()))
@@ -382,6 +387,11 @@ class ReferenceStageTests(Case):
             persona_call = rf.call_args_list[1][0][0]
             self.assertEqual(persona_call[persona_call.index("--persona-file") + 1], str(self.sys))
 
+    def test_either_failed_reference_call_fails_the_stage(self):
+        for results in ([2, 0], [0, 2]):
+            with mock.patch.object(references, "main", side_effect=results), contextlib.redirect_stdout(io.StringIO()):
+                self.assertNotEqual(full_run.stage_references(full_run.Setup(full_run.build_parser().parse_args(self.args("references")))), 0)
+
     def test_a_failed_references_stage_stops_all_before_any_answer_is_asked(self):
         with mock.patch.object(references, "main", return_value=2), mock.patch.object(run_pilot, "main") as pilot:
             rc, out, err = run(self.args("all"))
@@ -398,6 +408,7 @@ class ReferenceStageTests(Case):
         bad.write_text("not json", encoding="utf-8")
         rc, out, err = run(self.args("preflight", "--must-not-include", str(bad)))
         self.assertIn("FAILED  must-not-include file", out)
+        self.assertIn("- the must-not-include file cannot be read", out)
         rc, out, err = run(self.args("preflight"))
         self.assertIn("no must-not-include file: QN-B3 reads unscorable on the trap questions", out)
         rc, out, err = run(self.args("preflight", "--no-references"))
@@ -407,8 +418,9 @@ class ReferenceStageTests(Case):
 class ProbesStageTests(Case):
     def test_the_probes_stage_runs_the_small_plan_without_source_texts_and_only_live_flags_when_live(self):
         run(self.args("answers"))
-        with mock.patch.object(probes, "main", return_value=0) as pr:
+        with mock.patch.object(probes, "main", return_value=0) as pr, mock.patch.object(full_run, "load_keys_file") as load:
             run(self.args("probes"))
+            load.assert_not_called()                                                                    # a dry run never reads the keys file
             argv = pr.call_args[0][0]
             self.assertEqual((argv[argv.index("--n") + 1], argv[argv.index("--bias-recipes") + 1], argv[argv.index("--max-cost") + 1]), ("20", "QL-S1,QL-S2,ST-S2,ST-S4", "6.0"))
             self.assertEqual(argv[argv.index("--answers") + 1], str(self.out))
@@ -419,6 +431,7 @@ class ProbesStageTests(Case):
             self.assertEqual((argv[argv.index("--n") + 1], argv[argv.index("--max-cost") + 1]), ("30", "9.0"))
             self.assertIn("--live", argv)
             self.assertIn("--confirm-spend", argv)
+            load.assert_called_once()
 
     def test_a_dry_probes_stage_writes_its_files_in_the_run_folder(self):
         run(self.args("answers"))
