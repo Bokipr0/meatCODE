@@ -1055,6 +1055,80 @@ class RefusalTests(CliCase):
         self.assertEqual(P.resolve_cap(False, 1.0), 1.0)
 
 
+PRO = "deepseek-ai/DeepSeek-V4-Pro-0813"
+
+
+class JudgeModelTests(CliCase):
+    """D51 item 8: the same plan with another judge checkpoint on the same answers, and one table of the two."""
+    PLAN = ("--n", "4", "--defects", "add_flattery", "--seed", "5")
+
+    def two_runs(self):
+        run, qf = self.make()
+        self.assertEqual(quiet(self.args(run, qf, *self.PLAN))[0], 0)
+        code, out, err = quiet(self.args(run, qf, *self.PLAN, "--judge-model", PRO))
+        self.assertEqual((code, err), (0, ""))
+        return run, qf, out
+
+    def test_another_judge_model_has_its_own_folder_the_same_draw_and_names_itself_in_the_report(self):
+        run, qf, out = self.two_runs()
+        a = json.loads((run / "probes" / "probes.json").read_text(encoding="utf-8"))
+        b = json.loads((run / "probes-deepseek-v4-pro-0813" / "probes.json").read_text(encoding="utf-8"))
+        self.assertEqual(a["judge"]["model"], judge_mod.DEFAULT_MODEL)
+        self.assertEqual(b["judge"]["model"], PRO)
+        self.assertEqual([i["trace_id"] for i in a["sample"]["items"]], [i["trace_id"] for i in b["sample"]["items"]])       # the draw does not depend on the judge
+        sent = {j["model_requested"] for j in lines(run / "probes-deepseek-v4-pro-0813" / "judge.jsonl")}
+        self.assertEqual(sent, {PRO})
+        self.assertEqual({j["model_requested"] for j in lines(run / "probes" / "judge.jsonl")}, {judge_mod.DEFAULT_MODEL})
+        self.assertIn(PRO, out)
+
+    def test_a_judge_model_name_that_is_not_owner_slash_name_is_refused_before_anything_runs(self):
+        run, qf = self.make()
+        code, out, err = quiet(self.args(run, qf, "--judge-model", "nonsense"))
+        self.assertEqual(code, 2)
+        self.assertIn("STOPPED", err)
+        self.assertFalse((run / "probes-nonsense").exists())
+
+    def test_the_table_puts_the_two_judges_side_by_side_and_names_no_winner(self):
+        run, qf, _ = self.two_runs()
+        code, out, err = quiet(["--compare", str(run / "probes"), str(run / "probes-deepseek-v4-pro-0813")])
+        self.assertEqual((code, err), (0, ""))
+        for needle in ("planted defects: catch rate", "padding: mean change", "order: share flipped", "cost, USD", "mean seconds a call", "DRY RUN"):
+            self.assertIn(needle, out)
+        self.assertNotRegex(out, FORBIDDEN_WORDS)
+        self.assertNotRegex(out.lower(), r"winner|better|best|recommend")
+        cmp = json.loads((run / "probes_compare.json").read_text(encoding="utf-8"))
+        self.assertEqual([j["model"] for j in cmp["judges"]], [judge_mod.DEFAULT_MODEL, PRO])
+        self.assertFalse(cmp["numbers_are_meaningful"])                                          # both were dry runs
+
+    def test_two_reports_on_different_samples_are_not_compared(self):
+        run, qf = self.make(cells=3, questions=2, reps=2)
+        quiet(self.args(run, qf, "--n", "4", "--defects", "add_flattery", "--seed", "5"))
+        quiet(self.args(run, qf, "--n", "4", "--defects", "add_flattery", "--seed", "6", "--out", str(run / "probes-other")))
+        code, out, err = quiet(["--compare", str(run / "probes"), str(run / "probes-other")])
+        self.assertEqual(code, 2)
+        self.assertIn("same sample", err)
+        self.assertEqual(quiet(["--compare", str(run / "probes"), str(run / "nope")])[0], 2)
+
+    def test_the_numbers_of_the_table_are_the_reports_numbers(self):
+        plan = P.Plan(defects=("add_flattery", "delete_claim"), padding=False)
+
+        def report(decide, model):
+            row, _ = run_one(ScriptJudge(decide), ONE_CLAIM, plan)
+            row.update(judge_calls=10, judge_asks=11, judge_seconds=50.0, judge_cost_usd=0.25)
+            return P.build_report([row], [{"trace_id": "t1", "cell": "c1", "question_id": "q1", "repetition": 1, "qtype": "AP"}], plan, mode="live",
+                                  n_requested=1, judge_model=model)
+        sees, blind_ = P.judge_summary(report(noticing, "m/a")), P.judge_summary(report(blind, "m/b"))
+        self.assertEqual((sees["catch_rate"], blind_["catch_rate"]), (1.0, 0.0))
+        self.assertEqual((sees["defects_caught"], blind_["defects_caught"]), (3, 0))
+        self.assertEqual((sees["mean_seconds_per_call"], sees["calls"], sees["cost_usd"]), (5.0, 10, 0.25))
+        self.assertEqual(blind_["cells_that_saw_nothing"], 3)
+        cmp = P.compare_reports(report(noticing, "m/a"), report(blind, "m/b"))
+        self.assertTrue(cmp["numbers_are_meaningful"])
+        text = P.format_comparison(cmp)
+        self.assertIn("1.000", text)
+        self.assertIn("0.000", text)
+
+
 class HygieneTests(unittest.TestCase):
     def test_the_console_table_has_no_verdict_wording_and_the_module_has_no_gate(self):
         rows = [{"trace_id": "a", "baseline": {"ST-S4": E(100.0), "ST-B5": E(100.0)}, "variants": {
