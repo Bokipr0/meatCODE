@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:58 UTC · Claude (Sonnet 5.5, advisory 2) · package lists the 20 Dec scheme PDFs, the judge/adapter/scoring code, the private audit and design notes, both prompt drafts and the run-1 questions (no keys file) · earlier: 2026-12-19 19:00 UTC · package lists the 19 Dec scheme PDFs and the type-tags workbook v0.1 · earlier: 2026-12-19 19:00 UTC · Claude (Fable 5.2) for Lior · paths follow the move of the originals into benchmark/; the package is now a snapshot of the folder
+# Last updated: 2026-12-20 10:34 UTC · Claude (Sonnet 5.5, advisory 2) · package also lists oracle-benchmark-path.patch (partial-corpus cell) · earlier: 2026-12-19 23:58 UTC · Claude (Sonnet 5.5, advisory 2) · package lists the 20 Dec scheme PDFs, the judge/adapter/scoring code, the private audit and design notes, both prompt drafts and the run-1 questions (no keys file) · earlier: 2026-12-19 19:00 UTC · package lists the 19 Dec scheme PDFs and the type-tags workbook v0.1 · earlier: 2026-12-19 19:00 UTC · Claude (Fable 5.2) for Lior · paths follow the move of the originals into benchmark/; the package is now a snapshot of the folder
 """Build the benchmark package: one zip holding every file of the Oracle benchmark, with 00_START_HERE.md on top.
 
     python3 -m benchmark.build_package            # from the meatCODE folder
@@ -78,6 +78,8 @@ FILES = [
     ("05_oracle_integration_D26", "server/oracle_answer_settings.py",
      "Env switches ORACLE_ANSWER_MODEL / _MAX_TOKENS / _TIMEOUT / _EFFORT for both Oracles (queued, not published)", False),
     ("05_oracle_integration_D26", "tests/test_oracle_answer_settings.py", "Tests of the switches", False),
+    ("05_oracle_integration_D26", "oracle-benchmark-path.patch",
+     "The queued server change (benchmark mode, both Oracles, partial-corpus cell with migration 0054 and pipeline/benchmark_corpus.py, 41 tests); one commit on origin/dev, not published until Lior runs push-kg", False),
     ("06_questions_PRIVATE", "benchmark/private/questions/MeatCODE Oracle Benchmark - User Question Inventory.xlsx",
      "Daniel's question inventory (export of 12 Dec). PRIVATE: question texts and asker names", True),
     ("07_blind_ab_test", "platform_docs/ORACLE_AB_TEST.md", "The blind A/B round as built and verified on staging", False),
