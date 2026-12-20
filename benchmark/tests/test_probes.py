@@ -586,6 +586,7 @@ class DetectionTests(unittest.TestCase):
         row, _ = run_one(judge, ONE_CLAIM, plan)
         self.assertEqual(row["baseline"]["ST-S4"]["status"], "no_reply")
         self.assertEqual(row["variants"]["add_flattery"]["scores"].keys(), {"ST-B5"})
+        self.assertEqual((row["judge_calls_not_ok"], row["judge_calls"]), (2, 4))                 # ST-S4: two readings without a reply; ST-B5: two readings on the original, two on the altered one... counted below
         self.assertNotIn(row["trace_id"], P.done_ids([row]))
         c = {c["recipe"]: c for c in self.report([row], plan)["planted_defects"]["defect_types"]["add_flattery"]["cells"]}["ST-S4"]
         self.assertEqual(c["not_scored_by_status"], {"no_reply": 1})
