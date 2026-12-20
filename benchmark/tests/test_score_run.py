@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · test: stored passages become source text · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/score_run.py (the whole-run scorer: worker pool, resume, spend cap, ST-S6 groups, the summary)
+# Last updated: 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40 tests: source text only with --source-texts · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · test: stored passages become source text · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/score_run.py (the whole-run scorer: worker pool, resume, spend cap, ST-S6 groups, the summary)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_score_run.py   (from anywhere)"""
 import contextlib
 import io
@@ -164,6 +164,20 @@ class MainTests(Case):
             self.assertNotIn(MARKER, text)
         for r in self.lines(sc / "scores.jsonl"):
             self.assertEqual(r["qtype"], "AP" if r["question_id"] == "sample-q1" else "TRAP")
+
+    def test_no_source_text_reaches_the_judge_unless_the_switch_is_on_d40(self):
+        run, q, w = self.make_run(reps=1, cells="oracle:classic-full")
+        for flag, expected in (([], "unscorable"), (["--source-texts"], "scored")):
+            out = self.d / ("out" + str(len(flag)))
+            rc, text, err = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--out", str(out), *flag])
+            self.assertEqual(rc, 0, err)
+            rows = self.lines(out / "scores.jsonl")
+            for r in rows:
+                for param in ("QN-S2a", "QN-S2b", "QN-S5", "QL-B3"):
+                    self.assertEqual(r["recipe_status"][param], expected, (flag, param))
+            sent = "\n".join(f.read_text(encoding="utf-8") for f in sorted((out / "raw").glob("*.request.json")))          # what the judge was really sent
+            self.assertTrue(sent)
+            self.assertEqual("Synthetic passage one" in sent, bool(flag))
 
     def test_st_s6_is_attached_to_every_repetition_but_counted_once_in_the_parameter_table(self):
         run, q, w = self.make_run()
