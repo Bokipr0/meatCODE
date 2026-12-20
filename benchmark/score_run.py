@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import sys
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -36,6 +37,7 @@ from .answer_store import latest_rows, read_jsonl      # the one reader of the a
 from .fakes import FakeDeepInfraServer, schema_reply
 
 DEFAULT_RULES = ("reading_line", "paraphrase_only")      # D38: the shared prompt states both
+PASSFAIL_PARAMS = tuple(sorted(p for p, r in recipes.RECIPES.items() if r.shape == "passfail"))   # D51: the pass/fail recipes: the two comparison views read them
 DEFAULT_MAX_COST = 18.0                                  # USD; D51: three passes on 195 answers is about 13.3 USD at the measured figures, so this is a stop for a runaway
 CLASS_TYPES = {"answerable": "AP", "trap": "TRAP"}
 
@@ -247,6 +249,44 @@ def run_stats(score_rows: list[dict[str, Any]], consistency_rows: list[dict[str,
             "flags_by_cell": flag_counts(score_rows, consistency_rows), "judge_host": host_stats(judge_rows), "judge_cost_usd": round(cost, 4)}
 
 
+def _fmt_index(block: Optional[dict[str, Any]]) -> str:
+    if not block or block.get("index") is None:
+        return "-"
+    return "%.1f [%.1f, %.1f]" % (block["index"], *block["interval_95"]) if block.get("interval_95") else "%.1f" % block["index"]
+
+
+def print_views(result: dict[str, Any]) -> None:
+    """D51: the four views side by side (Test 1 and Test 2 as defined, and the two comparison views at Test 2's weights) and one line saying
+    whether the order of the cells holds. It states no winner (open item 22)."""
+    order = result.get("view_order")
+    if not order:
+        return
+    print("\n%-40s %-22s %-22s %-22s %-22s" % ("four views (index, 95% interval)", "Test 1", "Test 2", "graded pass/fail", "without pass/fail"))
+    for cell, c in result["cells"].items():
+        v = c.get("views") or {}
+        print("%-40s %-22s %-22s %-22s %-22s" % (cell, _fmt_index(c["test1"]), _fmt_index(c["test2"]), _fmt_index((v.get("graded") or {}).get("test2")),
+                                                  _fmt_index((v.get("without_pass_fail") or {}).get("test2"))))
+    if order["same_order_in_all_views"]:
+        print("order of the cells: the same in all four views (%d cells compared)" % order["cells_compared"])
+    else:
+        print("order of the cells: NOT the same in all four views; ranks that differ (cell: test1/test2/graded/without pass-fail): %s" % "; ".join(
+            "%s: %s" % (c, "/".join(str(r[k]) for k in order["views"])) for c, r in sorted(order["cells_whose_rank_differs"].items())))
+
+
+def print_flags(flags_by_cell: dict[str, dict[str, Any]]) -> None:
+    """D51: marks per cell (how many recipe scores were built from fewer than three passes, needed a second ask, quoted a sentence that was not found, ...)."""
+    if not flags_by_cell:
+        return
+    short = {"single_pass": "1 pass", "two_pass": "2 passes", "retried": "retried", "quote_not_found": "quote not found", "schema_problem": "schema",
+             "flipped_between_passes": "flipped", "truncated": "cut off", "passes_far_apart": "far apart"}
+    print("\nmarks per cell (counts of recipe scores; they never change a score):")
+    for cell, c in flags_by_cell.items():
+        shown = ["%s %d" % (short[k], c[k]) for k in short if c.get(k)]
+        share = c.get("quote_not_found_mean_share")
+        print("  %-40s %4d scores · %s%s" % (cell, c["recipe_scores"], ", ".join(shown) or "no marks",
+                                              " · quote-not-found share %.1f%%" % (100 * share) if share is not None else ""))
+
+
 def print_summary(result: dict[str, Any], stats: dict[str, Any], skipped: dict[str, int], *, dry: bool) -> None:
     print("\n%-40s %7s %-26s %-26s %5s %5s %8s" % ("cell", "answers", "Test 1 (equal weights)", "Test 2 (Daniel's weights)", "rank1", "rank2", "missing"))
     fmt = lambda t: ("%.1f [%.1f, %.1f]" % (t["index"], *t["interval_95"]) if t.get("interval_95") else "%.1f" % t["index"]) if t.get("index") is not None else "-"   # noqa: E731
@@ -255,9 +295,17 @@ def print_summary(result: dict[str, Any], stats: dict[str, Any], skipped: dict[s
                                                       result["ranks"]["test2"].get(cell, "-"), c["answers_with_missing_scores"]))
     if result["rank_changes_test1_to_test2"]:
         print("rank changes Test 1 -> Test 2: %s" % json.dumps(result["rank_changes_test1_to_test2"]))
-    print("\njudge: %d calls, %d not ok, %d quote problem(s), %d schema problem(s), %d flipped verdict(s) between passes, $%.2f%s" % (
-        stats["judge_calls"], stats["judge_calls_not_ok"], stats["quote_problems"], stats["schema_problems"], stats["flipped_verdicts_between_passes"],
-        stats["judge_cost_usd"], " (DRY RUN: synthetic)" if dry else ""))
+    print_views(result)
+    print_flags(stats.get("flags_by_cell") or {})
+    print("\njudge: %d calls (%d asks, %d re-asked), %d not ok, %d quote problem(s), %d schema problem(s), %d flipped verdict(s) between passes, $%.2f%s" % (
+        stats["judge_calls"], stats.get("judge_asks", stats["judge_calls"]), stats.get("judge_calls_re_asked", 0), stats["judge_calls_not_ok"],
+        stats["quote_problems"], stats["schema_problems"], stats["flipped_verdicts_between_passes"], stats["judge_cost_usd"], " (DRY RUN: synthetic)" if dry else ""))
+    host = stats.get("judge_host") or {}
+    if host:
+        print("judge host: %s s a call (median %s, p95 %s) · %s HTTP 429 · model returned %s · cached prompt tokens %s" % (
+            host.get("latency_s_mean"), host.get("latency_s_median"), host.get("latency_s_p95"), host.get("http_429"),
+            json.dumps(host.get("model_returned")), "not reported" if host.get("cached_prompt_tokens") is None else "%d (%s of the prompt)" % (
+                host["cached_prompt_tokens"], host.get("cached_share"))))
     print("answers scored %d (error %d, recipe calls failed %d) · skipped by status %s · unscorable now %s" % (
         stats["answers_scored"], stats["answers_with_error"], stats["recipes_failed"], json.dumps(skipped) if skipped else "none",
         json.dumps(stats["unscorable_by_parameter"]) or "none"))
@@ -398,7 +446,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     rows = build_rows(score_rows, cons_rows)
     if table is not None and rows:
         try:
-            result = scoring.summarise(rows, table, types, rules=rules, references=references, run_id=run_id, bootstrap=args.bootstrap)
+            result = scoring.summarise(rows, table, types, rules=rules, references=references, run_id=run_id, bootstrap=args.bootstrap,
+                                       passfail_params=PASSFAIL_PARAMS)
         except scoring.ScoringError as exc:
             sys.stderr.write("STOPPED before the summary: %s\n" % exc)
             return 2
