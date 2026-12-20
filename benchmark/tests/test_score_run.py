@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/score_run.py (the whole-run scorer: worker pool, resume, spend cap, ST-S6 groups, the summary)
+# Last updated: 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · test: stored passages become source text · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/score_run.py (the whole-run scorer: worker pool, resume, spend cap, ST-S6 groups, the summary)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_score_run.py   (from anywhere)"""
 import contextlib
 import io
