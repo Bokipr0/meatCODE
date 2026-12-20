@@ -1,0 +1,260 @@
+# Last updated: 2026-12-20 11:05 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
+"""Run:  /usr/local/bin/python3 benchmark/tests/test_smoke.py   (from anywhere)"""
+import contextlib
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from benchmark import run_pilot, smoke
+from benchmark.answer_record import sha256_text
+
+MARKER = "QMARK-a synthetic question that must never reach a report"
+CELL = lambda spec: run_pilot.parse_cells(spec)[0]   # noqa: E731
+
+
+def quiet(argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = smoke.main(argv)
+    return rc, out.getvalue(), err.getvalue()
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.d, ignore_errors=True))
+
+    def raw(self, text="{}"):
+        p = self.d / "raw.json"
+        p.write_text(text, encoding="utf-8")
+        return str(p), sha256_text(text)
+
+    def rec(self, **kw):
+        path, digest = self.raw()
+        base = {"status": "ok", "answer_text": "x" * 300, "model_requested": "claude-sonnet-5-5", "model_returned": "claude-sonnet-5-5",
+                "usage": {"input_tokens": 10}, "cost_usd": {"total": 0.1}, "raw_paths": [path], "raw_sha256": [digest], "leak_flags": [],
+                "search_count_logged": 3, "search_count_billed": 3, "sources": [{"url": "u"}], "citations": [{"url": "u"}], "errors": [], "notes": [],
+                "settings": {}, "stop_reason": "end_turn"}
+        base.update(kw)
+        return base
+
+    def levels(self, rec, spec="sonnet-5-5:high"):
+        return {name: (level, detail) for name, level, detail in smoke.check_record(rec, CELL(spec))}
+
+
+class CheckRecordTests(Case):
+    def test_a_good_model_answer_passes_every_check(self):
+        checks = smoke.check_record(self.rec(), CELL("sonnet-5-5:high"))
+        self.assertEqual({lv for _, lv, _ in checks}, {smoke.PASS}, checks)
+        self.assertEqual(smoke.verdict_of(checks), smoke.PASS)
+
+    def test_a_failed_answer_fails_and_shows_the_reason_without_a_key(self):
+        lv = self.levels(self.rec(status="failed", answer_text="", errors=["HTTP 401: Incorrect API key provided: sk-abcdef123456789"]))
+        self.assertEqual((lv["answered"][0], lv["text"][0]), (smoke.FAIL, smoke.FAIL))
+        self.assertIn("HTTP 401", lv["answered"][1])
+        self.assertNotIn("abcdef123456789", lv["answered"][1])
+
+    def test_a_truncated_or_short_answer_only_warns(self):
+        lv = self.levels(self.rec(status="truncated", stop_reason="max_tokens", answer_text="short"))
+        self.assertEqual((lv["answered"][0], lv["text"][0]), (smoke.WARN, smoke.WARN))
+
+    def test_the_model_the_vendor_names_is_compared_with_the_one_asked_for(self):
+        self.assertEqual(self.levels(self.rec(model_returned="claude-sonnet-5-5-20261201"))["model"][0], smoke.PASS)   # a dated alias is fine
+        self.assertEqual(self.levels(self.rec(model_returned="other-model"))["model"][0], smoke.WARN)
+        self.assertEqual(self.levels(self.rec(model_returned=""))["model"][0], smoke.WARN)
+
+    def test_missing_usage_or_cost_warns(self):
+        self.assertEqual(self.levels(self.rec(usage={}))["usage"][0], smoke.WARN)
+        self.assertEqual(self.levels(self.rec(cost_usd={}))["usage"][0], smoke.WARN)
+
+    def test_the_raw_file_must_exist_and_match_its_hash(self):
+        self.assertEqual(self.levels(self.rec(raw_sha256=["0" * 64]))["raw record"][0], smoke.FAIL)
+        self.assertEqual(self.levels(self.rec(raw_paths=[str(self.d / "gone.json")]))["raw record"][0], smoke.FAIL)
+        self.assertEqual(self.levels(self.rec(raw_paths=[], raw_sha256=[]))["raw record"][0], smoke.WARN)
+        path, digest = self.raw()
+        self.assertEqual(self.levels(self.rec(raw_paths=[path, path], raw_sha256=[digest]))["raw record"][0], smoke.FAIL)   # a file without a hash
+
+    def test_reaching_our_own_site_is_a_fail(self):
+        lv = self.levels(self.rec(leak_flags=["meatcode :: https://example.org/x"]))
+        self.assertEqual(lv["own site"][0], smoke.FAIL)
+
+    def test_search_counts(self):
+        self.assertEqual(self.levels(self.rec(search_count_logged=0, search_count_billed=0))["search"][0], smoke.WARN)
+        self.assertEqual(self.levels(self.rec(search_count_billed=None))["search count"][0], smoke.WARN)
+        lv = self.levels(self.rec(search_count_billed=5))
+        self.assertEqual(lv["search count"][0], smoke.WARN)
+        self.assertIn("logged 3, billed 5", lv["search count"][1])
+
+    def test_sources_and_citations(self):
+        lv = self.levels(self.rec(sources=[], citations=[]))
+        self.assertEqual((lv["sources"][0], lv["citations"][0]), (smoke.WARN, smoke.WARN))
+
+    def test_oracle_cells_have_no_search_checks_and_show_their_corpus(self):
+        corpus = {"corpus_id": "classic-partial", "papers": 172, "excluded_papers": 61, "manifest_sha256": "6c4e3f21d6cafc18" + "0" * 48}
+        lv = self.levels(self.rec(settings={"corpus": corpus}), "oracle:classic-partial")
+        self.assertNotIn("search", lv)
+        self.assertNotIn("own site", lv)                                   # the leak check asks about a model's web search, not about our own pool
+        self.assertEqual(lv["corpus"], (smoke.PASS, "172 papers listed, 61 excluded, manifest 6c4e3f21d6cafc18"))
+        self.assertEqual(self.levels(self.rec(), "oracle:classic-partial")["corpus"][0], smoke.FAIL)    # the partial pool must be shown
+        self.assertEqual(self.levels(self.rec(), "oracle:classic-full")["corpus"][0], smoke.WARN)
+        self.assertNotIn("corpus", self.levels(self.rec(), "oracle:graph"))
+
+    def test_the_known_partial_cell_stop_is_named_in_the_reason(self):
+        lv = self.levels(self.rec(status="failed", errors=["HTTP 501: not available"]), "oracle:classic-partial")
+        self.assertIn("M3", lv["answered"][1])
+        self.assertNotIn("M3", self.levels(self.rec(status="failed", errors=["HTTP 501: not available"]), "oracle:graph")["answered"][1])
+
+    def test_one_fail_makes_the_cell_fail_and_a_warn_makes_it_warn(self):
+        self.assertEqual(smoke.verdict_of([("a", smoke.PASS, ""), ("b", smoke.WARN, "")]), smoke.WARN)
+        self.assertEqual(smoke.verdict_of([("a", smoke.WARN, ""), ("b", smoke.FAIL, "")]), smoke.FAIL)
+
+
+class HelperTests(Case):
+    def test_redact_hides_key_like_text_and_keeps_ordinary_text(self):
+        text = "Bearer abcdef123456 and sk-proj-AbCd123456 and AIzaSyA1234567890 and 0123456789abcdef0123456789abcdef01 but a plain sentence stays"
+        out = smoke.redact(text)
+        for secret in ("abcdef123456", "AbCd123456", "SyA1234567890", "0123456789abcdef0123456789abcdef01"):
+            self.assertNotIn(secret, out)
+        self.assertIn("but a plain sentence stays", out)
+        self.assertEqual(smoke.redact("The model gpt-6.2-sol answered with HTTP 429."), "The model gpt-6.2-sol answered with HTTP 429.")
+
+    def test_a_cell_with_no_record_fails_with_the_reason_the_family_stopped(self):
+        pairs = list(zip(["sonnet-5-5:high", "oracle:graph"], run_pilot.parse_cells("sonnet-5-5:high,oracle:graph")))
+        reports = smoke.build_cell_reports(pairs, {}, {"oracle": "STOPPED: the Oracle does not answer"})
+        self.assertEqual([r.verdict for r in reports], [smoke.FAIL, smoke.FAIL])
+        self.assertIn("the Oracle does not answer", reports[1].checks[0][2])
+        self.assertIn("no record", reports[0].checks[0][2])
+
+    def test_the_projection_prices_only_cells_that_reported_a_cost(self):
+        reports = [smoke.CellReport("a", "x", facts={"cost_usd": 0.5}), smoke.CellReport("b", "x", facts={"cost_usd": 1.5}),
+                   smoke.CellReport("c", "x", facts={"cost_usd": None})]
+        p = smoke.project_cost(reports, {"a": 1.0, "b": 1.0, "c": 9.0}, 5, 3)
+        self.assertEqual((p["cells_priced"], p["cells_not_priced"], p["full_run_answers"]), (2, 1, 45))
+        self.assertEqual((p["one_question_all_cells_usd"], p["full_run_usd_from_this_sample"], p["full_run_usd_by_the_17_dec_estimate"]), (2.0, 30.0, 30.0))
+
+    def test_pick_question(self):
+        f = self.d / "q.jsonl"
+        f.write_text('{"id": "a", "text": "one"}\n\n{"id": "b", "text": "two", "class": "trap"}\n', encoding="utf-8")
+        self.assertEqual(smoke.pick_question(str(f), None)["id"], "a")
+        self.assertEqual(smoke.pick_question(str(f), "b")["text"], "two")
+        with self.assertRaisesRegex(ValueError, "no question with id 'zz'.*a, b"):
+            smoke.pick_question(str(f), "zz")
+        self.assertEqual(smoke.pick_question(None, None)["id"], "sample-q1")
+
+    def test_read_records_keeps_the_last_line_of_a_cell_and_only_this_run_and_question(self):
+        f = self.d / "answers.jsonl"
+        rows = [{"run_id": "r", "question_id": "q", "cell_id": "c1", "status": "failed"}, {"run_id": "r", "question_id": "q", "cell_id": "c1", "status": "ok"},
+                {"run_id": "other", "question_id": "q", "cell_id": "c2"}, {"run_id": "r", "question_id": "q2", "cell_id": "c3"}]
+        f.write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n", encoding="utf-8")
+        got = smoke.read_records(f, "r", "q")
+        self.assertEqual({k: v["status"] for k, v in got.items()}, {"c1": "ok"})
+
+    def test_pick_answer_prefers_a_model_answer_with_sources(self):
+        recs = {"m1": {"status": "ok", "arm": "meatcode", "answer_text": "a", "sources": [1], "cell_id": "m1"},
+                "x1": {"status": "ok", "arm": "models", "answer_text": "a", "sources": [], "cell_id": "x1"},
+                "x2": {"status": "ok", "arm": "models", "answer_text": "a", "sources": [1], "cell_id": "x2"},
+                "bad": {"status": "failed", "arm": "models", "answer_text": "a", "sources": [1], "cell_id": "bad"}}
+        self.assertEqual(smoke.pick_answer(recs)["cell_id"], "x2")
+        self.assertIsNone(smoke.pick_answer({"bad": recs["bad"]}))
+
+    def test_run_family_turns_a_crash_into_a_result_and_hides_keys(self):
+        def crash(argv):
+            print("log line with Bearer abcdef123456789")
+            raise RuntimeError("boom")
+        with mock.patch.object(smoke.run_pilot, "main", crash):
+            rc, out, err = smoke.run_family(["--x"])
+        self.assertEqual(rc, 99)
+        self.assertIn("RuntimeError: boom", err)
+        self.assertNotIn("abcdef123456789", out)
+
+
+class MainTests(Case):
+    def questions(self):
+        f = self.d / "q.jsonl"
+        f.write_text(json.dumps({"id": "inv-x", "text": MARKER, "class": "answerable"}) + "\n", encoding="utf-8")
+        return str(f)
+
+    def test_the_dry_run_covers_all_13_cells_the_judge_and_the_recipes_and_leaks_no_question_text(self):
+        out = self.d / "out"
+        rc, stdout, stderr = quiet(["--out", str(out), "--run-id", "bm-smoke-t", "--questions", self.questions(), "--question-id", "inv-x", "--score"])
+        self.assertEqual((rc, stderr), (0, ""), stdout)
+        report = json.loads((out / "smoke_report.json").read_text(encoding="utf-8"))
+        self.assertEqual((report["mode"], report["question_id"], len(report["cells"])), ("dry", "inv-x", 13))
+        self.assertNotEqual(report["verdict"], smoke.FAIL)
+        self.assertEqual({c["family"] for c in report["cells"]}, set(smoke.FAMILIES))
+        self.assertEqual(set(report["stages"]), {"judge", "recipes"})
+        self.assertEqual(report["stages"]["recipes"]["data"]["cell_scored"].split(":")[0], "models")
+        self.assertEqual(report["projection"]["full_run_answers"], 195)
+        for text in (json.dumps(report), stdout):
+            self.assertNotIn(MARKER, text)
+        self.assertEqual(len((out / "answers.jsonl").read_text(encoding="utf-8").splitlines()), 13)
+        self.assertTrue(all((out / ("smoke_%s.log" % f)).exists() for f in smoke.FAMILIES))
+
+    def test_a_family_that_crashes_does_not_hide_the_others(self):
+        real = run_pilot.main
+
+        def flaky(argv):
+            if "gpt-6.2-sol:low,gpt-6.2-sol:high" in argv:
+                raise RuntimeError("the OpenAI adapter exploded")
+            return real(argv)
+        out = self.d / "out"
+        with mock.patch.object(smoke.run_pilot, "main", flaky):
+            rc, stdout, _ = quiet(["--out", str(out), "--run-id", "bm-smoke-t"])
+        self.assertEqual(rc, 1)
+        report = json.loads((out / "smoke_report.json").read_text(encoding="utf-8"))
+        by = {c["cell"]: c for c in report["cells"]}
+        openai = [c for c in report["cells"] if c["family"] == "openai"]
+        self.assertEqual([c["verdict"] for c in openai], [smoke.FAIL, smoke.FAIL])
+        self.assertIn("the OpenAI adapter exploded", openai[0]["checks"][0]["detail"])
+        self.assertTrue(all(c["verdict"] != smoke.FAIL for c in report["cells"] if c["family"] != "openai"), by)
+        self.assertEqual(report["verdict"], smoke.FAIL)
+
+    def test_a_rerun_with_the_same_run_id_asks_nothing_again(self):
+        out = self.d / "out"
+        quiet(["--out", str(out), "--run-id", "bm-smoke-t", "--only", "anthropic"])
+        before = (out / "answers.jsonl").read_text(encoding="utf-8")
+        rc, _, _ = quiet(["--out", str(out), "--run-id", "bm-smoke-t", "--only", "anthropic"])
+        self.assertEqual(rc, 0)
+        self.assertEqual((out / "answers.jsonl").read_text(encoding="utf-8"), before)
+
+    def test_only_selects_families_and_the_judge(self):
+        out = self.d / "out"
+        rc, _, _ = quiet(["--out", str(out), "--only", "google,judge"])
+        report = json.loads((out / "smoke_report.json").read_text(encoding="utf-8"))
+        self.assertEqual((rc, {c["family"] for c in report["cells"]}, set(report["stages"])), (0, {"google"}, {"judge"}))
+
+    def test_refusals(self):
+        self.assertEqual(quiet(["--live", "--out", str(self.d / "o1"), "--questions", self.questions()])[0], 2)             # no --confirm-spend
+        self.assertEqual(quiet(["--live", "--confirm-spend", "--out", str(self.d / "o2")])[0], 2)                         # no questions file
+        self.assertEqual(quiet(["--only", "nope", "--out", str(self.d / "o3")])[0], 2)
+        self.assertEqual(quiet(["--score", "--only", "anthropic", "--out", str(self.d / "o4")])[0], 2)                    # recipes need the judge
+        self.assertEqual(quiet(["--question-id", "zz", "--questions", self.questions(), "--out", str(self.d / "o5")])[0], 2)
+
+    def test_a_live_run_with_missing_keys_stops_before_any_call_and_prints_names_only(self):
+        out = self.d / "out"
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(smoke.run_pilot, "main") as pilot:
+            rc, stdout, stderr = quiet(["--live", "--confirm-spend", "--out", str(out), "--questions", self.questions(), "--oracle-env", str(self.d / "none.env")])
+        self.assertEqual(rc, 2)
+        pilot.assert_not_called()
+        self.assertFalse((out / "answers.jsonl").exists())
+        self.assertIn("MISSING  ANTHROPIC_API_KEY", stdout)
+        self.assertIn("MISSING  BENCHMARK_OPENAI_API_KEY or OPENAI_API_KEY", stdout)
+        self.assertIn("STOPPED before any call", stderr)
+
+    def test_the_stage_without_an_answer_fails_instead_of_scoring_nothing(self):
+        import contextlib as cl
+        with cl.ExitStack() as stack:
+            checks, _ = smoke.score_stage(False, self.d, stack, None, question="q", qtype="AP", persona="", run_id="r")
+        self.assertEqual(checks[0][1], smoke.FAIL)
+
+
+if __name__ == "__main__":
+    unittest.main()
