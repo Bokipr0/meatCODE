@@ -34,7 +34,7 @@ from typing import Any, Optional
 
 from . import judge as judge_mod
 from . import report as report_mod
-from . import connect as connect_mod, lanes as lanes_mod, model_note, probes as probes_mod, references as refs_mod, run_check, run_pilot, score_run
+from . import connect as connect_mod, lanes as lanes_mod, model_note, probes as probes_mod, references as refs_mod, run_check, run_pilot, score_run, sheet_sync
 from .oracle_adapter import (OracleClient, OracleError, OracleCell, load_run_env, parse_env_text, preflight as oracle_preflight)
 from .fakes import FakeOracleServer
 
@@ -182,6 +182,12 @@ def stage_plan(s: Setup) -> int:
         lanes_mod.fmt_duration(wall), "" if serial else " (one answer after another: about %s)" % lanes_mod.fmt_duration(proj["serial_s"]), lat_from,
         s.args.time_limit_min, "within" if wall <= limit_s else "OVER (use more lanes, or read the smoke test's real latencies first)"))
     judge_calls = est["answers"] * judge_calls_per_answer(s.use_references)
+    mode = s.args.sheet
+    configured = bool(os.environ.get(sheet_sync.ENV_ID, "").strip())
+    print("  live sheet: %s" % ("off (--sheet off)" if mode == "off" else
+                                "not configured (BENCHMARK_SHEET_ID is empty): the answers file is the only record" if not configured else
+                                "on: a row per answer while the lanes answer (tabs %s-answers and %s-lanes)" % (s.run_id, s.run_id) if (s.live or mode == "on")
+                                else "configured, but a dry run does not write to it (--sheet on does)"))
     print("  judge stage about %d calls · %d workers · about %s (assumed %d s a call; the smoke test measures it)" % (
         judge_calls, s.args.workers, lanes_mod.fmt_duration(judge_calls * JUDGE_ASSUMED_CALL_S / max(1, s.args.workers)), int(JUDGE_ASSUMED_CALL_S)))
     return 0
@@ -207,6 +213,12 @@ def stage_preflight(s: Setup) -> int:
             problems.append("%s file not found: %s" % (label, path))
     with contextlib.ExitStack() as stack:                       # D44: every lane proves its connection with free listing calls, before any answer
         lane_checks = connect_mod.check_lanes(s.cells, live=s.live, stack=stack, judge=True)
+    if a.sheet != "off":
+        sheet_check = connect_mod.check_sheet(live=s.live)
+        if sheet_check is not None:
+            lane_checks.append(sheet_check)
+        elif a.sheet == "on":
+            problems.append("--sheet on, but BENCHMARK_SHEET_ID is not set")
     for lc in lane_checks:
         for name, level, detail in lc.checks:
             print("  %-7s lane %s · %s: %s" % ("ok" if level == connect_mod.PASS else level, lc.lane, name, detail))
@@ -311,7 +323,7 @@ def pilot_argv(s: Setup) -> list[str]:
             "--repetitions", str(s.repetitions), "--max-answers", str(a.max_answers if a.max_answers else s.grid), "--oracle-env", a.oracle_env]
     if not a.langfuse:
         argv.append("--no-langfuse")
-    argv += ["--lanes", str(a.lanes)] + (["--split-oracle"] if a.split_oracle else [])
+    argv += ["--lanes", str(a.lanes)] + (["--split-oracle"] if a.split_oracle else []) + ["--sheet", a.sheet]
     cap = answers_cap(s)
     if cap is not None:
         argv += ["--max-cost", str(cap)]
@@ -410,6 +422,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--workers", type=int, default=DEFAULT_JUDGE_WORKERS, help="parallel judge calls in the score stage and the probes (1 to 16)")
     ap.add_argument("--lanes", default="auto", help="answers stage (D44): auto = one sequential lane per provider and model, all at the same time (default); "
                     "1 = one answer after another; N = the lanes, at most N at once")
+    ap.add_argument("--sheet", choices=("auto", "on", "off"), default="auto", help="answers stage (D45): the live Google Sheet; auto = on for a live run when "
+                    "BENCHMARK_SHEET_ID is set (a dry run never writes to the real sheet); on = also for a dry run; off = never")
     ap.add_argument("--split-oracle", action="store_true", help="answers stage: the graph cell on its own lane (only if the smoke test shows one Oracle lane is too slow)")
     ap.add_argument("--answers-max-cost", type=float, default=None, help="USD cap of the answers stage (default live: 1.5 x the plan's estimate): no lane starts "
                     "a new answer once it is reached")

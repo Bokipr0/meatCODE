@@ -17,7 +17,7 @@ import contextlib
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from . import judge as judge_mod
+from . import judge as judge_mod, sheet_sync
 from .fakes import FakeDeepInfraServer
 from .lanes import is_oracle_lane, lane_layout
 from .redact import redact
@@ -107,6 +107,25 @@ def check_judge(live: bool, config: Optional[judge_mod.JudgeConfig] = None, stac
                         else "judge model %s is not in DeepInfra's model list any more" % cfg.model))
     lane.checks.append(("key", WARN, "not tested here (the public list needs no key): the smoke test's judge stage makes the first call with it"))
     return lane
+
+
+def check_sheet(live: bool, env: Optional[dict[str, str]] = None) -> Optional[LaneCheck]:
+    """The live Google Sheet (D45): free (one token, one metadata read, no row written). None in a dry run with no sheet configured.
+    A sheet that is configured but cannot work is a FAIL when live, so it is fixed before any money is spent (`--sheet off` skips it)."""
+    lc = LaneCheck("sheet:google")
+    if not live:
+        try:
+            cfg = sheet_sync.config_from_env(env)
+        except sheet_sync.SheetError as exc:
+            lc.checks.append(("sheet", WARN, exc.message))
+            return lc
+        if cfg is None:
+            return None
+        lc.checks.append(("sheet", PASS, "configured; not tested in a dry run (a dry run never writes to the real sheet unless --sheet on)"))
+        return lc
+    level, name, detail = sheet_sync.check(env)
+    lc.checks.append((name, {"pass": PASS, "warn": WARN}.get(level, FAIL), detail))
+    return lc
 
 
 def check_lanes(cells: list[Any], *, live: bool, stack: contextlib.ExitStack, judge: bool = True,
