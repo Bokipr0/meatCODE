@@ -107,7 +107,7 @@ class SafetyTests(Case):
             self.assertEqual("--no-langfuse" in pilot.call_args[0][0], want_flag, extra)
 
     def test_the_preflight_asks_for_the_langfuse_names_unless_switched_off(self):
-        names = lambda out: [l for l in out.splitlines() if "LANGFUSE_" in l]          # noqa: E731
+        names = lambda out: [l for l in out.splitlines() if l.strip().startswith("MISSING") and "LANGFUSE_" in l]          # noqa: E731
         self.assertEqual(len(names(run(self.args("preflight"), env={})[1])), 3)
         self.assertEqual(names(run(self.args("preflight", "--no-langfuse"), env={})[1]), [])
 
@@ -134,7 +134,8 @@ class KeysFileTests(Case):
     def test_a_live_preflight_loads_the_file_and_prints_the_count_but_never_a_value(self):
         self.keys.write_text("ANTHROPIC_API_KEY=SECRETVALUE-aaaa1111\nBENCHMARK_DEEPINFRA_API_KEY=SECRETVALUE-bbbb2222\n", encoding="utf-8")
         with mock.patch.object(full_run.connect_mod, "check_lanes", return_value=[]):         # a live check would reach the network
-            rc, out, err = run(self.args("preflight", "--live", "--confirm-spend", cells="sonnet-5-5:low"), env={"PATH": os.environ.get("PATH", "")})
+            rc, out, err = run(self.args("preflight", "--live", "--confirm-spend", "--no-langfuse", cells="sonnet-5-5:low"),
+                                  env={"PATH": os.environ.get("PATH", "")})
         self.assertEqual(rc, 0, out)
         self.assertIn("2 name(s) loaded", out)
         self.assertIn("set     ANTHROPIC_API_KEY", out)
