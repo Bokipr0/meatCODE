@@ -1,0 +1,28 @@
+_Last updated: 2026-12-20 15:02 UTC · Claude (Sonnet 5.5, advisory) · NEW: one-page guide to launching the smoke test_
+
+# Smoke test: one page
+
+**What it does.** Asks ONE question to every model at the same time (the six lanes the real run will use), runs the judge, and scores one answer. It checks that the wiring works, not that the answers are good. **About 15 minutes, about 2 USD.** Langfuse tracing is on.
+
+**Already done and tested (nothing to do):** the four vendor keys and the Langfuse keys are in `benchmark/private/benchmark_keys.env`; the judge key answered a real call; the Langfuse project accepted a test trace; Anthropic, OpenAI and Google accepted their keys.
+
+## Steps
+
+1. **Open the folder** in Finder: `Documents/Claude/Projects/Claude Database/meatCODE/benchmark/tools/`
+2. **Only if you want the 3 MeatCODE cells tested too:** double-click `run_oracle_local.command` and **leave its window open**. It checks the network first.
+   - If it prints *"the dev database does not answer on port 5432"*, this network blocks the database. Close it and go to step 3 (the 10 model cells and the judge are still tested). Tell Claude; the MeatCODE cells are solved separately.
+3. **Double-click `run_smoke.command`.** (First time only, macOS may block it: right-click it, choose Open, then Open again.) It says whether the Oracle is running, then waits: **press Enter** to start.
+4. **Wait about 15 minutes** and do not close the window. Lines print as each model answers.
+5. **Read the last result line:** `SMOKE RESULT: pass` or `warn` is fine (warnings are things to look at, not failures). `FAIL` means something is wrong: copy the lines marked FAIL to Claude.
+6. **Check Langfuse:** open https://cloud.langfuse.com, project *My Project*, *Tracing*. You should see one trace per answer.
+7. Press Enter to close the window.
+
+## If something goes wrong
+
+- **Stop at any time:** Ctrl+C in the window. Nothing is lost; answers already made are kept.
+- **A key problem:** the line names the vendor; send it to Claude (never paste a key into a chat or a file outside `benchmark_keys.env`).
+- **"langfuse package not installed":** in a Terminal run `/usr/local/bin/python3 -m pip install --user langfuse`.
+
+## After a clean smoke test
+
+Next are the plan and the real run (about 39 USD, about 1 h 30 min of answers plus the judge). Claude will give you the two commands; the real run only starts when you start it.
