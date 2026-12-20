@@ -134,7 +134,8 @@ class PlanAndPreflight(Setup):
         self.assertIn("(one answer after another: about", out)
         self.assertIn("limit 120 min: within", out)
         self.assertIn("assumed (no measurement)", out)
-        self.assertIn("judge stage about", out)
+        self.assertIn("judge stage: THREE passes", out)                     # D51: forward, reversed, shuffled
+        self.assertIn("8,775 requests (195 answers x 45 calls)", out)
         self.assertIn("16 workers", out)                                    # D50: score_run's maximum
         self.assertIn("43 s a call", out)
         for lane in ("google:gemini-4-carbon:low", "google:gemini-4-carbon:high"):            # D50: Carbon on two lanes
