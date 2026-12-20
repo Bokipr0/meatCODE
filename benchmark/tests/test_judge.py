@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 16:50 UTC · Claude (Sonnet 5.5, advisory 2) · D50: the judge's token cap is 24,000 · earlier 2026-12-19 23:41 UTC · Claude (Sonnet 5.5, advisory) · default model is V4.1 Flash · earlier 2026-12-19 23:18 UTC: compare-effort tests · earlier 2026-12-19 22:57 UTC: NEW: tests for the DeepSeek judge through DeepInfra (benchmark/judge.py) against a fake local server; no network, no cost
+# Last updated: 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: the judge's token cap is 24,000 · earlier 2026-12-19 23:41 UTC · Claude (Sonnet 5.5, advisory) · default model is V4.1 Flash · earlier 2026-12-19 23:18 UTC: compare-effort tests · earlier 2026-12-19 22:57 UTC: NEW: tests for the DeepSeek judge through DeepInfra (benchmark/judge.py) against a fake local server; no network, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_judge.py   (from anywhere)"""
 import contextlib
 import io
