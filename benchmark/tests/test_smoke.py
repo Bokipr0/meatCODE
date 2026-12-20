@@ -235,7 +235,8 @@ class StoreStageTests(Case):
         st = report["stages"]["store"]
         self.assertEqual({c["level"] for c in st["checks"]}, {"pass"}, st["checks"])
         self.assertEqual(st["data"]["answers"], 13)
-        self.assertEqual(sorted(st["data"]["by_lane"]), sorted(smoke.lanes_mod.lane_layout(self.cells())))
+        want = sorted(k if k != "google:gemini-4-carbon:high" else k + ":" + QID for k in smoke.lanes_mod.lane_layout(self.cells()))      # D57: Carbon high is one lane per question
+        self.assertEqual(sorted(st["data"]["by_lane"]), want)
         self.assertTrue((out / "answers.sqlite").is_file())
         t = report["projection"]["time"]
         self.assertEqual((len(t["lanes"]), t["limit_min"]), (7, 120))

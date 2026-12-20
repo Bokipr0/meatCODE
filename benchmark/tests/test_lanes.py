@@ -64,24 +64,51 @@ class Layout(unittest.TestCase):
             if not isinstance(c, lanes.OracleCell):
                 self.assertEqual(lanes.provider_of_lane(lanes.lane_of(c)), lanes.provider_lane(c))
 
-    def test_the_two_carbon_lanes_are_cut_in_the_plans_order_and_split_oracle_does_not_change_them(self):
+    CARBON_HIGH = "google:gemini-4-carbon:high"
+
+    def test_carbon_low_is_one_lane_and_carbon_high_is_one_lane_per_question_in_the_plans_order(self):      # D50 + D57 (Lior): five lanes in the full run
         plan = make_plan()
         parts = lanes.split(plan)
-        for level in ("low", "high"):
-            lane = "google:gemini-4-carbon:" + level
-            self.assertEqual(parts[lane], [t for t in plan if t[1].cell == "models:google:gemini-4-carbon:" + level])
-            self.assertEqual(len(parts[lane]), len(Q) * 2)
+        self.assertEqual(parts["google:gemini-4-carbon:low"], [t for t in plan if t[1].cell == "models:google:gemini-4-carbon:low"])
+        self.assertEqual(len(parts["google:gemini-4-carbon:low"]), len(Q) * 2)
+        self.assertNotIn(self.CARBON_HIGH, parts)                               # the high cell has no lane of its own as a whole any more
+        for q in Q:
+            lane = "%s:%s" % (self.CARBON_HIGH, q["id"])
+            self.assertEqual(parts[lane], [t for t in plan if t[1].cell == "models:google:gemini-4-carbon:high" and t[0]["id"] == q["id"]])
+            self.assertEqual([t[2] for t in parts[lane]], [1, 2])               # all repetitions of ONE question stay together, round 1 first
+        self.assertEqual(len(parts), 6 + len(Q))                                # the six other lanes (low, hydrogen, sonnet, opus, gpt, oracle) + one per question
         apart = lanes.split(plan, split_oracle=True)
-        for level in ("low", "high"):
-            self.assertEqual(apart["google:gemini-4-carbon:" + level], parts["google:gemini-4-carbon:" + level])
+        for lane in [k for k in parts if "carbon" in k]:
+            self.assertEqual(apart[lane], parts[lane])                           # split_oracle does not touch them
         self.assertEqual(lanes.split(plan, serial=True).keys(), {lanes.SERIAL_LANE})       # --lanes 1 is still one lane for everything
+
+    def test_only_the_carbon_high_lane_is_cut_by_question(self):                  # D57: "the Carbon low lane and the other lanes unchanged"
+        self.assertEqual(lanes.SPLIT_BY_QUESTION, (self.CARBON_HIGH,))
+        parts = lanes.split(make_plan())
+        for lane, tasks in parts.items():
+            if lane.startswith(self.CARBON_HIGH + ":"):
+                self.assertEqual(len({t[0]["id"] for t in tasks}), 1, lane)
+            else:
+                self.assertEqual(len({t[0]["id"] for t in tasks}), len(Q), lane)    # every other lane holds all the questions
+
+    def test_lane_of_takes_a_question_only_for_the_cut_lane_and_a_task_knows_its_own_lane(self):
+        high = next(c for c in CELLS if c.cell == "models:google:gemini-4-carbon:high")
+        low = next(c for c in CELLS if c.cell == "models:google:gemini-4-carbon:low")
+        self.assertEqual(lanes.lane_of(high), self.CARBON_HIGH)                  # without a question: the lane of the cell as a whole (what key and connection checks group by)
+        self.assertEqual(lanes.lane_of(high, question_id="QL-S1"), self.CARBON_HIGH + ":QL-S1")
+        self.assertEqual(lanes.lane_of(low, question_id="QL-S1"), "google:gemini-4-carbon:low")
+        for c in CELLS:
+            if c not in (high,):
+                self.assertEqual(lanes.lane_of(c, question_id="QL-S1"), lanes.lane_of(c))
+        self.assertEqual(lanes.lane_of_task(({"id": "QL-S1", "text": "t"}, high, 3)), self.CARBON_HIGH + ":QL-S1")
+        self.assertEqual(lanes.provider_of_lane(self.CARBON_HIGH + ":QL-S1"), "google:gemini-4-carbon")      # still one key, one provider
 
     def test_split_keeps_the_plans_order_inside_each_lane(self):
         plan = make_plan()
         parts = lanes.split(plan)
         self.assertEqual(sum(len(v) for v in parts.values()), len(plan))
         for lane, tasks in parts.items():
-            self.assertEqual(tasks, [t for t in plan if lanes.lane_of(t[1]) == lane])
+            self.assertEqual(tasks, [t for t in plan if lanes.lane_of_task(t) == lane])
 
     def test_split_oracle_gives_the_graph_cell_its_own_lane(self):
         layout = lanes.lane_layout(CELLS, split_oracle=True)
@@ -143,12 +170,12 @@ class Running(unittest.TestCase):
         self.assertEqual(sum(st["planned"] for st in summary["lanes"].values()), len(plan))
 
     def test_the_lanes_really_run_at_the_same_time(self):
-        barrier = threading.Barrier(7, timeout=10)            # passes only if all seven lanes (D50: Carbon low and high apart) are inside `execute` together
+        barrier = threading.Barrier(6 + len(Q), timeout=10)   # passes only if every lane (D50: Carbon low apart; D57: Carbon high one lane per question) is inside `execute` together
         first = set()
         lock = threading.Lock()
 
         def execute(task):
-            lane = lanes.lane_of(task[1])
+            lane = lanes.lane_of_task(task)
             with lock:
                 fresh = lane not in first
                 first.add(lane)
@@ -157,13 +184,13 @@ class Running(unittest.TestCase):
             return ok()
         summary, seen = self.run_it(execute)
         self.assertEqual(summary["failed"], 0)
-        self.assertEqual(len(first), 7)
+        self.assertEqual(len(first), 6 + len(Q))
 
     def test_a_lane_never_runs_two_answers_at_once(self):
         inflight, peak, lock = defaultdict(int), defaultdict(int), threading.Lock()
 
         def execute(task):
-            lane = lanes.lane_of(task[1])
+            lane = lanes.lane_of_task(task)
             with lock:
                 inflight[lane] += 1
                 peak[lane] = max(peak[lane], inflight[lane])
@@ -328,7 +355,7 @@ class Stopping(unittest.TestCase):
         summary = lanes.run_lanes(lanes.split(make_plan()), execute=lambda t: (time.sleep(0.002), ok(0.1))[1], deliver=seen.append, budget=budget)
         self.assertTrue(summary["budget_stopped"])
         self.assertGreaterEqual(budget.spent, 0.5)
-        self.assertLessEqual(budget.spent, 0.5 + 0.1 * 6 + 1e-9)               # at most one answer per lane was in flight
+        self.assertLessEqual(budget.spent, 0.5 + 0.1 * (6 + len(Q) - 1) + 1e-9)   # at most one answer per lane was in flight (7 lanes, Carbon high cut into one per question)
         self.assertLess(len(seen), len(make_plan()))
         self.assertEqual(sum(st["delivered"] + st["skipped"] for st in summary["lanes"].values()), len(make_plan()))
 
@@ -389,7 +416,9 @@ class PilotIntegration(unittest.TestCase):
         self.assertEqual({r["trace_id"] for r in a.rows()}, {r["trace_id"] for r in b.rows()})
         self.assertEqual(len(b.rows()), len({r["trace_id"] for r in b.rows()}))   # nothing written twice, nothing torn
         self.assertIn("lane summary", out)
-        self.assertEqual(sorted({e["lane"] for e in b.lane_events()}), sorted(lanes.lane_layout(CELLS)))
+        high = "google:gemini-4-carbon:high"
+        asked = sorted({r["question_id"] for r in b.rows()})
+        self.assertEqual(sorted({e["lane"] for e in b.lane_events()}), sorted([k for k in lanes.lane_layout(CELLS) if k != high] + ["%s:%s" % (high, q) for q in asked]))
         self.assertEqual({e["lane"] for e in a.lane_events()}, {"all"})
 
     def test_the_run_record_and_the_index(self):
@@ -480,24 +509,36 @@ class SinkUsesTheStore(unittest.TestCase):
 class Projection(unittest.TestCase):
     def test_the_lanes_take_as_long_as_the_longest_lane(self):
         p = lanes.project(CELLS, 5, 3)
-        self.assertEqual(len(p["lanes"]), 7)
+        self.assertEqual(len(p["lanes"]), 6 + 5)                      # six whole lanes + Carbon high, one lane per question (D57)
         self.assertAlmostEqual(p["wall_s"], max(r["est_s"] for r in p["lanes"]))
         self.assertAlmostEqual(p["serial_s"], sum(r["est_s"] for r in p["lanes"]))
         self.assertEqual(sum(r["answers"] for r in p["lanes"]), 195)
         self.assertEqual(p["source"], "assumed")
         self.assertLess(p["wall_s"], p["serial_s"] / 3)
 
-    def test_the_carbon_split_shortens_the_projection_by_the_measured_figures_of_the_models_smoke_run(self):    # D50
+    def test_the_carbon_splits_shorten_the_projection_by_the_measured_figures_of_the_models_smoke_run(self):    # D50 (levels) and D57 (questions)
         lat = {"models:google:gemini-4-carbon:high": 588.0, "models:google:gemini-4-carbon:low": 102.0}
-        p = lanes.project(CELLS, 5, 3, latency_by_cell=lat)
+        ids = ["QL-S1", "QL-S2", "QL-S3", "QN-S1", "QN-S2"]
+        p = lanes.project(CELLS, 5, 3, latency_by_cell=lat, question_ids=ids)
         by_lane = {r["lane"]: r for r in p["lanes"]}
-        self.assertAlmostEqual(by_lane["google:gemini-4-carbon:high"]["est_s"], 588.0 * 15)       # 2 h 27 min, one high answer after another
+        self.assertNotIn("google:gemini-4-carbon:high", by_lane)
+        high = [by_lane["google:gemini-4-carbon:high:" + q] for q in ids]
+        for r in high:
+            self.assertAlmostEqual(r["est_s"], 588.0 * 3)                      # one question: its three repetitions after each other, 29 min
+            self.assertEqual((r["answers"], r["cells"]), (3, ["models:google:gemini-4-carbon:high"]))
+        self.assertAlmostEqual(sum(r["est_s"] for r in high), 588.0 * 15)       # the same work as the one lane of D50 (2 h 27 min), now in five pieces
+        self.assertEqual(lanes.fmt_duration(588.0 * 3), "29 min")
         self.assertAlmostEqual(by_lane["google:gemini-4-carbon:low"]["est_s"], 102.0 * 15)
-        self.assertEqual(by_lane["google:gemini-4-carbon:high"]["answers"], 15)
-        self.assertAlmostEqual(by_lane["google:gemini-4-carbon:high"]["est_s"] + by_lane["google:gemini-4-carbon:low"]["est_s"], 690.0 * 15)   # the old single lane
-        self.assertAlmostEqual(p["wall_s"], 588.0 * 15)                                              # the longest lane is the high lane now
-        self.assertEqual(lanes.fmt_duration(588.0 * 15), "2 h 27 min")
+        self.assertAlmostEqual(p["serial_s"] - sum(r["est_s"] for r in p["lanes"] if r["lane"].startswith("google:gemini-4-carbon")), p["serial_s"] - (588.0 + 102.0) * 15)
+        self.assertAlmostEqual(p["wall_s"], max(r["est_s"] for r in p["lanes"]))   # the Oracle lane (82 min) is the longest now, not Carbon
+        self.assertEqual(max(p["lanes"], key=lambda r: r["est_s"])["lane"], "oracle")
         self.assertEqual(lanes.fmt_duration(690.0 * 15), "2 h 52 min")
+
+    def test_a_projection_without_question_ids_names_the_cut_lanes_q1_to_qn(self):
+        p = lanes.project(CELLS, 4, 2)
+        names = sorted(r["lane"] for r in p["lanes"] if r["lane"].startswith("google:gemini-4-carbon:high"))
+        self.assertEqual(names, ["google:gemini-4-carbon:high:q%d" % i for i in range(1, 5)])
+        self.assertEqual(sum(r["answers"] for r in p["lanes"]), 4 * 13 * 2)
 
     def test_the_oracle_lane_is_not_touched_by_the_carbon_split(self):                      # D50: "do not touch the Oracle lane assumptions"
         p = lanes.project(CELLS, 5, 3)
