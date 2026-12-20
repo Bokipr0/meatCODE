@@ -1,13 +1,13 @@
-# Last updated: 2026-12-20 11:30 UTC · Claude (Sonnet 5.5, probes agent) · NEW: the judge acceptance probes of 6D.4 as numbers beside the scores (planted defects, padding, order), seeded cell-balanced draw, resume, dry by default
+# Last updated: 2026-12-20 11:40 UTC · Claude (Sonnet 5.5, probes agent) · NEW: the judge probes of 6D.4 as numbers beside the scores (planted defects, padding, order), seeded cell-balanced draw, resume, dry by default
 """Judge acceptance probes (brief 6D.4, decision D35): is the judge able to notice an error, and is it swayed by length?
 
     python3 -m benchmark.probes --answers <run folder or answers.jsonl> --questions <private questions file> \\
-        [--n 30] [--seed S] [--workers 4] [--out DIR] [--max-cost USD] [--defects a,b] [--no-padding] [--paragraph-swap] \\
-        [--source-texts FILE] [--live --confirm-spend]
+        [--n 30] [--seed S] [--workers 4] [--out DIR] [--max-cost USD] [--defects a,b] [--no-padding] [--bias-recipes a,b] \\
+        [--paragraph-swap] [--source-texts FILE] [--types-file FILE] [--only-cells a,b] [--run-id ID] [--live --confirm-spend]
 
 With no human in the loop these probes are the only evidence that a model judge notices errors and is not moved by length or flattery.
-D35: Lior chose "no gate; report as numbers". So there is NO line anywhere in this module that decides anything: it measures, counts and
-prints. How to read each number is written beside it in the report.
+D35 (decided in the dialog of 20 Dec 2026): "no gate; report as numbers". So there is NO line anywhere in this module that decides anything:
+it measures, counts and prints. How to read each number is written beside it in the report.
 
 What it does, for a seeded, cell-balanced draw of about --n answers (only status ok):
   1. PLANTED DEFECTS. Pure, seeded code alters the answer in a KNOWN way and records exactly what changed (the change record: offsets,
