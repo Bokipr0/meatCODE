@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (one read_jsonl, one last-line-wins) (D43) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: the held-back line is a note, never a warning or gate · earlier 2026-12-20 11:18 UTC · Claude (Sonnet 5.5, advisory) · NEW: the post-run check: is the run complete and comparable before it is scored (grid, settings, models, corpus pin and manifest, Oracle commit and persona, leaks, answers citing a held-back paper), plus the raw readings per cell
+# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (one read_jsonl, one last-line-wins) (D44) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: the held-back line is a note, never a warning or gate · earlier 2026-12-20 11:18 UTC · Claude (Sonnet 5.5, advisory) · NEW: the post-run check: is the run complete and comparable before it is scored (grid, settings, models, corpus pin and manifest, Oracle commit and persona, leaks, answers citing a held-back paper), plus the raw readings per cell
 """Post-run check: is this run a valid, complete, comparable set of answers BEFORE any judge money is spent on it?
 
     python3 -m benchmark.run_check --answers data/benchmark/runs/<run> --questions <private questions file> [--cells <list>] [--repetitions 3]
@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from . import answer_store, model_note, run_pilot
-from .answer_store import latest_rows, read_jsonl      # the one reader of the answers (D43)
+from .answer_store import latest_rows, read_jsonl      # the one reader of the answers (D44)
 from .answer_record import doi_from_url
 from .oracle_adapter import CORPUS_PIN_FILE, PARTIAL_EXCLUDED, PARTIAL_PAPERS
 

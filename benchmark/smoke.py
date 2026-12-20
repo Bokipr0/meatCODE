@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage, lanes in the family runs, time projection, --mode together, scrubber moved to redact.py (D43) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · projects the judge cost of the full run from the one scored answer (real tokens when live) and sets it against the old $7 figure · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · new check `citation form`: are the citations also IN the text the judge and the code recipes read? · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: the smoke test Lior asked for before the full run: ONE question on EVERY adapter (Anthropic, OpenAI, Google, the three MeatCODE Oracle cells), then the judge (DeepInfra, effort comparison) and, with --score, the recipes on one real answer
+# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage, lanes in the family runs, time projection, --mode together, scrubber moved to redact.py (D44) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · projects the judge cost of the full run from the one scored answer (real tokens when live) and sets it against the old $7 figure · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · new check `citation form`: are the citations also IN the text the judge and the code recipes read? · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: the smoke test Lior asked for before the full run: ONE question on EVERY adapter (Anthropic, OpenAI, Google, the three MeatCODE Oracle cells), then the judge (DeepInfra, effort comparison) and, with --score, the recipes on one real answer
 """Smoke test before the full run (Lior, 20 Dec 2026): ONE question on EVERY adapter.
 
     python3 -m benchmark.smoke                                    # dry run: fake servers, no key, no network, no cost
@@ -15,7 +15,7 @@ its model, tokens and search count, sources and citations were parsed, our own s
 FAIL; the checks never touch a score (D35 is about scores, not about wiring). The report ends with the cost of the full run projected from
 this one question: one question is one sample, so read it as an order of magnitude.
 
-The answers go through the LANES of the full run (D43, benchmark/lanes.py) and are written by its one writer into the answer store
+The answers go through the LANES of the full run (D44, benchmark/lanes.py) and are written by its one writer into the answer store
 (benchmark/answer_store.py), so this smoke test also debugs the answer module itself: a `store` stage checks that every answer line is whole, that
 each answer has a lane event in the right lane, that answers.sqlite agrees with answers.jsonl and that the judge route can read every answer. The
 default asks one family at a time (a stop in one never hides the others; the families with two models run two lanes at once); `--mode together`
@@ -46,7 +46,7 @@ from .fakes import FakeDeepInfraServer, schema_reply
 from .google_adapter import GoogleCell
 from .openai_adapter import OpenAICell
 from .oracle_adapter import OracleCell
-from .redact import redact          # a vendor's error message may echo (part of) a key: nothing key-like is printed or written (moved to redact.py, D43)
+from .redact import redact          # a vendor's error message may echo (part of) a key: nothing key-like is printed or written (moved to redact.py, D44)
 
 PASS, WARN, FAIL = "pass", "warn", "FAIL"
 FAMILIES = ("anthropic", "openai", "google", "oracle")

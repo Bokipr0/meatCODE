@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · VendorHTTP.get for the free connect checks (D43) · earlier 2026-12-19 23:15 UTC · Claude (Sonnet 5.5, advisory) · NEW: small stdlib HTTPS client shared by the OpenAI and Google adapters (key goes to one host only; JSON or server-sent events)
+# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · VendorHTTP.get for the free connect checks (D44) · earlier 2026-12-19 23:15 UTC · Claude (Sonnet 5.5, advisory) · NEW: small stdlib HTTPS client shared by the OpenAI and Google adapters (key goes to one host only; JSON or server-sent events)
 """One tiny HTTP client for the vendors that are called over plain REST (OpenAI Responses, Google Interactions).
 
 Rules it enforces (the same as the judge's client):
@@ -37,7 +37,7 @@ class VendorHTTP:
         return http.client.HTTPConnection(self.host, self.port, timeout=timeout)
 
     def get(self, path: str, timeout: float = 30.0) -> tuple[int, dict[str, str], str]:
-        """-> (status, headers, text): one plain GET with the key headers, for the free connect check (D43)."""
+        """-> (status, headers, text): one plain GET with the key headers, for the free connect check (D44)."""
         hdrs = {"Accept": "application/json", "User-Agent": "benchmark-runner/1"}
         hdrs.update(self._headers)
         conn = self._conn(timeout)

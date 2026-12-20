@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · answer lanes: --lanes, --split-oracle, --max-cost, --breaker, --retry-cooldown; one writer; run record and lane events (D43) · earlier 2026-12-19 23:12 UTC · Claude (Sonnet 5.5, advisory) · the OpenAI and Google cells (gpt-6.2-sol:<level>, gemini-4-carbon:<level>, gemini-4-hydrogen:<level>) and --check-env (names of missing environment variables, never values) · earlier: 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · --repetitions N (D33: one complete round of all cells per repetition, each answer in a blank chat; the repetition is in every record and trace id) · earlier 22:34 UTC: the three MeatCODE Oracle cells can be run too (--cells oracle:classic-full,oracle:classic-partial,oracle:graph; --oracle-env; dry run uses a fake local Oracle) · earlier 2026-12-19: pilot runner for the Anthropic cells (dry-run by default; live needs --live --confirm-spend)
+# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · answer lanes: --lanes, --split-oracle, --max-cost, --breaker, --retry-cooldown; one writer; run record and lane events (D44) · earlier 2026-12-19 23:12 UTC · Claude (Sonnet 5.5, advisory) · the OpenAI and Google cells (gpt-6.2-sol:<level>, gemini-4-carbon:<level>, gemini-4-hydrogen:<level>) and --check-env (names of missing environment variables, never values) · earlier: 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · --repetitions N (D33: one complete round of all cells per repetition, each answer in a blank chat; the repetition is in every record and trace id) · earlier 22:34 UTC: the three MeatCODE Oracle cells can be run too (--cells oracle:classic-full,oracle:classic-partial,oracle:graph; --oracle-env; dry run uses a fake local Oracle) · earlier 2026-12-19: pilot runner for the Anthropic cells (dry-run by default; live needs --live --confirm-spend)
 """Run the Anthropic model cells on a few questions and write one AnswerRecord per answer.
 
     python3 -m benchmark.run_pilot                       # dry run: fake client, no network, no cost
@@ -15,7 +15,7 @@ the server first (version, health, graph) and writes the result to oracle_prefli
 
 Questions are read from a PRIVATE file outside git (one JSON object per line: {"id": "...", "text": "..."}).
 Output goes to data/benchmark/runs/<run_id>/ (answers.jsonl, raw/). `data/` is git-ignored.
---lanes (D43): `1` (default here) asks one answer after another in the plan's order; `auto` runs one sequential LANE per provider and model at the same
+--lanes (D44): `1` (default here) asks one answer after another in the plan's order; `auto` runs one sequential LANE per provider and model at the same
 time (Sonnet, Opus, OpenAI, each Gemini model, and ONE lane for all three MeatCODE cells), `N` the same with at most N lanes at once. See benchmark/lanes.py.
 Every answer is written by one writer to answers.jsonl (benchmark/answer_store.py); lanes.jsonl and run.json say which lane ran what and when.
 --repetitions N (default 1) runs N complete rounds: a round is every (question x cell) pair once, so round 2 starts only when
@@ -228,7 +228,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--oracle-env", default=str(DEFAULT_ENV_FILE),
                     help="run file of the local Oracle (address and token), written by tools/run_oracle_local.command")
     ap.add_argument("--lanes", default="1", help="1 = one answer after another (default); auto = one lane per provider and model, all at once; "
-                    "N = the lanes, at most N at a time (D43)")
+                    "N = the lanes, at most N at a time (D44)")
     ap.add_argument("--split-oracle", action="store_true", help="with lanes: the graph cell on a lane of its own beside the two classic cells (default: all "
                     "three MeatCODE cells on ONE lane); only if the smoke test shows that one Oracle lane is too slow")
     ap.add_argument("--max-cost", type=float, default=None, help="USD spend cap of the answers: no lane starts a new answer once it is reached "

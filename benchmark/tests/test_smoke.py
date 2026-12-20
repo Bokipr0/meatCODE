@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage tests (D43) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · tests of the judge-cost projection · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · tests for the citation-form check · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
+# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage tests (D44) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · tests of the judge-cost projection · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · tests for the citation-form check · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_smoke.py   (from anywhere)"""
 import contextlib
 import io
@@ -200,7 +200,7 @@ class HelperTests(Case):
 
 
 class StoreStageTests(Case):
-    """D43: the smoke test also debugs the answer module: the file, the lanes, the index and the way the judge route reads the answers."""
+    """D44: the smoke test also debugs the answer module: the file, the lanes, the index and the way the judge route reads the answers."""
 
     def questions(self):
         f = self.d / "q.jsonl"
@@ -306,7 +306,7 @@ class MainTests(Case):
         self.assertEqual((report["mode"], report["question_id"], len(report["cells"])), ("dry", "inv-x", 13))
         self.assertNotEqual(report["verdict"], smoke.FAIL)
         self.assertEqual({c["family"] for c in report["cells"]}, set(smoke.FAMILIES))
-        self.assertEqual(set(report["stages"]), {"judge", "recipes", "store"})        # the store stage is the answer module checked (D43)
+        self.assertEqual(set(report["stages"]), {"judge", "recipes", "store"})        # the store stage is the answer module checked (D44)
         self.assertEqual(report["stages"]["recipes"]["data"]["cell_scored"].split(":")[0], "models")
         self.assertEqual(report["projection"]["full_run_answers"], 195)
         jp = report["projection"]["judge"]                                           # the judge cost of the full run, from the one scored answer

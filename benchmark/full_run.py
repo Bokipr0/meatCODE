@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · lanes, per-lane connect checks in preflight, time projection in plan, answers cap, --latency-from, 12 judge workers (D43) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · stages references, pool, probes; --no-references, --must-not-include, --with-probes; score gets --references-dir; cost estimate with the reference calls · earlier 2026-12-20 11:34 UTC · Claude (Sonnet 5.5, advisory) · NEW: the one-command run (plan, preflight, answers, check, score, report, all): dry on the fakes by default, nothing live without --live --confirm-spend
+# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · lanes, per-lane connect checks in preflight, time projection in plan, answers cap, --latency-from, 12 judge workers (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · stages references, pool, probes; --no-references, --must-not-include, --with-probes; score gets --references-dir; cost estimate with the reference calls · earlier 2026-12-20 11:34 UTC · Claude (Sonnet 5.5, advisory) · NEW: the one-command run (plan, preflight, answers, check, score, report, all): dry on the fakes by default, nothing live without --live --confirm-spend
 """The whole benchmark run, one command per stage or all of them.
 
     python3 -m benchmark.full_run plan       # what would run and what it would cost: 13 cells x 5 questions x 3 repetitions = 195 answers
@@ -16,7 +16,7 @@ DRY by default: every stage runs on the fakes (a fake Oracle, fake vendors, a fa
 `--live --confirm-spend`. Live, the keys come from the environment, or from benchmark/private/benchmark_keys.env (read here, names and values
 never printed). The defaults point at the private files of this repo (questions, the shared prompt, the weights, the manifest of the partial list).
 Questions run in ONE interleaved round per repetition across all cells (D33): never family by family, so a slow hour or a model change hits every
-cell alike. The answers stage runs in LANES (D43, `--lanes auto`, the default): one sequential lane per provider and model, all lanes at the same time, so
+cell alike. The answers stage runs in LANES (D44, `--lanes auto`, the default): one sequential lane per provider and model, all lanes at the same time, so
 the 195 answers fit the 2-hour limit (`plan` projects the time); `--lanes 1` asks them one after another. Nothing here writes to a server, a database or git.
 """
 from __future__ import annotations
@@ -205,7 +205,7 @@ def stage_preflight(s: Setup) -> int:
         print("  %-7s %s file" % ("found" if ok else "MISSING", label))
         if not ok:
             problems.append("%s file not found: %s" % (label, path))
-    with contextlib.ExitStack() as stack:                       # D43: every lane proves its connection with free listing calls, before any answer
+    with contextlib.ExitStack() as stack:                       # D44: every lane proves its connection with free listing calls, before any answer
         lane_checks = connect_mod.check_lanes(s.cells, live=s.live, stack=stack, judge=True)
     for lc in lane_checks:
         for name, level, detail in lc.checks:
@@ -408,7 +408,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--max-answers", type=int, default=None, help="a trial: stop the answers stage after this many (default: the whole grid)")
     ap.add_argument("--max-cost", type=float, default=score_run.DEFAULT_MAX_COST, help="USD cap on the judge spend of the score stage")
     ap.add_argument("--workers", type=int, default=DEFAULT_JUDGE_WORKERS, help="parallel judge calls in the score stage and the probes (1 to 16)")
-    ap.add_argument("--lanes", default="auto", help="answers stage (D43): auto = one sequential lane per provider and model, all at the same time (default); "
+    ap.add_argument("--lanes", default="auto", help="answers stage (D44): auto = one sequential lane per provider and model, all at the same time (default); "
                     "1 = one answer after another; N = the lanes, at most N at once")
     ap.add_argument("--split-oracle", action="store_true", help="answers stage: the graph cell on its own lane (only if the smoke test shows one Oracle lane is too slow)")
     ap.add_argument("--answers-max-cost", type=float, default=None, help="USD cap of the answers stage (default live: 1.5 x the plan's estimate): no lane starts "

@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · answers path through answer_store (D43) · earlier 2026-12-20 11:40 UTC · Claude (Sonnet 5.5, probes agent) · NEW: the judge probes of 6D.4 as numbers beside the scores (planted defects, padding, order), seeded cell-balanced draw, resume, dry by default
+# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · answers path through answer_store (D44) · earlier 2026-12-20 11:40 UTC · Claude (Sonnet 5.5, probes agent) · NEW: the judge probes of 6D.4 as numbers beside the scores (planted defects, padding, order), seeded cell-balanced draw, resume, dry by default
 """Judge acceptance probes (brief 6D.4, decision D35): is the judge able to notice an error, and is it swayed by length?
 
     python3 -m benchmark.probes --answers <run folder or answers.jsonl> --questions <private questions file> \\

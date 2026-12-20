@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · answers path through answer_store (D43) · earlier 2026-12-20 11:37 UTC · Claude (Sonnet 5.5, advisory) · PARKED by D40: unfinished, untested, not used by the run · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, pages agent) · NEW: page fetcher and passage filter that give the four source-text recipes (QN-S2a, QN-S2b, QN-S5, QL-B3) their SourceView.text; held-back list keyed on normalised DOI; private full-text provider; web route for the graph cell OFF by default
+# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · answers path through answer_store (D44) · earlier 2026-12-20 11:37 UTC · Claude (Sonnet 5.5, advisory) · PARKED by D40: unfinished, untested, not used by the run · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, pages agent) · NEW: page fetcher and passage filter that give the four source-text recipes (QN-S2a, QN-S2b, QN-S5, QL-B3) their SourceView.text; held-back list keyed on normalised DOI; private full-text provider; web route for the graph cell OFF by default
 """PARKED (D40, 20 Dec 2026): not used by any stage of the run, and not tested. Lior dropped the licence and full-PDF work, no source text goes to the judge, and
 nothing imports this module. Read it as an unfinished start, not as a working fetcher.
 
@@ -74,7 +74,7 @@ from urllib import robotparser
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from . import answer_store, recipes
-from .answer_store import read_jsonl      # the one reader of the answers (D43)
+from .answer_store import read_jsonl      # the one reader of the answers (D44)
 from .answer_record import doi_from_url, sha256_text
 
 USER_AGENT = "benchmark-pagecheck/1 (evaluation research)"

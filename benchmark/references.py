@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (D43) · earlier 2026-12-20 11:26 UTC · Claude (Sonnet 5.5, references agent) · NEW: the references that let a keyless run score the parameters that need a reference (pooled key points, persona flags, frozen question parts, the must-not-include loader, the type tag); frozen JSON with a sha256, tested on stubs and the fake judge only
+# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (D44) · earlier 2026-12-20 11:26 UTC · Claude (Sonnet 5.5, references agent) · NEW: the references that let a keyless run score the parameters that need a reference (pooled key points, persona flags, frozen question parts, the must-not-include loader, the type tag); frozen JSON with a sha256, tested on stubs and the fake judge only
 """The references of a keyless run: made ONCE, frozen with a sha256, kept apart from the answers being scored.
 
 Decision D38 (20 Dec 2026): run 1 has no human-written answer keys; the answer comes from the system under test and an open-weights judge
@@ -103,7 +103,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
 from . import answer_store, judge as judge_mod, model_note
-from .answer_store import latest_rows, read_jsonl      # the one reader of the answers (D43)
+from .answer_store import latest_rows, read_jsonl      # the one reader of the answers (D44)
 from .answer_record import sha256_text
 from .judge import Judge, JudgeRecord, check_quotes
 from .recipes import NOT_COVERED_TYPES, NOTE_RULE, RefItem

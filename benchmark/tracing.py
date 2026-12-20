@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · JsonlSink now writes through the shared AnswerStore (D43) · earlier 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · repetition in the answer context, trace name, tags and metadata · earlier 2026-12-19: local JSONL sink + optional Langfuse tracing (SDK v5) for benchmark answers
+# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · JsonlSink now writes through the shared AnswerStore (D44) · earlier 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · repetition in the answer context, trace name, tags and metadata · earlier 2026-12-19: local JSONL sink + optional Langfuse tracing (SDK v5) for benchmark answers
 """Where an AnswerRecord goes.
 
 1. JsonlSink  - always on: one line per answer in <out>/answers.jsonl (the record, not the question text).
@@ -68,7 +68,7 @@ def _warn(msg: str) -> None:
 
 
 class JsonlSink:
-    """The always-on sink: one line per answer in <out>/answers.jsonl, written through the answer store (D43) so that every lane,
+    """The always-on sink: one line per answer in <out>/answers.jsonl, written through the answer store (D44) so that every lane,
     stage and test writes and reads the same way. Safe to call from any thread."""
 
     def __init__(self, out_dir: Path):

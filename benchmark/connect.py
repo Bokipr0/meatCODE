@@ -1,5 +1,5 @@
-# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D43, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
-"""The connect step: before any answer is asked, every lane proves its connection WITHOUT spending anything (D43).
+# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
+"""The connect step: before any answer is asked, every lane proves its connection WITHOUT spending anything (D44).
 
 For each lane of benchmark/lanes.py (the Oracle lane has its own preflight in full_run) and for the judge:
     anthropic:<model>   client.models.retrieve(<model>)          the key is accepted, the model id exists; the rate limits it reports are printed
