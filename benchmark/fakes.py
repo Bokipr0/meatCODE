@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · the judge fake can return scripted replies (`reply=`) · earlier 2026-12-19 23:41 UTC: judge fake defaults to the V4.1 Flash checkpoint · earlier 2026-12-19 23:18 UTC: Oracle fake reports effort/max_tokens (wrong_effort, wrong_cap modes), judge fake reports reasoning tokens (ignores_effort mode) · earlier 2026-12-19 23:11 UTC: FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
+# Last updated: 2026-12-20 10:30 UTC · Claude (Sonnet 5.5, advisory) · schema_reply(): a generic judge reply that satisfies any recipe schema (used by the dry run of benchmark/smoke.py) · earlier 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · the judge fake can return scripted replies (`reply=`) · earlier 2026-12-19 23:41 UTC: judge fake defaults to the V4.1 Flash checkpoint · earlier 2026-12-19 23:18 UTC: Oracle fake reports effort/max_tokens (wrong_effort, wrong_cap modes), judge fake reports reasoning tokens (ignores_effort mode) · earlier 2026-12-19 23:11 UTC: FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
 """A stand-in for `anthropic.Anthropic` that replays canned responses in the shape of
 `Message.model_dump(mode="json")`. All text is synthetic (example.org); nothing here is a real answer."""
 from __future__ import annotations
@@ -510,3 +510,30 @@ class FakeGoogleServer(_FakeVendorServer):
         if m == "failed":
             resp["error"] = {"message": "synthetic failure"}
         return 200, resp
+
+
+def schema_reply(body: dict[str, Any]) -> Any:
+    """A reply for `FakeDeepInfraServer(reply=...)` that satisfies WHATEVER JSON schema the request carries: one element per array, the
+    last enum value (a recipe's "no") for a verdict, an empty string elsewhere, a short synthetic `note`. It proves that a stage runs end to
+    end; the numbers it produces mean nothing."""
+    schema = ((body.get("response_format") or {}).get("json_schema") or {}).get("schema") or {}
+
+    def make(node: Any, name: str = "") -> Any:
+        if not isinstance(node, dict):
+            return None
+        if node.get("enum"):
+            return node["enum"][-1]
+        kind = node.get("type")
+        if kind == "object":
+            props = node.get("properties") or {}
+            return {k: make(v, k) for k, v in props.items() if k in (node.get("required") or props)}
+        if kind == "array":
+            return [make(node.get("items") or {}, name)]
+        if kind == "string":
+            return "Synthetic note." if name == "note" else ("x1" if name == "id" else "")
+        if kind in ("integer", "number"):
+            return 0
+        if kind == "boolean":
+            return False
+        return None
+    return make(schema) if schema else {"items": [], "note": "Synthetic note."}
