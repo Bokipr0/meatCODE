@@ -1,0 +1,665 @@
+# Last updated: 2026-12-20 15:05 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D45, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
+"""The live Google Sheet (D45): every answer appears as a row within seconds of being delivered, a second tab shows each lane's progress.
+
+The answers file of the run (`answers.jsonl`, see answer_store.py) stays the ONE record. The sheet is a view of it: it can be thrown away and
+rebuilt at any time with `python3 -m benchmark.sheet_sync sync <run folder>`. Whatever happens to the sheet (no network, a revoked key, a full
+quota) is reported once and never touches an answer: the lanes only put a row on a queue; one background thread sends it.
+
+What goes where (two tabs per run, named `<run id>-answers` and `<run id>-lanes`):
+    answers   one row per delivered answer line: time, lane, cell, question id, repetition, status, the question text, the answer (without the
+              model's own note), the model's note, the sources (title and address, cited ones marked *), the search queries, searches logged /
+              billed, seconds, cost, tokens, flags, trace id. Cells are cut at 49,000 characters (the sheet's limit is 50,000); the full text
+              is always in answers.jsonl. Everything is sent as RAW values, so an answer that starts with "=" stays text.
+    lanes     one row per lane: planned, answered, failed, left, average seconds, cost, last answer, state; a total row; run id and mode.
+What is NOT sent: the shared prompt (persona), raw vendor JSON, keys, the Oracle's token or address.
+
+Where the secrets are: the sheet id (BENCHMARK_SHEET_ID, a long id or the whole sheet address) and the path of the service-account key file
+(BENCHMARK_SHEET_KEY_FILE, default benchmark/private/google_sheets_key.json) are read from the environment; the key file lives under private/,
+which is never published. The key signs a short-lived request (RS256, with the system's `openssl`, so no package is needed); Google answers with a
+token that is kept in memory for about an hour. The token goes only to sheets.googleapis.com, the signed request only to oauth2.googleapis.com,
+both over https (or to a loopback address in the tests). No sheet id, key path, key text or row content is printed, logged, stored in run.json
+or written to any file that is committed: terminal messages say what failed in words; run.json gets counts and a reason code only; the small
+state file `sheet_state.json` (in the run folder under data/, git-ignored) holds a hash of the sheet id and the keys of the rows already sent.
+
+Setup (Lior, once, about ten minutes): see the README section "The live sheet".
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import http.client
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Optional
+from urllib.parse import quote, urlencode, urlsplit
+
+from . import answer_store, model_note
+from .redact import redact
+from .vendor_http import LOOPBACK, VendorError, VendorHTTP, error_text
+
+REPO = Path(__file__).resolve().parent.parent
+SHEETS_HOST = "sheets.googleapis.com"
+TOKEN_HOST = "oauth2.googleapis.com"
+DEFAULT_API_BASE = "https://" + SHEETS_HOST
+DEFAULT_TOKEN_URL = "https://" + TOKEN_HOST + "/token"
+SCOPE = "https://www.googleapis.com/auth/spreadsheets"
+ENV_ID, ENV_KEY_FILE = "BENCHMARK_SHEET_ID", "BENCHMARK_SHEET_KEY_FILE"
+ENV_API_BASE, ENV_TOKEN_URL = "BENCHMARK_SHEET_API_BASE", "BENCHMARK_SHEET_TOKEN_URL"      # tests only: both must be loopback or the real hosts
+DEFAULT_KEY_FILE = "benchmark/private/google_sheets_key.json"
+CELL_LIMIT = 49_000
+CUT_MARK = " ... [cut here, the full text is in answers.jsonl]"
+REQUEST_BYTES = 2_000_000
+STATE_FILE = "sheet_state.json"
+FATAL = {"config", "bad_key", "forbidden", "not_found"}          # retrying cannot help; stop pushing and say why
+
+ANSWER_HEADER = ["delivered (UTC)", "lane", "cell", "question id", "rep", "status", "question", "answer", "model's note", "sources",
+                 "source list (* = cited)", "search queries", "searches logged / billed", "seconds", "cost USD", "tokens in", "tokens out",
+                 "flags", "trace id"]
+LANE_HEADER = ["lane", "planned", "answered", "failed", "left", "avg seconds", "cost USD", "last answer (UTC)", "state"]
+
+
+class SheetError(Exception):
+    """`kind` is a short code (config, bad_key, forbidden, not_found, rate_limited, server, network, other); `message` is plain words, no secret."""
+
+    def __init__(self, kind: str, message: str):
+        super().__init__(message)
+        self.kind, self.message = kind, message
+
+
+# ================================================================================================================ configuration
+@dataclass(frozen=True)
+class SheetConfig:
+    sheet_id: str
+    key_file: Path
+    api_base: str = DEFAULT_API_BASE
+    token_url: str = DEFAULT_TOKEN_URL
+
+    def __repr__(self) -> str:                               # never show the id or the path by accident
+        return "SheetConfig(<hidden>)"
+
+
+def parse_sheet_id(text: str) -> str:
+    """The id, or the whole address of the sheet (https://docs.google.com/spreadsheets/d/<id>/edit...)."""
+    text = (text or "").strip()
+    m = re.search(r"/spreadsheets/d/([A-Za-z0-9_-]+)", text)
+    sid = m.group(1) if m else text
+    if not re.fullmatch(r"[A-Za-z0-9_-]{10,120}", sid):
+        raise SheetError("config", "%s does not look like a sheet id: use the long part of the sheet's address between /d/ and /edit." % ENV_ID)
+    return sid
+
+
+def config_from_env(env: Optional[dict[str, str]] = None, repo: Optional[Path] = None) -> Optional[SheetConfig]:
+    """None when no sheet is configured (the run simply has no live sheet). Raises SheetError when it is configured but cannot work."""
+    env = os.environ if env is None else env
+    repo = repo or REPO
+    raw = (env.get(ENV_ID) or "").strip()
+    if not raw:
+        return None
+    sid = parse_sheet_id(raw)
+    key = Path((env.get(ENV_KEY_FILE) or "").strip() or DEFAULT_KEY_FILE).expanduser()
+    key = key if key.is_absolute() else repo / key
+    if not key.is_file():
+        raise SheetError("config", "the service-account key file is missing: put it where %s points (default %s), or unset %s." % (
+            ENV_KEY_FILE, DEFAULT_KEY_FILE, ENV_ID))
+    return SheetConfig(sid, key, (env.get(ENV_API_BASE) or DEFAULT_API_BASE).rstrip("/"), env.get(ENV_TOKEN_URL) or DEFAULT_TOKEN_URL)
+
+
+def _check_url(url: str, host: str) -> tuple[str, str, int, str]:
+    parts = urlsplit(url)
+    h = parts.hostname or ""
+    if not ((parts.scheme == "https" and h == host) or (parts.scheme == "http" and h in LOOPBACK)):
+        raise SheetError("config", "a Google credential is only sent to https://%s (or a loopback address in tests)." % host)
+    return parts.scheme, h, parts.port or (443 if parts.scheme == "https" else 80), parts.path or "/"
+
+
+# ======================================================================================================== the service-account key
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def sign_rs256(pem: str, data: bytes) -> bytes:
+    """RS256 with the system's openssl. The key is written to a private temporary file (mode 600, its own folder) for the one call and removed."""
+    with tempfile.TemporaryDirectory(prefix="sheetkey-") as tmp:
+        path = os.path.join(tmp, "k")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(pem)
+        try:
+            proc = subprocess.run(["openssl", "dgst", "-sha256", "-sign", path], input=data, capture_output=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            raise SheetError("config", "openssl could not be run to sign the request.") from None
+    if proc.returncode != 0 or not proc.stdout:
+        raise SheetError("bad_key", "the key file could not sign a request: is it the service-account key (JSON) downloaded from Google?")
+    return proc.stdout
+
+
+class ServiceAccountAuth:
+    """Turns the key file into a bearer token (cached in memory, refreshed shortly before it ends). The key text never leaves this object."""
+
+    def __init__(self, cfg: SheetConfig, *, now: Callable[[], float] = time.time):
+        self._now = now
+        self._token_url = cfg.token_url
+        _check_url(self._token_url, TOKEN_HOST)
+        try:
+            if cfg.key_file.stat().st_size > 20_000:
+                raise ValueError
+            data = json.loads(cfg.key_file.read_text(encoding="utf-8"))
+            self.email = str(data["client_email"])
+            self._pem = str(data["private_key"])
+            if data.get("type", "service_account") != "service_account" or "@" not in self.email or not self._pem.strip():
+                raise ValueError
+        except (OSError, ValueError, KeyError, TypeError):
+            raise SheetError("config", "the key file is not a Google service-account key (a JSON file with client_email and private_key).") from None
+        self._token: Optional[str] = None
+        self._expires = 0.0
+
+    def __repr__(self) -> str:
+        return "ServiceAccountAuth(<hidden>)"
+
+    def invalidate(self) -> None:
+        self._token, self._expires = None, 0.0
+
+    def token(self) -> str:
+        if self._token and self._now() < self._expires - 120:
+            return self._token
+        iat = int(self._now())
+        head = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+        claims = _b64url(json.dumps({"iss": self.email, "scope": SCOPE, "aud": self._token_url, "iat": iat, "exp": iat + 3600}).encode())
+        signing_input = "%s.%s" % (head, claims)
+        assertion = "%s.%s" % (signing_input, _b64url(sign_rs256(self._pem, signing_input.encode("ascii"))))
+        status, text = self._post_form({"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion})
+        try:
+            body = json.loads(text)
+        except ValueError:
+            body = {}
+        if status != 200 or not body.get("access_token"):
+            why = redact(str(body.get("error_description") or body.get("error") or "")[:160])
+            raise SheetError("bad_key", "Google did not accept the service-account key (HTTP %s%s)." % (status, ": " + why if why else ""))
+        self._token = str(body["access_token"])
+        self._expires = self._now() + float(body.get("expires_in") or 3600)
+        return self._token
+
+    def _post_form(self, fields: dict[str, str]) -> tuple[int, str]:
+        scheme, host, port, path = _check_url(self._token_url, TOKEN_HOST)
+        conn: http.client.HTTPConnection = (http.client.HTTPSConnection(host, port, timeout=30) if scheme == "https"
+                                            else http.client.HTTPConnection(host, port, timeout=30))
+        try:
+            try:
+                conn.request("POST", path, urlencode(fields), {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json",
+                                                                "User-Agent": "benchmark-runner/1"})
+                resp = conn.getresponse()
+                return resp.status, resp.read().decode("utf-8", "replace")
+            except TimeoutError:
+                raise SheetError("network", "Google's sign-in did not answer in time.") from None
+            except (http.client.HTTPException, OSError) as exc:
+                raise SheetError("network", "Google's sign-in could not be reached (%s)." % type(exc).__name__) from None
+        finally:
+            conn.close()
+
+
+# ============================================================================================================== the Sheets client
+def a1(tab: str, cell: str = "A1") -> str:
+    return "'%s'!%s" % (tab.replace("'", "''"), cell)
+
+
+def tab_name(run_id: str, kind: str) -> str:
+    return (re.sub(r"[\[\]*?:/\\]", "-", run_id)[:90] or "run") + "-" + kind
+
+
+class SheetClient:
+    def __init__(self, cfg: SheetConfig, auth: ServiceAccountAuth, *, sleep: Callable[[float], None] = time.sleep, attempts: int = 5):
+        self.cfg, self.auth, self._sleep, self._attempts = cfg, auth, sleep, attempts
+        VendorHTTP(cfg.api_base, SHEETS_HOST, {})                 # refuses a wrong host before any token is made
+
+    def _scrub(self, text: str) -> str:
+        return redact(str(text).replace(self.cfg.sheet_id, "<sheet>").replace(str(self.cfg.key_file), "<key file>"))
+
+    def _call(self, method: str, path: str, body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        last = ("network", "no answer")
+        refreshed = False
+        for attempt in range(self._attempts):
+            try:
+                http = VendorHTTP(self.cfg.api_base, SHEETS_HOST, {"Authorization": "Bearer " + self.auth.token()})
+                if method == "GET":
+                    status, headers, text = http.get(path, timeout=60)
+                else:
+                    status, headers, text, _ = http.post(path, body or {}, timeout=120)
+            except SheetError:
+                raise
+            except (ConnectionError, TimeoutError, VendorError) as exc:
+                last = ("network", "Google Sheets could not be reached (%s)." % type(exc).__name__)
+                self._sleep(min(2.0 ** attempt, 20.0))
+                continue
+            if status == 401 and not refreshed:
+                self.auth.invalidate()
+                refreshed = True
+                continue
+            if status == 429 or status >= 500:
+                try:
+                    wait = float(headers.get("retry-after", "") or 0)
+                except ValueError:
+                    wait = 0.0
+                last = ("rate_limited" if status == 429 else "server", "Google Sheets answered HTTP %d." % status)
+                self._sleep(min(max(wait, 2.0 ** attempt), 30.0))
+                continue
+            if status in (401, 403):
+                raise SheetError("forbidden", "Google Sheets refused access (HTTP %d): share the sheet with %s as Editor, and check that the "
+                                              "Sheets API is switched on for the key's project." % (status, self.auth.email))
+            if status == 404:
+                raise SheetError("not_found", "Google Sheets found no sheet with that id (HTTP 404): check %s." % ENV_ID)
+            if status >= 400:
+                raise SheetError("other", "Google Sheets refused the request (HTTP %d: %s)." % (status, self._scrub(error_text(text))))
+            try:
+                return json.loads(text) if text.strip() else {}
+            except ValueError:
+                raise SheetError("other", "Google Sheets sent a reply that is not JSON.") from None
+        raise SheetError(last[0], "%s Gave up after %d tries." % (last[1], self._attempts))
+
+    @property
+    def _base(self) -> str:
+        return "/v4/spreadsheets/" + self.cfg.sheet_id
+
+    def tabs(self) -> dict[str, int]:
+        meta = self._call("GET", self._base + "?fields=sheets.properties(sheetId,title)")
+        return {str(s["properties"]["title"]): int(s["properties"]["sheetId"]) for s in meta.get("sheets", [])}
+
+    def check(self) -> str:
+        """Free: proves the key is accepted and the sheet is reachable. Returns the number of tabs as text (never the title)."""
+        return "%d tab(s)" % len(self.tabs())
+
+    def ensure_tab(self, title: str, header: list[str]) -> bool:
+        """Create the tab with a bold, frozen header row if it does not exist. True if it was created."""
+        if title in self.tabs():
+            return False
+        reply = self._call("POST", self._base + ":batchUpdate", {"requests": [
+            {"addSheet": {"properties": {"title": title, "gridProperties": {"frozenRowCount": 1}}}}]})
+        sid = reply["replies"][0]["addSheet"]["properties"]["sheetId"]
+        self._call("POST", self._base + ":batchUpdate", {"requests": [
+            {"repeatCell": {"range": {"sheetId": sid, "startRowIndex": 0, "endRowIndex": 1},
+                            "cell": {"userEnteredFormat": {"textFormat": {"bold": True}}}, "fields": "userEnteredFormat.textFormat.bold"}},
+            {"repeatCell": {"range": {"sheetId": sid}, "cell": {"userEnteredFormat": {"wrapStrategy": "CLIP"}},
+                            "fields": "userEnteredFormat.wrapStrategy"}}]})
+        self.write(title, [header])
+        return True
+
+    def write(self, tab: str, rows: list[list[Any]], cell: str = "A1") -> None:
+        self._call("POST", self._base + "/values:batchUpdate",
+                   {"valueInputOption": "RAW", "data": [{"range": a1(tab, cell), "values": rows}]})
+
+    def append(self, tab: str, rows: list[list[Any]]) -> None:
+        self._call("POST", self._base + "/values/%s:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS" % quote(a1(tab), safe=""),
+                   {"values": rows})
+
+    def clear_below_header(self, tab: str) -> None:
+        self._call("POST", self._base + "/values/%s:clear" % quote(a1(tab, "A2:Z"), safe=""), {})
+
+
+# ==================================================================================================================== the rows
+def _cell(value: Any) -> Any:
+    if isinstance(value, bool) or value is None:
+        return "" if value is None else str(value)
+    if isinstance(value, (int, float)):
+        return value
+    text = str(value).replace("\x00", "")
+    return text if len(text) <= CELL_LIMIT else text[:CELL_LIMIT - len(CUT_MARK)] + CUT_MARK
+
+
+def answer_row(rec: dict[str, Any], *, lane: str = "", question: str = "", at: str = "") -> list[Any]:
+    text = rec.get("answer_text") or ""
+    sources = rec.get("sources") or []
+    listing = "\n".join("%s%s: %s" % ("* " if s.get("cited") else "", s.get("title") or s.get("domain") or "", s.get("url") or "")
+                        for s in sources if isinstance(s, dict))
+    queries = "\n".join(str(q.get("query") if isinstance(q, dict) else q) for q in (rec.get("queries") or []))
+    usage, cost = rec.get("usage") or {}, rec.get("cost_usd") or {}
+    flags = ["LEAK %s" % (f if isinstance(f, str) else json.dumps(f, sort_keys=True)) for f in (rec.get("leak_flags") or [])]
+    flags += [str(n) for n in (rec.get("notes") or [])] + ["ERROR %s" % e for e in (rec.get("errors") or [])]
+    billed = rec.get("search_count_billed")
+    row = [at, lane, rec.get("cell_id", ""), rec.get("question_id", ""), rec.get("repetition", ""), rec.get("status", ""), question,
+           model_note.body(text), model_note.note_of(text) or "", len(sources), listing, queries,
+           "%s / %s" % (rec.get("search_count_logged", 0), "?" if billed is None else billed),
+           round(float(rec.get("latency_s") or 0.0), 1), round(float(cost.get("total") or 0.0), 4),
+           int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0), "; ".join(flags), rec.get("trace_id", "")]
+    return [_cell(v) for v in row]
+
+
+def row_key(rec: dict[str, Any]) -> str:
+    return "%s|%s" % (rec.get("trace_id", ""), rec.get("started_at", ""))
+
+
+def chunks_by_size(items: list[tuple[str, list[Any]]], limit: int = REQUEST_BYTES) -> list[list[tuple[str, list[Any]]]]:
+    out: list[list[tuple[str, list[Any]]]] = []
+    cur: list[tuple[str, list[Any]]] = []
+    size = 0
+    for item in items:
+        n = len(json.dumps(item[1]))
+        if cur and size + n > limit:
+            out.append(cur)
+            cur, size = [], 0
+        cur.append(item)
+        size += n
+    if cur:
+        out.append(cur)
+    return out
+
+
+class LaneBoard:
+    """The `lanes` tab: what each lane has done so far. Fed by the pusher thread only."""
+
+    def __init__(self, run_id: str, mode: str, lane_plan: dict[str, list[Any]]):
+        self.run_id, self.mode = run_id, mode
+        self.lanes: dict[str, dict[str, Any]] = {lane: {"planned": len(tasks), "ok": 0, "failed": 0, "secs": 0.0, "cost": 0.0, "last": "",
+                                                         "state": "waiting"} for lane, tasks in lane_plan.items()}
+        self.dirty = True
+
+    def note(self, lane: str, status: str, wall_s: float, cost: float, at: str, pass_no: int = 1) -> None:
+        d = self.lanes.setdefault(lane, {"planned": 0, "ok": 0, "failed": 0, "secs": 0.0, "cost": 0.0, "last": "", "state": "waiting"})
+        if pass_no > 1:
+            d["failed"] = max(0, d["failed"] - 1)                  # the second try replaces the first failure
+        d["ok" if status in ("ok", "refusal") else "failed"] += 1
+        d["secs"] += float(wall_s or 0.0)
+        d["cost"] += float(cost or 0.0)
+        d["last"], d["state"], self.dirty = at, "running", True
+
+    def finish(self, summary: Optional[dict[str, Any]]) -> None:
+        if not summary:
+            return
+        for lane, st in (summary.get("lanes") or {}).items():
+            d = self.lanes.get(lane)
+            if d is not None:
+                d["state"] = ("stopped (breaker)" if st.get("tripped") else "interrupted" if summary.get("interrupted") else
+                              "stopped (spend cap)" if summary.get("budget_stopped") and st.get("skipped") else "done")
+        self.dirty = True
+
+    def rows(self, now: str) -> list[list[Any]]:
+        out: list[list[Any]] = [LANE_HEADER]
+        tot = {"planned": 0, "ok": 0, "failed": 0, "secs": 0.0, "cost": 0.0, "last": ""}
+        for lane, d in self.lanes.items():
+            n = d["ok"] + d["failed"]
+            out.append([lane, d["planned"], d["ok"], d["failed"], max(0, d["planned"] - d["ok"] - d["failed"]),
+                        round(d["secs"] / n, 1) if n else "", round(d["cost"], 4), d["last"], d["state"]])
+            for k in ("planned", "ok", "failed"):
+                tot[k] += d[k]
+            tot["secs"] += d["secs"]
+            tot["cost"] += d["cost"]
+            tot["last"] = max(tot["last"], d["last"])
+        n = tot["ok"] + tot["failed"]
+        out.append(["total", tot["planned"], tot["ok"], tot["failed"], max(0, tot["planned"] - n), round(tot["secs"] / n, 1) if n else "",
+                    round(tot["cost"], 4), tot["last"], ""])
+        out.append([])
+        out.append(["run", self.run_id, "mode", self.mode, "updated (UTC)", now])
+        self.dirty = False
+        return [[_cell(v) for v in r] for r in out]
+
+
+# ================================================================================================================== the pusher
+class SheetPusher:
+    """Receives delivered answers from the one writer thread (a queue put, never blocking, never raising) and sends them in batches."""
+
+    def __init__(self, client: SheetClient, run_id: str, run_dir: Path, *, mode: str, questions: Optional[dict[str, str]],
+                 lane_plan: dict[str, list[Any]], interval: float = 5.0, max_failures: int = 5, say: Callable[[str], None] = print):
+        self.client, self.run_id, self.run_dir = client, run_id, Path(run_dir)
+        self.answers_tab, self.lanes_tab = tab_name(run_id, "answers"), tab_name(run_id, "lanes")
+        self.questions = dict(questions or {})
+        self.interval, self.max_failures, self._say = interval, max_failures, say
+        self.board = LaneBoard(run_id, mode, lane_plan)
+        self._q: "queue.Queue[tuple[str, Any]]" = queue.Queue()
+        self._pending: list[tuple[str, list[Any]]] = []
+        self.pushed: set[str] = set()
+        self.rows_pushed = self.failed_calls = self.build_errors = self.dropped = 0
+        self.failures = 0
+        self.stopped = ""                    # reason code once pushing has stopped for good
+        self.stopped_text = ""
+        self._thread: Optional[threading.Thread] = None
+        self._closing = threading.Event()
+        self._summary_done = False
+        self._id_hash = hashlib.sha256(client.cfg.sheet_id.encode()).hexdigest()[:12]
+
+    # ---------------------------------------------------------------- called by the run (one thread): cheap and safe
+    def add_answer(self, rec: dict[str, Any], *, lane: str, wall_s: float = 0.0, pass_no: int = 1) -> None:
+        try:
+            if self.stopped:
+                self.dropped += 1
+                return
+            self._q.put_nowait(("answer", (dict(rec), lane, float(wall_s or 0.0), int(pass_no), answer_store.now_iso())))
+        except Exception:                                     # nothing here may ever reach the answer that was just paid for
+            self.build_errors += 1
+
+    def add_failure(self, lane: str, wall_s: float = 0.0, pass_no: int = 1) -> None:
+        try:
+            if not self.stopped:
+                self._q.put_nowait(("failure", (lane, float(wall_s or 0.0), int(pass_no), answer_store.now_iso())))
+        except Exception:
+            self.build_errors += 1
+
+    # ---------------------------------------------------------------- start and stop
+    def start(self) -> bool:
+        try:
+            self._load_state()
+            self.client.ensure_tab(self.answers_tab, ANSWER_HEADER)
+            self.client.ensure_tab(self.lanes_tab, LANE_HEADER)
+            self.client.write(self.lanes_tab, self.board.rows(answer_store.now_iso()))
+        except SheetError as exc:
+            self._stop(exc)
+            return False
+        self._thread = threading.Thread(target=self._loop, name="sheet-pusher", daemon=True)
+        self._thread.start()
+        return True
+
+    def close(self, summary: Optional[dict[str, Any]] = None, timeout: float = 60.0) -> dict[str, Any]:
+        if self._thread is not None and not self._summary_done:
+            self.board.finish(summary)
+            self._closing.set()
+            self._thread.join(timeout)
+        self._summary_done = True
+        return self.summary()
+
+    def summary(self) -> dict[str, Any]:
+        return {"enabled": True, "answers_tab": self.answers_tab, "lanes_tab": self.lanes_tab, "rows_pushed": self.rows_pushed,
+                "rows_pending": len(self._pending) + self._q.qsize(), "failed_calls": self.failed_calls, "build_errors": self.build_errors,
+                "dropped_after_stop": self.dropped, "stopped": self.stopped}
+
+    # ---------------------------------------------------------------- the thread
+    def _loop(self) -> None:
+        while True:
+            closing = self._closing.is_set()
+            deadline = time.monotonic() + (0.0 if closing else self.interval)
+            while True:
+                try:
+                    kind, payload = self._q.get(timeout=max(0.0, deadline - time.monotonic()) if not closing else 0.0)
+                except queue.Empty:
+                    break
+                self._take(kind, payload)
+            self._flush()
+            if self.stopped or (closing and self._q.empty() and not self._pending and not self.board.dirty):
+                return
+            if closing and self.failures:
+                return                                         # one last try failed: leave the rest to `sync`
+
+    def _take(self, kind: str, payload: Any) -> None:
+        try:
+            if kind == "failure":
+                lane, wall_s, pass_no, at = payload
+                self.board.note(lane, "failed", wall_s, 0.0, at, pass_no)
+                return
+            rec, lane, wall_s, pass_no, at = payload
+            key = row_key(rec)
+            self.board.note(lane, str(rec.get("status")), wall_s, float((rec.get("cost_usd") or {}).get("total") or 0.0), at, pass_no)
+            if key not in self.pushed:
+                self._pending.append((key, answer_row(rec, lane=lane, question=self.questions.get(str(rec.get("question_id")), ""), at=at)))
+        except Exception:
+            self.build_errors += 1
+
+    def _flush(self) -> None:
+        if self.stopped:
+            return
+        try:
+            for chunk in chunks_by_size(self._pending):
+                self.client.append(self.answers_tab, [row for _, row in chunk])
+                self.pushed.update(k for k, _ in chunk)
+                self.rows_pushed += len(chunk)
+                self._pending = self._pending[len(chunk):]
+                self._save_state()
+            if self.board.dirty:
+                self.client.write(self.lanes_tab, self.board.rows(answer_store.now_iso()))
+            self.failures = 0
+        except SheetError as exc:
+            self.failed_calls += 1
+            self.failures += 1
+            if exc.kind in FATAL or self.failures >= self.max_failures:
+                self._stop(exc)
+
+    def _stop(self, exc: SheetError) -> None:
+        self.stopped, self.stopped_text = exc.kind, exc.message
+        self._say("  LIVE SHEET STOPPED (%s): %s The answers are safe in answers.jsonl; once it works again, send what is missing with: "
+                  "python3 -m benchmark.sheet_sync sync <run folder>" % (exc.kind, exc.message))
+
+    # ---------------------------------------------------------------- the small state file (in the run folder, never published)
+    def _load_state(self) -> None:
+        try:
+            st = json.loads((self.run_dir / STATE_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if isinstance(st, dict) and st.get("sheet") == self._id_hash and isinstance(st.get("pushed"), list):
+            self.pushed = {str(k) for k in st["pushed"]}
+
+    def _save_state(self) -> None:
+        try:
+            self.run_dir.mkdir(parents=True, exist_ok=True)
+            tmp = self.run_dir / (STATE_FILE + ".tmp")
+            tmp.write_text(json.dumps({"sheet": self._id_hash, "updated_at": answer_store.now_iso(), "pushed": sorted(self.pushed)}), encoding="utf-8")
+            os.replace(tmp, self.run_dir / STATE_FILE)
+        except OSError:
+            pass
+
+
+def open_for_run(mode: str, *, live: bool, run_id: str, run_dir: Path, questions: Optional[dict[str, str]], lane_plan: dict[str, list[Any]],
+                 say: Callable[[str], None] = print, env: Optional[dict[str, str]] = None, sleep: Callable[[float], None] = time.sleep,
+                 interval: float = 5.0) -> Optional[SheetPusher]:
+    """`off` -> None. `auto` -> a pusher only for a live run with a sheet configured (a dry run never writes to the real sheet).
+    `on` -> a pusher whatever the run is; raises SheetError when it cannot start. In `auto` a sheet that cannot start is reported and the run goes on."""
+    if mode == "off":
+        return None
+    try:
+        cfg = config_from_env(env)
+        if cfg is None:
+            if mode == "on":
+                raise SheetError("config", "--sheet on needs %s (the sheet's id or address) in the environment." % ENV_ID)
+            return None
+        if mode == "auto" and not live:
+            return None
+        pusher = SheetPusher(SheetClient(cfg, ServiceAccountAuth(cfg), sleep=sleep), run_id, run_dir, mode="live" if live else "dry",
+                             questions=questions, lane_plan=lane_plan, interval=interval, say=say)
+    except SheetError as exc:
+        if mode == "on":
+            raise
+        say("  live sheet not used: %s" % exc.message)
+        return None
+    if not pusher.start() and mode == "on":
+        raise SheetError(pusher.stopped, pusher.stopped_text)
+    return pusher
+
+
+# ========================================================================================================= connect check, sync
+def check(env: Optional[dict[str, str]] = None, sleep: Callable[[float], None] = time.sleep) -> tuple[str, str, str]:
+    """-> (level, name, detail) for the connect step: pass / warn / FAIL. Free: one token and one metadata read, no row is written."""
+    try:
+        cfg = config_from_env(env)
+        if cfg is None:
+            return "warn", "sheet", "not configured: %s is empty, so this run has no live sheet (the answers file is still the record)." % ENV_ID
+        auth = ServiceAccountAuth(cfg)
+        found = SheetClient(cfg, auth, sleep=sleep).check()
+        return "pass", "sheet", "the key is accepted and the sheet is reachable (%s); sharing it with %s as Editor is what allows the writes." % (
+            found, auth.email)
+    except SheetError as exc:
+        return "FAIL", "sheet", exc.message
+
+
+def sync_run(client: SheetClient, run_dir: Path, questions: Optional[dict[str, str]] = None) -> dict[str, int]:
+    """Rebuild the answers tab of a run from answers.jsonl (the latest line of every answer), then record what was sent. Safe to run any time."""
+    run_dir = Path(run_dir)
+    rows = answer_store.latest_rows(answer_store.read_jsonl(answer_store.answers_path(run_dir)))
+    lane_of: dict[str, str] = {}
+    try:
+        for ev in answer_store.AnswerStore(run_dir).lane_events():
+            if ev.get("trace_id"):
+                lane_of[str(ev["trace_id"])] = str(ev.get("lane") or "")
+    except Exception:
+        pass
+    run_id = str(rows[0].get("run_id")) if rows else run_dir.name
+    tab = tab_name(run_id, "answers")
+    client.ensure_tab(tab, ANSWER_HEADER)
+    client.clear_below_header(tab)
+    items = [(row_key(r), answer_row(r, lane=lane_of.get(str(r.get("trace_id")), ""), question=(questions or {}).get(str(r.get("question_id")), ""),
+                                     at=str(r.get("started_at") or ""))) for r in sorted(rows, key=lambda r: str(r.get("started_at")))]
+    for chunk in chunks_by_size(items):
+        client.append(tab, [row for _, row in chunk])
+    try:
+        (run_dir / STATE_FILE).write_text(json.dumps({"sheet": hashlib.sha256(client.cfg.sheet_id.encode()).hexdigest()[:12],
+                                                      "updated_at": answer_store.now_iso(), "pushed": sorted(k for k, _ in items)}), encoding="utf-8")
+    except OSError:
+        pass
+    return {"rows": len(items)}
+
+
+def _read_questions(path: Optional[str]) -> dict[str, str]:
+    if not path:
+        return {}
+    out: dict[str, str] = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            q = json.loads(line)
+            out[str(q.get("id"))] = str(q.get("text") or "")
+    return out
+
+
+def _env_from_keys_file(path: str) -> dict[str, str]:
+    """Only the two sheet lines of a keys file (the vendor keys in it are never read into the result)."""
+    env = dict(os.environ)
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        name, _, value = line.partition("=")
+        if name.strip() in (ENV_ID, ENV_KEY_FILE) and value.strip():
+            env[name.strip()] = value.strip().strip("'\"")
+    return env
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description="The live Google Sheet of the benchmark (D45). Nothing here prints a sheet id, a key or a row.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p_check = sub.add_parser("check", help="free: is the key accepted and the sheet reachable?")
+    p_check.add_argument("--keys-file", help="read %s and %s from this file (default: the environment)" % (ENV_ID, ENV_KEY_FILE))
+    p_sync = sub.add_parser("sync", help="rebuild the answers tab of a run from its answers.jsonl")
+    p_sync.add_argument("run", help="the run folder (data/benchmark/runs/<run id>) or its answers.jsonl")
+    p_sync.add_argument("--questions", help="the private questions file: adds the question text column")
+    p_sync.add_argument("--keys-file")
+    args = ap.parse_args(argv)
+    env = _env_from_keys_file(args.keys_file) if args.keys_file else None
+    if args.cmd == "check":
+        level, name, detail = check(env)
+        print("%-5s %s: %s" % (level, name, detail))
+        return 1 if level == "FAIL" else 0
+    try:
+        cfg = config_from_env(env)
+        if cfg is None:
+            print("STOPPED: %s is not set." % ENV_ID)
+            return 2
+        run = Path(args.run)
+        done = sync_run(SheetClient(cfg, ServiceAccountAuth(cfg)), run.parent if run.is_file() else run, _read_questions(args.questions))
+    except SheetError as exc:
+        print("STOPPED (%s): %s" % (exc.kind, exc.message))
+        return 1
+    print("sent %d row(s) to the answers tab" % done["rows"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
