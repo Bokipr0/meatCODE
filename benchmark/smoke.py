@@ -24,7 +24,6 @@ import argparse
 import contextlib
 import io
 import json
-import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -39,6 +38,7 @@ from .fakes import FakeDeepInfraServer, schema_reply
 from .google_adapter import GoogleCell
 from .openai_adapter import OpenAICell
 from .oracle_adapter import OracleCell
+from .redact import redact          # a vendor's error message may echo (part of) a key: nothing key-like is printed or written (moved to redact.py, D43)
 
 PASS, WARN, FAIL = "pass", "warn", "FAIL"
 FAMILIES = ("anthropic", "openai", "google", "oracle")
@@ -49,12 +49,6 @@ DEFAULT_CELLS = ("sonnet-5-5:low,sonnet-5-5:high,opus-5-5:low,opus-5-5:high,gpt-
 MIN_ANSWER_CHARS = 200
 Check = tuple[str, str, str]                # (name, level, detail)
 
-_KEYLIKE = re.compile(r"\b(?:sk|pk)-[-_A-Za-z0-9*.]{6,}|AIza[-_A-Za-z0-9*.]{6,}|Bearer\s+[-_A-Za-z0-9*.=]{6,}|\b(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{28,}\b")
-
-
-def redact(text: str) -> str:
-    """A vendor's error message may echo (part of) a key. Nothing key-like is printed or written to the logs."""
-    return _KEYLIKE.sub("[hidden]", text or "")
 
 
 def family_of(cell: Any) -> str:

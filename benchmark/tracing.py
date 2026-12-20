@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Iterator, Optional
 
 from .answer_record import AnswerRecord, sha256_text
+from .answer_store import AnswerStore
 
 
 @dataclass
@@ -67,31 +68,24 @@ def _warn(msg: str) -> None:
 
 
 class JsonlSink:
+    """The always-on sink: one line per answer in <out>/answers.jsonl, written through the answer store (D43) so that every lane,
+    stage and test writes and reads the same way. Safe to call from any thread."""
+
     def __init__(self, out_dir: Path):
         self.out_dir = Path(out_dir)
         self.out_dir.mkdir(parents=True, exist_ok=True)
-        self.path = self.out_dir / "answers.jsonl"
+        self.store = AnswerStore(self.out_dir)
+        self.path = self.store.path
 
     def done_trace_ids(self) -> set[str]:
-        if not self.path.exists():
-            return set()
-        ids = set()
-        for line in self.path.read_text(encoding="utf-8").splitlines():
-            try:
-                rec = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if rec.get("status") in ("ok", "refusal"):  # failed/truncated/paused answers may be re-run
-                ids.add(rec.get("trace_id"))
-        return ids
+        return self.store.done_trace_ids()       # failed/truncated/paused answers may be re-run
 
     @contextmanager
     def answer(self, ctx: AnswerContext) -> Iterator[AnswerHandle]:
         handle = AnswerHandle()
         yield handle
         if handle.record is not None:
-            with self.path.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(handle.record.to_json(), ensure_ascii=False) + "\n")
+            self.store.append(handle.record.to_json())
 
     def close(self) -> None:
         pass
