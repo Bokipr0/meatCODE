@@ -115,10 +115,29 @@ class ArithmeticTests(unittest.TestCase):
         res, _ = run("QL-S1", inputs(), {"QL-S1": items(("c1", "yes"), ("c2", "partly"), ("c3", "no"), ("c4", "yes"))})
         self.assertEqual((res.status, res.score, res.units), ("scored", 62.5, 4))
 
-    def test_the_two_passes_are_averaged(self):
-        res, _ = run("QL-S1", inputs(), {("QL-S1", 1): items(("c1", "yes")), ("QL-S1", 2): items(("c1", "no"))})
-        self.assertEqual((res.score, res.pass_scores), (50.0, [100.0, 0.0]))
-        self.assertEqual(res.agreement["verdicts_changed"], ["c1"])
+    def test_the_ok_passes_are_averaged_and_the_flips_are_marked_not_changed(self):          # D51: three passes
+        res, judge = run("QL-S1", inputs(), {("QL-S1", 1): items(("c1", "yes")), ("QL-S1", 2): items(("c1", "no")), ("QL-S1", 3): items(("c1", "yes"))})
+        self.assertAlmostEqual(res.score, 200.0 / 3, places=6)
+        self.assertEqual(res.pass_scores, [100.0, 0.0, 100.0])
+        self.assertEqual([c["pass_no"] for c in judge.calls], [1, 2, 3])
+        self.assertEqual((res.agreement["passes"], res.agreement["majority"], res.agreement["all_agree"], res.agreement["found"]), (3, 1, 0, True))
+        self.assertEqual(res.flags, {"flipped_between_passes": 1, "passes_far_apart": 100.0})
+        self.assertNotIn("single_pass", res.flags)
+
+    def test_a_score_from_fewer_than_three_ok_passes_is_the_mean_of_those_and_is_marked(self):
+        res, _ = run("QL-S1", inputs(), {("QL-S1", 1): items(("c1", "yes")), ("QL-S1", 2): items(("c1", "no")), ("QL-S1", 3): None})
+        self.assertEqual((res.status, res.score, res.pass_scores), ("scored", 50.0, [100.0, 0.0]))
+        self.assertTrue(res.flags["two_pass"])
+        self.assertNotIn("single_pass", res.flags)
+        res, _ = run("QL-S1", inputs(), {("QL-S1", 1): None, ("QL-S1", 2): items(("c1", "no")), ("QL-S1", 3): None})
+        self.assertEqual((res.status, res.score, res.pass_scores), ("scored", 0.0, [0.0]))
+        self.assertTrue(res.flags["single_pass"])
+        self.assertIsNone(res.agreement)
+        res, _ = run("QL-S1", inputs(), {"QL-S1": items(("c1", "yes"))})
+        self.assertEqual(res.flags, {})                                                      # three ok passes that agree: no mark at all
+        res, _ = run("QL-S1", inputs(), {})
+        self.assertEqual((res.status, res.score), ("failed", None))
+        self.assertEqual(res.reason, "no usable judge reply in any of the 3 passes")
 
     def test_a_repeated_id_counts_once(self):
         res, _ = run("QL-S1", inputs(), {"QL-S1": items(("c1", "yes"), ("c1", "no"), ("c2", "no"))})
@@ -222,7 +241,7 @@ class CodePrecheckTests(unittest.TestCase):
         res, judge = run("ST-B2", inputs(answer=long_first), {})
         self.assertEqual((res.score, judge.calls), (0.0, []))
         res, judge = run("ST-B2", inputs(), {"ST-B2": items(("self_contained", "yes"))})
-        self.assertEqual((res.score, len(judge.calls)), (100.0, 2))
+        self.assertEqual((res.score, len(judge.calls)), (100.0, 3))
         res, _ = run("ST-B2", inputs(), {"ST-B2": items(("self_contained", "no"))})
         self.assertEqual(res.score, 0.0)
 
@@ -244,13 +263,17 @@ class PassesAndNoteTests(unittest.TestCase):
 
     def test_pass_two_is_reversed_and_the_listed_items_are_shown_in_reverse(self):
         _, judge = run("QN-S3", inputs(), {"QN-S3": items(("1", "yes"), ("2", "yes"))})
-        fwd, rev = (c["user"] for c in judge.calls)
+        fwd, rev, shuf = (c["user"] for c in judge.calls)
         self.assertLess(fwd.index("ITEM 1:"), fwd.index("ITEM 2:"))
         self.assertLess(rev.index("ITEM 2:"), rev.index("ITEM 1:"))
-        self.assertEqual([c["order"] for c in judge.calls], ["forward", "reversed"])
-        _, judge = run("QL-S1", inputs(), {"QL-S1": items(("c1", "yes"))})
-        self.assertNotIn("LAST paragraph", judge.calls[0]["system"])
-        self.assertIn("LAST paragraph", judge.calls[1]["system"])
+        self.assertEqual([c["order"] for c in judge.calls], ["forward", "reversed", "shuffled"])
+        _, judge = run("QL-S1", inputs(), {"QL-S1": items(("c1", "yes"))})              # a recipe where the judge finds the units: told where to start
+        self.assertNotIn("LAST paragraph", judge.calls[0]["user"])
+        self.assertIn("LAST paragraph", judge.calls[1]["user"])
+        self.assertNotIn("MIDDLE", judge.calls[0]["user"])
+        self.assertNotIn("MIDDLE", judge.calls[1]["user"])
+        self.assertIn("MIDDLE", judge.calls[2]["user"])
+        self.assertNotIn("LAST paragraph", judge.calls[2]["user"])
 
     def test_the_note_is_kept_and_never_scored(self):
         res, _ = run("QL-S1", inputs(), {"QL-S1": items(("c1", "yes"), note="Clear claims; the evidence is thin.")})
@@ -266,7 +289,7 @@ class PassesAndNoteTests(unittest.TestCase):
         self.assertNotIn("PERSONA-MARKER", user)
         self.assertNotIn("SOURCES:", user)
         self.assertIn("Return JSON only", system)
-        self.assertIn('"note"', system)
+        self.assertIn('"note"', user)
         _, user = R.RECIPES["QL-S5"].build(inputs(qtype="PRAC", persona="PERSONA-MARKER"), "forward")
         self.assertIn("PERSONA-MARKER", user)
         _, user = R.RECIPES["QN-S3"].build(inputs(sources=(R.SourceView("1", "u", "Title one", "ABSTRACT-TEXT"),)), "forward")
@@ -291,7 +314,7 @@ class NoGateTests(unittest.TestCase):
         a = R.score_answer(StubJudge(good), inputs(), run_id="r", params=["QL-S1"])
         b = R.score_answer(bad_judge, inputs(), run_id="r", params=["QL-S1"])
         self.assertEqual(a.scores, b.scores)
-        self.assertEqual((a.checks["quote_problems"], b.checks["quote_problems"]), (0, 2))
+        self.assertEqual((a.checks["quote_problems"], b.checks["quote_problems"]), (0, 3))
 
     def test_score_answer_returns_only_scored_and_na_in_scores(self):
         script = {"QL-S1": items(("c1", "yes")), "QL-S4": items(("g1", "partly")), "ST-B2": items(("self_contained", "yes"))}
@@ -324,16 +347,24 @@ class ConsistencyTests(unittest.TestCase):
         self.assertEqual(R.consistency_score(parsed, 3), (50.0, 4))                  # c1 and c3 (9 is out of range and ignored)
         self.assertEqual(R.consistency_score({"conclusions": []}, 3), (None, 0))
 
-    def test_the_run_averages_two_passes_and_shows_the_answers_in_reverse_in_pass_two(self):
+    def test_the_run_averages_three_passes_and_shows_the_answers_forward_reversed_and_shuffled(self):
         parsed = {"conclusions": [{"id": "c1", "text": "a", "present_in": [1, 2, 3]}], "note": "Same gist."}
         judge = StubJudge({"ST-S6": parsed})
         res = R.score_consistency(judge, QUESTION, ["Answer one.", "Answer two.", "Answer three."], run_id="r", trace_id="t")
         self.assertEqual((res.status, res.score, res.note), ("scored", 100.0, "Same gist."))
-        fwd, rev = (c["user"] for c in judge.calls)
+        fwd, rev, shuf = (c["user"] for c in judge.calls)
+        self.assertEqual([c["order"] for c in judge.calls], ["forward", "reversed", "shuffled"])
         self.assertLess(fwd.index("ANSWER 1:"), fwd.index("ANSWER 3:"))
         self.assertLess(rev.index("ANSWER 3:"), rev.index("ANSWER 1:"))
+        at = [shuf.index("ANSWER %d:" % i) for i in (1, 2, 3)]
+        self.assertNotIn(at, (sorted(at), sorted(at, reverse=True)))                          # neither forward nor reversed
+        again = StubJudge({"ST-S6": parsed})
+        R.score_consistency(again, QUESTION, ["Answer one.", "Answer two.", "Answer three."], run_id="r", trace_id="t")
+        self.assertEqual(again.calls[2]["user"], shuf)                                       # the seed (run id + trace id) makes a rerun identical
         self.assertEqual(R.score_consistency(judge, QUESTION, ["only one"], run_id="r", trace_id="t").status, "unscorable")
         self.assertEqual(R.score_consistency(StubJudge({}), QUESTION, ["a", "b"], run_id="r", trace_id="t").status, "failed")
+        part = R.score_consistency(StubJudge({("ST-S6", 1): parsed, ("ST-S6", 2): None, ("ST-S6", 3): None}), QUESTION, ["a", "b"], run_id="r", trace_id="t")
+        self.assertTrue(part.flags["single_pass"])
 
 
 class RealJudgeClientTests(unittest.TestCase):
@@ -353,9 +384,9 @@ class RealJudgeClientTests(unittest.TestCase):
                           {"id": "c2", "text": "evidence", "verdict": "partly", "quote": "Evidence is mostly from model systems"}], "note": "Fine."}
         judge, server = self.judge(lambda body: good)
         res = R.run_recipe(judge, R.RECIPES["QL-S1"], inputs(), "run")
-        self.assertEqual((res.status, res.score, res.pass_scores), ("scored", 75.0, [75.0, 75.0]))
-        self.assertEqual([r.quote_problems for r in res.judge_records], [[], []])
-        self.assertEqual(len(server.requests), 2)
+        self.assertEqual((res.status, res.score, res.pass_scores), ("scored", 75.0, [75.0, 75.0, 75.0]))
+        self.assertEqual([r.quote_problems for r in res.judge_records], [[], [], []])
+        self.assertEqual(len(server.requests), 3)
         rf = server.requests[0]["body"].get("response_format", {})
         self.assertEqual(rf.get("type"), "json_schema")
 
@@ -377,7 +408,7 @@ class RealJudgeClientTests(unittest.TestCase):
                            {"id": "2", "verdict": "no", "quote": ""}]}
         judge, _ = self.judge(lambda body: reply)
         res = R.run_recipe(judge, R.RECIPES["QN-S3"], inputs(), "run")
-        self.assertEqual((res.score, [r.quote_problems for r in res.judge_records]), (50.0, [[], []]))
+        self.assertEqual((res.score, [r.quote_problems for r in res.judge_records]), (50.0, [[], [], []]))
 
 
 def refs(*specs):
@@ -413,7 +444,7 @@ class PooledPointRecipeTests(unittest.TestCase):
 
     def test_the_pool_is_shown_forward_in_pass_one_and_reversed_in_pass_two(self):
         _, judge = run("QN-S1", inputs(pool=POOL), {"QN-S1": items(("k1", "yes"))})
-        fwd, rev = (c["user"] for c in judge.calls)
+        fwd, rev, shuf = (c["user"] for c in judge.calls)
         self.assertLess(fwd.index("ITEM k1:"), fwd.index("ITEM k3:"))
         self.assertLess(rev.index("ITEM k3:"), rev.index("ITEM k1:"))
 
@@ -489,7 +520,7 @@ class PersonaFlagRecipeTests(unittest.TestCase):
         details_only = refs(("d1", "Detail one of the person.", "detail"))
         res, judge = run("QL-B5", inputs(persona_flags=details_only), {"QL-B5": items(("uses_detail", "yes"), ("labelled_as_context", "yes"))})
         self.assertEqual((res.status, res.score), ("scored", 100.0))                           # a reference with details and no term still scores QL-B5
-        self.assertEqual(len(judge.calls), 2)
+        self.assertEqual(len(judge.calls), 3)
         self.assertEqual(run("ST-S5", inputs(answer="Nothing flagged shows.", persona_flags=details_only), {})[0].status, "na")
         terms_only = refs(("t1", "blood note", "term"))
         res, judge = run("ST-S5", inputs(answer="The blood note is used.", persona_flags=terms_only), {"ST-S5": items(("t1", "yes"))})
@@ -502,7 +533,7 @@ class PersonaFlagRecipeTests(unittest.TestCase):
         self.assertEqual((res.status, res.score, judge.calls), ("scored", 0.0, []))            # no whole-word 'note': nothing for the judge to read
         res, judge = run("ST-S5", inputs(answer="The (NOTE) is cited.", persona_flags=flags), {"ST-S5": items(("t1", "yes"))})
         self.assertEqual(res.score, 100.0)                                                     # case ignored, punctuation is a boundary
-        self.assertEqual(len(judge.calls), 2)
+        self.assertEqual(len(judge.calls), 3)
 
     def test_st_s5_floor_none_used_and_nothing_flagged(self):
         flags = refs(("t1", "blood note", "term"), ("t2", "MC", "term"))
@@ -586,12 +617,12 @@ class FrozenPartsTests(unittest.TestCase):
     def test_frozen_parts_are_shown_and_scored_as_a_count_over_them(self):
         res, judge = run("QL-S2", inputs(parts=self.PARTS), {"QL-S2": items(("q1", "yes"), ("q2", "partly"), ("q3", "no"))})
         self.assertEqual((res.score, res.units), (50.0, 3))
-        fwd, rev = (c["user"] for c in judge.calls)
+        fwd, rev, shuf = (c["user"] for c in judge.calls)
         self.assertIn("ITEM q2: the second part", fwd)
         self.assertLess(rev.index("ITEM q3:"), rev.index("ITEM q1:"))
-        self.assertIn("fixed before any answer was seen", judge.calls[0]["system"])
-        self.assertNotIn("List the distinct parts", judge.calls[0]["system"])
-        self.assertNotIn('"text"', judge.calls[0]["system"].split("Form:")[1])               # the judge finds no unit: no "text" field in the form
+        self.assertIn("fixed before any answer was seen", judge.calls[0]["user"])
+        self.assertNotIn("List the distinct parts", judge.calls[0]["user"])
+        self.assertNotIn('"text"', judge.calls[0]["user"].split("Form:")[1])               # the judge finds no unit: no "text" field in the form
 
     def test_a_part_the_judge_skipped_counts_zero_and_an_id_not_shown_is_ignored(self):
         res, _ = run("QL-S2", inputs(parts=self.PARTS), {"QL-S2": items(("q1", "yes"), ("q9", "yes"))})
@@ -600,7 +631,7 @@ class FrozenPartsTests(unittest.TestCase):
     def test_without_frozen_parts_the_judge_finds_them_as_before(self):
         res, judge = run("QL-S2", inputs(), {"QL-S2": items(("p1", "yes"), ("p2", "no"))})
         self.assertEqual(res.score, 50.0)
-        self.assertIn("List the distinct parts", judge.calls[0]["system"])
+        self.assertIn("List the distinct parts", judge.calls[0]["user"])
         self.assertNotIn("ITEM p1", judge.calls[0]["user"])
 
     def test_an_empty_frozen_list_is_na_without_a_call_and_a_trap_is_na_whatever_is_frozen(self):
@@ -659,7 +690,7 @@ class IncludeReferencesTests(unittest.TestCase):
             judge = Judge(DeepInfraClient(server.key, server.url), JudgeConfig().validate(), d / "raw", sleep=lambda s: None)
             res = R.run_recipe(judge, R.RECIPES["ST-S5"], inputs(answer=answer, persona_flags=flags), "run")
             self.assertEqual((res.status, res.score), ("scored", 0.0))                           # (-1 + 1) / 2 = 0
-            self.assertEqual([r.quote_problems for r in res.judge_records], [[], []])
+            self.assertEqual([r.quote_problems for r in res.judge_records], [[], [], []])
             rf = server.requests[0]["body"]["response_format"]["json_schema"]["schema"]
             self.assertEqual(rf["properties"]["items"]["items"]["properties"]["verdict"]["enum"], ["yes", "no", "evidence"])
 
