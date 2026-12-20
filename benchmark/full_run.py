@@ -213,6 +213,10 @@ def stage_preflight(s: Setup) -> int:
             problems.append("%s file not found: %s" % (label, path))
     with contextlib.ExitStack() as stack:                       # D44: every lane proves its connection with free listing calls, before any answer
         lane_checks = connect_mod.check_lanes(s.cells, live=s.live, stack=stack, judge=True)
+    if a.langfuse:
+        lf_check = connect_mod.check_langfuse(live=s.live)
+        if lf_check is not None:
+            lane_checks.append(lf_check)
     if a.sheet != "off":
         sheet_check = connect_mod.check_sheet(live=s.live)
         if sheet_check is not None:
@@ -436,7 +440,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--probe-n", type=int, default=20, help="answers in the probe draw")
     ap.add_argument("--probe-bias-recipes", default="QL-S1,QL-S2,ST-S2,ST-S4")
     ap.add_argument("--probe-max-cost", type=float, default=6.0, help="USD cap on the probes' judge spend")
-    ap.add_argument("--langfuse", action="store_true", help="also trace to Langfuse (off: the Langfuse project is still an open item)")
+    ap.add_argument("--langfuse", dest="langfuse", action="store_true", default=True,
+                    help="trace the live answers to Langfuse (the default since 20 Dec, Lior; a dry run never sends anything); the preflight then needs the "
+                    "three LANGFUSE_* names and checks the keys for free")
+    ap.add_argument("--no-langfuse", dest="langfuse", action="store_false", help="run the answers without Langfuse tracing")
     ap.add_argument("--live", action="store_true", help="the real APIs, the real Oracle and the real judge (costs money)")
     ap.add_argument("--confirm-spend", action="store_true", help="required together with --live")
     return ap

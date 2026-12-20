@@ -84,7 +84,7 @@ class SafetyTests(Case):
         self.assertIn("--confirm-spend", argv)
         self.assertEqual(argv[argv.index("--max-answers") + 1], "8")          # 2 questions x 2 cells x 2 repetitions
         self.assertEqual(argv[argv.index("--repetitions") + 1], "2")
-        self.assertIn("--no-langfuse", argv)
+        self.assertNotIn("--no-langfuse", argv)                                   # Langfuse is on by default since 20 Dec (Lior)
 
     def test_a_dry_answers_stage_never_passes_the_live_flags(self):
         with mock.patch.object(run_pilot, "main", return_value=0) as pilot:
@@ -100,10 +100,16 @@ class SafetyTests(Case):
         self.assertTrue(str(full_run.Setup(ns).out).endswith("bm-x"))
         self.assertFalse(str(full_run.Setup(ns).out).endswith("-dry"))
 
-    def test_langfuse_is_off_unless_asked_for(self):
-        with mock.patch.object(run_pilot, "main", return_value=0) as pilot:
-            run(self.args("answers", "--langfuse"))
-        self.assertNotIn("--no-langfuse", pilot.call_args[0][0])
+    def test_langfuse_is_on_unless_switched_off(self):
+        for extra, want_flag in (((), False), (("--langfuse",), False), (("--no-langfuse",), True)):
+            with mock.patch.object(run_pilot, "main", return_value=0) as pilot:
+                run(self.args("answers", *extra))
+            self.assertEqual("--no-langfuse" in pilot.call_args[0][0], want_flag, extra)
+
+    def test_the_preflight_asks_for_the_langfuse_names_unless_switched_off(self):
+        names = lambda out: [l for l in out.splitlines() if "LANGFUSE_" in l]          # noqa: E731
+        self.assertEqual(len(names(run(self.args("preflight"), env={})[1])), 3)
+        self.assertEqual(names(run(self.args("preflight", "--no-langfuse"), env={})[1]), [])
 
     def test_bad_inputs_stop_with_exit_2(self):
         self.assertEqual(run(self.args("plan", "--repetitions", "0"))[0], 2)

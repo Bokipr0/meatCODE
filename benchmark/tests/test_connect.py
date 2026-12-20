@@ -220,5 +220,43 @@ class AnswersStage(Setup):
         self.assertTrue((self.d / "run" / "run.json").is_file())
 
 
+class LangfuseCheck(unittest.TestCase):
+    """The free Langfuse check (the SDK's own auth_check: nothing billed, no text sent), on by default for a live run (20 Dec, Lior)."""
+
+    class Client:
+        def __init__(self, answer=True, boom=None):
+            self.answer, self.boom, self.calls = answer, boom, 0
+
+        def auth_check(self):
+            self.calls += 1
+            if self.boom:
+                raise self.boom
+            return self.answer
+
+    def test_a_dry_run_sends_and_checks_nothing(self):
+        c = self.Client()
+        self.assertIsNone(connect.check_langfuse(False, names_set=True, factory=lambda: c))
+        self.assertEqual(c.calls, 0)
+
+    def test_accepted_keys_pass_and_refused_keys_fail(self):
+        lc = connect.check_langfuse(True, names_set=True, factory=lambda: self.Client(True))
+        self.assertEqual((lc.lane, lc.level), ("langfuse", connect.PASS))
+        self.assertEqual(connect.check_langfuse(True, names_set=True, factory=lambda: self.Client(False)).level, connect.FAIL)
+
+    def test_missing_names_skip_the_call_and_only_warn(self):
+        c = self.Client()
+        lc = connect.check_langfuse(True, names_set=False, factory=lambda: c)
+        self.assertEqual((lc.level, c.calls), (connect.WARN, 0))
+
+    def test_a_missing_package_and_a_crashing_sdk_fail_without_leaking_their_text(self):
+        def no_package():
+            raise ImportError("No module named langfuse")
+        self.assertIn("pip install langfuse", connect.check_langfuse(True, names_set=True, factory=no_package).checks[0][2])
+        boom = connect.check_langfuse(True, names_set=True, factory=lambda: self.Client(boom=RuntimeError("secret-looking sk-abcdefghijklmnop1234567890abcd")))
+        self.assertEqual(boom.level, connect.FAIL)
+        self.assertNotIn("sk-", boom.checks[0][2])
+        self.assertIn("RuntimeError", boom.checks[0][2])
+
+
 if __name__ == "__main__":
     unittest.main()

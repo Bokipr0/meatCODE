@@ -109,6 +109,36 @@ def check_judge(live: bool, config: Optional[judge_mod.JudgeConfig] = None, stac
     return lane
 
 
+def _langfuse_client() -> Any:
+    from langfuse import get_client                                       # the package is only needed when Langfuse is on
+    return get_client()
+
+
+def check_langfuse(live: bool, *, names_set: Optional[bool] = None, factory: Any = None) -> Optional[LaneCheck]:
+    """Langfuse (on by default for a live run): the SDK's own free `auth_check()`: nothing is billed and no text is sent. Only pass or FAIL is
+    printed. None in a dry run (a dry run never sends a trace). `names_set` (tests): whether the three LANGFUSE_* names are set."""
+    if not live:
+        return None
+    import os
+    lc = LaneCheck("langfuse")
+    if names_set is None:
+        names_set = all(os.environ.get(n) for n in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL"))
+    if not names_set:
+        lc.checks.append(("keys", WARN, "the LANGFUSE_* names are not all set (listed above), so the check is skipped; pass --no-langfuse to run without Langfuse"))
+        return lc
+    try:
+        accepted = bool((factory or _langfuse_client)().auth_check())
+    except ImportError:
+        lc.checks.append(("package", FAIL, "the langfuse package is not installed for this python (pip install langfuse), or pass --no-langfuse"))
+        return lc
+    except Exception as exc:                                              # whatever the SDK raises: its type only, never its text
+        lc.checks.append(("auth", FAIL, "the Langfuse check failed (%s)" % type(exc).__name__))
+        return lc
+    lc.checks.append(("auth", PASS if accepted else FAIL, "Langfuse accepted the keys (free check, nothing sent)" if accepted
+                      else "Langfuse refused the keys or could not be reached"))
+    return lc
+
+
 def check_sheet(live: bool, env: Optional[dict[str, str]] = None) -> Optional[LaneCheck]:
     """The live Google Sheet (D45): free (one token, one metadata read, no row written). None in a dry run with no sheet configured.
     A sheet that is configured but cannot work is a FAIL when live, so it is fixed before any money is spent (`--sheet off` skips it)."""
