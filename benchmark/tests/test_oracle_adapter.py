@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · source_ids_in_order is kept for the scorer · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · M3 tests: corpus report stored and checked (pool, counts, manifest pin, drift, missing), no_list answers 503 · earlier 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · effort/cap verification tests · earlier 2026-12-19 22:53 UTC: repetition tests (D33) · earlier 22:34 UTC: tests for the runner-side adapter of the MeatCODE Oracle cells (benchmark/oracle_adapter.py); a fake local Oracle (benchmark/fakes.py), no network, no cost
+# Last updated: 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · PassageTests: passages stored per source and checked against their hashes · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · source_ids_in_order is kept for the scorer · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · M3 tests: corpus report stored and checked (pool, counts, manifest pin, drift, missing), no_list answers 503 · earlier 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · effort/cap verification tests · earlier 2026-12-19 22:53 UTC: repetition tests (D33) · earlier 22:34 UTC: tests for the runner-side adapter of the MeatCODE Oracle cells (benchmark/oracle_adapter.py); a fake local Oracle (benchmark/fakes.py), no network, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_oracle_adapter.py   (from anywhere)"""
 import contextlib
 import io
@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from benchmark.answer_record import sha256_text
-from benchmark.fakes import FakeOracleServer
+from benchmark.fakes import FAKE_PASSAGES, FakeOracleServer
 from benchmark.oracle_adapter import (OracleAdapter, OracleCell, OracleClient, OracleError, _cited_ids, _safe_run_id,
                                       load_run_env, preflight)
 from benchmark.run_pilot import main as pilot_main, parse_cells
@@ -122,6 +122,61 @@ class GraphTests(Case):
         rec = self.ask(self.adapter(self.serve(mode="graph_ask"), "graph"))
         self.assertEqual(rec.status, "failed")
         self.assertTrue(any("asked a question instead of answering" in e for e in rec.errors))
+
+
+class PassageTests(Case):
+    """The server's report (since the passages patch of 20 Dec) lists, per source, the excerpts the model saw: stored, and checked against their hashes."""
+
+    def test_the_passages_are_stored_on_the_matching_source_with_their_hashes_and_licence(self):
+        rec = self.ask(self.adapter(self.serve(), "classic-full"))
+        self.assertEqual((rec.status, rec.errors), ("ok", []))
+        first, second = rec.sources
+        self.assertEqual(first.passages, list(FAKE_PASSAGES))
+        self.assertEqual(first.passage_sha256, [sha256_text(t) for t in FAKE_PASSAGES])
+        self.assertEqual((first.pdf_access, first.pdf_license), ("open_access", "CC BY"))
+        self.assertEqual((second.passages, second.passage_sha256, second.pdf_access, second.pdf_license), ([], [], None, None))     # a source with no stored text
+        self.assertEqual(rec.to_json()["sources"][0]["passages"], list(FAKE_PASSAGES))                                              # and it reaches the record file
+
+    def test_the_partial_cell_stores_them_too_and_the_graph_has_none(self):
+        self.assertEqual(self.ask(self.adapter(self.serve(), "classic-partial")).sources[0].passages, list(FAKE_PASSAGES))
+        graph = self.ask(self.adapter(self.serve(), "graph"))
+        self.assertTrue(all(s.passages == [] for s in graph.sources))
+
+    def test_a_text_that_does_not_match_its_hash_fails_the_answer_and_nothing_of_it_is_stored(self):
+        rec = self.ask(self.adapter(self.serve(mode="passages_bad"), "classic-full"))
+        self.assertEqual(rec.status, "failed")
+        self.assertTrue(any("does not match the hashes" in e and "101" in e for e in rec.errors), rec.errors)
+        self.assertEqual(rec.sources[0].passages, [])
+        self.assertEqual(rec.sources[0].passage_sha256, [])
+
+    def test_a_different_number_of_texts_and_hashes_fails_too(self):
+        rec = self.ask(self.adapter(self.serve(mode="passages_short"), "classic-full"))
+        self.assertEqual(rec.status, "failed")
+        self.assertTrue(any("does not match the hashes" in e for e in rec.errors))
+
+    def test_a_server_without_the_patch_gives_hashes_only_and_a_note_not_a_failure(self):
+        rec = self.ask(self.adapter(self.serve(mode="no_passages"), "classic-full"))
+        self.assertEqual((rec.status, rec.errors), ("ok", []))
+        self.assertTrue(all(s.passages == [] and s.passage_sha256 == [] for s in rec.sources))
+        self.assertTrue(any("without the passages patch" in n for n in rec.notes), rec.notes)
+
+    def test_a_licence_field_that_is_not_text_is_not_stored(self):
+        from benchmark.answer_record import AnswerRecord, Source
+        ad = self.adapter(self.serve(), "classic-full")
+        rec = AnswerRecord(run_id="r", cell_id="c", arm="meatcode", vendor="meatcode", model_requested="m", level="high", question_id="q", trace_id="t", started_at="now")
+        rec.sources = [Source(url="u")]
+        rec.settings["source_ids_in_order"] = [7]
+        ad._attach_passages(rec, {"sources": [{"id": 7, "passage_sha256": [], "passages": [], "pdf_access": 5, "pdf_license": ["x"]}]})
+        self.assertEqual((rec.sources[0].pdf_access, rec.sources[0].pdf_license, rec.errors), (None, None, []))
+
+    def test_misaligned_ids_store_nothing_instead_of_guessing(self):
+        from benchmark.answer_record import AnswerRecord, Source
+        ad = self.adapter(self.serve(), "classic-full")
+        rec = AnswerRecord(run_id="r", cell_id="c", arm="meatcode", vendor="meatcode", model_requested="m", level="high", question_id="q", trace_id="t", started_at="now")
+        rec.sources = [Source(url="u"), Source(url="v")]
+        rec.settings["source_ids_in_order"] = [7]                       # one id for two sources: cannot be matched
+        ad._attach_passages(rec, {"sources": [{"id": 7, "passage_sha256": [sha256_text("x")], "passages": ["x"]}]})
+        self.assertEqual([s.passages for s in rec.sources], [[], []])
 
 
 class FailureTests(Case):

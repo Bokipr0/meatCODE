@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · the Oracle fake reports `corpus` for the classic cells (M3) and has the modes no_list (503), wrong_pool, corpus_wrong, corpus_drift, corpus_missing · earlier 2026-12-20 10:30 UTC · Claude (Sonnet 5.5, advisory) · schema_reply(): a generic judge reply that satisfies any recipe schema (used by the dry run of benchmark/smoke.py) · earlier 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · the judge fake can return scripted replies (`reply=`) · earlier 2026-12-19 23:41 UTC: judge fake defaults to the V4.1 Flash checkpoint · earlier 2026-12-19 23:18 UTC: Oracle fake reports effort/max_tokens (wrong_effort, wrong_cap modes), judge fake reports reasoning tokens (ignores_effort mode) · earlier 2026-12-19 23:11 UTC: FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
+# Last updated: 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · the Oracle fake sends passages, pdf_access and pdf_license per source as the live server does (modes no_passages, passages_bad, passages_short) · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · the Oracle fake reports `corpus` for the classic cells (M3) and has the modes no_list (503), wrong_pool, corpus_wrong, corpus_drift, corpus_missing · earlier 2026-12-20 10:30 UTC · Claude (Sonnet 5.5, advisory) · schema_reply(): a generic judge reply that satisfies any recipe schema (used by the dry run of benchmark/smoke.py) · earlier 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · the judge fake can return scripted replies (`reply=`) · earlier 2026-12-19 23:41 UTC: judge fake defaults to the V4.1 Flash checkpoint · earlier 2026-12-19 23:18 UTC: Oracle fake reports effort/max_tokens (wrong_effort, wrong_cap modes), judge fake reports reasoning tokens (ignores_effort mode) · earlier 2026-12-19 23:11 UTC: FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
 """A stand-in for `anthropic.Anthropic` that replays canned responses in the shape of
 `Message.model_dump(mode="json")`. All text is synthetic (example.org); nothing here is a real answer."""
 from __future__ import annotations
@@ -112,6 +112,24 @@ class FakeAPIError(Exception):
         self.status_code = status_code
 
 
+FAKE_PASSAGES = ("Synthetic passage one about a thiol in a heated matrix.", "Synthetic passage two about a lipid precursor.")
+
+
+def fake_report_sources(mode: str) -> list[dict[str, Any]]:
+    """The `sources` of the fake server's benchmark report, as the server with the passages patch sends them (20 Dec).
+    mode no_passages = a server without the patch (hashes only); passages_bad = a text that does not match its hash; passages_short = one text for two hashes."""
+    hashes = [hashlib.sha256(t.encode("utf-8")).hexdigest() for t in FAKE_PASSAGES]
+    if mode == "no_passages":
+        return [{"id": 101, "passage_sha256": hashes}, {"id": 102, "passage_sha256": []}]
+    texts = list(FAKE_PASSAGES)
+    if mode == "passages_bad":
+        texts[1] = texts[1] + " (edited)"
+    elif mode == "passages_short":
+        texts = texts[:1]
+    return [{"id": 101, "passage_sha256": hashes, "passages": texts, "pdf_access": "open_access", "pdf_license": "CC BY"},
+            {"id": 102, "passage_sha256": [], "passages": [], "pdf_access": None, "pdf_license": None}]
+
+
 class FakeOracleServer:
     """A stand-in for the local MeatCODE Oracle on its benchmark path (server/oracle_benchmark.py): the same routes, the same
     server-sent events for the classic route and the same JSON for the graph route. All text is synthetic. Used by the tests and
@@ -200,7 +218,7 @@ class FakeOracleServer:
                                      "max_tokens": outer.max_tokens, "input_tokens": 1000, "output_tokens": 500,
                                      "stop_reason": "max_tokens" if outer.mode == "truncated" else "end_turn"}],
                           "timings": {"first_chunk_s": 0.2, "last_chunk_s": 1.1, "total_s": 1.2},
-                          "sources": [] if is_graph else self._report_sources(outer.mode),
+                          "sources": [] if is_graph else fake_report_sources(outer.mode),
                           "used_fallback": False, "grounded": True, "consensus": False,
                           "echo": {"history_turns": 0, "memory": False, "files": 0, "guided": False,
                                    "system_extra_chars": len(extra), "system_extra_sha256": sha}}

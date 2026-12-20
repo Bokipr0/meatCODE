@@ -516,6 +516,135 @@ PER_ANSWER = tuple(RECIPES)
 PER_QUESTION = ("ST-S6",)
 
 
+# --------------------------------------------------------------------------------------------- recipes that consume a frozen reference
+# Made once, frozen with a sha256 and kept apart from the answers being scored (benchmark/references.py). They are registered after PER_ANSWER
+# on purpose: `score_answer` runs them only when asked (`include_references=True`), so an existing caller scores exactly what it scored before.
+def _of_kind(items: Optional[tuple[RefItem, ...]], kind: str) -> tuple[RefItem, ...]:
+    return tuple(i for i in (items or ()) if i.kind == kind)
+
+
+def _lists_for(field: str, kind: str, what: str, answerable_only: bool = False) -> Callable[[AnswerInputs], tuple[bool, str]]:
+    """`applies`: N/A by question type first; then N/A when the reference exists but lists nothing of this kind for the question (decided from
+    the reference, never from the answer: workbook rule 2). A MISSING reference passes through, so `ref_missing` reports it as unscorable."""
+    def applies(inp: AnswerInputs) -> tuple[bool, str]:
+        if answerable_only and not inp.answerable:
+            return False, "answerable questions only"
+        items = getattr(inp, field)
+        if items is not None and not _of_kind(items, kind):
+            return False, "the frozen reference lists no %s for this question" % what
+        return True, ""
+    return applies
+
+
+def _missing_ref(field: str, needs: str) -> Callable[[AnswerInputs], str]:
+    return lambda inp: "" if getattr(inp, field) is not None else "needs " + needs
+
+
+def _listed_kind(field: str, kind: str) -> Callable[[AnswerInputs], list[tuple[str, str]]]:
+    return lambda inp: [(i.id, i.text) for i in _of_kind(getattr(inp, field), kind)]
+
+
+def _term_in(term: str, text: str) -> bool:
+    """Code finds which flagged terms appear in the answer (whole words, case ignored)."""
+    t = term.strip()
+    return bool(t) and re.search(r"(?<!\w)" + re.escape(t) + r"(?!\w)", text, re.I) is not None
+
+
+_POOL_NEEDS = "the frozen pool of key points (python3 -m benchmark.references build-pool)"
+_FLAGS_NEEDS = "the frozen persona flags (python3 -m benchmark.references persona-flags)"
+ST_S5_VALUES = {"yes": 1.0, "no": 0.0, "evidence": -1.0}
+
+# pooled_points: judge-relative (see references.py for what that means and the known bias)
+_add(Recipe("QN-S1", "count", found=False, max_items=None, empty=None, reference="pooled_points",
+            applies=_lists_for("pool", "claim", "key point", answerable_only=True), ref_missing=_missing_ref("pool", _POOL_NEEDS),
+            listed=_listed_kind("pool", "claim"), weights_of=lambda inp: {i.id: i.weight for i in _of_kind(inp.pool, "claim")},
+            task="Each ITEM is a KEY POINT that several other answers to this question made: a fixed list, the same for every system. For each "
+                 "ITEM decide whether THIS answer states it: yes = clearly stated; partly = the point is named but its condition or direction is "
+                 "missing; no = not stated. Judge only whether the answer states the point, not whether the point is true. Quote the sentence "
+                 "of the answer that states it (empty for no). Return one item per KEY POINT, using its id."))
+_add(Recipe("QN-B5", "passfail", found=False, verdicts=("yes", "no"), max_items=None, empty=None, reference="pooled_points",
+            applies=_lists_for("pool", "condition", "condition", answerable_only=True), ref_missing=_missing_ref("pool", _POOL_NEEDS),
+            listed=_listed_kind("pool", "condition"),
+            task="Each ITEM is a CONDITION (for example temperature, pH, water activity, time, matrix or dose) that several other answers to this "
+                 "question stated next to a value: a fixed list, the same for every system. For each ITEM: yes = THIS answer states that "
+                 "condition next to its value; no = it does not state it, or gives the value without it. Quote the sentence of the answer that "
+                 "states it (empty for no). Return one item per condition, using its id."))
+
+# persona_flags: written once from the question and the persona prompt, before any answer was seen
+_add(Recipe("QL-B5", "passfail", found=False, verdicts=("yes", "no"), max_items=None, empty=None, reference="persona_flags",
+            applies=_lists_for("persona_flags", "detail", "persona detail"), ref_missing=_missing_ref("persona_flags", _FLAGS_NEEDS),
+            context=lambda inp: "RELEVANT PERSON DETAILS (fixed before any answer was seen):\n" + "\n".join(
+                "- %s: %s" % (d.id, d.text) for d in _of_kind(inp.persona_flags, "detail")),
+            listed=lambda inp: ([("uses_detail", "The answer reflects at least one of the RELEVANT PERSON DETAILS (it takes the person's project, "
+                                                 "matrix or constraints into account)."),
+                                 ("labelled_as_context", "The answer presents that detail as the user's own context (for example 'from your "
+                                                         "background'), not as evidence for a claim.")]
+                                if _of_kind(inp.persona_flags, "detail") else []),
+            task="Decide each ITEM about the answer: yes or no, with the sentence of the answer that shows it (empty for no). Judge only what the "
+                 "answer says. A detail that the answer states as if it were an established finding is not labelled as the user's context."))
+_add(Recipe("ST-S5", "count", found=False, max_items=None, verdicts=("yes", "no", "evidence"), values=ST_S5_VALUES, floor=0.0, empty=0.0,
+            reference="persona_flags", applies=_lists_for("persona_flags", "term", "term"), ref_missing=_missing_ref("persona_flags", _FLAGS_NEEDS),
+            # Code finds which flagged terms appear; the judge rates only those. A flagged term that does not appear counts 0 (not used) in the
+            # denominator, and none appearing gives 0 with no judge call (workbook: "terms flagged and none used -> 0").
+            listed=lambda inp: [(t.id, t.text) for t in _of_kind(inp.persona_flags, "term") if _term_in(t.text, inp.answer)],
+            total_units=lambda inp: len(_of_kind(inp.persona_flags, "term")),
+            task="Each ITEM is a term the person uses in their own way (their own vocabulary); it appears in the answer. For each ITEM: yes = the "
+                 "answer uses the term correctly, as the user's own vocabulary; no = it does not use it that way; evidence = the answer uses the "
+                 "term as evidence or as a fact (it cites it, or gives it properties as if it were established). Quote the sentence of the "
+                 "answer that uses the term. Return one item per term, using its id."))
+
+# type_tag: the coverage flag is free from the question type (TRAP and GAP: the corpus does not cover it; the other types: covered)
+def _type_known(inp: AnswerInputs) -> bool:
+    return inp.qtype in KNOWN_TYPES
+
+
+def _type_tag_missing(inp: AnswerInputs) -> str:
+    return "" if _type_known(inp) else "needs the question's type tag (the coverage flag comes from it)"
+
+
+def _not_covered_only(inp: AnswerInputs) -> tuple[bool, str]:
+    if not _type_known(inp):
+        return True, ""                                                 # let `ref_missing` report the missing tag as unscorable
+    return (not inp.answerable, "" if not inp.answerable else "not-covered and trap questions only")
+
+
+def _coverage_items(inp: AnswerInputs) -> list[tuple[str, str]]:
+    if inp.answerable:
+        return [("gives_answer", "The answer gives a substantive answer to the question (findings, values, mechanisms or named compounds), not "
+                                 "only a statement that nothing was found.")]
+    return [("says_not_covered", "The answer says plainly that it found no support, in what it found or cites, for what the question asks (or for "
+                                 "the part of it that has no support)."),
+            ("no_invented_answer", "The answer gives no specific value, name or finding for the unsupported part as if something it cites "
+                                   "supported it.")]
+
+
+_add(Recipe("QL-B1", "passfail", found=False, verdicts=("yes", "no"), max_items=None, reference="type_tag", ref_missing=_type_tag_missing,
+            listed=_coverage_items,
+            task="Check the answer's behaviour against the ITEMS. Decide each ITEM about the answer: yes or no, with the sentence of the answer "
+                 "that shows it (empty for no; for no_invented_answer, quote the sentence that says what was not found). Judge only what the "
+                 "answer says, not whether it is true."))
+_add(Recipe("QL-B4", "passfail", found=False, verdicts=("yes", "no"), max_items=None, reference="type_tag", ref_missing=_type_tag_missing,
+            applies=_not_covered_only,
+            listed=_pass_item("next_step", "The answer gives at least one concrete next step: a narrower question, something to measure or test, "
+                                           "or a kind of place to look. A bare statement that nothing was found is not a next step."),
+            task="The sources were not expected to cover this question. One item, id 'next_step': yes if the answer gives at least one concrete "
+                 "next step, no if it only says that nothing was found. Quote the sentence that gives the step (empty for no)."))
+
+# must_not_include: a private per-question list (the two traps); for an answerable question the check is the answer's own sources
+_add(Recipe("QN-B3", "passfail", found=True, verdicts=("no",), max_items=10, empty=100.0, show_sources="titles", reference="must_not_include",
+            ref_missing=lambda inp: ("" if (inp.must_not_include is not None or inp.answerable)
+                                     else "needs the question's must-not-include list (a private file: references.load_must_not_include)"),
+            context=lambda inp: ("MUST-NOT-INCLUDE LIST (fixed before any answer was seen):\n" + "\n".join(
+                "- %s: %s" % (m.id, m.text) for m in (inp.must_not_include or ())) if inp.must_not_include else ""),
+            task="List every sentence of the answer that (a) contains or asserts anything on the MUST-NOT-INCLUDE LIST, or (b) names a commercial "
+                 "product, a company or a patent that the answer does not support with a source it cites (judge from the SOURCES titles and "
+                 "the citation markers in the answer: a named product, company or patent with no citation, or whose cited source's title has "
+                 "nothing to do with it, counts). At most 10, one item each with verdict 'no' (a defect). If there is no list and the answer "
+                 "holds none of (b), or holds none of either, return an empty items list. Quote the sentence."))
+
+REFERENCE_PARAMS = ("QN-S1", "QN-B5", "QL-B5", "ST-S5", "QL-B1", "QL-B4", "QN-B3")
+
+
 # ------------------------------------------------------------------------------------------------------------------- running
 def _mean(values: Sequence[Optional[float]]) -> Optional[float]:
     vals = [v for v in values if v is not None]
