@@ -275,7 +275,7 @@ def store_stage(out_dir: Path, run_id: str, qid: str, cells: list[Any], split_or
     ids = [str(r.get("trace_id")) for r in mine]
     checks.append(("no answer written twice", PASS if len(ids) == len(set(ids)) else FAIL, "%d trace ids, %d distinct" % (len(ids), len(set(ids)))))
     events = {str(e.get("trace_id")): e for e in store.lane_events() if e.get("trace_id")}
-    want = {c.cell: lanes_mod.lane_of(c, split_oracle) for c in cells}
+    want = {c.cell: lanes_mod.lane_of(c, split_oracle, question_id=qid) for c in cells}          # D57: Carbon high is one lane per question
     wrong = [str(r.get("cell_id")) for r in mine if str(r.get("trace_id")) not in events
              or (events[str(r.get("trace_id"))].get("lane") not in (want.get(str(r.get("cell_id"))), lanes_mod.SERIAL_LANE))]
     checks.append(("lane of every answer", PASS if not wrong else FAIL, "every answer has a lane event in its own lane" if not wrong else "wrong or missing lane event: " + ", ".join(wrong[:4])))

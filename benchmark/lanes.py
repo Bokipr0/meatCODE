@@ -314,20 +314,28 @@ def assumed_latency_s(cell: Any) -> float:
 
 
 def project(cells: list[Any], n_questions: int, repetitions: int, *, max_parallel: Optional[int] = None,
-            latency_by_cell: Optional[dict[str, float]] = None, split_oracle: bool = False) -> dict[str, Any]:
+            latency_by_cell: Optional[dict[str, float]] = None, split_oracle: bool = False, question_ids: Optional[list[str]] = None) -> dict[str, Any]:
     """The wall time of the answers stage with lanes, and one after another, from a latency per cell (seconds; the smoke test's measured median
-    where `latency_by_cell` has it, otherwise the ASSUMED table above). Lanes beyond `max_parallel` wait for a free slot (longest first)."""
+    where `latency_by_cell` has it, otherwise the ASSUMED table above). Lanes beyond `max_parallel` wait for a free slot (longest first). A lane in
+    SPLIT_BY_QUESTION (D57) is one row per question (`question_ids`, or q1, q2, ... when the caller has none), each with the repetitions of its cells."""
     measured = latency_by_cell or {}
     rows, used_measured, used_assumed = [], 0, 0
     for lane, lane_cells in lane_layout(cells, split_oracle).items():
-        secs = 0.0
+        per_answer = 0.0
         for c in lane_cells:
             if c.cell in measured and measured[c.cell] > 0:
                 lat, used_measured = float(measured[c.cell]), used_measured + 1
             else:
                 lat, used_assumed = assumed_latency_s(c), used_assumed + 1
-            secs += lat * n_questions * repetitions
-        rows.append({"lane": lane, "cells": [c.cell for c in lane_cells], "answers": len(lane_cells) * n_questions * repetitions, "est_s": secs})
+            per_answer += lat
+        if lane in SPLIT_BY_QUESTION:
+            ids = [str(q) for q in question_ids] if question_ids is not None else ["q%d" % i for i in range(1, n_questions + 1)]
+            for qid in ids:
+                rows.append({"lane": "%s:%s" % (lane, qid), "cells": [c.cell for c in lane_cells], "answers": len(lane_cells) * repetitions,
+                             "est_s": per_answer * repetitions})
+        else:
+            rows.append({"lane": lane, "cells": [c.cell for c in lane_cells], "answers": len(lane_cells) * n_questions * repetitions,
+                         "est_s": per_answer * n_questions * repetitions})
     rows.sort(key=lambda r: -r["est_s"])
     slots = [0.0] * (max_parallel if max_parallel and 0 < max_parallel < len(rows) else max(1, len(rows)))
     for r in rows:                                                     # longest lane first onto the least loaded slot

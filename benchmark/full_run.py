@@ -269,7 +269,8 @@ def stage_plan(s: Setup) -> int:
     print("  judge model %s · judge spend cap for the score stage: $%.2f" % (s.judge_model, s.args.max_cost))
     serial, max_parallel = run_pilot.parse_lanes(s.args.lanes)
     lat, lat_from = load_latencies(s.args.latency_from)
-    proj = lanes_mod.project(s.cells, len(s.questions), s.repetitions, max_parallel=max_parallel, latency_by_cell=lat, split_oracle=s.args.split_oracle)
+    proj = lanes_mod.project(s.cells, len(s.questions), s.repetitions, max_parallel=max_parallel, latency_by_cell=lat, split_oracle=s.args.split_oracle,
+                               question_ids=[str(q["id"]) for q in s.questions])
     print("  answers stage, %s:" % ("one answer after another (--lanes 1)" if serial else "one sequential lane per provider and model, lanes at the same time" +
                                     (" (at most %d at once)" % max_parallel if max_parallel else "")))
     for r in proj["lanes"]:
@@ -281,15 +282,20 @@ def stage_plan(s: Setup) -> int:
         s.args.time_limit_min, "within" if wall <= limit_s else "OVER (use more lanes, or read the smoke test's real latencies first)"))
     if est["truncated_cells"]:                                   # D56 (Lior): a cut-off answer is asked ONCE more, so the worst case is every such answer twice
         n_each = len(s.questions) * s.repetitions
-        extra_s = {c: lat.get(c, 0.0) * n_each for c in est["truncated_cells"]}
-        lane_worst = max((r["est_s"] + sum(extra_s.get(c, 0.0) for c in r["cells"]) for r in proj["lanes"]), default=0.0)
-        worst_wall = (proj["serial_s"] + sum(extra_s.values())) if serial else max(proj["wall_s"], lane_worst)
-        extra_q = sum(s.measured.google_searches.get(c, 0) * n_each for c in est["truncated_cells"])
+        cut = set(est["truncated_cells"])
+        def lane_extra(r: dict[str, Any]) -> float:              # D57: a lane cut by question holds only its question's answers: its cut-off cells cost their latency x the answers it holds
+            return sum(lat.get(c, 0.0) * r["answers"] / max(1, len(r["cells"])) for c in r["cells"] if c in cut)
+        extra_total = sum(lat.get(c, 0.0) * n_each for c in cut)
+        lane_worst = max((r["est_s"] + lane_extra(r) for r in proj["lanes"]), default=0.0)
+        worst_wall = (proj["serial_s"] + extra_total) if serial else max(proj["wall_s"], lane_worst)
+        extra_q = sum(s.measured.google_searches.get(c, 0) * n_each for c in cut)
+        cut_lanes = [r for r in proj["lanes"] if cut & set(r["cells"])]
         print("  worst case if every answer of %s is cut off again and asked once more (D56: still cut off after that, it counts as the answer): up to about +$%.2f, "
-              "+%s on its lane, so the answers stage would take about %s against the %d min limit (%s)%s" % (
+              "+%s of lane time in all (%d lane%s, the longest %s with its re-asks), so the answers stage would take about %s against the %d min limit (%s)%s" % (
                   ", ".join(c.split(":", 2)[-1] for c in est["truncated_cells"]), sum(est["by_cell_usd"][c] for c in est["truncated_cells"]),
-                  lanes_mod.fmt_duration(sum(extra_s.values())), lanes_mod.fmt_duration(worst_wall), s.args.time_limit_min,
-                  "within" if worst_wall <= limit_s else "OVER: that lane would need splitting by question, or a longer window",
+                  lanes_mod.fmt_duration(extra_total), len(cut_lanes), "" if len(cut_lanes) == 1 else "s",
+                  lanes_mod.fmt_duration(max((r["est_s"] + lane_extra(r) for r in cut_lanes), default=0.0)), lanes_mod.fmt_duration(worst_wall), s.args.time_limit_min,
+                  "within" if worst_wall <= limit_s else "OVER: that lane would need splitting further, or a longer window",
                   (" · +%s Google queries (about %s in all)" % (format(extra_q, ","), format(est["google"]["queries"] + extra_q, ","))) if extra_q else ""))
     g = est["google"]
     if g["queries"] or g["unmeasured_cells"]:
