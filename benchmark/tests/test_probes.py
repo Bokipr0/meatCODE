@@ -748,6 +748,13 @@ class ArithmeticTests(unittest.TestCase):
         two = self.rep([row], P.Plan(defects=(), padding=True))["bias_probes"]["order"]["two_readings"]["by_recipe"]["QL-S1"]
         self.assertEqual((two["n_recipe_runs"], two["units_compared"], two["verdicts_flipped"], two["mean_abs_score_difference"]), (2, 4, 2, 50.0))
 
+    def test_a_unit_the_judge_names_in_one_reading_only_is_counted_apart_from_a_flip(self):
+        def renaming(recipe, user, order):
+            return items(("c1" if order == "forward" else "c9", "yes")) if recipe == "QL-S1" else noticing(recipe, user, order)
+        row, _ = run_one(ScriptJudge(renaming), ANSWER, P.Plan(defects=(), padding=False, paragraph_swap=True))
+        two = self.rep([row], P.Plan(defects=(), padding=False, paragraph_swap=True))["bias_probes"]["order"]["two_readings"]["by_recipe"]["QL-S1"]
+        self.assertEqual((two["units_compared"], two["verdicts_flipped"], two["units_in_one_reading_only"], two["mean_abs_score_difference"]), (0, 0, 4, 0.0))
+
     def test_judge_numbers_are_summed_and_a_resumed_answer_counts_once(self):
         r = lambda calls, bad: {"trace_id": "a", "baseline": {"ST-S4": E(100.0)}, "variants": {}, "judge_calls": calls, "judge_calls_not_ok": bad, "quote_problems": 1,
                                 "schema_problems": 2, "judge_cost_usd": 0.5}
@@ -949,6 +956,19 @@ class CliTests(CliCase):
         self.assertIn("--bias-recipes", err)
         code, _, err = quiet(self.args(run, qf, "--defects", "", "--bias-recipes", ""))
         self.assertEqual((code, "nothing to run" in err), (2, True))
+
+    def test_answers_as_a_file_an_explicit_out_folder_run_id_and_types_file(self):
+        run, qf = self.make()
+        types = self.d / "types.json"
+        types.write_text(json.dumps({"inv-0": ["TRAP", None], "inv-1": ["AP", None]}), encoding="utf-8")
+        out = self.d / "elsewhere" / "probes_here"
+        code, text, err = quiet(self.args(run / "answers.jsonl", qf, "--n", "6", "--out", str(out), "--run-id", "zz-9", "--types-file", str(types), "--defects", "add_flattery", "--no-padding"))
+        self.assertEqual((code, err), (0, ""))
+        self.assertFalse((run / "probes").exists())
+        self.assertIn("run zz-9", text)
+        self.assertEqual({r["run_id"] for r in lines(out / "units.jsonl")} | {r["run_id"] for r in lines(out / "judge.jsonl")}, {"zz-9"})
+        rep = json.loads((out / "probes.json").read_text(encoding="utf-8"))
+        self.assertEqual({(i["question_id"], i["qtype"]) for i in rep["sample"]["items"]}, {("inv-0", "TRAP"), ("inv-1", "AP")})
 
     def test_the_paragraph_swap_is_off_unless_asked_for(self):
         run, qf = self.make()
