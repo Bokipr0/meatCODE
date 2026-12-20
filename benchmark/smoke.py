@@ -189,6 +189,22 @@ def build_cell_reports(pairs: list[tuple[str, Any]], records: dict[str, dict[str
     return reports
 
 
+OLD_JUDGE_ESTIMATE_USD = 7.0      # the estimate before the recipes were built: $3 for the judge passes plus $4 for the self-check (D35, 20 Dec)
+
+
+def project_judge_cost(data: dict[str, Any], answers: int) -> dict[str, Any]:
+    """The judge cost of the full run from the ONE answer the recipes were run on (real token counts when the run is live). Per answer the recipes
+    make about 23 judge calls (22 recipes, two passes where a recipe has them); ST-S6 (consistency over the repetitions of one question) is not in one
+    answer and adds a handful of calls per question and cell. Compared with the old $7 figure only to say how far above it the real one is."""
+    per = float(data.get("judge_cost_usd") or 0.0)
+    total = round(per * answers, 2)
+    return {"judge_calls_one_answer": data.get("judge_calls"), "judge_tokens_in_one_answer": data.get("judge_tokens_in"),
+            "judge_tokens_out_one_answer": data.get("judge_tokens_out"), "judge_usd_one_answer": round(per, 4), "answers": answers,
+            "judge_usd_full_run": total, "old_estimate_usd": OLD_JUDGE_ESTIMATE_USD,
+            "against_old_estimate": ("below" if total < OLD_JUDGE_ESTIMATE_USD * 0.5 else "about the same" if total <= OLD_JUDGE_ESTIMATE_USD * 1.5
+                                         else "above" if total <= OLD_JUDGE_ESTIMATE_USD * 2 else "much above")}
+
+
 def project_cost(reports: list[CellReport], estimates: dict[str, float], questions: int, repetitions: int) -> dict[str, Any]:
     """The full run from this one question: the cost of every cell that reported one, times questions times repetitions."""
     priced = [r for r in reports if isinstance(r.facts.get("cost_usd"), (int, float)) and r.facts["cost_usd"] > 0]
@@ -293,6 +309,10 @@ def score_stage(live: bool, out_dir: Path, stack: contextlib.ExitStack, rec: Opt
     chk = res.checks
     flips = sum(len((a or {}).get("flipped") or []) for a in chk["two_pass_agreement"].values())
     cost = sum(float(j.reported_cost_usd or j.cost_usd or 0) for r in res.results for j in r.judge_records)
+    tok = lambda j, k: int(((j.usage or {}).get(k)) or 0)      # noqa: E731
+    calls_n = sum(len(r.judge_records) for r in res.results)
+    tok_in = sum(tok(j, "prompt_tokens") for r in res.results for j in r.judge_records)
+    tok_out = sum(tok(j, "completion_tokens") for r in res.results for j in r.judge_records)
     checks: list[Check] = [
         ("recipes run", PASS, "%d recipes: %s" % (len(res.results), ", ".join("%d %s" % (len(v), k) for k, v in sorted(by.items())))),
         ("judge calls", PASS if chk["calls_not_ok"] == 0 else FAIL, "%d calls, %d not ok" % (chk["judge_calls"], chk["calls_not_ok"])),
@@ -304,7 +324,8 @@ def score_stage(live: bool, out_dir: Path, stack: contextlib.ExitStack, rec: Opt
     (out_dir / "score").mkdir(parents=True, exist_ok=True)
     (out_dir / "score" / "score_check.json").write_text(json.dumps(
         {"cell": rec.get("cell_id"), "scores": res.scores, "unscorable": res.unscorable, "notes": res.notes, "checks": chk}, indent=1, default=str), encoding="utf-8")
-    return checks, {"cell_scored": rec.get("cell_id"), "statuses": by, "judge_cost_usd": round(cost, 6), "unscorable_now": sorted(res.unscorable)}
+    return checks, {"cell_scored": rec.get("cell_id"), "statuses": by, "judge_cost_usd": round(cost, 6), "judge_calls": calls_n, "judge_tokens_in": tok_in,
+                    "judge_tokens_out": tok_out, "unscorable_now": sorted(res.unscorable)}
 
 
 # -------------------------------------------------------------------------------------------------------------------------- main
@@ -342,6 +363,11 @@ def print_report(reports: list[CellReport], stages: dict[str, tuple[list[Check],
     print("\nFull run projected from this one question%s: %d answers, about $%.2f (the 17 Dec estimate for the same cells: $%.2f); %d cell(s) had no cost%s" % (
         " (DRY RUN: synthetic numbers)" if dry else "", p["full_run_answers"], p["full_run_usd_from_this_sample"],
         p["full_run_usd_by_the_17_dec_estimate"], p["cells_not_priced"], "" if p["cells_priced"] else " (no cell reported a cost)"))
+    jp = p.get("judge")
+    if jp:
+        print("Judge cost projected from the one scored answer%s: %s calls, %s tokens in / %s out, $%.4f -> %d answers about $%.2f; the old estimate was $%.0f ($3 judge + $4 self-check): %s" % (
+            " (DRY RUN: synthetic numbers)" if dry else "", jp["judge_calls_one_answer"], jp["judge_tokens_in_one_answer"], jp["judge_tokens_out_one_answer"],
+            jp["judge_usd_one_answer"], jp["answers"], jp["judge_usd_full_run"], jp["old_estimate_usd"], jp["against_old_estimate"]))
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -432,6 +458,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             stages["recipes"] = score_stage(args.live, out_dir, stack, pick_answer(records), question=str(question["text"]), qtype=qtype,
                                             persona=system_text, run_id=args.run_id)
     projection = project_cost(reports, estimates, args.full_questions, args.full_repetitions)
+    if "recipes" in stages and stages["recipes"][1].get("judge_calls"):
+        projection["judge"] = project_judge_cost(stages["recipes"][1], projection["full_run_answers"])
     overall = verdict_of([c for r in reports for c in r.checks] + [c for ch, _ in stages.values() for c in ch])
     print_report(reports, stages, projection, dry=not args.live)
     (out_dir / "smoke_report.json").write_text(json.dumps({
