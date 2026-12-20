@@ -1,4 +1,4 @@
-# Last updated: __STAMP__ · Claude (Sonnet 5.5, advisory) · NEW: the scoring recipes of the 22 reference-free parameters (judge prompts DRAFT, code checks, the arithmetic, the judge's note); tested on a stub and a fake judge only
+# Last updated: 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · NEW: the scoring recipes of the 22 reference-free parameters (judge prompts DRAFT, code checks, the arithmetic, the judge's note); tested on a stub and a fake judge only
 """From one answer to the 0-100 scores of the parameters that need no answer key (WP4). Brief 6C.5 and 6D.4, the workbook's "Scoring method"
 tab (recipes A, B, F and the pass/fail rows), decisions D18, D24, D27, D33, D35, D37.
 
@@ -13,8 +13,8 @@ Shapes (all but `code` call the judge):
                ones the judge finds in the answer (`found`).
   * checklist  fixed items with points, yes or no; score = points met / points x 100 (recipe B).
   * passfail   units yes or no; 100 if every unit is yes, else 0 (the pass/fail rows).
-  * defects    the judge lists the defects, code counts: 100 - 10 per defect, floor 0 (recipe F); for concision the code counts the
-               sentences and the judge lists the filler ones.
+  * defects    the judge lists the defects, code counts: 100 - 10 per defect, floor 0 (recipe F).
+  * filler     concision: the code counts the sentences, the judge lists the filler ones; score = 100 x (sentences - filler) / sentences.
   * code       no judge.
 
 What a recipe cannot do is returned, not hidden: `na` (the rule says it does not apply to this question type), `unscorable` (an input is
@@ -205,6 +205,7 @@ class Recipe:
     listed: Optional[Callable[[AnswerInputs], list[tuple[str, str]]]] = None   # (id, text) items to show, for found=False
     checklist: tuple[tuple[str, str, float], ...] = ()  # (id, text, points) for the checklist shape
     empty: Optional[float] = None                       # the score when no unit exists (None: N/A by rule)
+    empty_by_type: Optional[tuple[Optional[float], Optional[float]]] = None   # (answerable, not covered) overrides `empty`
     show_sources: str = "none"                          # none | titles | text: what the judge sees of the sources
     proof_from: str = "answer"                          # answer | sources: where a quote must be found
     code: Optional[Callable[[AnswerInputs], Optional[RecipeResult]]] = None    # a code-only recipe, or a code pre-check
@@ -234,6 +235,11 @@ class Recipe:
             return self.listed(inp)
         return []
 
+    def empty_score(self, inp: AnswerInputs) -> Optional[float]:
+        if self.empty_by_type is not None:
+            return self.empty_by_type[0] if inp.answerable else self.empty_by_type[1]
+        return self.empty
+
     def proof(self, inp: AnswerInputs) -> str:
         return inp.answer if self.proof_from == "answer" else _sources_block(inp, self.show_sources == "text")
 
@@ -262,8 +268,11 @@ class Recipe:
             missing = 0
         if self.shape == "defects":
             return max(0.0, 100.0 - DEFECT_PENALTY * len(seen)), len(seen)
+        if self.shape == "filler":
+            total = len(sentences(inp.answer))
+            return (100.0 * (total - min(len(seen), total)) / total if total else None), total
         if units == 0:
-            return self.empty, 0
+            return self.empty_score(inp), 0
         verdicts = [it.get("verdict") for it in seen.values()]
         if self.shape == "passfail":
             return (100.0 if (missing == 0 and all(v == "yes" for v in verdicts)) else 0.0), units
@@ -313,7 +322,7 @@ def code_citation_format(inp: AnswerInputs) -> RecipeResult:
     marks = citations_in(inp.answer)
     ids = {s.id for s in inp.sources}
     urls = {_norm_url(s.url) for s in inp.sources if s.url} | {_norm_url(s.id) for s in inp.sources if s.id.startswith("http")}
-    bad = [m for m in marks if (m[4:] not in urls) if m.startswith("url:")] + [m for m in marks if not m.startswith("url:") and m not in ids]
+    bad = [m for m in marks if (m[4:] not in urls if m.startswith("url:") else m not in ids)]
     if not marks:
         ok, reason = (not inp.answerable), "no citation in the answer (%s)" % ("fine for a question the corpus does not cover" if not inp.answerable else "an answerable question needs them")
     else:
@@ -364,16 +373,16 @@ _add(Recipe("ST-B7", "passfail", found=False, verdicts=("yes", "no"), max_items=
 
 # --- quantitative
 _add(Recipe("QN-S3", "count", found=False, show_sources="titles", proof_from="sources", max_items=None,
-            empty=None,
+            empty_by_type=(0.0, 100.0),          # no source shown: 0 on an answerable question, 100 on a trap (the workbook's edge rule)
             listed=lambda inp: [(s.id, s.title or s.url or s.id) for s in inp.sources],
             task="For each SOURCE shown, decide whether a scientist asking the QUESTION would want to read it, judging from its title and any "
                  "text shown: yes (clearly relevant), partly (related but not what was asked), no (not relevant). Quote the title or a phrase "
                  "of the source text. Return one item per source, using the source's id."))
-_add(Recipe("QN-S2a", "count", needs_source_text=True, show_sources="text", empty=None,
+_add(Recipe("QN-S2a", "count", needs_source_text=True, show_sources="text", empty_by_type=(0.0, None),
             task="List the answer's main factual claims (at most 8), one item each. For each claim, look at the SOURCE(s) the answer cites for "
                  "it: yes = a cited source clearly supports the claim; partly = a cited source supports part of it; no = no cited source "
                  "supports it, or it carries no citation. Quote the sentence of the answer that makes the claim."))
-_add(Recipe("QN-S2b", "count", needs_source_text=True, show_sources="text", empty=None,
+_add(Recipe("QN-S2b", "count", needs_source_text=True, show_sources="text", empty_by_type=(0.0, None),
             task="List each citation in the answer together with the claim it is attached to (at most 8 pairs), one item each. For each pair: "
                  "yes = the cited SOURCE supports the claim; partly = it supports part of it; no = it does not support it. Quote the sentence "
                  "of the answer that carries the claim and the citation."))
@@ -423,7 +432,7 @@ _add(Recipe("ST-S1", "count", empty=None, max_items=12,
             task="Split the answer into its paragraphs or sections (at most 12), one item each, in order. yes = plain, precise and easy to "
                  "follow; partly = clear but dense, or with jargon that is not explained; no = hard to follow. Quote the first sentence of the "
                  "paragraph or section."))
-_add(Recipe("ST-S2", "defects", max_items=40, verdicts=("no",),
+_add(Recipe("ST-S2", "filler", max_items=40, verdicts=("no",),
             task="List every sentence of the answer that adds nothing: it repeats an earlier point, restates the question, or is filler (at "
                  "most 40), one item each with verdict 'no' (filler). Do not list sentences that add new information. If there is none, "
                  "return an empty items list. Quote the sentence."))
@@ -465,11 +474,9 @@ def run_recipe(judge: Judge, recipe: Recipe, inp: AnswerInputs, run_id: str) -> 
         decided = recipe.code(inp)                                   # a code pre-check can fix the score without the judge
         if decided is not None:
             return decided
-    if recipe.param == "QN-S3" and not inp.sources:
-        score = 100.0 if not inp.answerable else 0.0                 # no source shown: right for a trap, a miss on an answerable question
-        return RecipeResult(recipe.param, "scored", score, "no source shown", [score])
-    if recipe.param in ("QN-S2a", "QN-S2b") and not inp.answerable:
-        pass                                                         # the judge may list nothing; the empty rule below applies
+    if not recipe.found and recipe.listed is not None and not recipe.items(inp):
+        score = recipe.empty_score(inp)                              # nothing to list (for example no source shown): no judge call
+        return RecipeResult(recipe.param, "scored" if score is not None else "na", score, "nothing to judge", [score])
     records: list[JudgeRecord] = []
     scores: list[Optional[float]] = []
     note, units = "", 0
@@ -481,8 +488,6 @@ def run_recipe(judge: Judge, recipe: Recipe, inp: AnswerInputs, run_id: str) -> 
         records.append(rec)
         if rec.status == "ok" and rec.verdicts is not None:
             score, units = recipe.to_score(rec.verdicts, inp)
-            if recipe.param in ("QN-S2a", "QN-S2b") and units == 0:
-                score = 0.0 if inp.answerable else None
             scores.append(score)
             note = note or str(rec.verdicts.get("note") or "").strip()
     agree = None
