@@ -230,6 +230,8 @@ class StageTests(Case):
         rc, out, err = run(self.args("report"))
         self.assertEqual(rc, 0, err)
         self.assertTrue((self.out / "report.md").exists())
+        self.assertTrue((self.out / "notes.md").exists())          # D43: the model's note beside the judge's notes
+        self.assertTrue((self.out / "notes.jsonl").exists())
 
     def test_the_check_stage_returns_1_when_an_answer_is_missing(self):
         run(self.args("answers"))
