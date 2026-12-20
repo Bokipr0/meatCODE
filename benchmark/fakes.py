@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:41 UTC · Claude (Sonnet 5.5, advisory) · judge fake defaults to the V4.1 Flash checkpoint · earlier 2026-12-19 23:18 UTC: Oracle fake reports effort/max_tokens (wrong_effort, wrong_cap modes), judge fake reports reasoning tokens (ignores_effort mode) · earlier 2026-12-19 23:11 UTC: FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
+# Last updated: 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · the judge fake can return scripted replies (`reply=`) · earlier 2026-12-19 23:41 UTC: judge fake defaults to the V4.1 Flash checkpoint · earlier 2026-12-19 23:18 UTC: Oracle fake reports effort/max_tokens (wrong_effort, wrong_cap modes), judge fake reports reasoning tokens (ignores_effort mode) · earlier 2026-12-19 23:11 UTC: FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
 """A stand-in for `anthropic.Anthropic` that replays canned responses in the shape of
 `Message.model_dump(mode="json")`. All text is synthetic (example.org); nothing here is a real answer."""
 from __future__ import annotations
@@ -257,13 +257,15 @@ class FakeDeepInfraServer:
     Loopback only, synthetic text. The reply follows the example recipe of benchmark/judge.py: it reads the `KEY POINT <id>:` lines
     of the user message and answers one item per key point, in the order shown, quoting the first sentence of the ANSWER.
 
+    `reply` (optional): a function from the request body to the JSON to return (the tests of the recipes use it).
     `mode`: ok | bad_json | fenced | think | schema_bad | truncated | rate_limit (429 twice, then ok) | always_500 | unauthorized |
     wrong_model | quote_wrong | no_choices | flip (the first key point changes its verdict when the list is reversed) |
     catalog_missing | ignores_effort (reasoning tokens do not follow reasoning_effort). `verdicts` maps an id to yes | partly | no (default yes). `requests` records every request."""
 
     def __init__(self, key: str = "fake-key-for-the-dry-run", mode: str = "ok", model: str = "deepseek-ai/DeepSeek-V4.1-Flash-1214",
-                 verdicts: Optional[dict[str, str]] = None):
+                 verdicts: Optional[dict[str, str]] = None, reply: Optional[Callable[[dict[str, Any]], Any]] = None):
         self.key, self.mode, self.model, self.verdicts = key, mode, model, dict(verdicts or {})
+        self.reply = reply        # a function from the request body to the JSON the judge "returns": it replaces the key-point logic
         self.requests: list[dict[str, Any]] = []
         self._rate_limited = 0
         outer = self
@@ -305,6 +307,12 @@ class FakeDeepInfraServer:
                     return self._json(429, {"error": {"message": "Rate limited"}}, {"Retry-After": "7"})
                 if outer.mode == "no_choices":
                     return self._json(200, {"id": "x", "object": "chat.completion", "model": outer.model, "choices": []})
+                if outer.reply is not None:
+                    scripted = outer.reply(body)
+                    return self._json(200, {"id": "fake-2", "object": "chat.completion", "created": 0, "model": outer.model,
+                                            "choices": [{"index": 0, "finish_reason": "stop", "message": {
+                                                "role": "assistant", "content": scripted if isinstance(scripted, str) else json.dumps(scripted)}}],
+                                            "usage": {"prompt_tokens": 900, "completion_tokens": 300, "total_tokens": 1200}})
                 user = next((m["content"] for m in body.get("messages", []) if m.get("role") == "user"), "")
                 answer = user.split("ANSWER:", 1)[-1].split("KEY POINTS:", 1)[0].strip()
                 ids = re.findall(r"^KEY POINT (\S+?):", user, re.M)
