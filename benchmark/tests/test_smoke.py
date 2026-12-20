@@ -235,11 +235,11 @@ class StoreStageTests(Case):
         st = report["stages"]["store"]
         self.assertEqual({c["level"] for c in st["checks"]}, {"pass"}, st["checks"])
         self.assertEqual(st["data"]["answers"], 13)
-        want = sorted(k if k != "google:gemini-4-carbon:high" else k + ":" + QID for k in smoke.lanes_mod.lane_layout(self.cells()))      # D57: Carbon high is one lane per question
+        want = sorted(k if k != "google:gemini-4-carbon:high" else k + ":inv-x" for k in smoke.lanes_mod.lane_layout(self.cells()))      # D57: Carbon high is one lane per question
         self.assertEqual(sorted(st["data"]["by_lane"]), want)
         self.assertTrue((out / "answers.sqlite").is_file())
         t = report["projection"]["time"]
-        self.assertEqual((len(t["lanes"]), t["limit_min"]), (7, 120))
+        self.assertEqual((len(t["lanes"]), t["limit_min"]), (6 + 5, 120))      # D57: Carbon high is one lane per question (the plan of the full run: 5 questions)
         self.assertIn("Answers stage projected from this one question", stdout)
 
     def test_together_mode_asks_every_cell_in_one_call_with_all_lanes(self):
