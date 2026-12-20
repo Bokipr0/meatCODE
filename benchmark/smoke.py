@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 16:33 UTC · Claude (Sonnet 5.5, advisory) · D50: the citation check and the recipe inputs use benchmark/cite_view · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · store stage warns when the live sheet is missing rows (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage, lanes in the family runs, time projection, --mode together, scrubber moved to redact.py (D44) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · projects the judge cost of the full run from the one scored answer (real tokens when live) and sets it against the old $7 figure · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · new check `citation form`: are the citations also IN the text the judge and the code recipes read? · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: the smoke test Lior asked for before the full run: ONE question on EVERY adapter (Anthropic, OpenAI, Google, the three MeatCODE Oracle cells), then the judge (DeepInfra, effort comparison) and, with --score, the recipes on one real answer
+# Last updated: 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: citation form check knows links already in the text (OpenAI) · earlier 2026-12-20 16:33 UTC · Claude (Sonnet 5.5, advisory) · D50: the citation check and the recipe inputs use benchmark/cite_view · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · store stage warns when the live sheet is missing rows (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage, lanes in the family runs, time projection, --mode together, scrubber moved to redact.py (D44) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · projects the judge cost of the full run from the one scored answer (real tokens when live) and sets it against the old $7 figure · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · new check `citation form`: are the citations also IN the text the judge and the code recipes read? · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: the smoke test Lior asked for before the full run: ONE question on EVERY adapter (Anthropic, OpenAI, Google, the three MeatCODE Oracle cells), then the judge (DeepInfra, effort comparison) and, with --score, the recipes on one real answer
 """Smoke test before the full run (Lior, 20 Dec 2026): ONE question on EVERY adapter.
 
     python3 -m benchmark.smoke                                    # dry run: fake servers, no key, no network, no cost
@@ -138,12 +138,12 @@ def check_record(rec: dict[str, Any], cell: Any) -> list[Check]:
         add("citation form", PASS, "%d in the text (the MeatCODE cell's own [n] markers)" % view["inline"])
     elif view["notes"] and any("inside a word" in n for n in view["notes"]):
         add("citation form", WARN, short(next(n for n in view["notes"] if "inside a word" in n), 220))
-    elif n_cit and not (view["markers"] or view["link_form"]):
+    elif n_cit and not (view["markers"] or view["link_form"] or view["in_text"]):
         add("citation form", WARN, "%d structured citation(s) but none could be placed in the text (%d span(s) not in the answer): the judge and the code recipes "
                                    "(ST-B4, QL-S1) would see no citation" % (n_cit, view["not_in_answer"]))
     elif n_cit:
-        add("citation form", PASS, "%d structured citation(s) shown to the judge as %d [n] marker(s)%s; %d link(s) or marker(s) the model wrote itself"
-            % (n_cit, view["markers"], " and %d link(s)" % view["link_form"] if view["link_form"] else "", view["inline"]))
+        add("citation form", PASS, "%d structured citation(s): %d shown to the judge as [n] marker(s)%s, %d already links in the text"
+            % (n_cit, view["markers"], " and %d as link(s)" % view["link_form"] if view["link_form"] else "", view["in_text"]))
     elif view["inline"]:
         add("citation form", PASS, "%d link(s) or marker(s) the model wrote itself; the API sent no structured citation" % view["inline"])
     else:

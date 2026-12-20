@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 16:30 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50): tests of benchmark/cite_view (the citation view the judge and the code recipes read)
+# Last updated: 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: offsets, empty blocks, links already in the text · earlier 2026-12-20 16:30 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50): tests of benchmark/cite_view (the citation view the judge and the code recipes read)
 """Run:  python3 benchmark/tests/test_cite_view.py   (from anywhere). Synthetic text only."""
 import re
 import sys

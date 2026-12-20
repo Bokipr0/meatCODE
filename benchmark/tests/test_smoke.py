@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 16:37 UTC · Claude (Sonnet 5.5, advisory 2) · lane counts after the Carbon split (D50): 7 lanes, 8 with --split-oracle · earlier 2026-12-20 16:33 UTC · Claude (Sonnet 5.5, advisory) · D50: citation-form tests follow benchmark/cite_view · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · live-sheet check test (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage tests (D44) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · tests of the judge-cost projection · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · tests for the citation-form check · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
+# Last updated: 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: citation form test for links already in the text · earlier 2026-12-20 16:37 UTC · Claude (Sonnet 5.5, advisory 2) · lane counts after the Carbon split (D50): 7 lanes, 8 with --split-oracle · earlier 2026-12-20 16:33 UTC · Claude (Sonnet 5.5, advisory) · D50: citation-form tests follow benchmark/cite_view · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · live-sheet check test (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage tests (D44) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · tests of the judge-cost projection · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · tests for the citation-form check · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_smoke.py   (from anywhere)"""
 import contextlib
 import io
@@ -97,7 +97,13 @@ class CheckRecordTests(Case):
     def test_structured_citations_reach_the_judge_as_markers_and_the_cases_without_any_warn(self):    # D50: benchmark/cite_view
         placed = self.levels(self.rec(answer_text="x" * 300))
         self.assertEqual(placed["citation form"][0], smoke.PASS)
-        self.assertIn("1 structured citation(s) shown to the judge as 1 [n] marker(s)", placed["citation form"][1])
+        self.assertIn("1 structured citation(s): 1 shown to the judge as [n] marker(s), 0 already links in the text", placed["citation form"][1])
+        link = "[example](https://example.org/a)"                                                          # OpenAI: the cited span IS the link the model wrote
+        in_text = self.levels(self.rec(answer_text="x" * 300 + " " + link, sources=[{"url": "https://example.org/a"}],
+                                       citations=[{"url": "https://example.org/a", "block_index": 1, "claim_text": link, "start_index": 301, "end_index": 301 + len(link),
+                                                   "answer_start": 301, "answer_end": 301 + len(link)}]))
+        self.assertEqual(in_text["citation form"][0], smoke.PASS)
+        self.assertIn("0 shown to the judge as [n] marker(s), 1 already links in the text", in_text["citation form"][1])
         no_span = self.levels(self.rec(answer_text="x" * 300, citations=[{"url": "u"}]))                # a citation that says nothing about where it belongs
         self.assertEqual(no_span["citation form"][0], smoke.WARN)
         self.assertIn("none could be placed", no_span["citation form"][1])

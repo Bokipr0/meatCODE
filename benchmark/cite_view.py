@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 16:30 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50, Lior: "normalize the citation retrieval for the model APIs"): one step between what each vendor's API returns as citations and what the judge and the code recipes read
+# Last updated: 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: answer offsets from the adapters, links already in the text get no second marker · earlier 2026-12-20 16:30 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50, Lior: "normalize the citation retrieval for the model APIs"): one step between what each vendor's API returns as citations and what the judge and the code recipes read
 """Citation view: the answer as the judge and the code recipes read it.
 
 The three vendors hand back citations in three different ways:

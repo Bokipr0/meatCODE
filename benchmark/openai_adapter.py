@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:15 UTC · Claude (Sonnet 5.5, advisory) · NEW: OpenAI adapter (GPT-6.2 Sol with the Responses API's own web_search tool) for the model arm; plain HTTPS from the standard library
+# Last updated: 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: citations carry answer_start/answer_end · earlier 2026-12-19 23:15 UTC · Claude (Sonnet 5.5, advisory) · NEW: OpenAI adapter (GPT-6.2 Sol with the Responses API's own web_search tool) for the model arm; plain HTTPS from the standard library
 """OpenAI adapter for the model arm (D21: each model on its OWN web search, no Oracle, no corpus).
 
 Written from OpenAI's pages read on 19 Dec 2026 (developers.openai.com: tools-web-search, models/gpt-6.2-sol, reasoning, pricing),
