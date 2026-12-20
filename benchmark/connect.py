@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · free live-sheet check and free Langfuse auth check (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
+# Last updated: 2026-12-20 16:41 UTC · Claude (Sonnet 5.5, advisory 2) · D50: a model cut into several lanes by thinking level (Gemini Carbon) is checked once, per provider and model · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · free live-sheet check and free Langfuse auth check (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
 """The connect step: before any answer is asked, every lane proves its connection WITHOUT spending anything (D44).
 
 For each lane of benchmark/lanes.py (the Oracle lane has its own preflight in full_run) and for the judge:
@@ -19,7 +19,7 @@ from typing import Any, Optional
 
 from . import judge as judge_mod, sheet_sync
 from .fakes import FakeDeepInfraServer
-from .lanes import is_oracle_lane, lane_layout
+from .lanes import is_oracle_lane, lane_layout, provider_of_lane
 from .redact import redact
 from .vendor_http import VendorError
 
@@ -164,9 +164,11 @@ def check_lanes(cells: list[Any], *, live: bool, stack: contextlib.ExitStack, ju
     the real or fake ones. A lane whose key is missing is a FAIL of that lane only; the others are still checked."""
     from . import run_pilot                                              # late: run_pilot imports lanes, not this module
     out: list[LaneCheck] = []
-    for lane, lane_cells in lane_layout(cells).items():
-        if is_oracle_lane(lane):
-            continue
+    by_provider: dict[str, list[Any]] = {}
+    for lane, lane_cells in lane_layout(cells).items():                  # D50: a provider cut into lanes by level (Gemini Carbon) is one key, one check
+        if not is_oracle_lane(lane):
+            by_provider.setdefault(provider_of_lane(lane), []).extend(lane_cells)
+    for lane, lane_cells in by_provider.items():
         lc = LaneCheck(lane)
         family, model = lane.split(":", 1)
         try:

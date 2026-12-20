@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5, advisory) · new: Anthropic adapter (Sonnet 5.5 / Opus 5.5 with the vendor's own web search) for the model arm
+# Last updated: 2026-12-20 16:30 UTC · Claude (Sonnet 5.5, advisory) · D50: a text-block citation now carries its span (claim_text, start and end) so cite_view can place the marker · earlier 2026-12-19 UTC · new: Anthropic adapter (Sonnet 5.5 / Opus 5.5 with the vendor's own web search) for the model arm
 """Anthropic adapter for the model arm (D21: each model on its OWN web search, no Oracle, no corpus).
 
 Settings follow D23 (19 Dec 2026): cap 5 searches, one user_location country on every vendor, everything
