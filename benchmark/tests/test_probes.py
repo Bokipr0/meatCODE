@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 11:40 UTC · Claude (Sonnet 5.5, probes agent) · NEW: tests for benchmark/probes.py (mutators, draw, expectations, detection with scripted judges, padding and order arithmetic, report without text or verdict words, resume, refusals); synthetic text only
+# Last updated: 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: three readings, JudgeModelTests, compare (94 tests) · earlier 2026-12-20 11:40 UTC · Claude (Sonnet 5.5, probes agent) · NEW: tests for benchmark/probes.py (mutators, draw, expectations, detection with scripted judges, padding and order arithmetic, report without text or verdict words, resume, refusals); synthetic text only
 """Run:  /usr/local/bin/python3 benchmark/tests/test_probes.py   (from anywhere)"""
 import contextlib
 import io

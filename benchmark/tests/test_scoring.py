@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · a per-question parameter (ST-S6) is counted once per (question, cell) · earlier 2026-12-19 23:54 UTC · Claude (Sonnet 5.5, advisory) · reference tests · earlier 2026-12-19 23:45 UTC: NEW: tests for benchmark/scoring.py (weights table, per-answer index, Test 1 and Test 2, summaries, bootstrap, no gate, check command); synthetic weights only
+# Last updated: 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: ComparisonViewTests (9 tests, incl. each view's rank from its own Test 2 block) · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · a per-question parameter (ST-S6) is counted once per (question, cell) · earlier 2026-12-19 23:54 UTC · Claude (Sonnet 5.5, advisory) · reference tests · earlier 2026-12-19 23:45 UTC: NEW: tests for benchmark/scoring.py (weights table, per-answer index, Test 1 and Test 2, summaries, bootstrap, no gate, check command); synthetic weights only
 """Run:  /usr/local/bin/python3 benchmark/tests/test_scoring.py   (from anywhere)"""
 import contextlib
 import io
