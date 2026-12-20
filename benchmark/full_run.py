@@ -104,7 +104,7 @@ def estimates(cells: list[Any], n_questions: int, repetitions: int, judge_model:
     refs = per_call * REFERENCES_ASSUMED_CALLS if references else 0.0
     quota = google_quota(cells, n_questions, repetitions, m)
     return {"answers": answers, "judge_calls": answers * judge_calls_per_answer(references), "google": quota, "by_cell_usd": {k: round(v, 2) for k, v in per_cell.items()}, "answers_usd": round(sum(per_cell.values()), 2),
-            "measured_cells": [c.cell for c in cells if c.cell in m.cells], "assumed_cells": [c.cell for c in cells if c.cell not in m.cells],
+            "measured_cells": [c.cell for c in cells if c.cell in m.cells], "truncated_cells": [c.cell for c in cells if c.cell in m.truncated_cells], "assumed_cells": [c.cell for c in cells if c.cell not in m.cells],
             "cost_source": m.source, "judge_cost_source": "measured" if (m.judge_usd_per_answer and m.judge_calls) else "assumed",
             "judge_usd_per_answer_assumed": round(per_answer, 4), "judge_usd": round(per_answer * answers, 2), "references_usd": round(refs, 2),
             "total_usd": round(sum(per_cell.values()) + per_answer * answers + refs, 2)}
@@ -160,9 +160,12 @@ class Setup:
         return len(self.questions) * len(self.cells) * self.repetitions
 
 
+COUNTED_STATUSES = ("ok", "truncated")      # a smoke answer that was cut off still tells the plan its cost, time and search queries (lower bounds); a failed one tells nothing
+
+
 def read_smoke_report(spec: str) -> tuple[Optional[dict[str, Any]], Optional[Path], str]:
     """-> (the report or None, its path, why there is none). `spec`: `none` (no measurement), `auto` (the newest LIVE smoke report under
-    data/benchmark/runs) or the path of a smoke_report.json."""
+    data/benchmark/runs), the path of a smoke_report.json, or the smoke run's folder."""
     if spec == "none":
         return None, None, "assumed (no measurement)"
     if spec == "auto":
@@ -178,9 +181,13 @@ def read_smoke_report(spec: str) -> tuple[Optional[dict[str, Any]], Optional[Pat
         path = max(found)[1]
     else:
         path = Path(spec)
+        if path.is_dir():                                       # the smoke test's run FOLDER is accepted: its report is inside
+            path = path / "smoke_report.json"
     try:
         return json.loads(Path(path).read_text(encoding="utf-8")), Path(path), ""
-    except (OSError, ValueError) as exc:
+    except OSError as exc:
+        return None, Path(path), "assumed (smoke report not found or unreadable: %s; give the smoke_report.json file or the smoke run's folder)" % type(exc).__name__
+    except ValueError as exc:
         return None, Path(path), "assumed (smoke report unreadable: %s)" % type(exc).__name__
 
 
@@ -205,6 +212,7 @@ class Measured:
     google_searches: dict[str, int] = field(default_factory=dict)   # D52: logged Google Search queries of one answer, per Gemini cell
     host_check: dict[str, Any] = field(default_factory=dict)    # D51 item 7: the judge host's answers in the latest live smoke test
     source: str = "assumed (no measurement)"
+    truncated_cells: list[str] = field(default_factory=list)    # cells in `cells` whose smoke answer was CUT OFF: their cost, time and queries are lower bounds
 
 
 def load_measured(spec: str) -> Measured:
@@ -212,11 +220,14 @@ def load_measured(spec: str) -> Measured:
     if data is None or path is None:
         return Measured(source=why)
     cells: dict[str, float] = {}
+    truncated: list[str] = []
     for c in data.get("cells", []):
         facts = c.get("facts") or {}
         cost = facts.get("cost_usd")
-        if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost > 0 and facts.get("status", "ok") == "ok":
-            cells[str(c.get("cell"))] = float(cost)
+        if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost > 0 and facts.get("status", "ok") in COUNTED_STATUSES:
+            cells[str(c.get("cell"))] = float(cost)                  # a cut-off answer was paid for in full up to the cut: counted, and said to be a lower bound
+            if facts.get("status") == "truncated":
+                truncated.append(str(c.get("cell")))
     judge = ((data.get("projection") or {}).get("judge") or {})
     usd, calls = judge.get("judge_usd_one_answer"), judge.get("judge_calls_one_answer")
     ok = isinstance(usd, (int, float)) and usd > 0 and isinstance(calls, int) and calls > 0
@@ -225,9 +236,9 @@ def load_measured(spec: str) -> Measured:
     host = ((stages.get("recipes") or {}).get("data") or {}).get("judge_host") or {}
     lat = host.get("latency_s_mean")
     searches = {str(c.get("cell")): int((c.get("facts") or {}).get("searches") or 0) for c in data.get("cells", [])
-                if ":google:" in str(c.get("cell")) and isinstance((c.get("facts") or {}).get("searches"), int) and (c.get("facts") or {}).get("status", "ok") == "ok"}
+                if ":google:" in str(c.get("cell")) and isinstance((c.get("facts") or {}).get("searches"), int) and (c.get("facts") or {}).get("status", "ok") in COUNTED_STATUSES}
     return Measured(cells, float(usd) if ok else 0.0, int(calls) if ok else 0, float(lat) if isinstance(lat, (int, float)) and lat > 0 else 0.0, searches,
-                    ((stages.get("judge") or {}).get("data") or {}).get("host_check") or {}, src)
+                    ((stages.get("judge") or {}).get("data") or {}).get("host_check") or {}, src, truncated)
 
 
 # ------------------------------------------------------------------------------------------------------------------------- stages
@@ -238,7 +249,8 @@ def stage_plan(s: Setup) -> int:
     print("  questions: %s" % ", ".join(str(q["id"]) for q in s.questions))
     print("  cells:")
     for c in s.cells:
-        print("    %-40s about $%.2f (%s)" % (c.cell, est["by_cell_usd"][c.cell], "the smoke test's real cost" if c.cell in est["measured_cells"] else "assumed sizes"))
+        print("    %-40s about $%.2f (%s)" % (c.cell, est["by_cell_usd"][c.cell], "the smoke test's real cost, but its answer was CUT OFF: a lower bound" if c.cell in est["truncated_cells"]
+                                                    else "the smoke test's real cost" if c.cell in est["measured_cells"] else "assumed sizes"))
     judge_how = ("the smoke test's real cost per judge call x %d calls an answer" % judge_calls_per_answer(s.use_references) if est["judge_cost_source"] == "measured"
                  else "assumed %d calls and %d tokens in / %d out per answer at the judge's price; python3 -m benchmark.smoke --score prints the real projection" % (
                      judge_calls_per_answer(s.use_references), JUDGE_ASSUMED["tokens_in"], JUDGE_ASSUMED["tokens_out"]))
@@ -249,6 +261,8 @@ def stage_plan(s: Setup) -> int:
     print("  cost source: %s · %d of %d cells at a real cost, %d on assumed sizes%s" % (
         est["cost_source"], len(est["measured_cells"]), len(s.cells), len(est["assumed_cells"]),
         (" (%s)" % ", ".join(c.split(":", 2)[-1] for c in est["assumed_cells"])) if est["assumed_cells"] else ""))
+    if est["truncated_cells"]:
+        print("  truncated in the smoke test (cut off, so their cost, time and search queries are LOWER BOUNDS): %s" % ", ".join(c.split(":", 2)[-1] for c in est["truncated_cells"]))
     set_cap = s.args.answers_max_cost
     print("  answers spend cap %s$%.2f (%s)" % ("" if s.live else "if live: ", set_cap if set_cap is not None else round(1.5 * est["answers_usd"], 2),
                                               "set by --answers-max-cost" if set_cap is not None else "1.5 x the answers estimate; --answers-max-cost sets another"))
