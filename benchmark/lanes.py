@@ -7,8 +7,10 @@ on one lane, and the order inside the lane keeps the seeded shuffle), the lanes 
 
     anthropic:claude-sonnet-5-5   (the low and the high cell)        openai:gpt-6.2-sol
     anthropic:claude-opus-5-5     (low, high)                        google:gemini-4-hydrogen   (low, high)
-                                                                     google:gemini-4-carbon:low   google:gemini-4-carbon:high   (D50: two lanes,
-                                                                     because one measured high answer took 588 s and the single lane would miss 2 h)
+                                                                     google:gemini-4-carbon:low   (D50: Carbon is cut by thinking level, because one
+                                                                     measured high answer took 588 s and the single lane would miss 2 h)
+                                                                     google:gemini-4-carbon:high:<question id>   (D57: the high cell is cut once more, ONE LANE
+                                                                     PER QUESTION, so that the window also holds when every high answer is cut off and asked again)
     oracle                        ALL THREE MeatCODE cells on ONE lane: they share the local server, the dev database and the hosted graph
                                   service (0.5 CPU), and one stream keeps the latency figures clean. (`--split-oracle`: the graph cell on its own
                                   lane, only if the smoke test shows one Oracle lane is too slow for the time limit.)
@@ -47,6 +49,10 @@ DEFAULT_COOLDOWN_S = 30.0
 # own and run side by side. Gemini Carbon: one high answer took 588 s (two attempts), a low one 102 s, so one lane for its 30 answers projected 2 h 52 min
 # against the 2 h of D44. Only Carbon is cut; every other model keeps one lane for its levels, and the Oracle lane assumptions are untouched.
 SPLIT_BY_LEVEL = ("google:gemini-4-carbon",)
+# D57 (Lior, 20 Dec, after smoke test 2: the Carbon high answer was cut off at the cap): a lane named here is cut once more, one lane per question (its repetitions
+# stay together on it). In the worst case the plan prints (every Carbon high answer cut off and asked once more, D56) one lane would need about 3 h; five lanes need
+# about a fifth. The Google daily quota is NOT helped by this: the same searches are made, only sooner.
+SPLIT_BY_QUESTION = ("google:gemini-4-carbon:high",)
 
 # What one answer takes on the wall clock, GUESSED until the smoke test measures it (nothing has run live). Used only for the plan's projection.
 ASSUMED_LATENCY_S = {"low": 45.0, "high": 120.0, "oracle:classic-full": 90.0, "oracle:classic-partial": 90.0, "oracle:graph": 150.0}
@@ -72,21 +78,29 @@ def provider_of_lane(lane: str) -> str:
     return ":".join(lane.split(":")[:2])
 
 
-def lane_of(cell: Any, split_oracle: bool = False) -> str:
+def lane_of(cell: Any, split_oracle: bool = False, question_id: Optional[str] = None) -> str:
     """The lane of a cell: the Oracle cells share one (`split_oracle`: the graph cell gets a lane of its own, the two classic cells keep theirs: a
     switch for the case that one Oracle lane is too slow for the time limit; the graph service then sees one query at a time, the classic route none);
     a model cell goes to the lane of its provider and model (its low and high cells together), except the models in SPLIT_BY_LEVEL (D50), whose
-    cells go to one lane per thinking level."""
+    cells go to one lane per thinking level. A lane in SPLIT_BY_QUESTION (D57) is cut again by question: with a `question_id` the name gets it as a
+    suffix (`google:gemini-4-carbon:high:QL-S1`); without one it is the lane of the cell as a whole (what a key check and a connection check group by)."""
     if isinstance(cell, OracleCell):
         if split_oracle:
             return "oracle:graph" if cell.kind == "graph" else "oracle:classic"
         return ORACLE_LANE
     lane = provider_lane(cell)
-    return "%s:%s" % (lane, cell.level) if lane in SPLIT_BY_LEVEL else lane
+    lane = "%s:%s" % (lane, cell.level) if lane in SPLIT_BY_LEVEL else lane
+    return "%s:%s" % (lane, question_id) if question_id is not None and lane in SPLIT_BY_QUESTION else lane
+
+
+def lane_of_task(task: Task, split_oracle: bool = False) -> str:
+    """The lane an answer runs on: the lane of its cell, cut by its question where D57 says so."""
+    return lane_of(task[1], split_oracle, str(task[0].get("id")))
 
 
 def lane_layout(cells: list[Any], split_oracle: bool = False) -> dict[str, list[Any]]:
-    """lane -> its cells, lanes in the order of their first cell."""
+    """lane -> its cells, lanes in the order of their first cell. A lane cut by question (D57) is listed whole here: the cells of a provider are what a key
+    or a connection check groups by; `split` and `project` cut it by question."""
     out: dict[str, list[Any]] = {}
     for c in cells:
         out.setdefault(lane_of(c, split_oracle), []).append(c)
@@ -100,7 +114,7 @@ def split(plan: list[Task], serial: bool = False, split_oracle: bool = False) ->
         return {SERIAL_LANE: list(plan)}
     out: dict[str, list[Task]] = {}
     for task in plan:
-        out.setdefault(lane_of(task[1], split_oracle), []).append(task)
+        out.setdefault(lane_of_task(task, split_oracle), []).append(task)
     return out
 
 
