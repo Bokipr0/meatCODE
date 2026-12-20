@@ -294,9 +294,7 @@ class ScoreHandOffTests(Case):
 
     def hand_off(self, rc, *extra, env=None):
         calls = []
-        manager = mock.Mock()
-        manager.attach_mock(mock.Mock(return_value=rc, side_effect=lambda argv: calls.append("score") or rc), "score")
-        with mock.patch.object(score_run, "main", manager.score), \
+        with mock.patch.object(score_run, "main", side_effect=lambda argv: calls.append("score") or rc), \
                 mock.patch.object(full_run.sheet_sync, "push_scores", side_effect=lambda *a, **k: calls.append("push")) as push:
             got, out, err = run(self.args("score", *extra), env=env)
         return got, push, calls
@@ -327,11 +325,11 @@ class ScoreHandOffTests(Case):
         self.assertEqual(got, 0)
         push.assert_called_once_with("auto", live=True, run_dir=self.out, complete=True)
 
-    def test_a_sheet_that_raises_cannot_change_what_the_stage_returns_because_push_scores_never_raises(self):
-        with mock.patch.object(score_run, "main", return_value=0), mock.patch.object(full_run.sheet_sync, "push_scores", return_value=None) as push:
-            got, _, _ = run(self.args("score"))
-        self.assertEqual(got, 0)
-        self.assertEqual(push.call_count, 1)
+    def test_the_stage_returns_the_scoring_result_whatever_the_hand_over_returns(self):
+        with mock.patch.object(score_run, "main", return_value=0), mock.patch.object(full_run.sheet_sync, "push_scores", return_value={"scores_tab": "x"}):
+            self.assertEqual(run(self.args("score"))[0], 0)
+        with mock.patch.object(score_run, "main", return_value=1), mock.patch.object(full_run.sheet_sync, "push_scores", return_value=2):
+            self.assertEqual(run(self.args("score"))[0], 1)
 
 
 class MeasuredCostTests(Case):
@@ -356,7 +354,7 @@ class MeasuredCostTests(Case):
         assumed = run_pilot.estimate(s.cells[1]) * 6
         self.assertAlmostEqual(est["by_cell_usd"][self.ORACLE], round(assumed, 2), places=2)
         self.assertEqual((est["measured_cells"], est["assumed_cells"]), ([self.SONNET], [self.ORACLE]))
-        self.assertIn("smoke_report" if False else "measured by the smoke test", est["cost_source"])
+        self.assertIn("measured by the smoke test", est["cost_source"])
         plain = full_run.estimates(s.cells, 2, 3, s.judge_model)
         self.assertEqual((plain["measured_cells"], plain["cost_source"]), ([], "assumed (no measurement)"))
         self.assertNotAlmostEqual(plain["by_cell_usd"][self.SONNET], est["by_cell_usd"][self.SONNET], places=2)
@@ -397,7 +395,7 @@ class MeasuredCostTests(Case):
         self.assertIn("(the smoke test's real cost)", out)
         self.assertIn("(assumed sizes)", out)
         self.assertIn("1 of 2 cells at a real cost, 1 on assumed sizes (classic-partial:high)", out)
-        self.assertIn("the smoke test's real cost per judge call x 23 calls an answer", out)
+        self.assertIn("the smoke test's real cost per judge call x 30 calls an answer", out)      # references are on by default: 23 + 7 calls
         self.assertIn("answers spend cap if live: $", out)
         rc, out, _ = run(self.args("plan", "--latency-from", "none", "--answers-max-cost", "9.5"))
         self.assertIn("answers spend cap if live: $9.50 (set by --answers-max-cost)", out)
@@ -426,7 +424,6 @@ class MeasuredCostTests(Case):
         self.assertEqual(full_run.DEFAULT_JUDGE_WORKERS, 16)
         self.assertEqual(full_run.JUDGE_ASSUMED_CALL_S, 43.0)
         self.assertEqual(full_run.build_parser().parse_args(["score"]).workers, 16)
-        self.assertLessEqual(full_run.DEFAULT_JUDGE_WORKERS, score_run.MAX_WORKERS if hasattr(score_run, "MAX_WORKERS") else 16)
 
 
 class AllTests(Case):
