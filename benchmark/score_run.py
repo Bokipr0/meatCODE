@@ -362,7 +362,7 @@ def print_summary(result: dict[str, Any], stats: dict[str, Any], skipped: dict[s
                 host["cached_prompt_tokens"], host.get("cached_share"))))
     pace = stats.get("workers_this_call") or {}
     if pace:
-        print("judge workers this call: %s" % (("asked %d, dropped to %d after the first HTTP 429 (%d answers done by then); %d HTTP 429 seen in all" % (
+        print("judge workers this call: %s" % (("asked %d, dropped to %d after the first HTTP 429 (%d answers and groups done by then); %d HTTP 429 seen in all" % (
             pace["asked"], pace["at_end"], pace["fell_back_after_units"], pace["http_429"])) if pace.get("fell_back_after_units") is not None else
             ("%d, no HTTP 429 seen by the pool" % pace["asked"]) if not pace.get("http_429") else
             ("%d, %d HTTP 429 seen (no lower level to drop to)" % (pace["asked"], pace["http_429"]))))

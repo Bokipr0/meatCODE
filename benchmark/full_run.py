@@ -54,7 +54,8 @@ REFERENCES_ASSUMED_CALLS = 110       # question lists, persona flags and the poo
 # What the judge costs per answer is only an assumption until `smoke --score` has run on a real answer (it prints the real projection).
 JUDGE_ASSUMED = {"calls": 34, "tokens_in": 4000, "tokens_out": 1500}      # per answer, the keyless core, THREE passes (D51); the dry run on the real files made 22.7 calls a answer with two, 34.05 with three
 JUDGE_ASSUMED_CALL_S = 43.0               # seconds one judge call takes (reasoning on): the MEAN of 22 real calls in the models smoke run (range 5 to 115 s; D50); used for the plan's judge-time line only
-DEFAULT_JUDGE_WORKERS = 16                # score_run takes 1 to 16 (D50: its maximum, because a call takes 43 s on average); 4 would need hours for about 4,400 calls
+DEFAULT_JUDGE_WORKERS = 32                # D57 (Lior): 32 answers at once, dropping to 16 at the first HTTP 429 (score_run takes 1 to 32); a call takes about 39 s, so 4 would need hours
+PROBE_MAX_WORKERS = 16                    # probes.py keeps its own maximum of 16: the planted-defect probes are small, and a 429 there is not worth a second pool
 JUDGE_REFERENCE_CALLS_EXTRA = 11          # per answer, when the reference recipes run too (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), three passes: 45 calls in total (D51: 195 x 45 = 8,775)
 GOOGLE_DAILY_QUOTA = 1500                 # Grounding with Google Search: the default limit per project and day, per Google's pricing page (advisory, 20 Dec, D52); the console shows the real one
 GOOGLE_FREE_MONTHLY = 5000                # free search requests a month, shared by Gemini 3 and newer; then 14 USD per 1,000 (the same page; scope per project or billing account not stated)
@@ -316,16 +317,17 @@ def stage_plan(s: Setup) -> int:
     print("  judge stage: THREE passes on everything (forward, reversed, seeded shuffle; D51) · %s requests (%d answers x %d calls) · about $%.2f · %d workers · about %s (%s)" % (
         format(judge_calls, ","), est["answers"], judge_calls_per_answer(s.use_references), est["judge_usd"], s.args.workers,
         lanes_mod.fmt_duration(judge_calls * judge_s / max(1, s.args.workers)), judge_s_from))
+    one_by_one = judge_calls * judge_s / max(1, FALLBACK_WORKERS)
+    if s.args.workers > FALLBACK_WORKERS:                                      # D57 (Lior): 32 answers at once, 16 from the first HTTP 429 on
+        print("    %d workers drop to %d for the rest of the stage at the first HTTP 429 from the judge host (the stage resumes where it stopped: --workers %d forces the lower level); at %d the stage would take about %s" % (
+            s.args.workers, FALLBACK_WORKERS, FALLBACK_WORKERS, FALLBACK_WORKERS, lanes_mod.fmt_duration(one_by_one)))
     par = s.measured.host_check.get("parallel")
-    if par:                                                                  # D56 (Lior): the plan says what 32 workers would save; the default and the maximum stay as they are
-        at_32 = judge_calls * judge_s / max(1, int(par.get("workers") or judge_mod.PARALLEL_WORKERS))
-        print("    %d judge calls at once in the latest live smoke test: %d of %d ok, %d HTTP 429, %s s a call; %s" % (
+    if par:
+        print("    %d judge calls at once in the latest live smoke test: %d of %d ok, %d HTTP 429, %s s a call%s; tiny prompts, so this shows no limit at %d, not how the host behaves under real %.0f s calls" % (
             par.get("workers") or 0, par.get("ok") or 0, par.get("calls") or 0, par.get("http_429") or 0, par.get("latency_s_mean"),
-            ("at %d workers the judge stage would take about %s instead of %s at %d: the maximum (score_run: 16) can be raised, but the default stays %d workers until you decide" % (
-                par.get("workers"), lanes_mod.fmt_duration(at_32), lanes_mod.fmt_duration(judge_calls * judge_s / max(1, s.args.workers)), s.args.workers, DEFAULT_JUDGE_WORKERS))
-            if par.get("clean") else "NOT clean: stay at %d workers" % s.args.workers))
+            "" if par.get("clean") else " · NOT clean", par.get("workers") or judge_mod.PARALLEL_WORKERS, judge_s))
     else:
-        print("    %d judge calls at once: not tested yet (the next live smoke test does it, a few cents); the default stays %d workers" % (judge_mod.PARALLEL_WORKERS, DEFAULT_JUDGE_WORKERS))
+        print("    %d judge calls at once: not tested yet (the next live smoke test does it, a few cents)" % judge_mod.PARALLEL_WORKERS)
     print("    a reply that is invalid or cut off is asked once more with a larger budget (the first ask is paid for and counted in the cap); a recipe with fewer than three ok passes keeps the mean of the passes it has and is MARKED (single_pass / two_pass) in the scores and counted per cell in the report")
     cap = float(s.args.max_cost)
     print("  judge spend cap $%.2f against the estimate $%.2f%s" % (cap, est["judge_usd"], "" if cap >= est["judge_usd"] * 1.25 else
@@ -479,7 +481,7 @@ def stage_judge_compare(s: Setup) -> int:
     if s.live:
         load_keys_file(Path(a.keys_file))
     print("JUDGE COMPARISON · %s · the probes on up to %d stored answers of %s with %s and %s, then one table" % ("LIVE" if s.live else "DRY", a.probe_n, s.out, *models))
-    base = ["--answers", str(s.out), "--questions", str(s.questions_path), "--n", str(a.probe_n), "--bias-recipes", a.probe_bias_recipes, "--workers", str(a.workers),
+    base = ["--answers", str(s.out), "--questions", str(s.questions_path), "--n", str(a.probe_n), "--bias-recipes", a.probe_bias_recipes, "--workers", str(min(a.workers, PROBE_MAX_WORKERS)),
             "--max-cost", str(a.probe_max_cost), "--run-id", s.run_id, *s.live_flags]
     folders = []
     for m in models:
@@ -497,7 +499,7 @@ def stage_probes(s: Setup) -> int:
     a = s.args
     if s.live:
         load_keys_file(Path(a.keys_file))
-    argv = ["--answers", str(s.out), "--questions", str(s.questions_path), "--n", str(a.probe_n), "--bias-recipes", a.probe_bias_recipes, "--workers", str(a.workers),
+    argv = ["--answers", str(s.out), "--questions", str(s.questions_path), "--n", str(a.probe_n), "--bias-recipes", a.probe_bias_recipes, "--workers", str(min(a.workers, PROBE_MAX_WORKERS)),
             "--max-cost", str(a.probe_max_cost), "--run-id", s.run_id, *s.live_flags]
     print("PROBES · %s · planted defects, padding, order on about %d answers (numbers only) -> %s" % ("LIVE" if s.live else "DRY", a.probe_n, s.out / "probes"))
     return probes_mod.main(argv)
@@ -608,7 +610,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--repetitions", type=int, default=3)
     ap.add_argument("--max-answers", type=int, default=None, help="a trial: stop the answers stage after this many (default: the whole grid)")
     ap.add_argument("--max-cost", type=float, default=score_run.DEFAULT_MAX_COST, help="USD cap on the judge spend of the score stage")
-    ap.add_argument("--workers", type=int, default=DEFAULT_JUDGE_WORKERS, help="parallel judge calls in the score stage and the probes (1 to 16)")
+    ap.add_argument("--workers", type=int, default=DEFAULT_JUDGE_WORKERS, help="answers judged at once in the score stage (1 to 32; default 32, which drops to 16 at the first HTTP 429, D57) and the probes (at most 16)")
     ap.add_argument("--lanes", default="auto", help="answers stage (D44): auto = one sequential lane per provider and model, all at the same time (default); "
                     "1 = one answer after another; N = the lanes, at most N at once")
     ap.add_argument("--sheet", choices=("auto", "on", "off"), default="auto", help="answers stage (D46) and the end of the score stage (D47b): the live Google Sheet; auto = on for a live run when "

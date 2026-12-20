@@ -257,6 +257,12 @@ def judge_section(results: dict[str, Any], judge_model: Optional[str]) -> str:
             ["verdicts that flipped between the passes", st.get("flipped_verdicts_between_passes")], ["answers with a scoring error", st.get("answers_with_error")],
             ["recipe calls failed", st.get("recipes_failed")], ["judge cost this call (USD)", fmt(results.get("judge_spend_usd_this_call"), 2)],
             ["judge cost in the run files (USD)", fmt(st.get("judge_cost_usd"), 2)]]
+    host, pace = st.get("judge_host") or {}, st.get("workers_this_call") or {}
+    if host:                                                                                  # D57 (Lior): the judge runs at 32 workers, so the run says how often the host pushed back
+        rows.append(["HTTP 429 from the judge host (every call of the run)", "%s of %s requests" % (host.get("http_429"), host.get("requests_made"))])
+    if pace:
+        rows.append(["judge workers in the last scoring call", ("%d asked, %d at the end (dropped to %d at the first HTTP 429, after %d answers and groups)" % (
+            pace["asked"], pace["at_end"], pace["at_end"], pace["fell_back_after_units"])) if pace.get("fell_back_after_units") is not None else "%d asked, no drop" % pace["asked"]])
     return table(["check", "value"], rows)
 
 
