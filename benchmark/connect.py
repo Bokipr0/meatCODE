@@ -1,0 +1,149 @@
+# Last updated: 2026-12-20 14:52 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D43, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
+"""The connect step: before any answer is asked, every lane proves its connection WITHOUT spending anything (D43).
+
+For each lane of benchmark/lanes.py (the Oracle lane has its own preflight in full_run) and for the judge:
+    anthropic:<model>   client.models.retrieve(<model>)          the key is accepted, the model id exists; the rate limits it reports are printed
+    openai:<model>      GET /v1/models/<model>                   same
+    google:<model>      GET /v1beta/models/<model>               same
+    judge:deepinfra     the public model list                    the pinned judge model is still offered (no key is sent: the first call with the
+                                                                 key is the smoke test's judge stage)
+These are listing calls: no tokens are generated and nothing is billed. A refused key is a FAIL. An id that the listing does not know is a WARN only:
+a vendor's listing and its answer endpoint do not always share every alias, and the smoke test settles it with one real answer.
+What is printed: the lane, pass/warn/FAIL, and the numbers of the rate-limit headers (requests and tokens per minute): never a key.
+"""
+from __future__ import annotations
+
+import contextlib
+from dataclasses import dataclass, field
+from typing import Any, Optional
+
+from . import judge as judge_mod
+from .anthropic_adapter import AnthropicCell
+from .fakes import FakeDeepInfraServer
+from .google_adapter import GoogleCell
+from .lanes import ORACLE_LANE, lane_layout
+from .openai_adapter import OpenAICell
+from .redact import redact
+from .vendor_http import VendorError
+
+PASS, WARN, FAIL = "pass", "warn", "FAIL"
+Check = tuple[str, str, str]                     # (name, level, detail)
+
+
+@dataclass
+class LaneCheck:
+    lane: str
+    checks: list[Check] = field(default_factory=list)
+    limits: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def level(self) -> str:
+        levels = {lv for _, lv, _ in self.checks}
+        return FAIL if FAIL in levels else WARN if WARN in levels else PASS
+
+    def to_json(self) -> dict[str, Any]:
+        return {"lane": self.lane, "level": self.level, "limits": self.limits,
+                "checks": [{"name": n, "level": lv, "detail": d} for n, lv, d in self.checks]}
+
+
+def rate_limit_facts(headers: dict[str, str]) -> dict[str, str]:
+    """Only the headers that state a limit or what is left of it (numbers and reset times), whatever the vendor calls them."""
+    out: dict[str, str] = {}
+    for k, v in (headers or {}).items():
+        kl = str(k).lower()
+        if ("ratelimit" in kl or "rate-limit" in kl) and ("limit" in kl or "remaining" in kl or "reset" in kl):
+            out[kl] = str(v)[:40]
+    return dict(sorted(out.items()))
+
+
+def _status_check(status: Optional[int], who: str, model: str) -> Check:
+    if status in (401, 403):
+        return ("key", FAIL, "%s refused the key (HTTP %s)." % (who, status))
+    if status == 404:
+        return ("model", WARN, "%s does not list the id %r (HTTP 404): check the spelling; the smoke test settles it with one answer." % (who, model))
+    if status == 429:
+        return ("rate limit", WARN, "%s answered HTTP 429 to a listing call: the key is already at its limit." % who)
+    return ("reachable", FAIL, "%s answered HTTP %s." % (who, status))
+
+
+def check_anthropic(client: Any, model: str) -> tuple[list[Check], dict[str, str]]:
+    headers: dict[str, str] = {}
+    try:
+        try:
+            raw = client.models.with_raw_response.retrieve(model)
+            headers = {str(k).lower(): str(v) for k, v in raw.headers.items()}
+            raw.parse()
+        except AttributeError:                                           # an SDK without raw responses: the call itself still proves key and id
+            client.models.retrieve(model)
+    except Exception as exc:                                             # the SDK's typed errors are matched by status code, as the adapter does
+        status = getattr(exc, "status_code", None)
+        if status is not None:
+            return [_status_check(status, "Anthropic", model)], {}
+        return [("reachable", FAIL, "Anthropic did not answer (%s): %s" % (type(exc).__name__, redact(str(exc))[:120]))], {}
+    return [("key", PASS, "Anthropic accepted the key"), ("model", PASS, "model %s is listed" % model)], rate_limit_facts(headers)
+
+
+def check_http(client: Any, who: str, path: str, model: str) -> tuple[list[Check], dict[str, str]]:
+    try:
+        status, headers, _text = client.get(path, timeout=30.0)
+    except (ConnectionError, TimeoutError) as exc:
+        return [("reachable", FAIL, "%s did not answer: %s" % (who, redact(str(exc) or type(exc).__name__)))], {}
+    if status == 200:
+        return [("key", PASS, "%s accepted the key" % who), ("model", PASS, "model %s is listed" % model)], rate_limit_facts(headers)
+    return [_status_check(status, who, model)], rate_limit_facts(headers)
+
+
+def check_judge(live: bool, config: Optional[judge_mod.JudgeConfig] = None, stack: Optional[contextlib.ExitStack] = None) -> LaneCheck:
+    cfg = config or judge_mod.JudgeConfig()
+    lane = LaneCheck("judge:deepinfra")
+    try:
+        if live:
+            client = judge_mod.DeepInfraClient(judge_mod.api_key_from_env())
+        else:
+            fake = (stack or contextlib.ExitStack()).enter_context(FakeDeepInfraServer())
+            client = judge_mod.DeepInfraClient(fake.key, fake.url)
+        entry = judge_mod.catalog_entry(client, cfg.model)
+    except (judge_mod.JudgeError, ConnectionError, TimeoutError) as exc:
+        lane.checks.append(("reachable", FAIL, redact(str(exc) or "DeepInfra did not answer")[:160]))
+        return lane
+    lane.checks.append(("model", PASS if entry else FAIL, ("judge model %s is offered" % cfg.model) if entry
+                        else "judge model %s is not in DeepInfra's model list any more" % cfg.model))
+    lane.checks.append(("key", WARN, "not tested here (the public list needs no key): the smoke test's judge stage makes the first call with it"))
+    return lane
+
+
+def check_lanes(cells: list[Any], *, live: bool, stack: contextlib.ExitStack, judge: bool = True,
+                clients: Optional[dict[str, Any]] = None) -> list[LaneCheck]:
+    """One LaneCheck per non-Oracle lane (and the judge). `clients` (tests): {"anthropic": client, "openai": client, "google": client} instead of
+    the real or fake ones. A lane whose key is missing is a FAIL of that lane only; the others are still checked."""
+    from . import run_pilot                                              # late: run_pilot imports lanes, not this module
+    out: list[LaneCheck] = []
+    for lane, lane_cells in lane_layout(cells).items():
+        if lane == ORACLE_LANE:
+            continue
+        lc = LaneCheck(lane)
+        family, model = lane.split(":", 1)
+        try:
+            if clients is not None:
+                client = clients[family]
+            else:
+                anth, http = run_pilot.build_vendor_clients(lane_cells, live, stack)
+                client = anth if family == "anthropic" else http[family]
+            if family == "anthropic":
+                lc.checks, lc.limits = check_anthropic(client, model)
+            elif family == "openai":
+                lc.checks, lc.limits = check_http(client, "OpenAI", "/v1/models/" + model, model)
+            else:
+                lc.checks, lc.limits = check_http(client, "Google", "/v1beta/models/" + model, model)
+        except VendorError as exc:
+            lc.checks = [("key", FAIL, redact(str(exc)))]
+        except Exception as exc:                                         # a bug here is a finding for this lane, never a crash of the preflight
+            lc.checks = [("connect", FAIL, "%s: %s" % (type(exc).__name__, redact(str(exc))[:120]))]
+        out.append(lc)
+    if judge:
+        out.append(check_judge(live, stack=stack))
+    return out
+
+
+def lane_cell_kinds(cell: Any) -> str:                                    # for tests and messages
+    return "anthropic" if isinstance(cell, AnthropicCell) else "openai" if isinstance(cell, OpenAICell) else "google" if isinstance(cell, GoogleCell) else "oracle"
