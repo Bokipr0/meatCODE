@@ -196,7 +196,7 @@ def parse_response(resp: dict[str, Any]) -> dict[str, Any]:
 
     answer = "".join(tx for p, tx in texts if p > last_search_pos)
     pre = "".join(tx for p, tx in texts if p < last_search_pos)
-    cite_view.assign_offsets([(p, k, tx) for (p, tx), k in zip(texts, text_keys)], last_search_pos, citations, whole_block=False)    # D50
+    cite_view.assign_offsets([(p, k, tx) for (p, tx), k in zip(texts, text_keys)], last_search_pos, citations)    # D50
     u = resp.get("usage") or {}
     usage = {"input_tokens": int(u.get("input_tokens") or 0), "output_tokens": int(u.get("output_tokens") or 0),
              "cached_input_tokens": int((u.get("input_tokens_details") or {}).get("cached_tokens") or 0),

@@ -175,7 +175,7 @@ def parse_segments(segments: list[dict[str, Any]]) -> dict[str, Any]:
 
     answer = "".join(t for pos, t in texts if pos > last_result_pos)
     pre = "".join(t for pos, t in texts if pos < last_result_pos)
-    cite_view.assign_offsets([(pos, pos, t) for pos, t in texts], last_result_pos, citations, whole_block=True)     # D50: where each citation sits in the answer
+    cite_view.assign_offsets([(pos, pos, t) for pos, t in texts], last_result_pos, citations)     # D50: where each citation sits in the answer
 
     usage = {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
     billed: Optional[int] = None

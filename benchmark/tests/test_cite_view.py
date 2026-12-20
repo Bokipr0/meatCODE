@@ -245,6 +245,19 @@ class AnswerOffsets(unittest.TestCase):
         self.assertEqual((c.answer_start, c.answer_end), (s, e))
         self.assertEqual(text[c.answer_start:c.answer_end], "Cited sentence here.")
 
+    def test_a_citation_in_the_second_text_block_is_offset_by_the_first_block(self):
+        first, second = "First block. ", "Second block cited here. End."
+        s = second.index("cited here.")
+        e = s + len("cited here.")
+        resp = {"output": [{"type": "web_search_call", "status": "completed", "action": {"type": "search", "query": "q"}},
+                           {"type": "message", "content": [{"type": "output_text", "text": first, "annotations": []},
+                                                           {"type": "output_text", "text": second, "annotations": [
+                                                               {"type": "url_citation", "url": A, "title": "T", "start_index": s, "end_index": e}]}]}]}
+        parsed = parse_response(resp)
+        c = parsed["citations"][0]
+        self.assertEqual(parsed["answer"][c.answer_start:c.answer_end], "cited here.")
+        self.assertEqual(c.answer_start, len(first) + s)
+
 
 class LinksAlreadyInTheText(unittest.TestCase):
     def test_a_span_that_is_the_link_the_model_wrote_gets_no_second_marker(self):

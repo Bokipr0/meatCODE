@@ -167,7 +167,7 @@ def parse_interaction(resp: dict[str, Any]) -> dict[str, Any]:
             sources.append(Source(url=c.url, title=c.title, domain=domain_of(c.url), doi=doi_from_url(c.url), cited=True))
     answer = "".join(tx for p, tx in texts if p > last_search_pos)
     pre = "".join(tx for p, tx in texts if p < last_search_pos)
-    cite_view.assign_offsets([(p, k, tx) for (p, tx), k in zip(texts, text_keys)], last_search_pos, citations, whole_block=False)    # D50
+    cite_view.assign_offsets([(p, k, tx) for (p, tx), k in zip(texts, text_keys)], last_search_pos, citations)    # D50
     u = resp.get("usage") or {}
     usage = {"input_tokens": int(u.get("total_input_tokens") or 0), "output_tokens": int(u.get("total_output_tokens") or 0),
              "thought_tokens": int(u.get("total_thought_tokens") or 0), "total_tokens": int(u.get("total_tokens") or 0)}

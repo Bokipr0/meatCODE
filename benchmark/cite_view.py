@@ -26,24 +26,21 @@ from . import recipes
 MAX_CLAIM = 600     # the adapters keep at most this many characters of a cited span (claim_text); the indices still give the true length
 
 
-def assign_offsets(blocks: list[tuple[int, int, str]], last_pos: int, citations: list[Any], whole_block: bool) -> None:
+def assign_offsets(blocks: list[tuple[int, int, str]], last_pos: int, citations: list[Any]) -> None:
     """Called by the adapters while they parse an answer. `blocks` = [(position in the response, the key a citation names in block_index, the block's
     text)] in order; the answer is the text of the blocks after `last_pos` (the last search), in order. Sets answer_start and answer_end of each
-    citation (characters of the answer text): Anthropic cites the WHOLE block (`whole_block`; an empty block puts its citation at the end of the
-    text before it), Google and OpenAI give a span inside the block (start_index and end_index, already in characters). A citation whose block is
-    not in the answer gets answer_end -2."""
+    citation (characters of the answer text) from its start_index and end_index inside its block, which the adapters give in characters (Google's
+    bytes are converted; Anthropic cites the whole block, so its span is 0 to the block's length, and an empty block puts its citation at the end of
+    the text before it). A citation whose block is not in the answer gets -2 in both."""
     base: dict[int, int] = {}
-    length: dict[int, int] = {}
     acc = 0
     for pos, key, text in blocks:
         if pos > last_pos:
-            base[key], length[key] = acc, len(text)
+            base[key] = acc
             acc += len(text)
     for c in citations:
         if c.block_index not in base:
             c.answer_start, c.answer_end = -2, -2
-        elif whole_block:
-            c.answer_start, c.answer_end = base[c.block_index], base[c.block_index] + length[c.block_index]
         elif 0 <= c.start_index <= c.end_index:
             c.answer_start, c.answer_end = base[c.block_index] + c.start_index, base[c.block_index] + c.end_index
 
@@ -151,7 +148,7 @@ def marked(rec: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     for end in sorted(at, reverse=True):
         nums, links, seen = [], [], set()
         for url, title in at[end]:
-            n = ids.get(url)
+            n = ids.get(recipes._norm_url(url))
             if n is not None:
                 if n not in seen:
                     seen.add(n)
@@ -172,7 +169,7 @@ def marked(rec: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         out = out[:ins] + " " + mark + (" " if tail and tail[0].isalnum() else "") + out[ins:]
         rep["markers"] += 1 if nums else 0
         rep["link_form"] += 1 if links else 0
-    rep["form"] = ("both" if inline else "structured") if (rep["markers"] or rep["link_form"]) else ("inline" if (inline or rep["in_text"]) else "none")
+    rep["form"] = ("both" if inline else "structured") if (rep["markers"] or rep["link_form"]) else ("inline" if inline else "none")
     if (rep["markers"] or rep["link_form"]) and any(not m.startswith("url:") for m in recipes.citations_in(text)):
         rep["notes"].append("the answer holds [n] markers of its own as well as the vendor's: a number the model wrote itself may not match the source list")
     if rep["not_in_answer"]:
