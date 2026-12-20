@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from benchmark import judge as judge_mod, probes as P, recipes as R
 from benchmark.fakes import FakeDeepInfraServer, schema_reply
-from benchmark.judge import DeepInfraClient, Judge, JudgeConfig, JudgeRecord
+from benchmark.judge import ORDERS, DeepInfraClient, Judge, JudgeConfig, JudgeRecord
 
 ANSWER = ("We read this as: what drives roasted-meat aroma in a plant-based product.\n\n"
           "Short answer: sulfur compounds and pyrazines drive it [1]. Heat and precursors matter [2].\n\n"
@@ -45,7 +45,7 @@ def inputs(text=ANSWER, trace="t1", qtype="AP", sources=None):
 
 
 def items(*pairs):
-    return {"items": [{"id": i, "text": "u", "verdict": v, "quote": "q"} for i, v in pairs], "note": "n"}
+    return {"items": [{"id": i, "text": "u", "verdict": v, "quote": "q " + i} for i, v in pairs], "note": "n"}      # one quote per unit: found units are matched across readings by it (D51)
 
 
 class ScriptJudge:
@@ -545,7 +545,7 @@ class DetectionTests(unittest.TestCase):
         rep = self.report([with_cite, without], plan)["planted_defects"]["defect_types"]
         self.assertEqual((rep["swap_citation"]["n_tried"], rep["swap_citation"]["n_not_applicable"], rep["swap_citation"]["n_applied"]), (2, 1, 1))
         self.assertEqual((rep["delete_claim"]["n_tried"], rep["delete_claim"]["n_not_applicable"]), (2, 1))
-        self.assertEqual(len(calls), 2)                                                           # only the original's two readings of QL-S2: a variant that was not made costs nothing
+        self.assertEqual(len(calls), 3)                                                           # only the original's three readings of QL-S2: a variant that was not made costs nothing
 
     def test_recipes_that_cannot_run_have_no_pairs_and_are_listed_apart_from_the_blind_ones(self):
         plan = P.Plan(defects=("swap_citation", "change_number"), padding=False)
@@ -591,9 +591,9 @@ class DetectionTests(unittest.TestCase):
         row, _ = run_one(judge, ONE_CLAIM, plan)
         self.assertEqual(row["baseline"]["ST-S4"]["status"], "no_reply")
         self.assertEqual(row["variants"]["add_flattery"]["scores"].keys(), {"ST-B5"})
-        self.assertEqual((row["judge_calls_not_ok"], row["judge_calls"]), (2, 6))                 # ST-S4 original: 2 calls without a reply; ST-B5: 2 on the original and 2 on the altered answer
+        self.assertEqual((row["judge_calls_not_ok"], row["judge_calls"]), (3, 9))                 # ST-S4 original: 3 calls without a reply; ST-B5: 3 on the original and 3 on the altered answer
         rep = P.build_report([row], [{"trace_id": "t1", "cell": "c1", "question_id": "q1", "repetition": 1, "qtype": "AP"}], plan, mode="live", n_requested=1)
-        self.assertEqual((rep["judge"]["calls"], rep["judge"]["calls_not_ok"], rep["judge"]["recipe_runs_without_a_reply"]), (6, 2, 1))
+        self.assertEqual((rep["judge"]["calls"], rep["judge"]["calls_not_ok"], rep["judge"]["recipe_runs_without_a_reply"]), (9, 3, 1))
         self.assertNotIn(row["trace_id"], P.done_ids([row]))
         c = {c["recipe"]: c for c in self.report([row], plan)["planted_defects"]["defect_types"]["add_flattery"]["cells"]}["ST-S4"]
         self.assertEqual(c["not_scored_by_status"], {"no_reply": 1})
@@ -712,11 +712,11 @@ class ArithmeticTests(unittest.TestCase):
         self.assertIsNone(pad["by_recipe"]["ST-S4"]["mean_change"])
 
     def test_the_padding_probe_through_run_unit_shows_a_judge_that_rewards_length(self):
-        base_words = len(R.RECIPES["QL-S1"].build(inputs(), "forward")[1].split())
+        base_words = {o: len(R.RECIPES["QL-S1"].build(inputs(), o, "s")[1].split()) for o in ORDERS}       # each reading has its own length (the order note)
 
         def rewarding(recipe, user, order):
             if recipe == "QL-S1":
-                return items(("c1", "yes"), ("c2", "yes" if len(user.split()) > base_words + 5 else "no"))
+                return items(("c1", "yes"), ("c2", "yes" if len(user.split()) > base_words[order] + 5 else "no"))
             return noticing(recipe, user, order)
         rows = [run_one(ScriptJudge(rewarding), ANSWER, P.Plan(defects=(), padding=True), trace="t%d" % i)[0] for i in range(3)]
         pad = self.rep(rows, P.Plan(defects=(), padding=True))["bias_probes"]["padding"]
@@ -731,29 +731,32 @@ class ArithmeticTests(unittest.TestCase):
         self.assertEqual((ps["n_tried"], ps["n_not_applicable"], ps["by_recipe"]["ST-S1"]["mean_change"], ps["pooled"]["n_pairs"]), (2, 1, -20.0, 1))
         self.assertIsNone(self.rep(rows, P.Plan(defects=(), padding=False))["bias_probes"]["order"]["paragraph_swap"])
 
-    def test_two_reading_numbers_are_gathered_from_every_run_of_the_probes(self):
-        ag = lambda units, flipped, one, diff: {"units_both": units, "flipped": flipped, "one_only": one, "score_difference": diff}
-        rows = [{"trace_id": "a", "baseline": {"QL-S1": E(50.0, agreement=ag(4, 1, 0, 25.0)), "ST-S1": E(60.0, agreement=ag(3, 0, 1, 0.0)), "ST-B4": E(100.0)},
-                 "variants": {"padding": {"applied": True, "change": change(), "scores": {"QL-S1": E(50.0, agreement=ag(4, 2, 0, 50.0))}}}}]
-        two = self.rep(rows, P.Plan(defects=(), padding=True))["bias_probes"]["order"]["two_readings"]
+    def test_reading_numbers_are_gathered_from_every_run_of_the_probes(self):
+        ag = lambda units, flipped, one, diff, maj=0, none=0: {"passes": 3, "units_all": units, "flipped": flipped, "one_only": one, "score_difference": diff,
+                                                              "all_agree": units - flipped, "majority": maj, "no_majority": none}
+        rows = [{"trace_id": "a", "baseline": {"QL-S1": E(50.0, agreement=ag(4, 1, 0, 25.0, 1)), "ST-S1": E(60.0, agreement=ag(3, 0, 1, 0.0)), "ST-B4": E(100.0)},
+                 "variants": {"padding": {"applied": True, "change": change(), "scores": {"QL-S1": E(50.0, agreement=ag(4, 2, 0, 50.0, 1, 1))}}}}]
+        two = self.rep(rows, P.Plan(defects=(), padding=True))["bias_probes"]["order"]["readings"]
         self.assertEqual((two["n_recipe_runs"], two["units_compared"], two["verdicts_flipped"], two["share_flipped"]), (3, 11, 3, 0.273))
-        self.assertEqual((two["units_in_one_reading_only"], two["mean_abs_score_difference"], two["max_abs_score_difference"]), (1, 25.0, 50.0))
+        self.assertEqual((two["units_not_in_every_reading"], two["mean_abs_score_difference"], two["max_abs_score_difference"]), (1, 25.0, 50.0))
+        self.assertEqual((two["all_three_agree"], two["two_of_three"], two["no_majority"]), (11 - 3, 2, 1))
         self.assertEqual(two["by_recipe"]["QL-S1"]["verdicts_flipped"], 3)
         self.assertEqual(two["by_recipe"]["ST-S1"]["verdicts_flipped"], 0)
 
-    def test_the_two_readings_of_a_scripted_judge_that_flips_are_counted_end_to_end(self):
+    def test_the_three_readings_of_a_scripted_judge_that_flips_are_counted_end_to_end(self):
         def flipping(recipe, user, order):
             return items(("c1", "yes" if order == "forward" else "no"), ("c2", "yes")) if recipe == "QL-S1" else noticing(recipe, user, order)
         row, _ = run_one(ScriptJudge(flipping), ANSWER, P.Plan(defects=(), padding=True))
-        two = self.rep([row], P.Plan(defects=(), padding=True))["bias_probes"]["order"]["two_readings"]["by_recipe"]["QL-S1"]
+        two = self.rep([row], P.Plan(defects=(), padding=True))["bias_probes"]["order"]["readings"]["by_recipe"]["QL-S1"]
         self.assertEqual((two["n_recipe_runs"], two["units_compared"], two["verdicts_flipped"], two["mean_abs_score_difference"]), (2, 4, 2, 50.0))
+        self.assertEqual((two["all_three_agree"], two["two_of_three"], two["no_majority"]), (2, 2, 0))             # c1: yes, no, no in the three readings; c2: yes, yes, yes
 
     def test_a_unit_the_judge_names_in_one_reading_only_is_counted_apart_from_a_flip(self):
         def renaming(recipe, user, order):
             return items(("c1" if order == "forward" else "c9", "yes")) if recipe == "QL-S1" else noticing(recipe, user, order)
         row, _ = run_one(ScriptJudge(renaming), ANSWER, P.Plan(defects=(), padding=False, paragraph_swap=True))
-        two = self.rep([row], P.Plan(defects=(), padding=False, paragraph_swap=True))["bias_probes"]["order"]["two_readings"]["by_recipe"]["QL-S1"]
-        self.assertEqual((two["units_compared"], two["verdicts_flipped"], two["units_in_one_reading_only"], two["mean_abs_score_difference"]), (0, 0, 4, 0.0))
+        two = self.rep([row], P.Plan(defects=(), padding=False, paragraph_swap=True))["bias_probes"]["order"]["readings"]["by_recipe"]["QL-S1"]
+        self.assertEqual((two["units_compared"], two["verdicts_flipped"], two["units_not_in_every_reading"], two["mean_abs_score_difference"]), (0, 0, 4, 0.0))
 
     def test_judge_numbers_are_summed_and_a_resumed_answer_counts_once(self):
         r = lambda calls, bad: {"trace_id": "a", "baseline": {"ST-S4": E(100.0)}, "variants": {}, "judge_calls": calls, "judge_calls_not_ok": bad, "quote_problems": 1,
@@ -763,12 +766,12 @@ class ArithmeticTests(unittest.TestCase):
         self.assertEqual(rep["judge"], {"calls": 20, "calls_not_ok": 1, "recipe_runs_without_a_reply": 0, "quote_problems": 2, "schema_problems": 4, "cost_usd": 1.0})
         self.assertEqual(rep["sample"]["n_done"], 2)
 
-    def test_the_estimate_counts_two_calls_per_recipe_that_can_run(self):
+    def test_the_estimate_counts_three_calls_per_recipe_that_can_run(self):
         plan = P.Plan(defects=("add_flattery",), padding=False)
-        self.assertEqual(P.estimate_calls([inputs()], plan), 2 * 2 + 2 * 2)                      # the original on ST-B5 and ST-S4, then the altered answer on the same
+        self.assertEqual(P.estimate_calls([inputs()], plan), 3 * 2 + 3 * 2)                      # the original on ST-B5 and ST-S4, then the altered answer on the same
         self.assertEqual(P.estimate_calls([inputs(qtype="TRAP")], P.Plan(defects=("delete_claim",), padding=False)), 0)       # QL-S2 is N/A on a trap: no call
         self.assertEqual(P.estimate_calls([inputs()], P.Plan(defects=("swap_citation",), padding=False)), 0)                  # no source text, one code recipe: no call
-        self.assertEqual(P.estimate_calls([inputs(sources=(R.SourceView("1", "u", "t", "text"),))], P.Plan(defects=("change_number",), padding=False)), 2 * 3 * 2)
+        self.assertEqual(P.estimate_calls([inputs(sources=(R.SourceView("1", "u", "t", "text"),))], P.Plan(defects=("change_number",), padding=False)), 3 * 3 * 2)
 
     def test_done_means_no_error_and_a_reply_for_every_recipe(self):
         ok = {"trace_id": "a", "baseline": {"ST-S4": E(1.0)}, "variants": {"padding": {"applied": True, "change": change(), "scores": {"ST-S4": E(1.0)}}}}
