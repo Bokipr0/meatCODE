@@ -183,19 +183,22 @@ def _percentile(values: list[float], q: float) -> Optional[float]:
 
 
 def flag_counts(score_rows: list[dict[str, Any]], consistency_rows: Optional[list[dict[str, Any]]] = None) -> dict[str, dict[str, Any]]:
-    """D51: per cell, how many recipe scores carry each mark (and, for `quote_not_found`, the mean share). Marks only: nothing here changes a score."""
+    """D51: per cell, how many recipe scores carry each mark (and, for `quote_not_found`, the mean share). Marks only: nothing here changes a score.
+    An answer's row stores {recipe: {mark: value}}; an ST-S6 group's row stores {mark: value}."""
     latest = {r["trace_id"]: r for r in score_rows if r.get("trace_id") and "error" not in r}
+    units: list[tuple[str, int, list[dict[str, Any]]]] = [(r.get("cell") or "?", len(r.get("recipe_status") or {}), list((r.get("flags") or {}).values()))
+                                                            for r in latest.values()]
+    units += [(r.get("cell") or "?", 1, [r.get("flags") or {}]) for r in (consistency_rows or []) if r.get("status") == "scored"]
     out: dict[str, dict[str, Any]] = {}
-    units = [(r.get("cell") or "?", r.get("flags") or {}, len(r.get("recipe_status") or {})) for r in latest.values()]
-    units += [(r.get("cell") or "?", r.get("flags") or {}, 1) for r in (consistency_rows or []) if r.get("status") == "scored"]
-    for cell, flags, n_recipes in units:
+    for cell, n_recipes, per_recipe in units:
         c = out.setdefault(str(cell), {"recipe_scores": 0, "marked": 0, **{k: 0 for k in FLAG_NAMES}, "quote_not_found_mean_share": None, "_shares": []})
         c["recipe_scores"] += n_recipes
-        for k in FLAG_NAMES:
-            if flags.get(k):
-                c[k] += 1
-        if flags.get("quote_not_found"):
-            c["_shares"].append(float(flags["quote_not_found"]))
+        for flags in per_recipe:
+            for k in FLAG_NAMES:
+                if flags.get(k):
+                    c[k] += 1
+            if flags.get("quote_not_found"):
+                c["_shares"].append(float(flags["quote_not_found"]))
     for cell, c in out.items():
         shares = c.pop("_shares")
         c["quote_not_found_mean_share"] = round(sum(shares) / len(shares), 3) if shares else None

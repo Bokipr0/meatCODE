@@ -125,6 +125,79 @@ class SummaryTests(Case):
         self.assertEqual((st["judge_calls"], st["judge_calls_not_ok"], st["quote_problems"], st["schema_problems"], st["judge_cost_usd"]), (2, 1, 1, 2, 0.03))
         self.assertEqual(st["unscorable_by_parameter"], {"Q": 1})
 
+    def test_build_rows_carries_the_graded_values_and_the_marks_to_the_scoring(self):      # D51
+        rows = [{"trace_id": "a", "cell": "c1", "question_id": "q", "repetition": 1, "scores": {"P": 10.0}, "graded_scores": {"P": 90.0}, "flags": {"two_pass": True}},
+                {"trace_id": "b", "cell": "c1", "question_id": "q", "repetition": 2, "scores": {"P": 20.0}}]
+        got = {r["repetition"]: r for r in score_run.build_rows(rows, [])}
+        self.assertEqual((got[1]["graded_scores"], got[1]["flags"]), ({"P": 90.0}, {"two_pass": True}))
+        self.assertEqual((got[2]["graded_scores"], got[2]["flags"]), ({}, {}))                 # a row written before D51 still reads
+
+    def test_the_pass_fail_parameters_are_the_pass_fail_recipes(self):
+        self.assertEqual(set(score_run.PASSFAIL_PARAMS), {p for p, r in recipes.RECIPES.items() if r.shape == "passfail"})
+        self.assertEqual(len(score_run.PASSFAIL_PARAMS), 10)
+        self.assertIn("ST-B2", score_run.PASSFAIL_PARAMS)
+        self.assertNotIn("ST-S6", score_run.PASSFAIL_PARAMS)
+
+    def test_the_spend_counts_the_first_attempt_of_a_re_ask_and_the_cap_is_the_three_pass_cap(self):
+        class R:
+            def __init__(self, own, first=None):
+                self.reported_cost_usd, self.cost_usd, self.first_attempt = None, own, first
+            def spent_usd(self):
+                return self.cost_usd + float((self.first_attempt or {}).get("cost_usd") or 0.0)
+        self.assertAlmostEqual(score_run.judge_cost([R(0.01), R(0.02, {"cost_usd": 0.05})]), 0.08)
+        self.assertEqual(score_run.DEFAULT_MAX_COST, 18.0)
+        judge = [{"status": "ok", "cost_usd": 0.02, "first_attempt": {"cost_usd": 0.05}}, {"status": "ok", "reported_cost_usd": 0.01, "cost_usd": 0.5}]
+        st = score_run.run_stats([], [], judge)
+        self.assertAlmostEqual(st["judge_cost_usd"], 0.08)                                      # 0.02 + 0.05 first attempt + the host's own 0.01
+        self.assertEqual((st["judge_calls"], st["judge_asks"], st["judge_calls_re_asked"]), (2, 3, 1))
+
+    def test_flips_are_read_from_the_three_pass_agreement_and_from_old_two_pass_records(self):
+        rows = [{"trace_id": "a", "checks": {"pass_agreement": {"X": {"flipped": ["c1", "c2"]}, "Z": None}}},
+                {"trace_id": "b", "checks": {"two_pass_agreement": {"X": {"flipped": ["c9"]}}}}]
+        self.assertEqual(score_run.run_stats(rows, [], [])["flipped_verdicts_between_passes"], 3)
+
+    def test_marks_are_counted_per_cell_and_never_touch_a_score(self):
+        rows = [{"trace_id": "a", "cell": "c1", "recipe_status": {"X": "scored", "Y": "scored"}, "flags": {"X": {"single_pass": True, "retried": 1}}},
+                {"trace_id": "b", "cell": "c1", "recipe_status": {"X": "scored"}, "flags": {"X": {"quote_not_found": 0.25}}},
+                {"trace_id": "c", "cell": "c2", "recipe_status": {"X": "scored"}, "flags": {}}]
+        # the stored shape is {recipe: {flag: value}}: the counts are over recipe scores carrying the flag
+        got = score_run.flag_counts(rows)
+        self.assertEqual(sorted(got), ["c1", "c2"])
+        self.assertEqual(got["c1"]["recipe_scores"], 3)
+        self.assertEqual((got["c1"]["single_pass"], got["c1"]["retried"], got["c1"]["quote_not_found"]), (1, 1, 1))
+        self.assertEqual(got["c1"]["quote_not_found_mean_share"], 0.25)
+        self.assertEqual((got["c2"]["marked"], got["c2"]["quote_not_found_mean_share"]), (0, None))
+        self.assertEqual(got["c1"]["marked"], 3)
+
+    def test_the_judge_host_stats_say_not_reported_when_the_usage_block_has_no_cached_count(self):
+        j = [{"latency_s": 10.0, "model_returned": "m-1", "usage": {"prompt_tokens": 100}, "errors": []},
+             {"latency_s": 30.0, "model_returned": "m-1", "usage": {"prompt_tokens": 100}, "errors": ["HTTP 429"], "first_attempt": {"cost_usd": 0.0}}]
+        h = score_run.host_stats(j)
+        self.assertEqual((h["latency_s_mean"], h["latency_s_max"], h["http_429"], h["requests_made"]), (20.0, 30.0, 1, 3))
+        self.assertEqual(h["model_returned"], {"m-1": 2})
+        self.assertIsNone(h["cached_prompt_tokens"])
+        self.assertIsNone(h["cached_share"])
+        j[0]["usage"]["prompt_tokens_details"] = {"cached_tokens": 40}
+        h = score_run.host_stats(j)
+        self.assertEqual((h["cached_prompt_tokens"], h["cached_share"], h["usage_blocks_with_cached_count"]), (40, 0.2, 1))
+        self.assertEqual(score_run.host_stats([])["latency_s_mean"], None)
+
+    def test_the_four_views_and_the_order_line_print_and_no_winner_is_named(self):
+        from benchmark import scoring
+        table = scoring.table_from_dict({"version": "t", "types": ["AP"], "params": [{"id": "ST-B2", "tab": "x", "weights": {"AP": 3}}, {"id": "ST-B1", "tab": "x", "weights": {"AP": 2}}]})
+        rows = [{"cell": "A", "question_id": "q", "repetition": 1, "scores": {"ST-B2": 100.0, "ST-B1": 60.0}, "graded_scores": {"ST-B2": 100.0}},
+                {"cell": "B", "question_id": "q", "repetition": 1, "scores": {"ST-B2": 0.0, "ST-B1": 70.0}, "graded_scores": {"ST-B2": 95.0}}]
+        result = scoring.summarise(rows, table, {"q": ("AP", None)}, run_id="r", bootstrap=0, passfail_params=score_run.PASSFAIL_PARAMS)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            score_run.print_summary(result, score_run.run_stats([], [], []), {}, dry=True)
+        text = out.getvalue()
+        self.assertIn("graded pass/fail", text)
+        self.assertIn("without pass/fail", text)
+        self.assertIn("NOT the same in all four views", text)
+        self.assertNotIn("winner", text.lower())
+        self.assertNotIn("best cell", text.lower())
+
 
 class PoolTests(Case):
     def test_every_task_runs_and_the_results_are_handled_on_the_calling_thread(self):
@@ -176,6 +249,17 @@ class MainTests(Case):
         self.assertEqual(res["mode"], "dry")
         for text in (json.dumps(res), out):
             self.assertNotIn(MARKER, text)
+        self.assertEqual(sorted({r["pass_no"] for r in judge_rows}), [1, 2, 3])                           # D51: three passes on everything
+        self.assertEqual({r["order"] for r in judge_rows}, {"forward", "reversed", "shuffled"})
+        self.assertTrue(all("graded_scores" in r and "flags" in r for r in self.lines(sc / "scores.jsonl")))
+        cell = next(iter(res["summary"]["cells"].values()))
+        self.assertEqual(sorted(cell["views"]), ["graded", "without_pass_fail"])                          # D51: the comparison views are in the results file
+        self.assertIn("view_order", res["summary"])
+        self.assertIn("four views", out)
+        self.assertIn("marks per cell", out)
+        self.assertIn("judge host:", out)
+        self.assertNotIn("winner", out.lower())
+        self.assertEqual(set(res["stats"]["flags_by_cell"]), set(res["summary"]["cells"]))
         for r in self.lines(sc / "scores.jsonl"):
             self.assertEqual(r["qtype"], "AP" if r["question_id"] == "sample-q1" else "TRAP")
 
