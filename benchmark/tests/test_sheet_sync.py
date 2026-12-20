@@ -716,6 +716,397 @@ class WithRunPilot(Base):
         self.assertEqual(ids("with"), ids("without"))
 
 
+def score_line(i=1, cell="c1", qid=None, rep=1, **kw):
+    r = {"run_id": "r1", "trace_id": "t%d" % i, "cell": cell, "question_id": qid or "q%d" % i, "repetition": rep, "qtype": "AP",
+         "scores": {"QN-S1": 66.6666, "QL-B1": None, "QN-B1": 100.0},
+         "unscorable": {"QN-S2a": "needs source text, none given", "QN-B3": "no usable judge reply"},
+         "recipe_status": {"QN-S1": "scored", "QL-B1": "na", "QN-B1": "scored", "QN-S2a": "unscorable", "QN-B3": "failed"},
+         "notes": {"QN-S1": "The answer states two of the three points."}, "checks": {"judge_calls": 7}, "judge_cost_usd": 0.0123}
+    r.update(kw)
+    return r
+
+
+def group_line(cell="c1", qid="q1", **kw):
+    r = {"run_id": "r1", "cell": cell, "question_id": qid, "n_answers": 3, "status": "scored", "score": 50.0, "reason": "", "note": "Two of four conclusions recur.",
+         "agreement": None, "judge_cost_usd": 0.002}
+    r.update(kw)
+    return r
+
+
+class ScoreRows(unittest.TestCase):
+    def test_one_row_per_answer_and_parameter_in_recipe_order_with_the_columns_of_the_header(self):
+        items = sheet_sync.score_rows([score_line(1)], [])
+        self.assertEqual([k for k, _ in items], ["t1|QN-S1", "t1|QL-B1", "t1|QN-B1", "t1|QN-S2a", "t1|QN-B3"])
+        self.assertEqual(len(sheet_sync.SCORE_HEADER), 9)
+        self.assertTrue(all(len(row) == len(sheet_sync.SCORE_HEADER) for _, row in items))
+        by = {row[3]: row for _, row in items}
+        self.assertEqual(by["QN-S1"], ["c1", "q1", 1, "QN-S1", 66.67, "scored", "", "The answer states two of the three points.", "t1"])
+        self.assertEqual(by["QL-B1"][4:6], ["", "N/A (nothing to score)"])
+        self.assertEqual(by["QN-S2a"][4:7], ["", "not scorable", "needs source text, none given"])
+        self.assertEqual(by["QN-B3"][4:7], ["", "judge failed", "no usable judge reply"])
+
+    def test_a_score_of_zero_is_a_score_and_is_not_blank(self):
+        items = sheet_sync.score_rows([score_line(1, scores={"QN-S1": 0.0}, recipe_status={"QN-S1": "scored"}, unscorable={}, notes={})], [])
+        self.assertEqual(items[0][1][4], 0.0)
+        self.assertEqual(items[0][1][4] == "", False)
+
+    def test_the_last_line_of_an_answer_wins_and_a_retried_recipe_replaces_its_failure(self):
+        first = score_line(1, scores={}, unscorable={"QN-B1": "no usable judge reply"}, recipe_status={"QN-B1": "failed"}, notes={})
+        second = score_line(1, scores={"QN-B1": 75.0}, unscorable={}, recipe_status={"QN-B1": "scored"}, notes={})
+        items = sheet_sync.score_rows([first, second], [])
+        self.assertEqual([(k, row[4], row[5]) for k, row in items], [("t1|QN-B1", 75.0, "scored")])
+
+    def test_an_answer_whose_recipe_raised_has_one_row_that_says_so(self):
+        items = sheet_sync.score_rows([{"run_id": "r1", "trace_id": "t9", "cell": "c1", "question_id": "q9", "repetition": 2,
+                                        "error": "ValueError: bad judge reply"}], [])
+        self.assertEqual(items, [("t9|(all)", ["c1", "q9", 2, "(all)", "", "error", "ValueError: bad judge reply", "", "t9"])])
+
+    def test_the_st_s6_row_of_a_question_and_cell_follows_its_answers_and_the_last_line_wins(self):
+        lines = [score_line(1, qid="q1", rep=1), score_line(2, qid="q1", rep=2), score_line(3, qid="q2", rep=1)]
+        groups = [group_line(qid="q1", score=10.0), group_line(qid="q1", score=50.0), group_line(qid="q2", status="unscorable", score=None, reason="needs at least two repetitions")]
+        items = sheet_sync.score_rows(lines, groups)
+        keys = [k for k, _ in items]
+        self.assertEqual(keys.index("ST-S6|c1|q1"), 10)
+        self.assertEqual(keys[-2:], ["t3|QN-B3", "ST-S6|c1|q2"])
+        by = dict(items)
+        self.assertEqual(by["ST-S6|c1|q1"], ["c1", "q1", sheet_sync.GROUP_REP, "ST-S6", 50.0, "scored", "", "Two of four conclusions recur.", ""])
+        self.assertEqual(by["ST-S6|c1|q2"][4:7], ["", "not scorable", "needs at least two repetitions"])
+
+    def test_rows_are_sorted_by_question_then_cell_then_repetition(self):
+        lines = [score_line(1, cell="b", qid="q2", rep=1), score_line(2, cell="a", qid="q2", rep=2), score_line(3, cell="a", qid="q2", rep=1), score_line(4, cell="z", qid="q1", rep=1)]
+        order = [(row[1], row[0], row[2]) for _, row in sheet_sync.score_rows(lines, []) if row[3] == "QN-S1"]
+        self.assertEqual(order, [("q1", "z", 1), ("q2", "a", 1), ("q2", "a", 2), ("q2", "b", 1)])
+
+    def test_without_recipe_status_the_verdict_is_worked_out_from_the_scores(self):
+        r = score_line(1, scores={"A": 5.0, "B": None}, unscorable={"C": "why"}, notes={})
+        del r["recipe_status"]
+        self.assertEqual([(row[3], row[5]) for _, row in sheet_sync.score_rows([r], [])], [("A", "scored"), ("B", "N/A (nothing to score)"), ("C", "not scorable")])
+
+    def test_a_line_without_a_trace_id_is_ignored_and_empty_input_gives_no_rows(self):
+        self.assertEqual(sheet_sync.score_rows([score_line(1, trace_id="")], []), [])
+        self.assertEqual(sheet_sync.score_rows([], []), [])
+
+    def test_key_like_text_in_a_note_or_a_reason_is_hidden_and_a_long_note_is_cut(self):
+        key = "sk-" + "A1b2C3d4" * 5
+        long = "x" * 60_000
+        items = sheet_sync.score_rows([score_line(1, notes={"QN-S1": "see " + key + " here", "QN-B1": long}, unscorable={"QN-S2a": "echoed " + key})], [])
+        by = {row[3]: row for _, row in items}
+        self.assertNotIn(key, by["QN-S1"][7])
+        self.assertIn("[hidden]", by["QN-S1"][7])
+        self.assertNotIn(key, by["QN-S2a"][6])
+        self.assertLessEqual(len(by["QN-B1"][7]), sheet_sync.CELL_LIMIT)
+        self.assertIn("cut here", by["QN-B1"][7])
+
+    def test_a_note_that_starts_with_an_equals_sign_is_kept_as_text(self):
+        items = sheet_sync.score_rows([score_line(1, notes={"QN-S1": "=SUM(A1:A9) is quoted from the answer"})], [])
+        self.assertEqual([row[7] for _, row in items if row[3] == "QN-S1"], ["=SUM(A1:A9) is quoted from the answer"])
+
+    def test_nothing_but_the_nine_columns_leaves_the_row(self):
+        blob = json.dumps(sheet_sync.score_rows([score_line(1)], [group_line()]))
+        for bad in ("judge_cost", "0.0123", "judge_calls", "checks", "qtype", "recipe_status"):
+            self.assertNotIn(bad, blob)
+
+
+class ScoresTab(Base):
+    def run_with_scores(self, *, answers=True, lines=None, groups=None):
+        run = self.d / "run"
+        if answers:
+            answer_store.AnswerStore(run).append(rec(1))
+        sdir = run / "scoring"
+        sdir.mkdir(parents=True, exist_ok=True)
+        (sdir / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in (lines if lines is not None else [score_line(1, cell="models:anthropic:claude-sonnet-5-5:low"),
+                                                                                                                 score_line(2, rep=2)])), encoding="utf-8")
+        (sdir / "consistency.jsonl").write_text("".join(json.dumps(r) + "\n" for r in (groups if groups is not None else [group_line()])), encoding="utf-8")
+        return run
+
+    def test_the_tab_is_created_with_a_header_and_every_row_in_order(self):
+        srv = self.server()
+        run = self.run_with_scores()
+        done = sheet_sync.sync_scores(self.client(srv), run)
+        self.assertEqual(done, {"rows": 11, "tab": "r1-scores"})
+        tab = srv.tabs["r1-scores"]
+        self.assertEqual(tab[0], sheet_sync.SCORE_HEADER)
+        self.assertEqual(len(tab) - 1, 11)                                  # 5 parameters x 2 answers + the one ST-S6 row
+        self.assertEqual(tab[-1][3], "ST-S6")
+
+    def test_a_second_call_replaces_the_rows_and_never_doubles_them(self):
+        srv = self.server()
+        run = self.run_with_scores()
+        c = self.client(srv)
+        sheet_sync.sync_scores(c, run)
+        sheet_sync.sync_scores(c, run)
+        self.assertEqual(len(srv.tabs["r1-scores"]) - 1, 11)
+        run2 = self.run_with_scores(lines=[score_line(1)], groups=[])      # fewer rows now: the old ones must not stay behind
+        sheet_sync.sync_scores(c, run2)
+        self.assertEqual(len(srv.tabs["r1-scores"]) - 1, 5)
+
+    def test_nothing_scored_creates_no_tab_and_writes_nothing(self):
+        srv = self.server()
+        run = self.run_with_scores(lines=[], groups=[])
+        self.assertEqual(sheet_sync.sync_scores(self.client(srv), run), {"rows": 0, "tab": ""})
+        self.assertEqual(srv.tabs, {})
+        self.assertEqual(srv.calls("write") + srv.calls("append") + srv.calls("clear"), 0)
+        self.assertEqual(sheet_sync.sync_scores(self.client(srv), self.d / "no-such-run"), {"rows": 0, "tab": ""})
+
+    def test_the_tab_is_named_after_the_run_id_in_the_answers_else_the_folder(self):
+        srv = self.server()
+        run = self.run_with_scores()
+        sheet_sync.sync_scores(self.client(srv), run)
+        self.assertEqual([t for t in srv.tabs], ["r1-scores"])
+        srv2 = self.server()
+        run2 = self.d / "bm-run1-x"
+        (run2 / "scoring").mkdir(parents=True)
+        (run2 / "scoring" / "scores.jsonl").write_text(json.dumps(score_line(1)) + "\n", encoding="utf-8")
+        sheet_sync.sync_scores(self.client(srv2), run2)
+        self.assertEqual([t for t in srv2.tabs], ["bm-run1-x-scores"])
+
+    def test_the_answers_tab_and_the_scores_tab_are_independent(self):
+        srv = self.server()
+        run = self.run_with_scores()
+        c = self.client(srv)
+        sheet_sync.sync_run(c, run)
+        sheet_sync.sync_scores(c, run)
+        self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-scores"])
+        self.assertEqual(len(srv.tabs["r1-answers"]) - 1, 1)
+
+    # ------------------------------------------------------------------------------------------------ the last step of the score stage
+    def push(self, mode, live, run, srv, **kw):
+        return sheet_sync.push_scores(mode, live=live, run_dir=run, say=self.said.append, env=kw.pop("env", self.env(srv)), sleep=lambda s: None, **kw)
+
+    def test_off_and_a_dry_auto_run_never_touch_the_sheet(self):
+        srv = self.server()
+        run = self.run_with_scores()
+        self.assertIsNone(self.push("off", True, run, srv))
+        self.assertIsNone(self.push("auto", False, run, srv))
+        self.assertEqual(srv.requests, [])
+        self.assertFalse((run / "run.json").exists())
+
+    def test_auto_without_a_configured_sheet_is_quietly_off_and_on_says_what_is_missing_without_raising(self):
+        srv = self.server()
+        run = self.run_with_scores()
+        self.assertIsNone(self.push("auto", True, run, srv, env={}))
+        self.assertEqual(self.said, [])
+        info = self.push("on", False, run, srv, env={})
+        self.assertEqual(info["stopped"], "config")
+        self.assertIn(sheet_sync.ENV_ID, self.said[-1])
+        self.assertEqual(srv.requests, [])
+
+    def test_auto_live_fills_the_tab_and_records_counts_only_in_the_run_record(self):
+        srv = self.server()
+        run = self.run_with_scores()
+        info = self.push("auto", True, run, srv)
+        self.assertEqual((info["rows_sent"], info["scores_tab"], info["stopped"]), (11, "r1-scores", ""))
+        self.assertEqual(len(srv.tabs["r1-scores"]) - 1, 11)
+        self.assertEqual(self.said, ["  scores tab: 11 row(s) sent to the live sheet"])
+        raw = (run / "run.json").read_text(encoding="utf-8")
+        rec_ = json.loads(raw)["sheet_scores"]
+        self.assertEqual((rec_["rows_sent"], rec_["scores_tab"], rec_["stopped"]), (11, "r1-scores", ""))
+        for bad in (srv.sheet_id, str(self.key), "iam.gserviceaccount", "The answer states", "66.67"):
+            self.assertNotIn(bad, raw + " ".join(self.said))
+
+    def test_on_fills_the_tab_in_a_dry_run_too_and_keeps_the_sessions_of_the_run_record(self):
+        srv = self.server()
+        run = self.run_with_scores()
+        answer_store.AnswerStore(run).update_run_record(session={"started_at": "x"})
+        self.assertEqual(self.push("on", False, run, srv)["rows_sent"], 11)
+        data = json.loads((run / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(data["sessions"]), 1)
+        self.assertIn("sheet_scores", data)
+
+    def test_scoring_that_stopped_at_its_cap_fills_nothing_and_says_how_to_finish(self):
+        srv = self.server()
+        run = self.run_with_scores()
+        info = self.push("auto", True, run, srv, complete=False)
+        self.assertEqual((info["stopped"], info["rows_sent"]), ("incomplete", 0))
+        self.assertEqual(srv.requests, [])
+        self.assertIn("--only scores", self.said[-1])
+        self.assertEqual(json.loads((run / "run.json").read_text())["sheet_scores"]["stopped"], "incomplete")
+        self.assertIsNone(self.push("auto", True, run, srv, complete=False, env={}))          # nothing configured: quiet, whatever the state
+
+    def test_nothing_scored_says_so_and_creates_no_tab(self):
+        srv = self.server()
+        run = self.run_with_scores(lines=[], groups=[])
+        info = self.push("auto", True, run, srv)
+        self.assertEqual((info["rows_sent"], info["scores_tab"], info["stopped"]), (0, "", ""))
+        self.assertIn("nothing to send", self.said[-1])
+        self.assertEqual(srv.tabs, {})
+
+    def test_a_sheet_that_refuses_is_reported_in_words_and_never_raises(self):
+        run = self.run_with_scores()
+        for mode, why in (("forbidden", "share the sheet"), ("not_found", "no sheet with that id"), ("bad_key", "service-account key"), ("server_error", "HTTP 500")):
+            srv = self.server(mode=mode)
+            self.said.clear()
+            info = self.push("auto", True, run, srv)
+            self.assertEqual(info["stopped"], {"forbidden": "forbidden", "not_found": "not_found", "bad_key": "bad_key", "server_error": "server"}[mode], mode)
+            self.assertEqual(info["rows_sent"], 0)
+            self.assertEqual(len(self.said), 1, mode)
+            self.assertIn("SCORES TAB NOT FILLED", self.said[0])
+            self.assertIn(why, self.said[0])
+            self.assertIn("scoring/scores.jsonl", self.said[0])
+            for bad in (srv.sheet_id, str(self.key)):
+                self.assertNotIn(bad, self.said[0])
+            self.assertEqual(json.loads((run / "run.json").read_text())["sheet_scores"]["stopped"], info["stopped"])
+
+    def test_a_broken_key_file_is_reported_not_raised(self):
+        srv = self.server()
+        run = self.run_with_scores()
+        bad = self.d / "bad.json"
+        bad.write_text("{}")
+        info = self.push("auto", True, run, srv, env=self.env(srv, key=bad))
+        self.assertEqual(info["stopped"], "config")
+        self.assertNotIn(str(bad), self.said[0])
+
+    def test_a_failed_push_can_be_repeated_by_the_sync_command_without_doubles(self):
+        run = self.run_with_scores()
+        self.push("auto", True, run, self.server(mode="forbidden"))
+        working = self.server()
+        self.assertEqual(sheet_sync.sync_scores(self.client(working), run)["rows"], 11)
+        self.assertEqual(len(working.tabs["r1-scores"]) - 1, 11)
+
+    # ------------------------------------------------------------------------------------------------ the command line
+    def keys_file(self, srv):
+        keys = self.d / "keys.env"
+        keys.write_text("ANTHROPIC_API_KEY=not-a-real-key-value\n%s=%s\n%s=%s\n%s=%s\n%s=%s\n" % (
+            sheet_sync.ENV_ID, srv.sheet_id, sheet_sync.ENV_KEY_FILE, self.key, sheet_sync.ENV_API_BASE, srv.url, sheet_sync.ENV_TOKEN_URL, srv.token_url))
+        return keys
+
+    def cli(self, srv, *argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = sheet_sync.main([*argv, "--keys-file", str(self.keys_file(srv))])
+        for bad in (srv.sheet_id, str(self.key), "not-a-real-key-value"):
+            self.assertNotIn(bad, buf.getvalue())
+        return rc, buf.getvalue()
+
+    def test_sync_sends_both_tabs_when_the_run_has_scores(self):
+        srv = self.server()
+        run = self.run_with_scores()
+        rc, out = self.cli(srv, "sync", str(run))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("sent 1 row(s) to the answers tab", out)
+        self.assertIn("sent 11 row(s) to the scores tab", out)
+        self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-scores"])
+
+    def test_sync_only_one_tab(self):
+        run = self.run_with_scores()
+        srv = self.server()
+        rc, out = self.cli(srv, "sync", str(run), "--only", "scores")
+        self.assertEqual((rc, sorted(srv.tabs)), (0, ["r1-scores"]))
+        self.assertNotIn("answers tab", out)
+        srv2 = self.server()
+        rc, out = self.cli(srv2, "sync", str(run), "--only", "answers")
+        self.assertEqual((rc, sorted(srv2.tabs)), (0, ["r1-answers"]))
+
+    def test_sync_without_scores_says_nothing_about_them_and_only_scores_stops_in_words(self):
+        srv = self.server()
+        run = self.d / "run"
+        answer_store.AnswerStore(run).append(rec(1))
+        rc, out = self.cli(srv, "sync", str(run))
+        self.assertEqual(rc, 0)
+        self.assertNotIn("scores", out)
+        rc, out = self.cli(srv, "sync", str(run), "--only", "scores")
+        self.assertEqual(rc, 1)
+        self.assertIn("no scores found", out)
+
+
+class WithFullRun(Base):
+    """`full_run score` on the loopback fakes (a fake judge, the fake Google): the scores tab is filled once, when scoring ends."""
+
+    def setUp(self):
+        super().setUp()
+        from benchmark import recipes
+        self.q = self.d / "q.jsonl"
+        self.q.write_text(json.dumps({"id": "sample-q1", "text": "A synthetic question?", "class": "answerable"}) + "\n" +
+                          json.dumps({"id": "sample-q2", "text": "Another synthetic question?", "class": "trap"}) + "\n", encoding="utf-8")
+        self.persona = self.d / "persona.txt"
+        self.persona.write_text("A synthetic persona text.", encoding="utf-8")
+        self.w = self.d / "w.json"
+        self.w.write_text(json.dumps({"version": "synthetic", "types": ["AP", "TRAP"], "params": [
+            {"id": p, "tab": "x", "weights": {"AP": 2, "TRAP": 1}} for p in list(recipes.RECIPES) + ["ST-S6"]]}), encoding="utf-8")
+        self.keys = self.d / "keys.env"
+        self.keys.write_text("", encoding="utf-8")
+        self.out = self.d / "run"
+
+    def fr(self, stage, srv, *extra, env_extra=None):
+        from benchmark import full_run
+        env = dict(self.env(srv), BENCHMARK_SHEET_INTERVAL="0.05", **(env_extra or {}))
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch.object(run_pilot, "_SHEET_SLEEP", lambda s: None), \
+                contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            rc = full_run.main([stage, "--questions", str(self.q), "--system-file", str(self.persona), "--weights", str(self.w), "--out", str(self.out),
+                                "--run-id", "r1", "--cells", "sonnet-5-5:low,oracle:classic-partial", "--repetitions", "2", "--keys-file", str(self.keys),
+                                "--manifest", "", "--must-not-include", "", "--no-references", "--no-langfuse", *extra])
+        return rc, buf.getvalue()
+
+    def test_the_scores_tab_is_filled_once_scoring_has_ended_beside_the_answers_and_lanes_tabs(self):
+        srv = self.server()
+        rc, out = self.fr("answers", srv, "--sheet", "on")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-lanes"])            # nothing about scores while the answers come in
+        rc, out = self.fr("score", srv, "--sheet", "on")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-lanes", "r1-scores"])
+        tab = srv.tabs["r1-scores"]
+        self.assertEqual(tab[0], sheet_sync.SCORE_HEADER)
+        scored = {json.loads(l)["trace_id"] for l in (self.out / "scoring" / "scores.jsonl").read_text().splitlines() if l.strip()}
+        self.assertEqual({r[8] for r in tab[1:] if r[8]}, scored)                    # every scored answer is in the tab
+        self.assertEqual(len({(r[0], r[1]) for r in tab[1:] if r[3] == "ST-S6"}), 4)   # 2 questions x 2 cells
+        self.assertIn("scores tab: %d row(s) sent" % (len(tab) - 1), out)
+        data = json.loads((self.out / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["sheet_scores"]["rows_sent"], len(tab) - 1)
+        self.assertIn("sheet", data["sessions"][-1])                                # the answers session is still there
+
+    def test_scoring_again_gives_the_same_tab_without_doubles(self):
+        srv = self.server()
+        self.fr("answers", srv, "--sheet", "off")
+        self.fr("score", srv, "--sheet", "on")
+        n = len(srv.tabs["r1-scores"])
+        self.fr("score", srv, "--sheet", "on")
+        self.assertEqual(len(srv.tabs["r1-scores"]), n)
+
+    def test_a_dry_run_in_auto_never_writes_the_scores_to_the_real_sheet_and_off_is_off(self):
+        srv = self.server()
+        self.fr("answers", srv, "--sheet", "off")
+        for mode in ("auto", "off"):
+            rc, out = self.fr("score", srv, "--sheet", mode)
+            self.assertEqual(rc, 0, out)
+        self.assertEqual(srv.requests, [])
+        self.assertNotIn("sheet_scores", json.loads((self.out / "run.json").read_text(encoding="utf-8")))
+
+    def test_a_sheet_that_refuses_never_changes_what_the_score_stage_returns_or_wrote(self):
+        srv = self.server()
+        self.fr("answers", srv, "--sheet", "off")
+        bad = self.server(mode="forbidden")
+        rc, out = self.fr("score", bad, "--sheet", "on")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("SCORES TAB NOT FILLED (forbidden)", out)
+        self.assertTrue((self.out / "scoring" / "results.json").exists())
+        self.assertTrue((self.out / "scoring" / "scores.jsonl").stat().st_size > 0)
+        self.assertNotIn(bad.sheet_id, out)
+        # the same scores go to a working sheet afterwards
+        self.assertEqual(sheet_sync.sync_scores(self.client(srv), self.out)["rows"] > 0, True)
+
+    def test_the_stage_hands_the_sheet_mode_the_live_flag_and_whether_scoring_finished(self):
+        from benchmark import score_run
+        srv = self.server()
+        for rc_in, want in ((0, True), (1, False)):
+            with mock.patch.object(score_run, "main", return_value=rc_in), mock.patch.object(sheet_sync, "push_scores") as push:
+                rc, out = self.fr("score", srv, "--sheet", "on")
+            self.assertEqual(rc, rc_in)
+            kw = push.call_args
+            self.assertEqual(kw[0][0], "on")
+            self.assertEqual((kw[1]["live"], kw[1]["complete"], Path(kw[1]["run_dir"]).name), (False, want, "run"))
+        with mock.patch.object(score_run, "main", return_value=2), mock.patch.object(sheet_sync, "push_scores") as push:
+            self.assertEqual(self.fr("score", srv, "--sheet", "on")[0], 2)
+        push.assert_not_called()                                                     # a stage that stopped early has nothing to show
+
+    def test_the_plan_names_the_scores_tab(self):
+        srv = self.server()
+        rc, out = self.fr("plan", srv, "--sheet", "on")
+        self.assertIn("the scores when scoring ends (tab r1-scores)", out)
+        self.assertNotIn(srv.sheet_id, out)
+
+
 class NothingLeaks(Base):
     def test_no_sheet_id_key_path_or_key_text_in_anything_the_pusher_prints_or_stores(self):
         pem_body = "".join(json.loads(self.key.read_text())["private_key"].splitlines()[1:-1])
