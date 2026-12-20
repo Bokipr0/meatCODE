@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · M3: the partial cell is live: report.corpus is stored in settings and checked (pool, 172 papers, 61 excluded, one manifest hash for the whole run, pinned in oracle_corpus_pin.json); the 501 note is gone · earlier 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · OracleCell.max_tokens 16000; the report's effort and max_tokens are checked against the cell (mismatch fails the answer) · earlier 2026-12-19 22:34 UTC: NEW: runner-side adapter for the three MeatCODE Oracle cells (classic-full, classic-partial, graph) over the token-gated benchmark path (decisions D28 to D31); stdlib only
+# Last updated: 2026-12-20 10:44 UTC · Claude (Sonnet 5.5, advisory) · the real source ids are kept in order (settings.source_ids_in_order) so the scorer can resolve citation markers like [101] · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · M3: the partial cell is live: report.corpus is stored in settings and checked (pool, 172 papers, 61 excluded, one manifest hash for the whole run, pinned in oracle_corpus_pin.json); the 501 note is gone · earlier 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · OracleCell.max_tokens 16000; the report's effort and max_tokens are checked against the cell (mismatch fails the answer) · earlier 2026-12-19 22:34 UTC: NEW: runner-side adapter for the three MeatCODE Oracle cells (classic-full, classic-partial, graph) over the token-gated benchmark path (decisions D28 to D31); stdlib only
 """Calls the MeatCODE Oracle running on the runner's own Mac and returns one AnswerRecord per answer.
 
 The server side is `server/oracle_benchmark.py` (patch `oracle-benchmark-path.patch`, started by
@@ -333,6 +333,7 @@ class OracleAdapter:
     # ---- shared ------------------------------------------------------------------------------------------------------
     def _sources(self, rec: AnswerRecord, rows: list, cite_markers: bool = True) -> None:
         cited = _cited_ids(rec.answer_text) if cite_markers else set()
+        rec.settings["source_ids_in_order"] = [r.get("id") for r in rows if isinstance(r, dict)]   # Source has no id field: the scorer needs them to resolve [101]
         for r in rows:
             if not isinstance(r, dict):
                 continue

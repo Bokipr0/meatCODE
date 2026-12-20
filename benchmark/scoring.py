@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:54 UTC · Claude (Sonnet 5.5, advisory) · references switch (a run without answer keys is scored on what needs none) · earlier 2026-12-19 23:44 UTC: NEW: the index of the benchmark (weights table, per-answer index, Test 1 and Test 2 from the same scores, per-parameter table, bootstrap) and the `check` command that shows what a weights table does
+# Last updated: 2026-12-20 10:44 UTC · Claude (Sonnet 5.5, advisory) · per-question parameters (ST-S6) are counted once per (question, cell) in the parameter table, not once per repetition · earlier 2026-12-19 23:54 UTC · Claude (Sonnet 5.5, advisory) · references switch (a run without answer keys is scored on what needs none) · earlier 2026-12-19 23:44 UTC: NEW: the index of the benchmark (weights table, per-answer index, Test 1 and Test 2 from the same scores, per-parameter table, bootstrap) and the `check` command that shows what a weights table does
 """From per-parameter scores to the benchmark's numbers. Code only: no model, no network, no key, no cost.
 
 Brief 6C.5, 6D.3, decisions D13, D24, D27, D33, D35. The judge returns verdicts, the recipes turn them into 0-100 scores per parameter
@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
 BOOTSTRAP_DEFAULT = 2000
+PER_QUESTION_PARAMS = frozenset({"ST-S6"})    # scored once per (question, cell) and carried on every repetition: counted once in the parameter table
 
 
 class ScoringError(Exception):
@@ -205,7 +206,7 @@ def summarise(answers: Iterable[Mapping[str, Any]], table: WeightTable, question
         if qid not in question_types:
             raise ScoringError(f"Question {qid!r} has no type in the question types given.")
         primary, secondary = (tuple(question_types[qid]) + (None,))[:2]
-        entry = cells.setdefault(cell, {"answers": 0, "idx": {1: {}, 2: {}}, "params": {}, "incomplete": 0, "checks": 0})
+        entry = cells.setdefault(cell, {"answers": 0, "idx": {1: {}, 2: {}}, "params": {}, "incomplete": 0, "checks": 0, "seen": set()})
         entry["answers"] += 1
         entry["checks"] += 1 if row.get("checks") else 0                     # carried and counted, never used to change a score
         scores = row.get("scores") or {}
@@ -216,6 +217,10 @@ def summarise(answers: Iterable[Mapping[str, Any]], table: WeightTable, question
             if test == 2 and res.missing:
                 entry["incomplete"] += 1
         for pid, value in scores.items():
+            if pid in PER_QUESTION_PARAMS:
+                if (qid, pid) in entry["seen"]:
+                    continue
+                entry["seen"].add((qid, pid))
             slot = entry["params"].setdefault(pid, {"values": [], "na": 0})
             if value is None:
                 slot["na"] += 1
