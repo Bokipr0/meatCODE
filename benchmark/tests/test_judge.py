@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: the judge's token cap is 24,000 · earlier 2026-12-19 23:41 UTC · Claude (Sonnet 5.5, advisory) · default model is V4.1 Flash · earlier 2026-12-19 23:18 UTC: compare-effort tests · earlier 2026-12-19 22:57 UTC: NEW: tests for the DeepSeek judge through DeepInfra (benchmark/judge.py) against a fake local server; no network, no cost
+# Last updated: 2026-12-20 16:58 UTC · Claude (Sonnet 5.5, advisory 2) · D51: tests of the re-ask with a larger budget, the three passes, agreement_many and the seeded shuffle · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: the judge's token cap is 24,000 · earlier 2026-12-19 23:41 UTC · Claude (Sonnet 5.5, advisory) · default model is V4.1 Flash · earlier 2026-12-19 23:18 UTC: compare-effort tests · earlier 2026-12-19 22:57 UTC: NEW: tests for the DeepSeek judge through DeepInfra (benchmark/judge.py) against a fake local server; no network, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_judge.py   (from anywhere)"""
 import contextlib
 import io
@@ -14,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from benchmark.fakes import FakeDeepInfraServer
 from benchmark.judge import (DEFAULT_MODEL, KEYPOINT_SCHEMA, DeepInfraClient, Judge, JudgeConfig, JudgeError, agreement,
                              api_key_from_env, catalog_entry, check_quotes, compare_effort, check_schema, estimate_cost, keypoint_prompt,
-                             main as judge_main, parse_json_reply, run_two_passes)
+                             main as judge_main, parse_json_reply, run_two_passes, run_passes, agreement_many, seeded_shuffle, ORDERS,
+                             REASK_MAX_TOKENS)
 
 KEY = "k" * 32            # a made-up value; it must never be found in any record, file or message
 ANSWER = "Two sulfur compounds are named as meaty. No odour thresholds are given for either of them."
@@ -92,12 +93,14 @@ class CallTests(Case):
             rec = self.call(self.judge(server))
             self.assertEqual((rec.status, len(rec.verdicts["items"])), ("ok", 2), mode)
 
-    def test_bad_json_and_schema_violations_are_invalid_not_retried(self):
+    def test_bad_json_and_schema_violations_stay_invalid_after_the_one_re_ask(self):          # D51: asked once more, never a third time
         for mode, expect in (("bad_json", "not valid JSON"), ("schema_bad", None)):
             server = self.serve(mode=mode)
             j = self.judge(server)
             rec = self.call(j)
             self.assertEqual((rec.status, rec.attempts, rec.verdicts), ("invalid", 1, None), mode)
+            self.assertEqual(len([r for r in server.requests if r["method"] == "POST"]), 2, mode)
+            self.assertEqual(rec.first_attempt["status"], "invalid")
             self.assertEqual(j.sleeps, [])
             if expect:
                 self.assertIn(expect, " ".join(rec.errors))
@@ -207,6 +210,145 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(parse_json_reply('<think>hm\n</think>\n{"a": 1}'), {"a": 1})
         with self.assertRaises(ValueError):
             parse_json_reply("no json here")
+
+
+class ReAskTests(Case):
+    """D51: an invalid or cut-off reply is asked again ONCE with a larger token budget; the second reply replaces the first, which is kept."""
+
+    def posts(self, server):
+        return [r["body"] for r in server.requests if r["method"] == "POST"]
+
+    def test_an_invalid_reply_is_asked_again_with_twice_the_budget_and_the_second_reply_is_the_record(self):
+        server = self.serve(mode="bad_json_once")
+        j = self.judge(server)
+        rec = self.call(j)
+        self.assertEqual((rec.status, len(rec.verdicts["items"])), ("ok", 2))
+        sent = self.posts(server)
+        self.assertEqual([b["max_tokens"] for b in sent], [24000, 48000])
+        self.assertEqual(rec.settings["max_tokens"], 48000)
+        self.assertEqual(rec.first_attempt["status"], "invalid")
+        self.assertEqual(rec.first_attempt["max_tokens"], 24000)
+        self.assertTrue(any("asked once more" in n for n in rec.notes))
+        self.assertEqual(len(rec.raw_paths), 2)                                   # the second ask's own request and reply files
+        self.assertTrue(all(".retry." in Path(x).name for x in rec.raw_paths))
+        self.assertEqual(rec.config_sha256, JudgeConfig().sha256())                # the pinned settings are the same for both asks
+
+    def test_a_cut_off_reply_is_asked_again_and_the_cost_of_both_asks_is_counted(self):
+        server = self.serve(mode="truncated_once")
+        rec = self.call(self.judge(server))
+        self.assertEqual(rec.status, "ok")
+        self.assertEqual(rec.first_attempt["status"], "truncated")
+        self.assertEqual(rec.first_attempt["finish_reason"], "length")
+        self.assertAlmostEqual(rec.spent_usd(), 2 * 0.0036, places=6)             # DeepInfra's reported cost, once for each ask
+        self.assertAlmostEqual(rec.own_cost_usd(), 0.0036, places=6)
+
+    def test_a_second_bad_reply_is_not_asked_a_third_time(self):
+        server = self.serve(mode="truncated")
+        rec = self.call(self.judge(server))
+        self.assertEqual(rec.status, "truncated")
+        self.assertEqual(len(self.posts(server)), 2)
+        self.assertEqual(rec.first_attempt["status"], "truncated")
+
+    def test_the_larger_budget_has_a_cap(self):
+        server = self.serve(mode="truncated_once")
+        self.call(self.judge(server, max_tokens=40000))
+        self.assertEqual([b["max_tokens"] for b in self.posts(server)], [40000, REASK_MAX_TOKENS])
+        self.assertEqual(REASK_MAX_TOKENS, 48000)
+        server = self.serve(mode="truncated_once")
+        self.call(self.judge(server, max_tokens=60000))
+        self.assertEqual([b["max_tokens"] for b in self.posts(server)], [60000, 60000])      # never below what was configured
+
+    def test_a_good_reply_and_a_transport_failure_are_not_asked_again(self):
+        server = self.serve()
+        rec = self.call(self.judge(server))
+        self.assertEqual((len(self.posts(server)), rec.first_attempt), (1, None))
+        server = self.serve(mode="always_500")
+        rec = self.call(self.judge(server))
+        self.assertEqual(rec.status, "failed")
+        self.assertEqual(len(self.posts(server)), 3)                               # the three attempts of the back-off, not a re-ask
+        self.assertIsNone(rec.first_attempt)
+
+    def test_the_re_ask_can_be_switched_off_and_is_not_part_of_the_pinned_settings(self):
+        server = self.serve(mode="bad_json_once")
+        rec = self.call(self.judge(server, reask=False))
+        self.assertEqual((rec.status, len(self.posts(server))), ("invalid", 1))
+        self.assertNotIn("reask", JudgeConfig().settings())
+        self.assertEqual(JudgeConfig(reask=False).sha256(), JudgeConfig().sha256())
+
+    def test_the_retry_gets_a_longer_timeout(self):
+        server = self.serve(mode="bad_json_once")
+        j = self.judge(server)
+        seen = []
+        real = j.client.request
+        j.client.request = lambda method, path, body=None, timeout=420.0, **kw: (seen.append(timeout), real(method, path, body, timeout=timeout, **kw))[1]
+        self.call(j)
+        self.assertEqual(seen, [420.0, 630.0])
+
+
+class ThreePassTests(Case):
+    def run3(self, server, **kw):
+        j = self.judge(server)
+        recs, agree = run_passes(j, build=lambda order: keypoint_prompt(ANSWER, POINTS, order, "seed-1"), schema=KEYPOINT_SCHEMA, run_id="r1",
+                                 answer_trace_id="abc123", recipe="example-keypoints", answer_text=ANSWER, **kw)
+        return recs, agree
+
+    def test_three_passes_forward_reversed_shuffled_and_the_agreement_of_all_three(self):
+        server = self.serve(verdicts={"k2": "no"})
+        recs, agree = self.run3(server)
+        self.assertEqual([(r.pass_no, r.order) for r in recs], [(1, "forward"), (2, "reversed"), (3, "shuffled")])
+        self.assertEqual(ORDERS, ("forward", "reversed", "shuffled"))
+        self.assertEqual(agree["passes"], 3)
+        self.assertEqual((agree["units_in_all"], agree["all_agree"], agree["majority"], agree["no_majority"], agree["flipped"]), (2, 2, 0, 0, []))
+        self.assertEqual(len({r.prompt_sha256 for r in recs[:2]}), 2)
+        self.assertEqual(len({p for r in recs for p in r.raw_paths}), 6)           # nothing overwritten
+
+    def test_a_pass_that_failed_leaves_the_agreement_of_the_other_two(self):
+        def reply(body):                                          # the reversed pass (k2 shown before k1) never returns usable JSON
+            user = body["messages"][1]["content"]
+            if user.index("KEY POINT k2") < user.index("KEY POINT k1"):
+                return "no json here"
+            return {"items": [{"id": "k1", "verdict": "yes", "quote": "Two sulfur compounds are named as meaty."},
+                              {"id": "k2", "verdict": "no", "quote": ""}]}
+        recs, agree = self.run3(self.serve(reply=reply), orders=("forward", "reversed", "forward"))
+        self.assertEqual([r.status for r in recs], ["ok", "invalid", "ok"])
+        self.assertEqual((agree["passes"], agree["all_agree"]), (2, 2))
+
+    def test_no_agreement_with_fewer_than_two_ok_passes(self):
+        recs, agree = self.run3(self.serve(mode="bad_json"))
+        self.assertEqual(([r.status for r in recs], agree), (["invalid"] * 3, None))
+
+    def test_agreement_many_counts_all_two_of_three_and_no_majority(self):
+        it = lambda v: {"items": [{"id": "a", "verdict": v[0]}, {"id": "b", "verdict": v[1]}, {"id": "c", "verdict": v[2]}]}      # noqa: E731
+        got = agreement_many([it(("yes", "yes", "yes")), it(("yes", "partly", "partly")), it(("yes", "no", "partly"))])
+        self.assertEqual((got["all_agree"], got["majority"], got["no_majority"]), (1, 1, 1))
+        self.assertEqual(sorted(got["flipped"]), ["b", "c"])
+        self.assertEqual(got["passes"], 3)
+        a = {"items": [{"id": "x", "verdict": "yes"}]}
+        self.assertEqual(agreement_many([a, {"items": [{"id": "x", "verdict": "no"}]}])["no_majority"], 1)       # two passes: agree or no majority
+        part = agreement_many([{"items": [{"id": "x", "verdict": "yes"}, {"id": "y", "verdict": "no"}]}, {"items": [{"id": "x", "verdict": "yes"}]}])
+        self.assertEqual((part["units_in_all"], part["missing"], part["all_agree"]), (1, ["y"], 1))
+        self.assertEqual(agreement_many([])["passes"], 0)
+
+    def test_the_seeded_shuffle_repeats_and_is_neither_forward_nor_reversed(self):
+        items = list(range(8))
+        a, b = seeded_shuffle(items, "run|trace|QL-S1"), seeded_shuffle(items, "run|trace|QL-S1")
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, items)
+        self.assertNotEqual(a, items[::-1])
+        self.assertEqual(sorted(a), items)
+        self.assertNotEqual(seeded_shuffle(items, "run|trace|QL-S2"), a)
+        three = [1, 2, 3]
+        for seed in ("a", "b", "c", "d", "e"):
+            self.assertNotIn(seeded_shuffle(three, seed), (three, three[::-1]))
+        self.assertEqual(seeded_shuffle([1, 2], "s"), [1, 2])
+        self.assertEqual(seeded_shuffle([], "s"), [])
+
+    def test_the_example_prompt_shows_the_shuffled_order(self):
+        points = [("k%d" % i, "point %d" % i) for i in range(1, 6)]
+        _, forward = keypoint_prompt("A.", points, "forward")
+        _, shuffled = keypoint_prompt("A.", points, "shuffled", "seed")
+        self.assertNotEqual(forward, shuffled)
+        self.assertEqual(sorted(shuffled.split("KEY POINTS:\n")[1].strip().splitlines()), sorted(forward.split("KEY POINTS:\n")[1].strip().splitlines()))
 
 
 class TwoPassTests(Case):
