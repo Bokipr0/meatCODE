@@ -38,7 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from . import answer_store, cite_view, judge as judge_mod, lanes as lanes_mod, model_note, recipes, run_pilot
+from . import answer_store, cite_view, judge as judge_mod, lanes as lanes_mod, model_note, recipes, run_pilot, score_run
 from .answer_record import sha256_text
 from .answer_store import answers_path, latest_rows, read_jsonl
 from .anthropic_adapter import AnthropicCell
@@ -205,7 +205,7 @@ OLD_JUDGE_ESTIMATE_USD = 7.0      # the estimate before the recipes were built: 
 
 def project_judge_cost(data: dict[str, Any], answers: int) -> dict[str, Any]:
     """The judge cost of the full run from the ONE answer the recipes were run on (real token counts when the run is live). Per answer the recipes
-    make about 23 judge calls (22 recipes, two passes where a recipe has them); ST-S6 (consistency over the repetitions of one question) is not in one
+    make about 34 judge calls (22 recipes, three passes where a recipe has them, D51); ST-S6 (consistency over the repetitions of one question) is not in one
     answer and adds a handful of calls per question and cell. Compared with the old $7 figure only to say how far above it the real one is."""
     per = float(data.get("judge_cost_usd") or 0.0)
     total = round(per * answers, 2)
@@ -341,8 +341,28 @@ def judge_stage(live: bool, out_dir: Path, stack: contextlib.ExitStack) -> tuple
     checks.append(("model returned", PASS if returned == cfg.model else WARN, "%s (pinned %s)" % (returned or "none", cfg.model)))
     checks.append(("effort honoured", PASS if res["honoured"] else WARN, res["verdict"]))
     cost = sum(float(res[k]["cost_usd_reported"] or res[k]["cost_usd_estimate"] or 0) for k in ("with_effort", "with_none"))
+    host = host_check(res, cfg)
+    checks.append(("host: seconds a call / HTTP 429", PASS if not host["http_429"] else WARN,
+                   "%s s a call (%s) · %d HTTP 429 in %d calls · cached prompt tokens %s · no fallback host" % (
+                       host["latency_s_mean"], " / ".join("%.1f" % x for x in host["latency_s"]), host["http_429"], host["calls"],
+                       "not reported" if host["cached_prompt_tokens"] is None else host["cached_prompt_tokens"])))
     return checks, {"verdict_effort": res["verdict"], "reasoning_tokens": res["reasoning_tokens"], "cost_usd": round(cost, 6),
-                    "latency_s": [res[k]["latency_s"] for k in ("with_effort", "with_none")]}
+                    "latency_s": [res[k]["latency_s"] for k in ("with_effort", "with_none")], "host_check": host}
+
+
+def host_check(res: dict[str, Any], cfg: judge_mod.JudgeConfig) -> dict[str, Any]:
+    """D51 item 7: how the judge host behaved in the two smoke calls, as plain facts for the report and the preflight: the model it sent back against
+    the pinned name, whether the effort setting and the strict JSON form held, seconds a call, HTTP 429s, cached prompt tokens (None when the usage
+    block carries no count). There is no fallback host: if this host does not answer as pinned, the run stops."""
+    parts = [res[k] for k in ("with_effort", "with_none")]
+    lat = [float(x["latency_s"] or 0.0) for x in parts]
+    cached = [((x.get("usage") or {}).get("prompt_tokens_details") or {}).get("cached_tokens") for x in parts]
+    return {"pinned": cfg.model, "model_returned": res["with_effort"]["model_returned"], "model_returned_is_pinned": res["with_effort"]["model_returned"] == cfg.model,
+            "effort": cfg.reasoning_effort, "effort_honoured": bool(res["honoured"]), "structured": cfg.structured,
+            "strict_json_ok": not any(x["schema_problems"] for x in parts) and all(x["status"] == "ok" for x in parts),
+            "calls": len(parts), "latency_s": lat, "latency_s_mean": round(sum(lat) / len(lat), 2) if lat else None,
+            "http_429": sum(1 for x in parts for e in (x.get("errors") or []) if "429" in str(e)),
+            "cached_prompt_tokens": None if all(c is None for c in cached) else sum(int(c or 0) for c in cached), "fallback_host": "none"}
 
 
 def pick_answer(records: dict[str, dict[str, Any]]) -> Optional[dict[str, Any]]:
@@ -350,6 +370,29 @@ def pick_answer(records: dict[str, dict[str, Any]]) -> Optional[dict[str, Any]]:
     ok = [r for r in records.values() if r.get("status") == "ok" and (r.get("answer_text") or "").strip()]
     ok.sort(key=lambda r: (r.get("arm") == "meatcode", not r.get("sources"), r.get("cell_id")))
     return ok[0] if ok else None
+
+
+def shared_prefix_check(inp: recipes.AnswerInputs) -> tuple[str, str]:
+    """D51 item 3: the text every judged recipe starts with (the preamble as the system message, then the question and the answer) is byte-identical across
+    the recipes of one answer, so the host's prefix cache can reuse it. -> (level, detail)."""
+    systems, users, n = set(), set(), 0
+    block = recipes.shared_block(inp)
+    for param in recipes.PER_ANSWER:
+        r = recipes.RECIPES[param]
+        if r.shape == "code" or not r.applies(inp)[0]:
+            continue
+        if (r.needs_persona and not inp.persona.strip()) or (r.needs_source_text and not inp.has_source_text):
+            continue
+        system, user = r.build(inp, "forward", "smoke")
+        systems.add(system)
+        users.add(user[:len(block)])
+        n += 1 if user.startswith(block) else 0
+        if not user.startswith(block):
+            return FAIL, "%s does not start with the shared question-and-answer block" % param
+    if not n:
+        return WARN, "no judged recipe could run on this answer"
+    return (PASS, "%d recipes start with the same %d characters (preamble + question + answer)" % (n, len(block))) if len(systems) == 1 and len(users) == 1 else \
+        (FAIL, "the start of the prompts differs between recipes (%d system texts, %d openings)" % (len(systems), len(users)))
 
 
 def score_stage(live: bool, out_dir: Path, stack: contextlib.ExitStack, rec: Optional[dict[str, Any]], *, question: str, qtype: str,
@@ -375,8 +418,11 @@ def score_stage(live: bool, out_dir: Path, stack: contextlib.ExitStack, rec: Opt
     for r in res.results:
         by.setdefault(r.status, []).append(r.param)
     chk = res.checks
-    flips = sum(len((a or {}).get("flipped") or []) for a in chk["two_pass_agreement"].values())
-    cost = sum(float(j.reported_cost_usd or j.cost_usd or 0) for r in res.results for j in r.judge_records)
+    flips = sum(len((a or {}).get("flipped") or []) for a in chk["pass_agreement"].values())
+    cost = sum(j.spent_usd() for r in res.results for j in r.judge_records)
+    jrows = [j.to_json() for r in res.results for j in r.judge_records]
+    host = score_run.host_stats(jrows)
+    marked = {p: f for p, f in res.flags.items() if f}
     tok = lambda j, k: int(((j.usage or {}).get(k)) or 0)      # noqa: E731
     calls_n = sum(len(r.judge_records) for r in res.results)
     tok_in = sum(tok(j, "prompt_tokens") for r in res.results for j in r.judge_records)
@@ -386,14 +432,22 @@ def score_stage(live: bool, out_dir: Path, stack: contextlib.ExitStack, rec: Opt
         ("judge calls", PASS if chk["calls_not_ok"] == 0 else FAIL, "%d calls, %d not ok" % (chk["judge_calls"], chk["calls_not_ok"])),
         ("JSON form", FAIL if chk["schema_problems"] else PASS, "%d schema problem(s)" % chk["schema_problems"]),
         ("quotes", WARN if chk["quote_problems"] else PASS, "%d quote(s) not found in the answer" % chk["quote_problems"]),
-        ("two passes", WARN if flips else PASS, "%d flipped verdict(s) between forward and reversed order" % flips)]
+        ("three passes", WARN if flips else PASS, "%d flipped verdict(s) between the forward, reversed and shuffled readings" % flips),
+        ("marks", PASS, "%d of %d recipe score(s) carry a mark: %s" % (len(marked), len(res.results), ", ".join(
+            "%s %s" % (p, "/".join(sorted(f))) for p, f in sorted(marked.items())) or "none")),
+        ("shared prefix", *shared_prefix_check(inp)),
+        ("judge host", PASS if not host["http_429"] else WARN, "%s s a call (median %s, p95 %s) · %d HTTP 429 in %d requests · model returned %s" % (
+            host["latency_s_mean"], host["latency_s_median"], host["latency_s_p95"], host["http_429"], host["requests_made"], json.dumps(host["model_returned"]))),
+        ("cached tokens", PASS, "not reported by the host (the usage block has no cached-token count)" if host["cached_prompt_tokens"] is None else
+         "%d of %d prompt tokens read from the cache (%s)" % (host["cached_prompt_tokens"], host["prompt_tokens"], host["cached_share"]))]
     failed = by.get("failed", [])
     checks.append(("failed recipes", FAIL if failed else PASS, ", ".join(failed) or "none"))
     (out_dir / "score").mkdir(parents=True, exist_ok=True)
     (out_dir / "score" / "score_check.json").write_text(json.dumps(
         {"cell": rec.get("cell_id"), "scores": res.scores, "unscorable": res.unscorable, "notes": res.notes, "checks": chk}, indent=1, default=str), encoding="utf-8")
     return checks, {"cell_scored": rec.get("cell_id"), "statuses": by, "judge_cost_usd": round(cost, 6), "judge_calls": calls_n, "judge_tokens_in": tok_in,
-                    "judge_tokens_out": tok_out, "unscorable_now": sorted(res.unscorable)}
+                    "judge_tokens_out": tok_out, "unscorable_now": sorted(res.unscorable), "judge_asks": chk.get("judge_asks"), "judge_host": host,
+                    "recipes_marked": sorted(marked)}
 
 
 # -------------------------------------------------------------------------------------------------------------------------- main
