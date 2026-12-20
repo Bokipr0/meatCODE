@@ -96,7 +96,6 @@ FILES = [
     ("04_runner_scaffold", "benchmark/tests/test_references.py", "Tests of the references", False),
     ("04_runner_scaffold", "benchmark/tests/test_probes.py", "Tests of the judge probes", False),
     ("04_runner_scaffold", "benchmark/tests/test_report.py", "Tests of the report", False),
-    ("04_runner_scaffold", "tests/test_benchmark_scaffold.py", "Tests of the scaffold, no network", False),
     ("04_runner_scaffold", "benchmark/tests/test_judge.py", "Tests of the judge", False),
     ("04_runner_scaffold", "benchmark/tests/test_scoring.py", "Tests of the scorer", False),
     ("04_runner_scaffold", "benchmark/tests/test_oracle_adapter.py", "Tests of the Oracle-cell adapter", False),
