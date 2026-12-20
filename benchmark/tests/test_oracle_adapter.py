@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · effort/cap verification tests · earlier 2026-12-19 22:53 UTC: repetition tests (D33) · earlier 22:34 UTC: tests for the runner-side adapter of the MeatCODE Oracle cells (benchmark/oracle_adapter.py); a fake local Oracle (benchmark/fakes.py), no network, no cost
+# Last updated: 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · M3 tests: corpus report stored and checked (pool, counts, manifest pin, drift, missing), no_list answers 503 · earlier 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · effort/cap verification tests · earlier 2026-12-19 22:53 UTC: repetition tests (D33) · earlier 22:34 UTC: tests for the runner-side adapter of the MeatCODE Oracle cells (benchmark/oracle_adapter.py); a fake local Oracle (benchmark/fakes.py), no network, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_oracle_adapter.py   (from anywhere)"""
 import contextlib
 import io
@@ -162,7 +162,7 @@ class FailureTests(Case):
 
     def test_an_error_event_and_http_refusals(self):
         self.failed("error_event", needle="reported error")
-        self.failed("partial", needle="HTTP 501")
+        self.failed("no_list", "classic-partial", "HTTP 503")
         self.failed("cap", needle="HTTP 429")
         self.failed("cap", "graph", "HTTP 429")
 
@@ -191,10 +191,55 @@ class FailureTests(Case):
         self.assertEqual((rec.status, rec.errors), ("truncated", []))
         self.assertTrue(any("max_tokens" in n for n in rec.notes))
 
-    def test_the_partial_cell_is_flagged_when_the_server_does_answer(self):
-        rec = self.ask(self.adapter(self.serve(), "classic-partial"))
+    def test_the_partial_cell_answers_and_its_corpus_is_recorded(self):
+        ad = self.adapter(self.serve(), "classic-partial")
+        rec = self.ask(ad)
+        self.assertEqual((rec.status, rec.errors), ("ok", []))
         self.assertEqual(rec.cell_id, "meatcode:meatcode:classic-partial:high")
-        self.assertTrue(any("Partial-corpus" in n for n in rec.notes))
+        self.assertFalse(any("501" in n or "not applied" in n for n in rec.notes))            # M3: the old "answers 501" note is gone
+        self.assertEqual((rec.settings["corpus"]["corpus_id"], rec.settings["corpus"]["papers"], rec.settings["corpus"]["excluded_papers"]),
+                         ("classic-partial", 172, 61))
+        pin = json.loads(ad.pin_path.read_text(encoding="utf-8"))
+        self.assertEqual((pin["manifest_sha256"], pin["papers"], pin["excluded_papers"]), (rec.settings["corpus"]["manifest_sha256"], 172, 61))
+        self.assertEqual(set(pin), {"cell", "manifest_sha256", "papers", "excluded_papers", "first_trace_id"})   # hashes and counts only
+
+    def test_the_full_cell_records_its_pool_and_the_graph_has_none_to_check(self):
+        rec = self.ask(self.adapter(self.serve(), "classic-full"))
+        self.assertEqual((rec.status, rec.settings["corpus"]["corpus_id"]), ("ok", "classic-full"))
+        graph = self.ask(self.adapter(self.serve(), "graph"))
+        self.assertEqual((graph.status, "corpus" in graph.settings), ("ok", False))
+
+    def test_an_answer_from_another_pool_or_other_counts_fails(self):
+        self.failed("wrong_pool", "classic-partial", "pool 'classic-full'")
+        self.failed("wrong_pool", "classic-full", "pool 'classic-partial'")
+        rec = self.failed("corpus_wrong", "classic-partial", "233 papers and 0 excluded")
+        self.assertIn("233", json.dumps(rec.settings["corpus"]))
+
+    def test_a_wrong_list_is_never_pinned(self):
+        ad = self.adapter(self.serve(mode="corpus_wrong"), "classic-partial")
+        self.ask(ad)
+        self.assertFalse(ad.pin_path.exists())
+
+    def test_a_report_without_corpus_fails_the_partial_cell_and_only_notes_the_full_one(self):
+        self.failed("corpus_missing", "classic-partial", "does not show its corpus")
+        full = self.ask(self.adapter(self.serve(mode="corpus_missing"), "classic-full"))
+        self.assertEqual(full.status, "ok")
+        self.assertTrue(any("does not show its corpus" in n for n in full.notes))
+
+    def test_a_manifest_that_changes_during_the_run_fails_the_later_answers(self):
+        server = self.serve(mode="corpus_drift")
+        ad = self.adapter(server, "classic-partial")
+        first, second = self.ask(ad, "q1"), self.ask(ad, "q2")
+        self.assertEqual(first.status, "ok")
+        self.assertEqual(second.status, "failed")
+        self.assertTrue(any("changed during the run" in e for e in second.errors))
+        # a resumed run (a new adapter over the same run folder) is checked against the start of the run, not against its own first answer
+        again = OracleAdapter(OracleClient(server.url, TOKEN), OracleCell(kind="classic-partial"), ad.raw_dir, sleep=lambda s: None)
+        self.assertEqual(self.ask(again, "q3").status, "failed")
+
+    def test_the_same_manifest_across_the_run_passes(self):
+        ad = self.adapter(self.serve(), "classic-partial")
+        self.assertEqual([self.ask(ad, "q%d" % i).status for i in range(3)], ["ok", "ok", "ok"])
 
 
 class SafetyTests(Case):

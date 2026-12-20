@@ -131,8 +131,17 @@ def check_record(rec: dict[str, Any], cell: Any) -> list[Check]:
     add("sources", PASS if n_src else WARN, "%d source(s)" % n_src)
     if not mine:
         add("citations", PASS if n_cit else WARN, "%d citation(s)" % n_cit)
+    if mine and cell.kind != "graph":
+        corpus = (rec.get("settings") or {}).get("corpus")
+        if not isinstance(corpus, dict):
+            add("corpus", FAIL if cell.kind == "classic-partial" else WARN, "the server report shows no corpus: the pool of this answer is unverified")
+        elif cell.kind == "classic-partial":
+            add("corpus", PASS, "%s papers listed, %s excluded, manifest %s" % (corpus.get("papers"), corpus.get("excluded_papers"),
+                                                                              str(corpus.get("manifest_sha256"))[:16]))
+        else:
+            add("corpus", PASS, str(corpus.get("corpus_id")))
     for note in notes:
-        if mine and ("unverified" in note or "not applied" in note):
+        if mine and "unverified" in note:
             add("note", WARN, short(note, 200))
     return out
 
