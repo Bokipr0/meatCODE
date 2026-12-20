@@ -40,6 +40,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -751,6 +752,179 @@ def push_scores(mode: str, *, live: bool, run_dir: Path, complete: bool = True, 
     return info
 
 
+# =============================================================================================================== guided setup (one double-click)
+CONSOLE_CREATE_SA = "https://console.cloud.google.com/iam-admin/serviceaccounts/create"
+NEW_SHEET_URL = "https://sheets.new"
+
+
+def read_service_account_key(path: Path) -> Optional[str]:
+    """The client_email of a service-account key file, or None when the file is not one (an OAuth client file, other JSON, unreadable).
+    The key itself is never returned."""
+    try:
+        if path.stat().st_size > 20_000:
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        email = str(data["client_email"])
+        if data.get("type") != "service_account" or "@" not in email or not str(data["private_key"]).strip():
+            return None
+        return email
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def find_new_key(downloads: Path, since: float) -> Optional[tuple[Path, str]]:
+    """The newest *.json in `downloads` changed at or after `since` that is a service-account key -> (path, its e-mail). An OAuth client file
+    and older files are ignored."""
+    best: Optional[tuple[float, Path, str]] = None
+    try:
+        files = list(Path(downloads).glob("*.json"))
+    except OSError:
+        return None
+    for f in files:
+        try:
+            mtime = f.stat().st_mtime
+        except OSError:
+            continue
+        email = read_service_account_key(f) if mtime >= since else None
+        if email and (best is None or mtime > best[0]):
+            best = (mtime, f, email)
+    return (best[1], best[2]) if best else None
+
+
+def install_key(src: Path, dest: Path) -> None:
+    """MOVE the downloaded key to `dest` (mode 600), so no second copy stays in Downloads. An older file at `dest` is kept beside it."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        dest.rename(dest.with_name(dest.name + ".before-" + time.strftime("%Y%m%d-%H%M%S", time.gmtime())))
+    shutil.move(str(src), str(dest))
+    os.chmod(dest, 0o600)
+
+
+def set_env_line(path: Path, name: str, value: str) -> None:
+    """Set `NAME=value` in a keys file: that one line is replaced (or added at the end), every other line and the file's mode stay as they were."""
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    for i, line in enumerate(lines):
+        if re.match(r"\s*%s\s*=" % re.escape(name), line):
+            lines[i] = "%s=%s" % (name, value)
+            break
+    else:
+        lines.append("%s=%s" % (name, value))
+    mode = (path.stat().st_mode & 0o777) if path.exists() else 0o600
+    tmp = path.with_name(path.name + ".tmp")
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def sheet_id_from_clipboard(text: str) -> str:
+    """The id from a copied sheet address (or a bare id of the usual length); "" when the text is something else."""
+    text = (text or "").strip()
+    m = re.search(r"docs\.google\.com/spreadsheets/d/([A-Za-z0-9_-]{20,})", text)
+    if m:
+        return m.group(1)
+    return text if re.fullmatch(r"[A-Za-z0-9_-]{40,60}", text) else ""
+
+
+def _open_url(url: str) -> bool:
+    try:
+        return subprocess.run(["open", url], capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _pbcopy(text: str) -> bool:
+    try:
+        return subprocess.run(["pbcopy"], input=text, text=True, capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _pbpaste() -> str:
+    try:
+        return subprocess.run(["pbpaste"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _to_trash(path: Path) -> bool:
+    script = 'tell application "Finder" to delete POSIX file "%s"' % str(path).replace("\\", "\\\\").replace('"', '\\"')
+    try:
+        return subprocess.run(["osascript", "-e", script], capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def setup(*, downloads: Path, keys_file: Path, key_dest: Path, ask: Callable[[str], str] = input, say: Callable[[str], None] = print,
+          opener: Callable[[str], Any] = _open_url, copy: Callable[[str], Any] = _pbcopy, paste: Callable[[], str] = _pbpaste,
+          trash: Callable[[Path], Any] = _to_trash, sleep: Callable[[float], None] = time.sleep, now: Callable[[], float] = time.time,
+          wait_s: float = 900.0, tries: int = 3) -> int:
+    """The one-double-click setup of the live sheet (`check_sheet`'s bigger sibling, `setup_sheet.command`): opens the Google pages in order, waits for
+    the downloaded service-account key and moves it into place, puts the address to share on the clipboard, reads the sheet's address from the
+    clipboard, writes it into the keys file, and runs the free check. Nothing is shown of the key or the sheet id; only the service account's
+    e-mail (the address to share with) is printed. -> 0 when the check passes, 1 otherwise."""
+    if not Path(keys_file).is_file():
+        say("STOPPED: the keys file is missing (%s)." % keys_file)
+        return 1
+    started = now()
+    email = read_service_account_key(key_dest) if Path(key_dest).is_file() else None
+    if email:
+        say("Step 1 of 2: a service-account key is already in place, nothing to download.")
+    else:
+        say("Step 1 of 2: the service account. A Google page opens: choose your project, give the account a name (for example meatcode-benchmark), "
+            "Create and continue, Done. Then click the account, tab Keys, Add key, Create new key, JSON, Create. The file downloads by itself; "
+            "this window finds it and moves it into place. (An OAuth client file is not what is needed: it is ignored.)")
+        opener(CONSOLE_CREATE_SA)
+        found = None
+        while found is None:
+            found = find_new_key(downloads, started - 5)
+            if found is None:
+                if now() - started > wait_s:
+                    say("STOPPED: no service-account key was downloaded within %d minutes. Run this again when the key file is downloaded." % int(wait_s // 60))
+                    return 1
+                sleep(2.0)
+        install_key(found[0], Path(key_dest))
+        email = found[1]
+        say("Got the key and moved it to its place (mode 600; its text was not shown or copied anywhere).")
+    copy(email)
+    say("\nStep 2 of 2: the sheet. The address to share it with is COPIED to your clipboard:\n\n    %s\n" % email)
+    say("A new empty sheet opens: click Share, paste that address, choose Editor, untick Notify people, Send. Then copy the sheet's address from the "
+        "browser's address bar (it is long and starts with https://docs.google.com/spreadsheets/d/).")
+    opener(NEW_SHEET_URL)
+    sid = ""
+    for _ in range(max(1, tries)):
+        ask("Press Enter when the sheet is shared AND its address is copied. ")
+        sid = sheet_id_from_clipboard(paste())
+        if sid:
+            break
+        say("The clipboard does not hold a sheet address (https://docs.google.com/spreadsheets/d/...). Copy it from the address bar and try again.")
+    if not sid:
+        say("STOPPED: no sheet address. Run this again; the key is already in place, so it only asks for the sheet.")
+        return 1
+    set_env_line(Path(keys_file), ENV_ID, sid)
+    say("Saved the sheet's address in the keys file (not shown here).")
+    level = "FAIL"
+    for _ in range(max(1, tries)):
+        level, name, detail = check(_env_from_keys_file(str(keys_file)))
+        say("%-5s %s: %s" % (level, name, detail))
+        if level == "pass":
+            break
+        ask("Fix what the line above says (usually: share the sheet with the address above as Editor), then press Enter to check again. ")
+    if level != "pass":
+        say("STOPPED: the check did not pass. Run this again after fixing it; nothing else is lost.")
+        return 1
+    leftovers = sorted(Path(downloads).glob("client_secret_*.json"))
+    if leftovers:
+        say("\nThe OAuth client file(s) below hold a client secret and are not used by the benchmark:")
+        for f in leftovers:
+            say("    %s" % f.name)
+        if ask("Move them to the Trash? [y/N] ").strip().lower() in ("y", "yes"):
+            for f in leftovers:
+                say("    %s: %s" % (f.name, "moved to the Trash" if trash(f) else "could not be moved, delete it by hand"))
+    say("\nDONE. The live sheet is set up; the first rows appear in the live smoke test.")
+    return 0
+
+
 def _read_questions(path: Optional[str]) -> dict[str, str]:
     if not path:
         return {}
@@ -782,7 +956,18 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_sync.add_argument("--questions", help="the private questions file: adds the question text column")
     p_sync.add_argument("--only", choices=("answers", "scores"), help="rebuild just that tab (default: the answers tab, and the scores tab if the run has scores)")
     p_sync.add_argument("--keys-file")
+    p_setup = sub.add_parser("setup", help="guided one-time setup: opens the Google pages, installs the downloaded key, saves the sheet address, checks")
+    p_setup.add_argument("--downloads", default=str(Path.home() / "Downloads"), help="where the browser saves the key file")
+    p_setup.add_argument("--keys-file", default=str(REPO / "benchmark" / "private" / "benchmark_keys.env"))
     args = ap.parse_args(argv)
+    if args.cmd == "setup":
+        env0 = _env_from_keys_file(args.keys_file) if Path(args.keys_file).is_file() else dict(os.environ)
+        dest = Path((env0.get(ENV_KEY_FILE) or "").strip() or DEFAULT_KEY_FILE).expanduser()
+        try:
+            return setup(downloads=Path(args.downloads), keys_file=Path(args.keys_file), key_dest=dest if dest.is_absolute() else REPO / dest)
+        except (KeyboardInterrupt, EOFError):
+            print("\nStopped. Nothing is lost: run it again and it continues where the files are.")
+            return 1
     env = _env_from_keys_file(args.keys_file) if args.keys_file else None
     if args.cmd == "check":
         level, name, detail = check(env)
