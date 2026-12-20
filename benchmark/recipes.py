@@ -95,6 +95,8 @@ def sentences(text: str) -> list[str]:
     """Sentences of the answer for counting: headings and list markers are stripped; a line is one block."""
     out: list[str] = []
     for line in text.splitlines():
+        if re.match(r"^\s*#{1,6}\s+", line):            # a heading is not a sentence
+            continue
         line = _BLOCK_MARK.sub("", line).strip()
         if line and not set(line) <= set("|-: "):
             out += [s.strip() for s in _SENT.split(line) if s.strip()]
