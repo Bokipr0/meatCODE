@@ -1143,6 +1143,233 @@ class WithFullRun(Base):
         self.assertNotIn(srv.sheet_id, out)
 
 
+SHEET_URL = "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg/edit?gid=0#gid=0"
+SHEET_ID_OF_URL = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg"
+
+
+class SetupPieces(Base):
+    def test_a_service_account_key_is_told_from_an_oauth_client_file_and_never_returned(self):
+        self.assertEqual(sheet_sync.read_service_account_key(self.key), "bench@fake-project.iam.gserviceaccount.com")
+        for name, text in (("oauth.json", json.dumps({"web": {"client_id": "dummy.apps.googleusercontent.com", "client_secret": "dummy-secret"}})),
+                           ("list.json", "[1, 2]"), ("junk.json", "not json"), ("partial.json", json.dumps({"type": "service_account", "client_email": "a@b.c"})),
+                           ("user.json", json.dumps({"type": "authorized_user", "client_email": "a@b.c", "private_key": "x"}))):
+            f = self.d / name
+            f.write_text(text)
+            self.assertIsNone(sheet_sync.read_service_account_key(f), name)
+        self.assertIsNone(sheet_sync.read_service_account_key(self.d / "missing.json"))
+
+    def test_the_newest_key_changed_since_the_start_is_found_and_the_rest_is_ignored(self):
+        dl = self.d / "dl"
+        dl.mkdir()
+        old = dl / "old.json"
+        old.write_text(self.key.read_text().replace("bench@", "old@"))
+        os.utime(old, (time.time() - 3600, time.time() - 3600))
+        (dl / "oauth.json").write_text(json.dumps({"web": {"client_id": "dummy"}}))
+        (dl / "notes.txt").write_text("x")
+        since = time.time() - 60
+        self.assertIsNone(sheet_sync.find_new_key(dl, since))
+        new = dl / "project-123.json"
+        new.write_text(self.key.read_text())
+        self.assertEqual(sheet_sync.find_new_key(dl, since), (new, "bench@fake-project.iam.gserviceaccount.com"))
+        self.assertIsNone(sheet_sync.find_new_key(self.d / "no-such-folder", since))
+
+    def test_install_moves_the_key_with_mode_600_and_keeps_an_older_one_beside_it(self):
+        src = self.d / "download.json"
+        src.write_text(self.key.read_text())
+        dest = self.d / "private" / "google_sheets_key.json"
+        sheet_sync.install_key(src, dest)
+        self.assertFalse(src.exists())                                        # moved, so no second copy stays in Downloads
+        self.assertEqual(oct(dest.stat().st_mode & 0o777), "0o600")
+        src2 = self.d / "download2.json"
+        src2.write_text(self.key.read_text().replace("bench@", "next@"))
+        sheet_sync.install_key(src2, dest)
+        self.assertEqual(sheet_sync.read_service_account_key(dest), "next@fake-project.iam.gserviceaccount.com")
+        self.assertEqual(len(list(dest.parent.glob("google_sheets_key.json.before-*"))), 1)
+
+    def test_set_env_line_changes_one_line_and_nothing_else(self):
+        f = self.d / "keys.env"
+        f.write_text("# a comment\n# BENCHMARK_SHEET_ID=commented-out\nANTHROPIC_API_KEY=not-a-real-key-value\nBENCHMARK_SHEET_ID=\nOTHER=1\n")
+        os.chmod(f, 0o600)
+        sheet_sync.set_env_line(f, "BENCHMARK_SHEET_ID", "newid123456789")
+        self.assertEqual(f.read_text(), "# a comment\n# BENCHMARK_SHEET_ID=commented-out\nANTHROPIC_API_KEY=not-a-real-key-value\nBENCHMARK_SHEET_ID=newid123456789\nOTHER=1\n")
+        self.assertEqual(oct(f.stat().st_mode & 0o777), "0o600")
+        self.assertEqual([p.name for p in self.d.glob("keys.env*")], ["keys.env"])      # no temporary file left behind
+        sheet_sync.set_env_line(f, "NEW_NAME", "v")
+        self.assertTrue(f.read_text().endswith("OTHER=1\nNEW_NAME=v\n"))
+
+    def test_a_sheet_address_is_read_from_the_clipboard_text(self):
+        for text in (SHEET_URL, " %s \n" % SHEET_URL, "https://docs.google.com/spreadsheets/d/%s/edit?usp=sharing" % SHEET_ID_OF_URL, SHEET_ID_OF_URL):
+            self.assertEqual(sheet_sync.sheet_id_from_clipboard(text), SHEET_ID_OF_URL, text)
+        for text in ("", "hello", "bench@fake-project.iam.gserviceaccount.com", "https://example.com/spreadsheets/d/x", "short-id-123456789", "a b " * 20):
+            self.assertEqual(sheet_sync.sheet_id_from_clipboard(text), "", text)
+
+
+class GuidedSetup(Base):
+    """`sheet_sync setup` with everything outside the Mac replaced: a Downloads folder in /tmp, a fake clipboard, the loopback fake Google."""
+
+    def setUp(self):
+        super().setUp()
+        self.dl, self.priv = self.d / "Downloads", self.d / "private"
+        self.dl.mkdir()
+        self.priv.mkdir()
+        self.keys, self.dest = self.priv / "benchmark_keys.env", self.priv / "google_sheets_key.json"
+        self.opened, self.asked, self.copied, self.trashed = [], [], [], []
+        self.clip = ""
+        self.clips: list[str] = []
+        self.on_ask = lambda prompt: None
+
+    def write_keys(self, srv):
+        self.keys.write_text("ANTHROPIC_API_KEY=not-a-real-key-value\nBENCHMARK_SHEET_ID=\nBENCHMARK_SHEET_KEY_FILE=%s\nBENCHMARK_SHEET_API_BASE=%s\n"
+                             "BENCHMARK_SHEET_TOKEN_URL=%s\n" % (self.dest, srv.url, srv.token_url))
+        os.chmod(self.keys, 0o600)
+
+    def run_setup(self, srv, *, drop_key=True, wait_s=2.0, answers=None):
+        def opener(url):
+            self.opened.append(url)
+            if url == sheet_sync.CONSOLE_CREATE_SA and drop_key:
+                (self.dl / "project-276aa315-key.json").write_text(self.key.read_text())     # the browser saves the downloaded key
+            return True
+
+        def ask(prompt):
+            self.asked.append(prompt)
+            if prompt.startswith("Press Enter when the sheet") and self.clips:
+                self.clip = self.clips.pop(0)                                     # Lior copies the address, then presses Enter
+            self.on_ask(prompt)
+            return (answers or {}).get(prompt[:12], "")
+
+        def copy(text):
+            self.copied.append(text)
+            self.clip = text
+            return True
+
+        rc = sheet_sync.setup(downloads=self.dl, keys_file=self.keys, key_dest=self.dest, ask=ask, say=self.said.append, opener=opener, copy=copy,
+                              paste=lambda: self.clip, trash=lambda p: self.trashed.append(p.name) or True, sleep=lambda s: None, wait_s=wait_s)
+        return rc
+
+    def test_the_whole_flow_installs_the_key_saves_the_address_and_checks_for_free(self):
+        srv = self.server()
+        self.write_keys(srv)
+        self.clips = [SHEET_URL]
+        rc = self.run_setup(srv)
+        out = "\n".join(self.said)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.opened, [sheet_sync.CONSOLE_CREATE_SA, sheet_sync.NEW_SHEET_URL])
+        self.assertEqual(self.copied, ["bench@fake-project.iam.gserviceaccount.com"])          # the address to share is on the clipboard
+        self.assertEqual(sheet_sync.read_service_account_key(self.dest), "bench@fake-project.iam.gserviceaccount.com")
+        self.assertEqual(oct(self.dest.stat().st_mode & 0o777), "0o600")
+        self.assertEqual(list(self.dl.glob("*.json")), [])                                       # the download was moved, not copied
+        text = self.keys.read_text()
+        self.assertIn("BENCHMARK_SHEET_ID=%s\n" % SHEET_ID_OF_URL, text)
+        self.assertIn("ANTHROPIC_API_KEY=not-a-real-key-value\n", text)
+        self.assertEqual(oct(self.keys.stat().st_mode & 0o777), "0o600")
+        self.assertIn("pass  sheet:", out)
+        self.assertIn("DONE", out)
+        self.assertEqual(srv.calls("write") + srv.calls("append") + srv.calls("clear"), 0)       # the check is free: nothing was written
+        pem_body = "".join(json.loads(self.dest.read_text())["private_key"].splitlines()[1:-1])
+        for bad in (SHEET_ID_OF_URL, pem_body[30:70], str(self.dest), "not-a-real-key-value"):
+            self.assertNotIn(bad, out)
+
+    def test_an_oauth_client_file_and_an_old_key_in_downloads_are_left_alone(self):
+        srv = self.server()
+        self.write_keys(srv)
+        oauth = self.dl / "client_secret_dummy.apps.googleusercontent.com.json"
+        oauth.write_text(json.dumps({"web": {"client_id": "dummy.apps.googleusercontent.com", "client_secret": "dummy-secret-value"}}))
+        old = self.dl / "old-key.json"
+        old.write_text(self.key.read_text().replace("bench@", "old@"))
+        os.utime(old, (time.time() - 7200, time.time() - 7200))
+        self.clips = [SHEET_URL]
+        self.assertEqual(self.run_setup(srv), 0, "\n".join(self.said))
+        self.assertEqual(sheet_sync.read_service_account_key(self.dest), "bench@fake-project.iam.gserviceaccount.com")
+        self.assertTrue(oauth.exists() and old.exists())
+        self.assertNotIn("dummy-secret-value", "\n".join(self.said))
+
+    def test_a_key_already_in_place_skips_the_download_step(self):
+        srv = self.server()
+        self.write_keys(srv)
+        shutil.copy(self.key, self.dest)
+        self.clips = [SHEET_URL]
+        self.assertEqual(self.run_setup(srv, drop_key=False), 0, "\n".join(self.said))
+        self.assertEqual(self.opened, [sheet_sync.NEW_SHEET_URL])
+        self.assertIn("already in place", "\n".join(self.said))
+
+    def test_no_key_downloaded_in_time_stops_in_words_and_changes_nothing(self):
+        srv = self.server()
+        self.write_keys(srv)
+        before = self.keys.read_text()
+        self.assertEqual(self.run_setup(srv, drop_key=False, wait_s=0.05), 1)
+        self.assertIn("STOPPED: no service-account key was downloaded", "\n".join(self.said))
+        self.assertEqual(self.keys.read_text(), before)
+        self.assertFalse(self.dest.exists())
+
+    def test_a_clipboard_without_a_sheet_address_is_asked_again_and_then_stops(self):
+        srv = self.server()
+        self.write_keys(srv)
+        self.clips = ["hello", "bench@fake-project.iam.gserviceaccount.com", "nope"]
+        self.assertEqual(self.run_setup(srv), 1)
+        self.assertEqual(len([a for a in self.asked if a.startswith("Press Enter when the sheet")]), 3)
+        self.assertIn("does not hold a sheet address", "\n".join(self.said))
+        self.assertIn("BENCHMARK_SHEET_ID=\n", self.keys.read_text())                        # nothing was saved
+        self.assertTrue(self.dest.exists())                                                     # but the key stays installed for the next try
+
+    def test_a_wrong_clipboard_at_first_is_forgiven(self):
+        srv = self.server()
+        self.write_keys(srv)
+        self.clips = ["hello", SHEET_URL]
+        self.assertEqual(self.run_setup(srv), 0, "\n".join(self.said))
+
+    def test_a_sheet_not_shared_yet_is_checked_again_after_enter(self):
+        srv = self.server(mode="forbidden")
+        self.write_keys(srv)
+        self.clips = [SHEET_URL]
+        self.on_ask = lambda prompt: setattr(srv, "mode", "ok") if prompt.startswith("Fix what") else None      # Lior shares the sheet, presses Enter
+        self.assertEqual(self.run_setup(srv), 0, "\n".join(self.said))
+        out = "\n".join(self.said)
+        self.assertIn("FAIL  sheet:", out)
+        self.assertIn("share the sheet", out)
+        self.assertIn("pass  sheet:", out)
+
+    def test_a_sheet_that_never_works_stops_after_three_checks(self):
+        srv = self.server(mode="forbidden")
+        self.write_keys(srv)
+        self.clips = [SHEET_URL]
+        self.assertEqual(self.run_setup(srv), 1)
+        self.assertEqual(len([a for a in self.asked if a.startswith("Fix what")]), 3)
+        self.assertIn("STOPPED: the check did not pass", "\n".join(self.said))
+        self.assertNotIn(SHEET_ID_OF_URL, "\n".join(self.said))
+
+    def test_the_oauth_leftover_is_moved_to_the_trash_only_when_yes(self):
+        for answer, moved in (("y", True), ("", False), ("n", False)):
+            self.trashed.clear()
+            self.said.clear()
+            srv = self.server()
+            self.write_keys(srv)
+            leftover = self.dl / "client_secret_dummy.apps.googleusercontent.com.json"
+            leftover.write_text(json.dumps({"web": {"client_id": "dummy", "client_secret": "dummy-secret-value"}}))
+            self.clips = [SHEET_URL]
+            self.assertEqual(self.run_setup(srv, answers={"Move them to": answer}), 0, "\n".join(self.said))
+            self.assertEqual(self.trashed, [leftover.name] if moved else [], answer)
+            self.assertNotIn("dummy-secret-value", "\n".join(self.said))
+            shutil.rmtree(self.dest.parent / "x", ignore_errors=True)
+            self.dest.unlink(missing_ok=True)
+
+    def test_no_keys_file_stops_in_words(self):
+        srv = self.server()
+        self.assertEqual(self.run_setup(srv), 1)
+        self.assertIn("keys file is missing", "\n".join(self.said))
+
+    def test_the_command_hands_the_right_paths_to_the_setup_and_a_ctrl_c_is_not_a_traceback(self):
+        srv = self.server()
+        self.write_keys(srv)
+        with mock.patch.object(sheet_sync, "setup", return_value=0) as s:
+            self.assertEqual(sheet_sync.main(["setup", "--downloads", str(self.dl), "--keys-file", str(self.keys)]), 0)
+        kw = s.call_args[1]
+        self.assertEqual((kw["downloads"], kw["keys_file"], kw["key_dest"]), (self.dl, self.keys, self.dest))
+        buf = io.StringIO()
+        with mock.patch.object(sheet_sync, "setup", side_effect=KeyboardInterrupt), contextlib.redirect_stdout(buf):
+            self.assertEqual(sheet_sync.main(["setup", "--downloads", str(self.dl), "--keys-file", str(self.keys)]), 1)
+        self.assertIn("Stopped", buf.getvalue())
+
+
 class NothingLeaks(Base):
     def test_no_sheet_id_key_path_or_key_text_in_anything_the_pusher_prints_or_stores(self):
         pem_body = "".join(json.loads(self.key.read_text())["private_key"].splitlines()[1:-1])
