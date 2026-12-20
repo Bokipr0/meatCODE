@@ -82,9 +82,11 @@ class SummaryTests(Case):
                 {"trace_id": "a", "cell": "c1", "question_id": "q", "repetition": 1, "scores": {"P": 50.0}},
                 {"trace_id": "b", "cell": "c1", "question_id": "q", "repetition": 2, "error": "boom"},
                 {"trace_id": "c", "cell": "c2", "question_id": "q", "repetition": 1, "scores": {"P": 70.0}}]
-        cons = [{"cell": "c1", "question_id": "q", "status": "scored", "score": 80.0}, {"cell": "c2", "question_id": "q", "status": "unscorable", "score": None}]
+        cons = [{"cell": "c1", "question_id": "q", "status": "scored", "score": 80.0}, {"cell": "c2", "question_id": "q", "status": "unscorable", "score": None},
+                {"cell": "c3", "question_id": "q", "status": "failed", "score": 33.0}]                       # a group that did not score never lends its number
+        rows.append({"trace_id": "d", "cell": "c3", "question_id": "q", "repetition": 1, "scores": {"P": 1.0}})
         got = {r["cell"]: r["scores"] for r in score_run.build_rows(rows, cons)}
-        self.assertEqual(got, {"c1": {"P": 50.0, "ST-S6": 80.0}, "c2": {"P": 70.0}})
+        self.assertEqual(got, {"c1": {"P": 50.0, "ST-S6": 80.0}, "c2": {"P": 70.0}, "c3": {"P": 1.0}})
 
     def test_run_stats_count_what_the_checks_report(self):
         rows = [{"trace_id": "a", "recipe_status": {"X": "scored", "Y": "failed"}, "unscorable": {"Q": "no text"},
@@ -169,11 +171,12 @@ class MainTests(Case):
         base = ["--answers", str(run), "--questions", str(q), "--weights", str(w)]
         quiet(base)
         sc = run / "scoring"
-        before = (sc / "scores.jsonl").read_text(encoding="utf-8"), (sc / "judge.jsonl").read_text(encoding="utf-8")
+        read = lambda: tuple((sc / n).read_text(encoding="utf-8") for n in ("scores.jsonl", "judge.jsonl", "consistency.jsonl"))   # noqa: E731
+        before = read()
         rc, out, _ = quiet(base)
         self.assertEqual(rc, 0)
         self.assertIn("0 answer(s) to score (2 already done)", out)
-        self.assertEqual(((sc / "scores.jsonl").read_text(encoding="utf-8"), (sc / "judge.jsonl").read_text(encoding="utf-8")), before)
+        self.assertEqual(read(), before)                                                                     # not a line of any file again
         rows = self.lines(sc / "scores.jsonl")
         rows[0]["recipe_status"]["ST-S1"] = "failed"
         (sc / "scores.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
@@ -216,7 +219,8 @@ class MainTests(Case):
     def test_stops_and_refusals(self):
         run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
         base = ["--answers", str(run), "--questions", str(q), "--weights", str(w)]
-        self.assertEqual(quiet(base + ["--live"])[0], 2)                                                     # no --confirm-spend
+        with mock.patch.object(score_run.judge_mod, "api_key_from_env", side_effect=AssertionError("the key must not be read without --confirm-spend")):
+            self.assertEqual(quiet(base + ["--live"])[0], 2)                                                 # no --confirm-spend
         self.assertEqual(quiet(base + ["--workers", "0"])[0], 2)
         self.assertEqual(quiet(["--answers", str(self.d / "nowhere"), "--questions", str(q)])[0], 2)         # no answers
         q2 = self.d / "q2.jsonl"
