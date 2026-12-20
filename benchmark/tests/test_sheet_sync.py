@@ -428,6 +428,15 @@ class Pusher(Base):
         p.start()
         srv.mode = "forbidden"
         p.add_answer(rec(1), lane="laneA")
+        for _ in range(60):                                               # a refusal cannot get better: it stops by itself, before anyone closes
+            if p.stopped:
+                break
+            time.sleep(0.05)
+        self.assertEqual(p.stopped, "forbidden")
+        calls = srv.calls("sheet")
+        p.add_answer(rec(2), lane="laneA")
+        time.sleep(0.3)
+        self.assertEqual(srv.calls("sheet"), calls)                       # nothing more is asked of Google
         info = p.close()
         self.assertEqual(info["stopped"], "forbidden")
         self.assertEqual(info["failed_calls"], 1)
