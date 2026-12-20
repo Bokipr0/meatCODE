@@ -1,0 +1,436 @@
+# Last updated: 2026-12-20 10:45 UTC · Claude (Sonnet 5.5, advisory) · NEW: the smoke test Lior asked for before the full run: ONE question on EVERY adapter (Anthropic, OpenAI, Google, the three MeatCODE Oracle cells), then the judge (DeepInfra, effort comparison) and, with --score, the recipes on one real answer
+"""Smoke test before the full run (Lior, 20 Dec 2026): ONE question on EVERY adapter.
+
+    python3 -m benchmark.smoke                                    # dry run: fake servers, no key, no network, no cost
+    python3 -m benchmark.smoke --live --confirm-spend --questions <private questions file> --question-id <id> \\
+        --system-file <private persona file> [--score] [--only anthropic,openai]
+
+It runs the same code path as the full run (benchmark/run_pilot.py), one family at a time (anthropic, openai, google, oracle) so that
+a stop in one family (a wrong key, the local Oracle not started) never hides the others, then a judge stage (the pinned DeepInfra model:
+is it listed, does it answer in the requested JSON form, does the reasoning effort change anything) and, with --score, the scoring
+recipes on one real answer, which is the first time the draft judge prompts meet the real judge.
+
+What is checked is PLUMBING, never quality: the call worked, the answer has text, the raw file matches its hash, the vendor reported
+its model, tokens and search count, sources and citations were parsed, our own site was not retrieved. Each check is pass, warn or
+FAIL; the checks never touch a score (D35 is about scores, not about wiring). The report ends with the cost of the full run projected from
+this one question: one question is one sample, so read it as an order of magnitude.
+
+A run with the same --run-id resumes: an answer already recorded as ok is not asked (or paid for) again, so after fixing one key only
+the failed cells run. Nothing here is written outside data/ (git-ignored); the report holds numbers and flags, no question or answer text.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import json
+import re
+import sys
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+from . import judge as judge_mod, recipes, run_pilot
+from .answer_record import sha256_text
+from .anthropic_adapter import AnthropicCell
+from .fakes import FakeDeepInfraServer, schema_reply
+from .google_adapter import GoogleCell
+from .openai_adapter import OpenAICell
+from .oracle_adapter import OracleCell
+
+PASS, WARN, FAIL = "pass", "warn", "FAIL"
+FAMILIES = ("anthropic", "openai", "google", "oracle")
+STAGES = FAMILIES + ("judge",)
+DEFAULT_CELLS = ("sonnet-5-5:low,sonnet-5-5:high,opus-5-5:low,opus-5-5:high,gpt-6.2-sol:low,gpt-6.2-sol:high,"
+                 "gemini-4-carbon:low,gemini-4-carbon:high,gemini-4-hydrogen:low,gemini-4-hydrogen:high,"
+                 "oracle:classic-full,oracle:classic-partial,oracle:graph")
+MIN_ANSWER_CHARS = 200
+Check = tuple[str, str, str]                # (name, level, detail)
+
+_KEYLIKE = re.compile(r"\b(?:sk|pk)-[-_A-Za-z0-9*.]{6,}|AIza[-_A-Za-z0-9*.]{6,}|Bearer\s+[-_A-Za-z0-9*.=]{6,}|\b(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{28,}\b")
+
+
+def redact(text: str) -> str:
+    """A vendor's error message may echo (part of) a key. Nothing key-like is printed or written to the logs."""
+    return _KEYLIKE.sub("[hidden]", text or "")
+
+
+def family_of(cell: Any) -> str:
+    return ("oracle" if isinstance(cell, OracleCell) else "openai" if isinstance(cell, OpenAICell)
+            else "google" if isinstance(cell, GoogleCell) else "anthropic")
+
+
+def short(text: str, n: int = 160) -> str:
+    text = " ".join(redact(text).split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+# -------------------------------------------------------------------------------------------------------------------- the checks
+def check_record(rec: dict[str, Any], cell: Any) -> list[Check]:
+    """Plumbing checks of one answer record (a dict as written to answers.jsonl). Pure: no file is changed."""
+    out: list[Check] = []
+    add = lambda name, level, detail="": out.append((name, level, detail))   # noqa: E731
+    mine = isinstance(cell, OracleCell)
+    errors = [str(e) for e in rec.get("errors") or []]
+    notes = [str(n) for n in rec.get("notes") or []]
+    status = rec.get("status")
+    if status == "ok":
+        add("answered", PASS)
+    elif status == "truncated":
+        add("answered", WARN, "truncated (stop reason %s): the answer was cut off" % (rec.get("stop_reason") or "?"))
+    else:
+        known = (" · known: the partial-corpus manifest is not applied on the server yet (M3)"
+                 if isinstance(cell, OracleCell) and cell.kind == "classic-partial" and any("501" in e for e in errors) else "")
+        add("answered", FAIL, "status %s: %s%s" % (status, short("; ".join(errors)) or "no error text", known))
+    n = len((rec.get("answer_text") or "").strip())
+    add("text", PASS if n >= MIN_ANSWER_CHARS else WARN if n else FAIL, "%d characters" % n)
+
+    asked, got = str(rec.get("model_requested") or ""), str(rec.get("model_returned") or "")
+    if not got:
+        add("model", WARN, "the vendor did not say which model answered")
+    elif asked and asked.lower() not in got.lower() and got.lower() not in asked.lower():
+        add("model", WARN, "asked for %s, got %s" % (asked, got))
+    else:
+        add("model", PASS, got)
+
+    usage, total = rec.get("usage") or {}, (rec.get("cost_usd") or {}).get("total")
+    if not usage:
+        add("usage", WARN, "no token usage reported, so the cost is not verified")
+    elif not total:
+        add("usage", WARN, "usage reported but no cost was computed (model missing from the price table?)")
+    else:
+        add("usage", PASS, "$%.4f" % total)
+
+    paths, hashes = rec.get("raw_paths") or [], rec.get("raw_sha256") or []
+    if not paths:
+        add("raw record", WARN, "no raw vendor file was recorded")
+    else:
+        bad = []
+        for p, h in zip(paths, hashes):
+            try:
+                if sha256_text(Path(p).read_text(encoding="utf-8")) != h:
+                    bad.append("%s: hash differs" % Path(p).name)
+            except OSError:
+                bad.append("%s: file missing" % Path(p).name)
+        if len(paths) != len(hashes):
+            bad.append("%d files but %d hashes" % (len(paths), len(hashes)))
+        add("raw record", FAIL if bad else PASS, "; ".join(bad) or "%d file(s), hashes match" % len(paths))
+
+    if not mine:
+        flags = rec.get("leak_flags") or []
+        add("own site", FAIL if flags else PASS, ("the web search reached our own material: %s" % short("; ".join(flags))) if flags else "")
+        logged, billed = rec.get("search_count_logged") or 0, rec.get("search_count_billed")
+        add("search", PASS if logged else WARN, "%d search(es) logged" % logged if logged else "no web search was run (the model chose not to, or the tool did not run)")
+        if billed is None:
+            add("search count", WARN, "the vendor reports no search count: the search cost is unverified")
+        else:
+            add("search count", PASS if billed == logged else WARN, "logged %d, billed %s" % (logged, billed))
+    n_src, n_cit = len(rec.get("sources") or []), len(rec.get("citations") or [])
+    add("sources", PASS if n_src else WARN, "%d source(s)" % n_src)
+    if not mine:
+        add("citations", PASS if n_cit else WARN, "%d citation(s)" % n_cit)
+    for note in notes:
+        if mine and ("unverified" in note or "not applied" in note):
+            add("note", WARN, short(note, 200))
+    return out
+
+
+def verdict_of(checks: list[Check]) -> str:
+    levels = {level for _, level, _ in checks}
+    return FAIL if FAIL in levels else WARN if WARN in levels else PASS
+
+
+@dataclass
+class CellReport:
+    cell: str
+    family: str
+    checks: list[Check] = field(default_factory=list)
+    facts: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def verdict(self) -> str:
+        return verdict_of(self.checks)
+
+    def to_json(self) -> dict[str, Any]:
+        return {"cell": self.cell, "family": self.family, "verdict": self.verdict, "facts": self.facts,
+                "checks": [{"name": n, "level": lv, "detail": d} for n, lv, d in self.checks]}
+
+
+def build_cell_reports(pairs: list[tuple[str, Any]], records: dict[str, dict[str, Any]], family_stops: dict[str, str]) -> list[CellReport]:
+    reports = []
+    for _spec, cell in pairs:
+        fam, rec = family_of(cell), records.get(cell.cell)
+        if rec is None:
+            why = family_stops.get(fam) or "the run wrote no record for this cell"
+            reports.append(CellReport(cell.cell, fam, [("answered", FAIL, "no record: " + short(why, 200))]))
+            continue
+        cost = (rec.get("cost_usd") or {}).get("total")
+        reports.append(CellReport(cell.cell, fam, check_record(rec, cell), {
+            "status": rec.get("status"), "latency_s": rec.get("latency_s"), "cost_usd": cost, "answer_chars": len((rec.get("answer_text") or "").strip()),
+            "sources": len(rec.get("sources") or []), "citations": len(rec.get("citations") or []), "searches": rec.get("search_count_logged"),
+            "searches_billed": rec.get("search_count_billed"), "attempts": rec.get("attempts")}))
+    return reports
+
+
+def project_cost(reports: list[CellReport], estimates: dict[str, float], questions: int, repetitions: int) -> dict[str, Any]:
+    """The full run from this one question: the cost of every cell that reported one, times questions times repetitions."""
+    priced = [r for r in reports if isinstance(r.facts.get("cost_usd"), (int, float)) and r.facts["cost_usd"] > 0]
+    one = sum(r.facts["cost_usd"] for r in priced)
+    est = sum(estimates.get(r.cell, 0.0) for r in priced)
+    return {"cells_priced": len(priced), "cells_not_priced": len(reports) - len(priced), "one_question_all_cells_usd": round(one, 4),
+            "full_run_answers": questions * repetitions * len(reports),
+            "full_run_usd_from_this_sample": round(one * questions * repetitions, 2),
+            "full_run_usd_by_the_17_dec_estimate": round(est * questions * repetitions, 2)}
+
+
+# ---------------------------------------------------------------------------------------------------------------------- the stages
+def read_records(path: Path, run_id: str, question_id: str) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if rec.get("run_id") == run_id and rec.get("question_id") == question_id:
+                out[rec.get("cell_id")] = rec            # a later line is a re-run of the same cell
+    return out
+
+
+def run_family(argv: list[str]) -> tuple[int, str, str]:
+    """One call of the pilot runner with its output captured. Whatever it raises becomes a result: the other families still run."""
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = run_pilot.main(argv)
+    except SystemExit as exc:
+        rc = exc.code if isinstance(exc.code, int) else 2
+    except Exception as exc:                                    # an adapter bug is a finding, not a crash of the smoke test
+        rc = 99
+        err.write("%s: %s\n" % (type(exc).__name__, exc))
+    return int(rc or 0), redact(out.getvalue()), redact(err.getvalue())
+
+
+def judge_stage(live: bool, out_dir: Path, stack: contextlib.ExitStack) -> tuple[list[Check], dict[str, Any]]:
+    """The pinned judge model: listed, answers in the requested JSON form, and does reasoning_effort change anything?"""
+    cfg = judge_mod.JudgeConfig().validate()
+    checks: list[Check] = []
+    try:
+        if live:
+            client, sleep = judge_mod.DeepInfraClient(judge_mod.api_key_from_env()), time.sleep
+            entry = judge_mod.catalog_entry(client, cfg.model)
+            if entry is None:
+                return [("model listed", FAIL, "%s is not in DeepInfra's model list any more: pick another dated checkpoint" % cfg.model)], {}
+            price = (entry.get("metadata") or {}).get("pricing") or {}
+            checks.append(("model listed", PASS, "price per million tokens in/out %s/%s" % (price.get("input_tokens"), price.get("output_tokens"))))
+        else:
+            fake = stack.enter_context(FakeDeepInfraServer())
+            client, sleep = judge_mod.DeepInfraClient(fake.key, fake.url), (lambda s: None)
+            checks.append(("model listed", PASS, "fake server"))
+        res = judge_mod.compare_effort(client, cfg, out_dir / "judge", sleep=sleep)
+    except Exception as exc:
+        return checks + [("judge call", FAIL, short("%s: %s" % (type(exc).__name__, exc), 200))], {}
+    for label in ("with_effort", "with_none"):
+        part = res[label]
+        checks.append(("call (%s)" % label, PASS if part["status"] == "ok" else FAIL,
+                       "status %s %s" % (part["status"], short("; ".join(part["errors"]), 120))))
+        checks.append(("JSON form (%s)" % label, FAIL if part["schema_problems"] else PASS, short("; ".join(part["schema_problems"]), 120)))
+        checks.append(("quotes (%s)" % label, WARN if part["quote_problems"] else PASS, short("; ".join(part["quote_problems"]), 120)))
+    returned = res["with_effort"]["model_returned"]
+    checks.append(("model returned", PASS if returned == cfg.model else WARN, "%s (pinned %s)" % (returned or "none", cfg.model)))
+    checks.append(("effort honoured", PASS if res["honoured"] else WARN, res["verdict"]))
+    cost = sum(float(res[k]["cost_usd_reported"] or res[k]["cost_usd_estimate"] or 0) for k in ("with_effort", "with_none"))
+    return checks, {"verdict_effort": res["verdict"], "reasoning_tokens": res["reasoning_tokens"], "cost_usd": round(cost, 6),
+                    "latency_s": [res[k]["latency_s"] for k in ("with_effort", "with_none")]}
+
+
+def pick_answer(records: dict[str, dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """The answer the recipes are tried on: a model cell's, with sources if possible; otherwise any answer with text."""
+    ok = [r for r in records.values() if r.get("status") == "ok" and (r.get("answer_text") or "").strip()]
+    ok.sort(key=lambda r: (r.get("arm") == "meatcode", not r.get("sources"), r.get("cell_id")))
+    return ok[0] if ok else None
+
+
+def score_stage(live: bool, out_dir: Path, stack: contextlib.ExitStack, rec: Optional[dict[str, Any]], *, question: str, qtype: str,
+                persona: str, run_id: str) -> tuple[list[Check], dict[str, Any]]:
+    """The recipes on one real answer: every draft judge prompt meets the real judge once. Plumbing only: no score is judged."""
+    if rec is None:
+        return [("answer to score", FAIL, "no answer was recorded, so there is nothing to score")], {}
+    cfg = judge_mod.JudgeConfig().validate()
+    try:
+        if live:
+            client, sleep = judge_mod.DeepInfraClient(judge_mod.api_key_from_env()), time.sleep
+        else:
+            fake = stack.enter_context(FakeDeepInfraServer(reply=schema_reply))
+            client, sleep = judge_mod.DeepInfraClient(fake.key, fake.url), (lambda s: None)
+        judge = judge_mod.Judge(client, cfg, out_dir / "score" / "raw", sleep=sleep)
+        sources = tuple(recipes.SourceView(str(i + 1), s.get("url", ""), s.get("title", "")) for i, s in enumerate(rec.get("sources") or []))
+        inp = recipes.AnswerInputs(question=question, answer=rec["answer_text"], qtype=qtype, sources=sources, persona=persona,
+                                   trace_id=str(rec.get("trace_id") or ""))
+        res = recipes.score_answer(judge, inp, run_id=run_id)
+    except Exception as exc:
+        return [("recipes", FAIL, short("%s: %s" % (type(exc).__name__, exc), 200))], {}
+    by = {}
+    for r in res.results:
+        by.setdefault(r.status, []).append(r.param)
+    chk = res.checks
+    flips = sum(len((a or {}).get("flipped") or []) for a in chk["two_pass_agreement"].values())
+    cost = sum(float(j.reported_cost_usd or j.cost_usd or 0) for r in res.results for j in r.judge_records)
+    checks: list[Check] = [
+        ("recipes run", PASS, "%d recipes: %s" % (len(res.results), ", ".join("%d %s" % (len(v), k) for k, v in sorted(by.items())))),
+        ("judge calls", PASS if chk["calls_not_ok"] == 0 else FAIL, "%d calls, %d not ok" % (chk["judge_calls"], chk["calls_not_ok"])),
+        ("JSON form", FAIL if chk["schema_problems"] else PASS, "%d schema problem(s)" % chk["schema_problems"]),
+        ("quotes", WARN if chk["quote_problems"] else PASS, "%d quote(s) not found in the answer" % chk["quote_problems"]),
+        ("two passes", WARN if flips else PASS, "%d flipped verdict(s) between forward and reversed order" % flips)]
+    failed = by.get("failed", [])
+    checks.append(("failed recipes", FAIL if failed else PASS, ", ".join(failed) or "none"))
+    (out_dir / "score").mkdir(parents=True, exist_ok=True)
+    (out_dir / "score" / "score_check.json").write_text(json.dumps(
+        {"cell": rec.get("cell_id"), "scores": res.scores, "unscorable": res.unscorable, "notes": res.notes, "checks": chk}, indent=1, default=str), encoding="utf-8")
+    return checks, {"cell_scored": rec.get("cell_id"), "statuses": by, "judge_cost_usd": round(cost, 6), "unscorable_now": sorted(res.unscorable)}
+
+
+# -------------------------------------------------------------------------------------------------------------------------- main
+def pick_question(path: Optional[str], question_id: Optional[str]) -> dict[str, Any]:
+    if not path:
+        return {"id": "sample-q1", "text": "Synthetic sample question 1.", "class": "answerable"}
+    rows = [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+    if not rows:
+        raise ValueError("the questions file is empty")
+    if question_id is None:
+        return rows[0]
+    for row in rows:
+        if str(row.get("id")) == question_id:
+            return row
+    raise ValueError("no question with id %r in the file (ids: %s)" % (question_id, ", ".join(str(r.get("id")) for r in rows)))
+
+
+def print_report(reports: list[CellReport], stages: dict[str, tuple[list[Check], dict[str, Any]]], projection: dict[str, Any], *, dry: bool) -> None:
+    print("\n%-40s %-6s %-9s %6s %5s %5s %8s %7s" % ("cell", "result", "status", "chars", "srcs", "cites", "cost", "time"))
+    for r in reports:
+        f = r.facts
+        print("%-40s %-6s %-9s %6s %5s %5s %8s %6.1fs" % (r.cell, r.verdict, f.get("status") or "-", f.get("answer_chars", "-"), f.get("sources", "-"),
+                                                          f.get("citations", "-"), "$%.3f" % f["cost_usd"] if f.get("cost_usd") else "-", f.get("latency_s") or 0))
+        for name, level, detail in r.checks:
+            if level != PASS:
+                print("    %-5s %s: %s" % (level, name, detail))
+    for name, (checks, data) in stages.items():
+        print("\n%s stage: %s" % (name, verdict_of(checks)))
+        for cname, level, detail in checks:
+            if level != PASS or name == "judge":
+                print("    %-5s %s%s" % (level, cname, (": " + detail) if detail else ""))
+        if data:
+            print("    " + short(json.dumps(data, default=str), 300))
+    p = projection
+    print("\nFull run projected from this one question%s: %d answers, about $%.2f (the 17 Dec estimate for the same cells: $%.2f); %d cell(s) had no cost%s" % (
+        " (DRY RUN: synthetic numbers)" if dry else "", p["full_run_answers"], p["full_run_usd_from_this_sample"],
+        p["full_run_usd_by_the_17_dec_estimate"], p["cells_not_priced"], "" if p["cells_priced"] else " (no cell reported a cost)"))
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--run-id", default=datetime.now(timezone.utc).strftime("bm-smoke-%Y%m%d-%H%M"))
+    ap.add_argument("--questions", help="private JSONL file of {id, text, ...}; without it a synthetic question is used (dry run only)")
+    ap.add_argument("--question-id", help="the question to ask (default: the first in the file)")
+    ap.add_argument("--system-file", help="persona prompt text file (private)")
+    ap.add_argument("--cells", default=DEFAULT_CELLS)
+    ap.add_argument("--only", help="comma list of %s (default: all)" % ", ".join(STAGES))
+    ap.add_argument("--score", action="store_true", help="also run the scoring recipes on one answer (needs the judge key)")
+    ap.add_argument("--qtype", help="question type for --score (default: AP for an answerable question, TRAP for a trap)")
+    ap.add_argument("--live", action="store_true", help="call the real APIs (costs money)")
+    ap.add_argument("--confirm-spend", action="store_true", help="required together with --live")
+    ap.add_argument("--langfuse", action="store_true", help="also trace to Langfuse (off by default: the Langfuse project is still an open item)")
+    ap.add_argument("--out", help="output directory (default data/benchmark/runs/<run-id>)")
+    ap.add_argument("--oracle-env", default=str(run_pilot.DEFAULT_ENV_FILE))
+    ap.add_argument("--deny-file")
+    ap.add_argument("--full-questions", type=int, default=5, help="questions of the full run, for the projection (D33: 5)")
+    ap.add_argument("--full-repetitions", type=int, default=3, help="repetitions of the full run, for the projection (D33: 3)")
+    args = ap.parse_args(argv)
+
+    if args.live and not args.confirm_spend:
+        sys.stderr.write("Refusing to call the live APIs without --confirm-spend.\n")
+        return 2
+    if args.live and not args.questions:
+        sys.stderr.write("--live needs --questions (a private JSONL file).\n")
+        return 2
+    only = [s.strip() for s in args.only.split(",") if s.strip()] if args.only else list(STAGES)
+    if any(s not in STAGES for s in only):
+        sys.stderr.write("--only takes: %s\n" % ", ".join(STAGES))
+        return 2
+    if args.score and "judge" not in only:
+        sys.stderr.write("--score needs the judge stage (the recipes run on the judge).\n")
+        return 2
+    try:
+        question = pick_question(args.questions, args.question_id)
+        specs = [s.strip() for s in args.cells.split(",") if s.strip()]
+        pairs = list(zip(specs, run_pilot.parse_cells(",".join(specs))))
+    except (ValueError, OSError, KeyError) as exc:
+        sys.stderr.write("STOPPED: %s\n" % exc)
+        return 2
+    qid, families = str(question["id"]), [f for f in FAMILIES if f in only and any(family_of(c) == f for _, c in pairs)]
+    chosen = [c for _, c in pairs if family_of(c) in families]
+    qtype = args.qtype or ("TRAP" if str(question.get("class", "")).lower() == "trap" else "AP")
+    out_dir = (Path(args.out) if args.out else run_pilot.REPO / "data" / "benchmark" / "runs" / args.run_id).resolve()
+    estimates = {c.cell: run_pilot.estimate(c) for _, c in pairs}
+    print("%s · smoke run %s · question %s · adapters: %s%s%s · live cost estimate about $%.2f (assumed sizes) · out %s" % (
+        "LIVE" if args.live else "DRY RUN (fake servers)", args.run_id, qid, ", ".join(families) or "none",
+        " + judge" if "judge" in only else "", " + recipes" if args.score else "", sum(estimates[c.cell] for c in chosen), out_dir))
+
+    if args.live:
+        report = run_pilot.env_report(chosen, langfuse=args.langfuse, judge="judge" in only, oracle_env=Path(args.oracle_env))
+        missing = [n for n, ok in report if not ok]
+        for name, ok in report:
+            print("  %s  %s" % ("set    " if ok else "MISSING", name))
+        if missing:
+            sys.stderr.write("STOPPED before any call: %d environment name(s) missing (see the list above). Fill benchmark/private/benchmark_keys.env, "
+                             "source it, and run again; pass --only to test a part.\n" % len(missing))
+            return 2
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    qfile = out_dir / "question.jsonl"
+    qfile.write_text(json.dumps({"id": qid, "text": question["text"]}, ensure_ascii=False) + "\n", encoding="utf-8")
+    system_text = Path(args.system_file).read_text(encoding="utf-8") if args.system_file else ""
+    stops: dict[str, str] = {}
+    for fam in families:
+        fam_specs = [s for s, c in pairs if family_of(c) == fam]
+        argv_f = ["--run-id", args.run_id, "--cells", ",".join(fam_specs), "--questions", str(qfile), "--out", str(out_dir),
+                  "--max-answers", str(len(fam_specs)), "--oracle-env", args.oracle_env]
+        argv_f += ["--system-file", args.system_file] if args.system_file else []
+        argv_f += ["--live", "--confirm-spend"] if args.live else []
+        argv_f += [] if args.langfuse else ["--no-langfuse"]
+        argv_f += ["--deny-file", args.deny_file] if args.deny_file else []
+        rc, out, err = run_family(argv_f)
+        (out_dir / ("smoke_%s.log" % fam)).write_text(out + (("\n--- stderr ---\n" + err) if err else ""), encoding="utf-8")
+        print("  %-9s exit %d · %d cell(s)" % (fam, rc, len(fam_specs)))
+        if rc != 0:
+            stops[fam] = (err.strip().splitlines() or out.strip().splitlines() or ["the runner stopped with exit %d" % rc])[-1]
+
+    records = read_records(out_dir / "answers.jsonl", args.run_id, qid)
+    reports = build_cell_reports([(s, c) for s, c in pairs if family_of(c) in families], records, stops)
+    stages: dict[str, tuple[list[Check], dict[str, Any]]] = {}
+    with contextlib.ExitStack() as stack:
+        if "judge" in only:
+            stages["judge"] = judge_stage(args.live, out_dir, stack)
+        if args.score:
+            stages["recipes"] = score_stage(args.live, out_dir, stack, pick_answer(records), question=str(question["text"]), qtype=qtype,
+                                            persona=system_text, run_id=args.run_id)
+    projection = project_cost(reports, estimates, args.full_questions, args.full_repetitions)
+    overall = verdict_of([c for r in reports for c in r.checks] + [c for ch, _ in stages.values() for c in ch])
+    print_report(reports, stages, projection, dry=not args.live)
+    (out_dir / "smoke_report.json").write_text(json.dumps({
+        "run_id": args.run_id, "mode": "live" if args.live else "dry", "question_id": qid, "question_type_for_scoring": qtype,
+        "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "verdict": overall,
+        "cells": [r.to_json() for r in reports],
+        "stages": {k: {"verdict": verdict_of(ch), "checks": [{"name": n, "level": lv, "detail": d} for n, lv, d in ch], "data": data}
+                   for k, (ch, data) in stages.items()},
+        "projection": projection}, indent=1, default=str), encoding="utf-8")
+    n_fail = sum(1 for r in reports for _, lv, _ in r.checks if lv == FAIL) + sum(1 for ch, _ in stages.values() for _, lv, _ in ch if lv == FAIL)
+    n_warn = sum(1 for r in reports for _, lv, _ in r.checks if lv == WARN) + sum(1 for ch, _ in stages.values() for _, lv, _ in ch if lv == WARN)
+    print("\nSMOKE RESULT: %s · %d FAIL, %d warn · report %s" % (overall, n_fail, n_warn, out_dir / "smoke_report.json"))
+    return 1 if overall == FAIL else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
