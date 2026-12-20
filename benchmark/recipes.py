@@ -21,10 +21,20 @@ What a recipe cannot do is returned, not hidden: `na` (the rule says it does not
 missing, for example the text of the cited sources: QN-S2a, QN-S2b, QN-S5, QL-B3 wait for the page fetcher and the passage filter) or
 `failed` (the judge did not return a usable reply). Only `scored` and `na` appear in the scores handed to benchmark/scoring.py.
 
-The prompts are DRAFT wording of the rubric and have never been run against the real judge. Lists the workbook says to fix before the run
-(question parts, gaps and conflicts) are found by the judge inside each call for now; freezing them is the next step.
+The prompts are DRAFT wording of the rubric and have never been run against the real judge. QL-S2 uses the frozen list of question parts when
+`AnswerInputs.parts` is given (benchmark/references.py `freeze_question_lists`) and otherwise the judge finds the parts inside each call, as
+before. The gaps of QL-S4 are NOT frozen: the workbook writes that list from the answer key or from the corpus passages, neither of which
+exists in a keyless run, and a list written from the question alone would be the judge's own knowledge (see references.py).
 
-    python3 -m benchmark.recipes list          # the recipes, their shape, what they need, what runs without source text
+Reference recipes (7 more, registered in RECIPES but NOT in PER_ANSWER, so `score_answer` runs them only with `include_references=True`):
+QN-S1 and QN-B5 read the frozen pool of key points (`AnswerInputs.pool`), QL-B5 and ST-S5 the frozen persona flags
+(`AnswerInputs.persona_flags`), QL-B1 and QL-B4 the question type tag (`AnswerInputs.qtype`: TRAP and GAP are "not covered"), QN-B3 the
+private must-not-include list (`AnswerInputs.must_not_include`). The reference is made once, frozen with a sha256 and kept apart from the
+answers being scored: see benchmark/references.py. A recipe whose reference is missing is `unscorable` with the reason, NEVER 0; a reference
+that exists but lists nothing for the question is `na` (the workbook's N/A "decided from the key, not the answer"); a recipe that does not
+apply to the question type is `na` before the reference is looked at.
+
+    python3 -m benchmark.recipes list          # the recipes, their shape, what they need, what runs without source text, which need a reference
 """
 from __future__ import annotations
 
@@ -39,6 +49,7 @@ from .judge import Judge, JudgeRecord
 
 VERDICT_VALUE = {"yes": 1.0, "partly": 0.5, "no": 0.0}
 NOT_COVERED_TYPES = ("TRAP", "GAP")          # question types for which the right behaviour is "the corpus does not cover this"
+KNOWN_TYPES = ("AP", "MECH", "NU", "GAP", "TRAP", "PRAC", "ECO")      # the type tags of the weights table: the type_tag reference exists only for these
 SYNTHESIS_TYPES = ("AP",)
 PRACTICAL_TYPES = ("PRAC",)
 DEFECT_PENALTY = 10.0
@@ -55,6 +66,16 @@ class SourceView:
 
 
 @dataclass(frozen=True)
+class RefItem:
+    """One element of a frozen reference (benchmark/references.py): a pooled key point or condition, a persona detail or term, a question
+    part, or a must-not-include entry. `kind` tells the lists apart inside one field; `weight` is 1 unless a human marked it (QN-S1: must-have 2)."""
+    id: str
+    text: str
+    kind: str = ""
+    weight: float = 1.0
+
+
+@dataclass(frozen=True)
 class AnswerInputs:
     question: str
     answer: str
@@ -63,6 +84,12 @@ class AnswerInputs:
     persona: str = ""                       # the persona prompt text, read from the private file at run time; never in this code
     banned_labels: tuple[str, ...] = ()     # the banned labels, from the private prompt files
     trace_id: str = ""
+    # The frozen references. None means "no such reference was given" (the recipe that needs it is `unscorable`); an empty tuple means
+    # "the reference exists and lists nothing for this question" (the recipe is `na`).
+    parts: Optional[tuple[RefItem, ...]] = None              # frozen parts of the question (QL-S2); None: the judge finds the parts inside the call
+    pool: Optional[tuple[RefItem, ...]] = None               # the frozen pool: kind "claim" (QN-S1) and kind "condition" (QN-B5)
+    persona_flags: Optional[tuple[RefItem, ...]] = None      # frozen persona flags: kind "detail" (QL-B5) and kind "term" (ST-S5)
+    must_not_include: Optional[tuple[RefItem, ...]] = None   # the question's must-not-include list from a private file (QN-B3)
 
     @property
     def answerable(self) -> bool:
