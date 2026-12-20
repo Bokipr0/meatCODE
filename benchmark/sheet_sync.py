@@ -12,6 +12,8 @@ What goes where (three tabs per run, named `<run id>-answers`, `<run id>-lanes` 
               billed, seconds, cost, tokens, flags, trace id. Cells are cut at 49,000 characters (the sheet's limit is 50,000); the full text
               is always in answers.jsonl. Everything is sent as RAW values, so an answer that starts with "=" stays text.
     lanes     one row per lane: planned, answered, failed, left, average seconds, cost, last answer, state; a total row; run id and mode.
+              It shows the CURRENT session: a later session of the same run (for example the three MeatCODE cells, run on another network
+              than the ten model cells) replaces it, while the answers tab keeps every answer of every session, without doubles.
     scores    (D47b) one row per answer and parameter: cell, question id, repetition, parameter, score, verdict (scored / N/A / not scorable /
               judge failed), why there is no score, the judge's note, trace id; then one ST-S6 row per question and cell. It is written ONCE, as
               the last step of `full_run score` (or by `sync`), from scoring/scores.jsonl and consistency.jsonl, so it is complete or absent:
@@ -512,7 +514,8 @@ class SheetPusher:
             self._load_state()
             self.client.ensure_tab(self.answers_tab, ANSWER_HEADER)
             self.client.ensure_tab(self.lanes_tab, LANE_HEADER)
-            self.client.write(self.lanes_tab, self.board.rows(answer_store.now_iso()))
+            self.client.clear_below_header(self.lanes_tab)            # a later session of the same run (the Oracle cells on another network) must not
+            self.client.write(self.lanes_tab, self.board.rows(answer_store.now_iso()))   # leave the earlier session's lane rows underneath
         except SheetError as exc:
             self._stop(exc)
             return False

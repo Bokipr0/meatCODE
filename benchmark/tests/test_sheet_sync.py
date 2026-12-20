@@ -510,6 +510,26 @@ class Pusher(Base):
         row = [r for r in srv.tabs["r1-lanes"] if r and r[0] == "laneA"][0]
         self.assertEqual(row[2:4], [0, 2])
 
+    def test_a_later_session_of_the_same_run_replaces_the_lane_rows_and_adds_to_the_answers(self):
+        """The split run: the ten model cells now, the three MeatCODE cells later (another network). One run folder, one sheet, two sessions."""
+        srv = self.server()
+        run = self.d / "run"
+        first = self.pusher(srv, plan={"laneA": [1, 2], "laneB": [1], "laneC": [1], "laneD": [1]}, run_dir=run)
+        first.start()
+        first.add_answer(rec(1), lane="laneA")
+        first.add_answer(rec(2), lane="laneB")
+        first.close({"lanes": {"laneA": {}, "laneB": {}, "laneC": {}, "laneD": {}}})
+        self.assertEqual([r[0] for r in srv.tabs["r1-lanes"] if r], ["lane", "laneA", "laneB", "laneC", "laneD", "total", "run"])
+        second = self.pusher(srv, plan={"oracle": [1, 2]}, run_dir=run)
+        second.start()
+        second.add_answer(rec(3), lane="oracle")
+        second.add_answer(rec(1), lane="laneA")                          # an answer of the first session that is asked again: not sent twice
+        info = second.close({"lanes": {"oracle": {}}})
+        self.assertEqual([r[0] for r in srv.tabs["r1-lanes"] if r], ["lane", "oracle", "total", "run"])      # nothing left over from session one
+        self.assertEqual(len(srv.tabs["r1-lanes"]), 5)                   # header, oracle, total, blank, run
+        self.assertEqual(sorted(r[3] for r in srv.tabs["r1-answers"][1:]), ["q1", "q2", "q3"])                # every answer of both sessions, once
+        self.assertEqual(info["rows_pushed"], 1)
+
 
 class Sync(Base):
     def make_run(self):
