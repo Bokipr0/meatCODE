@@ -1100,6 +1100,20 @@ class JudgeModelTests(CliCase):
         self.assertEqual([j["model"] for j in cmp["judges"]], [judge_mod.DEFAULT_MODEL, PRO])
         self.assertFalse(cmp["numbers_are_meaningful"])                                          # both were dry runs
 
+    def test_the_table_goes_to_the_sheet_tab_only_when_asked_and_a_sheet_failure_changes_nothing(self):                  # D53
+        run, qf, _ = self.two_runs()
+        a, b = str(run / "probes"), str(run / "probes-deepseek-v4-pro-0813")
+        with mock.patch("benchmark.sheet_sync.push_judge_comparison") as push:
+            self.assertEqual(quiet(["--compare", a, b])[0], 0)                                     # default: off
+            self.assertEqual(push.call_count, 0)
+            self.assertEqual(quiet(["--compare", a, b, "--sheet", "auto"])[0], 0)
+        kw = push.call_args.kwargs
+        self.assertEqual((push.call_args.args, kw["live"], Path(kw["run_dir"]).name), (("auto",), False, "run"))               # two dry runs: "live" is False, so auto writes nothing
+        self.assertEqual(kw["rows"][0], ["judge checkpoint", judge_mod.DEFAULT_MODEL, PRO])
+        self.assertEqual(len(kw["rows"]), len(P.COMPARE_ROWS))
+        with mock.patch("benchmark.sheet_sync.push_judge_comparison", side_effect=AssertionError("must not be reached")):
+            quiet(["--compare", a, b, "--sheet", "off"])
+
     def test_two_reports_on_different_samples_are_not_compared(self):
         run, qf = self.make(cells=3, questions=2, reps=2)
         quiet(self.args(run, qf, "--n", "4", "--defects", "add_flattery", "--seed", "5"))

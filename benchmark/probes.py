@@ -35,6 +35,7 @@ What it does, for a seeded, cell-balanced draw of about --n answers (only status
      The draw is fixed by --seed and --n, so a second run with another model sees the SAME answers; its default out folder is
      <run>/probes-<model>. `--compare FOLDER_A FOLDER_B` prints one table of the two probes.json files side by side: planted-defect
      catch rate, padding effect, order effect, cost, mean seconds a call. It states no winner (D35: no gate; open item 22).
+     With `--sheet auto|on` the same table goes to the tab <run id>-judge-comparison of the live sheet (D53; a display copy).
 
 Dry by default: a fake judge answers every schema with an empty-but-valid reply, so the plumbing runs and the numbers mean nothing.
 --live --confirm-spend calls DeepInfra with the same judge setup as benchmark/score_run.py. Files in the out folder (default
@@ -920,23 +921,30 @@ COMPARE_ROWS = (("judge checkpoint", "model", None), ("answers done", "answers_d
                 ("judge calls (not ok)", None, None), ("cost, USD", "cost_usd", 2), ("mean seconds a call", "mean_seconds_per_call", 1))
 
 
-def format_comparison(cmp: dict[str, Any]) -> str:
+def comparison_rows(cmp: dict[str, Any]) -> list[list[Any]]:
+    """The table as rows of [measure, judge A, judge B]: what the console prints and what the sheet tab receives (D53)."""
     a, b = cmp["judges"]
-    L = ["%s · %d answers, the same in both runs%s" % ("LIVE" if cmp["numbers_are_meaningful"] else "DRY RUN (a fake judge, the numbers mean nothing)", cmp["answers"], "")]
-    L.append("\n%-58s %-38s %-38s" % ("", "A", "B"))
+    rows: list[list[Any]] = []
     for label, key, digits in COMPARE_ROWS:
         if key:
-            cells = [_f(s[key], digits) if digits is not None else _f(s[key]) for s in (a, b)]
+            rows.append([label] + [_f(s[key], digits) if digits is not None else _f(s[key]) for s in (a, b)])
         elif label.startswith("order: all"):
-            cells = ["%d / %d / %d" % (s["order_all_three_agree"], s["order_two_of_three"], s["order_no_majority"]) for s in (a, b)]
+            rows.append([label] + ["%d / %d / %d" % (s["order_all_three_agree"], s["order_two_of_three"], s["order_no_majority"]) for s in (a, b)])
         else:
-            cells = ["%d (%d)" % (s["calls"], s["calls_not_ok"]) for s in (a, b)]
-        L.append("%-58s %-38s %-38s" % (label, cells[0][:38], cells[1][:38]))
+            rows.append([label] + ["%d (%d)" % (s["calls"], s["calls_not_ok"]) for s in (a, b)])
+    return rows
+
+
+def format_comparison(cmp: dict[str, Any]) -> str:
+    L = ["%s · %d answers, the same in both runs" % ("LIVE" if cmp["numbers_are_meaningful"] else "DRY RUN (a fake judge, the numbers mean nothing)", cmp["answers"])]
+    L.append("\n%-58s %-38s %-38s" % ("", "A", "B"))
+    for label, x, y in comparison_rows(cmp):
+        L.append("%-58s %-38s %-38s" % (label, x[:38], y[:38]))
     L.append("\n" + cmp["how_to_read"])
     return "\n".join(L)
 
 
-def compare_main(folder_a: str, folder_b: str) -> int:
+def compare_main(folder_a: str, folder_b: str, sheet_mode: str = "off") -> int:
     try:
         reps = [json.loads((Path(f) / "probes.json").read_text(encoding="utf-8")) for f in (folder_a, folder_b)]
         cmp = compare_reports(*reps)
@@ -948,6 +956,9 @@ def compare_main(folder_a: str, folder_b: str) -> int:
     _refuse_public_out(out.parent)
     out.write_text(json.dumps(cmp, indent=1, default=str), encoding="utf-8")
     print("\nwritten to %s" % out)
+    if sheet_mode != "off":                                   # D53: a display copy in the live sheet; a failure there costs nothing
+        from . import sheet_sync
+        sheet_sync.push_judge_comparison(sheet_mode, live=bool(cmp["numbers_are_meaningful"]), run_dir=Path(folder_a).parent, rows=comparison_rows(cmp))
     return 0
 
 
@@ -974,6 +985,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--answers", help="a run folder (with answers.jsonl) or an answers.jsonl file")
     ap.add_argument("--questions", help="private JSONL of {id, text, class or types}")
     ap.add_argument("--judge-model", help="judge checkpoint, owner/Name (default: %s). The draw does not depend on it, so two models see the same answers; the default out folder becomes <run>/probes-<model>" % judge_mod.DEFAULT_MODEL)
+    ap.add_argument("--sheet", choices=("auto", "on", "off"), default="off", help="with --compare: also push the table to the tab <run id>-judge-comparison of the live Google Sheet "
+                    "(D53; auto = only for two live runs when BENCHMARK_SHEET_ID is set; a failure there changes nothing)")
     ap.add_argument("--compare", nargs=2, metavar=("FOLDER_A", "FOLDER_B"), help="print the table of two finished probes folders side by side (planted-defect catch rate, padding, order, cost, seconds a call) and stop")
     ap.add_argument("--n", type=int, default=DEFAULT_N, help="about this many answers (default %d)" % DEFAULT_N)
     ap.add_argument("--seed", type=int, default=DEFAULT_SEED)
@@ -993,7 +1006,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = ap.parse_args(argv)
 
     if args.compare:
-        return compare_main(*args.compare)
+        return compare_main(*args.compare, sheet_mode=args.sheet)
     if not args.answers or not args.questions:
         sys.stderr.write("--answers and --questions are required (unless --compare).\n")
         return 2
