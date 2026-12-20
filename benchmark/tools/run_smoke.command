@@ -1,5 +1,5 @@
 #!/bin/bash
-# Last updated: 2026-12-20 14:47 UTC · Claude (Sonnet 5.5, advisory) · NEW: double-click launcher of the live smoke test (D39: Lior starts it himself); contains no secret
+# Last updated: 2026-12-20 14:55 UTC · Claude (Sonnet 5.5, advisory) · --mode together (all lanes at once, about 15 minutes) · earlier 2026-12-20 14:47 UTC · Claude (Sonnet 5.5, advisory) · NEW: double-click launcher of the live smoke test (D39: Lior starts it himself); contains no secret
 # ============================================================================
 # run_smoke.command: the live smoke test, ONE question on EVERY adapter, then the judge, then the scoring recipes on one real answer.
 # Costs about 2 USD and takes about 15 minutes (all six lanes at once, exactly like the full run, then the judge stage; `--mode together`: one lane that fails
