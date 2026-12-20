@@ -30,7 +30,7 @@ import threading
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Optional, Union
+from typing import Any, Callable, Iterable, Optional, Union
 
 ANSWERS_FILE = "answers.jsonl"
 LANES_FILE = "lanes.jsonl"
@@ -72,20 +72,20 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def latest_rows(rows: Iterable[dict[str, Any]], keep_cells: Optional[Iterable[str]] = None) -> list[dict[str, Any]]:
-    """One row per trace id: the LAST line written for it (a re-asked answer replaces the failed one), except that a finished answer
-    (ok, refusal) is final: a stray later failed line never undoes it, so nothing that was paid for is asked or paid for twice. Order of
-    first appearance. Rows without a trace id are dropped (the runner always writes one). `keep_cells` limits the result to those cell ids."""
+def latest_rows(rows: Iterable[dict[str, Any]], keep_cells: Optional[Iterable[str]] = None,
+                key: Optional[Callable[[dict[str, Any]], Any]] = None) -> list[dict[str, Any]]:
+    """One row per answer: the LAST line written for it wins (a re-asked answer replaces the failed one; a good answer followed by a later
+    failed line is shown as failed, so the anomaly is seen and not hidden). Order of first appearance. The answer is identified by its trace
+    id unless `key` says otherwise (run_check: cell, question, repetition; smoke: the cell). Rows whose key is empty are dropped (the runner
+    always writes a trace id). `keep_cells` limits the result to those cell ids."""
     keep = set(keep_cells) if keep_cells is not None else None
-    seen: dict[str, dict[str, Any]] = {}
+    keyf = key or (lambda r: r.get("trace_id"))
+    seen: dict[Any, dict[str, Any]] = {}
     for r in rows:
-        key = r.get("trace_id")
-        if not key or (keep is not None and r.get("cell_id") not in keep):
+        k = keyf(r)
+        if k in (None, "") or (keep is not None and r.get("cell_id") not in keep):
             continue
-        old = seen.get(str(key))
-        if old is not None and old.get("status") in DONE_STATUSES and r.get("status") not in DONE_STATUSES:
-            continue
-        seen[str(key)] = r
+        seen[k] = r
     return list(seen.values())
 
 
@@ -146,7 +146,8 @@ class AnswerStore:
         return latest_rows(self.rows(), keep_cells)
 
     def done_trace_ids(self) -> set[str]:
-        return {str(r.get("trace_id")) for r in self.latest() if r.get("status") in DONE_STATUSES}
+        """Trace ids with a finished line (ok, refusal) ANYWHERE in the file: such an answer is never asked, or paid for, again."""
+        return {str(r.get("trace_id")) for r in self.rows() if r.get("status") in DONE_STATUSES and r.get("trace_id")}
 
     def get(self, trace_id: str) -> Optional[dict[str, Any]]:
         for r in reversed(self.rows()):

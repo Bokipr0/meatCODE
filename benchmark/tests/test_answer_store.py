@@ -96,14 +96,20 @@ class Reading(Case):
             self.store.append(rec(tid, status=st))
         self.assertEqual(self.store.done_trace_ids(), {"a", "b"})
 
-    def test_a_failed_line_after_an_ok_line_does_not_undo_it(self):
-        # the runner never asks a finished answer again; if a stray failed line follows, the finished answer stays final
+    def test_a_failed_line_after_an_ok_line_shows_as_failed_but_the_answer_is_never_asked_again(self):
+        # the file's last line is the state (run_check calls a good answer overwritten by a failure a hole), but an answer with a finished
+        # line anywhere is never asked, or paid for, twice
         self.store.append(rec("a", status="ok", text="paid for"))
         self.store.append(rec("a", status="failed", text=""))
+        self.assertEqual(self.store.latest()[0]["status"], "failed")
         self.assertEqual(self.store.done_trace_ids(), {"a"})
-        self.assertEqual(self.store.latest()[0]["answer_text"], "paid for")
-        self.store.append(rec("a", status="ok", text="a second finished line"))   # two finished lines: the later one is the state
-        self.assertEqual(self.store.latest()[0]["answer_text"], "a second finished line")
+
+    def test_latest_rows_takes_a_key_and_a_cell_filter_and_drops_rows_without_one(self):
+        rows = [rec("a", cell="c1"), rec("a", cell="c1", text="again"), rec("b", cell="c2"), {"status": "ok", "cell_id": "c3"}]
+        self.assertEqual([r["trace_id"] for r in store_mod.latest_rows(rows)], ["a", "b"])
+        self.assertEqual([r["trace_id"] for r in store_mod.latest_rows(rows, keep_cells=["c2"])], ["b"])
+        self.assertEqual({r["cell_id"] for r in store_mod.latest_rows(rows, key=lambda r: r.get("cell_id"))}, {"c1", "c2", "c3"})
+        self.assertEqual(store_mod.latest_rows([], key=lambda r: 1), [])
 
     def test_groups_are_ordered_by_repetition(self):
         for rep in (3, 1, 2):

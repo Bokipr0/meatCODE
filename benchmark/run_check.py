@@ -74,8 +74,9 @@ def plan_keys(cell_ids: Iterable[str], question_ids: Iterable[str], repetitions:
 
 
 def latest_by_key(rows: list[dict[str, Any]]) -> dict[tuple[str, str, int], dict[str, Any]]:
-    return {(str(rec.get("cell_id")), str(rec.get("question_id")), int(rec.get("repetition") or 1)): rec
-            for rec in latest_rows(rows)}                                  # a re-run: the last line wins; a finished answer is final
+    def key(rec: dict[str, Any]) -> tuple[str, str, int]:
+        return (str(rec.get("cell_id")), str(rec.get("question_id")), int(rec.get("repetition") or 1))
+    return {key(rec): rec for rec in latest_rows(rows, key=key)}        # a re-run: the last line wins
 
 
 def _fmt_keys(keys: list[tuple[str, str, int]], limit: int = 6) -> str:
