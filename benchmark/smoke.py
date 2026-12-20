@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 10:45 UTC · Claude (Sonnet 5.5, advisory) · NEW: the smoke test Lior asked for before the full run: ONE question on EVERY adapter (Anthropic, OpenAI, Google, the three MeatCODE Oracle cells), then the judge (DeepInfra, effort comparison) and, with --score, the recipes on one real answer
+# Last updated: 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: the smoke test Lior asked for before the full run: ONE question on EVERY adapter (Anthropic, OpenAI, Google, the three MeatCODE Oracle cells), then the judge (DeepInfra, effort comparison) and, with --score, the recipes on one real answer
 """Smoke test before the full run (Lior, 20 Dec 2026): ONE question on EVERY adapter.
 
     python3 -m benchmark.smoke                                    # dry run: fake servers, no key, no network, no cost

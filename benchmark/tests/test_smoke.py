@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 11:05 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
+# Last updated: 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_smoke.py   (from anywhere)"""
 import contextlib
 import io
