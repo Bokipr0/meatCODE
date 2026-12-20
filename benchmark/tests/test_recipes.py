@@ -402,6 +402,11 @@ class PooledPointRecipeTests(unittest.TestCase):
                        {"QN-S1": items(("a", "yes"), ("b", "partly"), ("c", "no"))})
         self.assertEqual(plain.score, 50.0)                                                    # unmarked: every weight is 1
 
+    def test_a_pool_whose_points_all_weigh_nothing_is_na_not_a_crash(self):
+        zero = refs(("a", "A.", "claim", 0.0), ("b", "B.", "claim", 0.0))
+        res, _ = run("QN-S1", inputs(pool=zero), {"QN-S1": items(("a", "yes"), ("b", "yes"))})
+        self.assertEqual((res.status, res.score), ("na", None))
+
     def test_a_point_the_judge_skipped_counts_zero_and_an_id_not_shown_is_ignored(self):
         res, _ = run("QN-S1", inputs(pool=POOL), {"QN-S1": items(("k1", "yes"), ("k99", "yes"))})
         self.assertEqual(res.score, 50.0)                                                      # k1 is half of the weight 4
@@ -479,6 +484,25 @@ class PersonaFlagRecipeTests(unittest.TestCase):
         res, _ = run("ST-S5", inputs(answer="The word notes alone is not the term note.", persona_flags=refs(("t1", "note", "term"), ("t2", "MC", "term"))),
                      {"ST-S5": items(("t1", "yes"))})
         self.assertEqual(res.score, 50.0)                                                      # 'note' appears as a whole word once; 'notes' does not count
+
+    def test_ql_b5_reads_only_details_and_st_s5_only_terms(self):
+        details_only = refs(("d1", "Detail one of the person.", "detail"))
+        res, judge = run("QL-B5", inputs(persona_flags=details_only), {"QL-B5": items(("uses_detail", "yes"), ("labelled_as_context", "yes"))})
+        self.assertEqual((res.status, res.score), ("scored", 100.0))                           # a reference with details and no term still scores QL-B5
+        self.assertEqual(len(judge.calls), 2)
+        self.assertEqual(run("ST-S5", inputs(answer="Nothing flagged shows.", persona_flags=details_only), {})[0].status, "na")
+        terms_only = refs(("t1", "blood note", "term"))
+        res, judge = run("ST-S5", inputs(answer="The blood note is used.", persona_flags=terms_only), {"ST-S5": items(("t1", "yes"))})
+        self.assertEqual((res.status, res.score), ("scored", 100.0))
+        self.assertEqual(run("QL-B5", inputs(persona_flags=terms_only), {})[0].status, "na")
+
+    def test_st_s5_a_flagged_term_inside_another_word_is_not_a_use(self):
+        flags = refs(("t1", "note", "term"))
+        res, judge = run("ST-S5", inputs(answer="We denote it so; see the notebook and the footnotes.", persona_flags=flags), {})
+        self.assertEqual((res.status, res.score, judge.calls), ("scored", 0.0, []))            # no whole-word 'note': nothing for the judge to read
+        res, judge = run("ST-S5", inputs(answer="The (NOTE) is cited.", persona_flags=flags), {"ST-S5": items(("t1", "yes"))})
+        self.assertEqual(res.score, 100.0)                                                     # case ignored, punctuation is a boundary
+        self.assertEqual(len(judge.calls), 2)
 
     def test_st_s5_floor_none_used_and_nothing_flagged(self):
         flags = refs(("t1", "blood note", "term"), ("t2", "MC", "term"))

@@ -219,6 +219,16 @@ class FreezeTests(Case):
         other[0] = F.PoolAnswer(other[0].cell, other[0].text + " More.", 1)
         self.assertFalse(F.pool_matches_answers(built.doc, other))
 
+    def test_a_pool_built_from_extra_repetitions_hashes_only_the_answers_it_used(self):
+        many = pool_answers(reps=3)
+        built = F.build_pool(good_pool_judge(), question_id="q1", question=QUESTION, answers=many)
+        self.assertEqual(built.doc["answers_sha256"], F.answers_digest(pool_answers()))
+        self.assertTrue(F.pool_matches_answers(built.doc, many))
+        later = [F.PoolAnswer(x.cell, x.text + " Changed.", x.repetition) if x.repetition == 3 else x for x in many]
+        self.assertTrue(F.pool_matches_answers(built.doc, later))                             # a repetition the pool never read cannot invalidate it
+        used = [F.PoolAnswer(x.cell, x.text + " Changed.", x.repetition) if x.repetition == 1 else x for x in many]
+        self.assertFalse(F.pool_matches_answers(built.doc, used))
+
     def test_a_second_build_into_a_folder_that_holds_the_file_stops_before_any_judge_call(self):
         self.pool(out_dir=self.d)
         judge = good_pool_judge()
@@ -241,6 +251,12 @@ class ShuffleBlindTests(Case):
         self.assertGreater(len(orders), 3)                                                    # the seed changes the order
         other_q = F.shuffled_labels(a, "seed-a", "q2")
         self.assertEqual(sorted(x.cell for _, x in other_q), CELLS)
+
+    def test_the_same_seed_gives_another_order_for_another_question(self):
+        many = [F.PoolAnswer("cell-%02d" % i, "Answer %d." % i, 1) for i in range(10)]
+        orders = {tuple(x.cell for _, x in F.shuffled_labels(many, "seed-a", "q%d" % n)) for n in range(6)}
+        self.assertGreater(len(orders), 1)                                                    # the question id is part of the shuffle key
+        self.assertEqual(F.shuffled_labels(many, "seed-a", "q1"), F.shuffled_labels(many, "seed-a", "q1"))
 
     def test_the_points_reach_the_merge_in_the_shuffled_order_not_in_the_cells_own_order(self):
         built, _ = self.pool(seed="pool-1")
@@ -653,6 +669,23 @@ class PersonaFlagTests(Case):
         for c in judge.calls:
             self.assertEqual(check_schema(flags_handler({"order": "forward"}), c["schema"]), [])
         self.assertIs(judge.calls[0]["answer_text"], PERSONA)                                 # the quote is checked against the persona text
+
+    def test_a_term_agrees_by_its_text_and_a_detail_by_its_quote(self):
+        def first(kw):
+            return {"items": [{"id": "f1", "kind": "term", "text": "blood note", "quote": "I call the roasty smell the blood note."},
+                              {"id": "f2", "kind": "detail", "text": "Works with pea protein.", "quote": "My matrix is pea protein."}]}
+        def second(kw):
+            return {"items": [{"id": "g1", "kind": "term", "text": "blood note", "quote": "I work at pilot scale with a 2 kg batch."},
+                              {"id": "g2", "kind": "detail", "text": "The matrix is pea protein.", "quote": "My matrix is pea protein."}]}
+        built, _ = self.build(ScriptJudge({"REF-persona-flags": first, ("REF-persona-flags", 2): second}))
+        self.assertEqual([(i["kind"], i["text"]) for i in built.doc["items"]], [("term", "blood note"), ("detail", "Works with pea protein.")])
+        self.assertEqual(built.doc["checks"]["agreement"]["disagreement"], 0.0)               # same term text: one flag, whatever each pass quoted
+
+        def other_term(kw):
+            return {"items": [{"id": "g1", "kind": "term", "text": "pea protein", "quote": "I call the roasty smell the blood note."}]}
+        built, _ = self.build(ScriptJudge({"REF-persona-flags": first, ("REF-persona-flags", 2): other_term}))
+        self.assertEqual(built.doc["items"], [])                                              # two different terms are two flags even with one quote
+        self.assertEqual(built.doc["checks"]["agreement"]["disagreement"], 1.0)
 
     def test_flags_become_ref_items(self):
         built, _ = self.build()
