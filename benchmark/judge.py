@@ -14,8 +14,9 @@ What is here:
     record, a raw file or an error text. Retries 429 and 5xx with a back-off, never a 401 or a bad request.
   * `Judge.call`: one request, one `JudgeRecord` (status ok | invalid | truncated | failed), raw request and reply kept in the run's
     raw folder (they hold answer texts and keys: private, `data/` is git-ignored).
-  * `check_schema`, `check_quotes`, `agreement`, `run_two_passes`: the code-side checks. Pass 2 shows the items in reversed order,
-    so even if temperature is ignored the second pass is a real order-swap and test-retest, not a repeat of the same call.
+  * `check_schema`, `check_quotes`, `agreement`, `agreement_many`, `run_passes`: the code-side checks. D51: THREE passes: forward, reversed, a seeded
+    shuffle, so even if temperature is ignored each pass is a real order change and test-retest, not a repeat of the same call; a reply that is
+    invalid or cut off is asked again once with a larger token budget (the first attempt is kept in the record).
   * `python3 -m benchmark.judge smoke`: one tiny synthetic request (dry by default against a fake local server; `--live
     --confirm-spend` calls DeepInfra once and costs a fraction of a cent).
 
@@ -31,6 +32,7 @@ import hashlib
 import http.client
 import json
 import os
+import random
 import re
 import sys
 import tempfile
@@ -511,12 +513,41 @@ def _error_text(text: str) -> str:
         return text[:200].replace("\n", " ")
 
 
+def seeded_shuffle(items: list[Any], seed: str) -> list[Any]:
+    """A shuffle that a rerun repeats exactly (the seed is run id + answer id + recipe, built by the caller). With three items or more it is
+    neither the original order nor the reversed one (those are passes 1 and 2); with fewer there is nothing to shuffle beyond them."""
+    items = list(items)
+    if len(items) < 3:
+        return items
+    reverse = items[::-1]
+    for k in range(50):
+        pick = items[:]
+        random.Random(sha256_text("%s|%d" % (seed, k))).shuffle(pick)
+        if pick != items and pick != reverse:
+            return pick
+    return items[1:] + items[:1]                    # cannot happen for a fair shuffle; a rotation is still a different order
+
+
+def run_passes(judge: Judge, *, build: Callable[[str], tuple[str, str]], schema: dict[str, Any], run_id: str,
+               answer_trace_id: str, recipe: str, answer_text: Optional[str] = None, schema_name: str = "verdicts",
+               quote_opts: Optional[dict[str, Any]] = None, agree_opts: Optional[dict[str, Any]] = None,
+               orders: tuple[str, ...] = ORDERS) -> tuple[list[JudgeRecord], Optional[dict[str, Any]]]:
+    """D51: every pass in `orders` (default: forward, reversed, shuffled); `build(order)` returns the system and user text. -> (the records,
+    the agreement of the ok passes, or None when fewer than two are ok)."""
+    recs = []
+    for n, order in enumerate(orders, 1):
+        system, user = build(order)
+        recs.append(judge.call(run_id=run_id, answer_trace_id=answer_trace_id, recipe=recipe, pass_no=n, system=system, user=user,
+                               schema=schema, schema_name=schema_name, answer_text=answer_text, order=order, quote_opts=quote_opts))
+    ok = [r.verdicts for r in recs if r.status == "ok" and r.verdicts is not None]
+    return recs, (agreement_many(ok, **(agree_opts or {})) if len(ok) >= 2 else None)    # type: ignore[arg-type]
+
+
 def run_two_passes(judge: Judge, *, build: Callable[[str], tuple[str, str]], schema: dict[str, Any], run_id: str,
                    answer_trace_id: str, recipe: str, answer_text: Optional[str] = None, schema_name: str = "verdicts",
                    quote_opts: Optional[dict[str, Any]] = None, agree_opts: Optional[dict[str, Any]] = None
                    ) -> tuple[JudgeRecord, JudgeRecord, Optional[dict[str, Any]]]:
-    """Pass 1 shows the items forward, pass 2 reversed (`build(order)` returns the system and user text). The agreement is
-    computed only when both passes are ok."""
+    """The two-pass form of D18, kept for the old tests and the old records: pass 1 forward, pass 2 reversed. D51 replaced it by `run_passes`."""
     recs = []
     for n, order in ((1, "forward"), (2, "reversed")):
         system, user = build(order)
@@ -542,8 +573,8 @@ KEYPOINT_SYSTEM = (
     '{"items": [{"id": "...", "verdict": "yes|partly|no", "quote": "..."}]}, one entry per key point, in the order shown.')
 
 
-def keypoint_prompt(answer: str, points: list[tuple[str, str]], order: str = "forward") -> tuple[str, str]:
-    shown = list(reversed(points)) if order == "reversed" else list(points)
+def keypoint_prompt(answer: str, points: list[tuple[str, str]], order: str = "forward", seed: str = "") -> tuple[str, str]:
+    shown = list(reversed(points)) if order == "reversed" else seeded_shuffle(points, seed) if order == "shuffled" else list(points)
     lines = "\n".join("KEY POINT %s: %s" % (pid, text) for pid, text in shown)
     return KEYPOINT_SYSTEM, "ANSWER:\n%s\n\nKEY POINTS:\n%s\n" % (answer.strip(), lines)
 
