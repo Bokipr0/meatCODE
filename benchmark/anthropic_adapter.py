@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: citations carry answer_start/answer_end · earlier 2026-12-20 16:30 UTC · Claude (Sonnet 5.5, advisory) · D50: a text-block citation now carries its span (claim_text, start and end) so cite_view can place the marker · earlier 2026-12-19 UTC · new: Anthropic adapter (Sonnet 5.5 / Opus 5.5 with the vendor's own web search) for the model arm
+# Last updated: 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool is the default · earlier 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: citations carry answer_start/answer_end · earlier 2026-12-20 16:30 UTC · Claude (Sonnet 5.5, advisory) · D50: a text-block citation now carries its span (claim_text, start and end) so cite_view can place the marker · earlier 2026-12-19 UTC · new: Anthropic adapter (Sonnet 5.5 / Opus 5.5 with the vendor's own web search) for the model arm
 """Anthropic adapter for the model arm (D21: each model on its OWN web search, no Oracle, no corpus).
 
 Settings follow D23 (19 Dec 2026): cap 5 searches, one user_location country on every vendor, everything
@@ -11,8 +11,11 @@ index over it. Parsing works on plain dicts, so a saved raw file can be re-parse
 
 VERIFY in the 5-answer pilot (not stated on the vendor pages read on 17-19 Dec 2026):
   * the search tool together with adaptive thinking and an explicit effort on both models;
-  * tool version: web_search_20260318 (default here) vs web_search_20250305, and what dynamic filtering
-    (allowed_callers default = code execution) changes in the number of searches, cost and visible results;
+  * tool version: DECIDED by Lior on 20 Dec 2026 (D56): web_search_20250305 (default here, no dynamic filtering). The newer
+    web_search_20260318 (dynamic filtering through code execution) sent NO structured citations on any of four answers in smoke
+    test 2 and lists only some results; the older tool sent 10 on each of two answers. The older tool has been seen live on the LOW
+    cells only; the HIGH cells are checked by tools/run_oldtool_high.command before the full run. `allowed_callers` has no meaning
+    on the older tool (it has no code-execution caller): leave it unset there;
   * how many searches the model runs on its own and whether max_uses ends the turn when it is hit.
 """
 from __future__ import annotations
@@ -46,11 +49,11 @@ RETRYABLE_STATUS = (408, 409, 429, 500, 502, 503, 504, 529)
 class AnthropicCell:
     model: str
     level: str
-    tool_version: str = "web_search_20260318"
+    tool_version: str = "web_search_20250305"  # D56: the older tool; the newer web_search_20260318 sends no structured citations
     max_uses: int = 5
     country: str = "US"        # same country on every vendor; OpenAI falls back to the US if omitted
     max_tokens: int = 16000    # thinking counts against it; a truncation is logged as an infrastructure failure
-    allowed_callers: Optional[tuple] = None  # None = vendor default; ("direct",) switches dynamic filtering off
+    allowed_callers: Optional[tuple] = None  # None = vendor default; only for web_search_20260318: ("direct",) switches dynamic filtering off
     max_continuations: int = 4  # pause_turn resumes allowed per answer
     max_attempts: int = 3
 
@@ -65,6 +68,8 @@ class AnthropicCell:
             raise ValueError(f"unknown effort level {self.level!r}; known: {LEVELS}")
         if self.max_uses < 1:
             raise ValueError("max_uses must be at least 1")
+        if self.allowed_callers is not None and self.tool_version == "web_search_20250305":
+            raise ValueError("allowed_callers belongs to the dynamic-filtering tool (web_search_20260318); the older tool has no code-execution caller")
 
 
 def build_request(cell: AnthropicCell, question_text: str, system_text: Optional[str] = None) -> dict[str, Any]:

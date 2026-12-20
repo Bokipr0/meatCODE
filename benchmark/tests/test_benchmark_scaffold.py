@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 22:53 UTC · Claude (Sonnet 5.5, advisory) · plan and record tests for repetitions (D33) · earlier 2026-12-19: tests for the benchmark runner scaffold (no network, no cost)
+# Last updated: 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool pinned · earlier 2026-12-19 22:53 UTC · Claude (Sonnet 5.5, advisory) · plan and record tests for repetitions (D33) · earlier 2026-12-19: tests for the benchmark runner scaffold (no network, no cost)
 """Run:  python3 tests/test_benchmark_scaffold.py   (from the repo root or anywhere)"""
 import json
 import sys
@@ -33,21 +33,31 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(req["output_config"], {"effort": "high"})
         self.assertEqual(req["system"], "persona")
         tool = req["tools"][0]
-        self.assertEqual(tool["type"], "web_search_20260318")
+        self.assertEqual(tool["type"], "web_search_20250305")  # D56
         self.assertEqual(tool["max_uses"], 5)
         self.assertEqual(tool["user_location"], {"type": "approximate", "country": "US"})
         self.assertNotIn("allowed_callers", tool)
+        self.assertEqual(settings_for(CELL)["tool_version"], "web_search_20250305")
         for banned in ("temperature", "top_p", "top_k", "thinking", "tool_choice", "fallbacks", "betas", "metadata"):
             self.assertNotIn(banned, req)
         self.assertEqual(settings_for(CELL)["fallback_model"], "none")
 
     def test_direct_only_and_no_system(self):
-        c = AnthropicCell(model="claude-opus-5-5", level="low", allowed_callers=("direct",), max_uses=3, country="IL")
+        c = AnthropicCell(model="claude-opus-5-5", level="low", tool_version="web_search_20260318", allowed_callers=("direct",),
+                          max_uses=3, country="IL")
         req = build_request(c, "Q?")
         self.assertNotIn("system", req)
+        self.assertEqual(req["tools"][0]["type"], "web_search_20260318")
         self.assertEqual(req["tools"][0]["allowed_callers"], ["direct"])
         self.assertEqual(req["tools"][0]["max_uses"], 3)
         self.assertEqual(req["tools"][0]["user_location"]["country"], "IL")
+
+    def test_the_older_tool_is_the_default_and_takes_no_allowed_callers(self):
+        # D56: web_search_20250305 for every Anthropic cell; allowed_callers is a dynamic-filtering setting
+        self.assertEqual(AnthropicCell(model="claude-opus-5-5", level="low").tool_version, "web_search_20250305")
+        self.assertEqual(parse_cells("sonnet-5-5:high,opus-5-5:low", "web_search_20250305", False, 5, "US")[0].tool_version, "web_search_20250305")
+        with self.assertRaises(ValueError):
+            build_request(AnthropicCell(model="claude-opus-5-5", level="low", allowed_callers=("direct",)), "Q?")
 
     def test_bad_cells_are_rejected(self):
         with self.assertRaises(ValueError):
