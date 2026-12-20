@@ -18,11 +18,8 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from . import judge as judge_mod
-from .anthropic_adapter import AnthropicCell
 from .fakes import FakeDeepInfraServer
-from .google_adapter import GoogleCell
 from .lanes import ORACLE_LANE, lane_layout
-from .openai_adapter import OpenAICell
 from .redact import redact
 from .vendor_http import VendorError
 
@@ -144,6 +141,3 @@ def check_lanes(cells: list[Any], *, live: bool, stack: contextlib.ExitStack, ju
         out.append(check_judge(live, stack=stack))
     return out
 
-
-def lane_cell_kinds(cell: Any) -> str:                                    # for tests and messages
-    return "anthropic" if isinstance(cell, AnthropicCell) else "openai" if isinstance(cell, OpenAICell) else "google" if isinstance(cell, GoogleCell) else "oracle"
