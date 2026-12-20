@@ -310,13 +310,18 @@ class ReferenceWiringTests(Case):
         self.assertEqual(set(res["reference_hashes"]), {"sample-q1", "sample-q2"})
         self.assertEqual(set(res["reference_hashes"]["sample-q1"]), {"pooled_points", "persona_flags", "question_lists"})   # no must-not list for an answerable question
         self.assertIn("must_not_include", res["reference_hashes"]["sample-q2"])
-        self.assertEqual(res["summary"]["references_available"], res["references"])
+        self.assertEqual(sorted(res["summary"]["references_available"]), sorted(res["references"]))
         self.assertNotIn(MARKER, json.dumps(res) + out)
-        scored = {(r["question_id"], p) for r in self.lines(run / "scoring" / "scores.jsonl") for p, v in (r.get("params") or {}).items() if v.get("status") == "scored"} \
-            if "params" in self.lines(run / "scoring" / "scores.jsonl")[0] else set()
-        if scored:
-            self.assertIn(("sample-q1", "QN-S1"), scored)
-            self.assertIn(("sample-q2", "QN-B3"), scored)
+        rows = self.lines(run / "scoring" / "scores.jsonl")
+        by_q = {}
+        for r in rows:
+            by_q.setdefault(r["question_id"], []).append(r)
+        for r in by_q["sample-q1"]:                                                        # answerable: key points and persona flags exist, so they are scored
+            self.assertIsNotNone(r["scores"]["QN-S1"])
+            self.assertIsNotNone(r["scores"]["QL-B5"])
+        for r in by_q["sample-q2"]:                                                        # trap: the private must-not list exists, so QN-B3 is scored
+            self.assertIsNotNone(r["scores"]["QN-B3"])
+            self.assertNotIn("QN-B3", r["unscorable"])
 
     def test_without_the_directory_nothing_changes_and_no_hashes_are_written(self):
         run, q, w = self.make_run(reps=1)
@@ -364,7 +369,12 @@ class ReferenceWiringTests(Case):
         res = self.results(run)
         self.assertEqual(res["references"], ["type_tag", "persona_flags"])
         self.assertNotIn("pooled_points", res["references"])
-        self.assertIn("QN-S1", res["stats"]["unscorable"] if isinstance(res["stats"].get("unscorable"), dict) else json.dumps(res["stats"]))
+        rows = self.lines(run / "scoring" / "scores.jsonl")
+        for r in (r for r in rows if r["question_id"] == "sample-q1"):
+            self.assertIsNone(r["scores"].get("QN-S1"))                                    # a missing reference is never a zero
+            self.assertIn("QN-S1", r["unscorable"])
+            self.assertIsNotNone(r["scores"]["QL-B5"])
+
 
 
 if __name__ == "__main__":
