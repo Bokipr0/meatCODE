@@ -281,6 +281,21 @@ class StoreStageTests(Case):
         (out / "run.json").write_text(json.dumps(rec), encoding="utf-8")
         self.assertEqual(self.level(self.run_store(out)[0], "run record"), smoke.WARN)
 
+    def test_the_live_sheet_check_passes_when_every_answer_was_sent_and_only_warns_when_not(self):
+        out, _, _ = self.dry()
+        checks = self.run_store(out)[0]
+        self.assertNotIn("live sheet", [n for n, _, _ in checks])                     # no sheet in the run: no line about it
+        rec = json.loads((out / "run.json").read_text(encoding="utf-8"))
+        for sheet, want in (({"rows_pushed": 13, "rows_pending": 0, "stopped": ""}, smoke.PASS),
+                            ({"rows_pushed": 9, "rows_pending": 4, "stopped": ""}, smoke.WARN),
+                            ({"rows_pushed": 13, "rows_pending": 0, "stopped": "server"}, smoke.WARN),
+                            ({"rows_pushed": 5, "rows_pending": 0, "stopped": ""}, smoke.WARN)):
+            rec["sessions"][-1]["sheet"] = sheet
+            (out / "run.json").write_text(json.dumps(rec), encoding="utf-8")
+            checks = self.run_store(out)[0]
+            self.assertEqual(self.level(checks, "live sheet"), want, sheet)
+        self.assertEqual({lv for n, lv, _ in checks if n != "live sheet"}, {smoke.PASS})   # a gap in the view never fails the answers
+
     def test_project_time_uses_the_measured_latencies_and_compares_with_the_limit(self):
         cells = self.cells()
         reports = [smoke.CellReport(c.cell, "x", [], {"latency_s": 30.0}) for c in cells]

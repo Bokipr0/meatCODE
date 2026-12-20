@@ -284,8 +284,16 @@ def store_stage(out_dir: Path, run_id: str, qid: str, cells: list[Any], split_or
         rec = json.loads((out_dir / answer_store.RUN_FILE).read_text(encoding="utf-8"))
         done = bool(rec.get("sessions") and rec["sessions"][-1].get("finished_at"))
     except (OSError, ValueError):
-        done = False
+        done, rec = False, {}
     checks.append(("run record", PASS if done else WARN, "run.json has a finished session" if done else "run.json is missing or the last session has not finished"))
+    sheets = [x["sheet"] for x in (rec.get("sessions") or []) if isinstance(x, dict) and x.get("sheet")]
+    if sheets:                                                # D45: the live sheet is a view, so a gap in it is a WARN, never a FAIL
+        sent, left = sum(int(x.get("rows_pushed") or 0) for x in sheets), sum(int(x.get("rows_pending") or 0) for x in sheets)
+        stopped = [str(x.get("stopped")) for x in sheets if x.get("stopped")]
+        full = not stopped and not left and sent >= len(mine)
+        checks.append(("live sheet", PASS if full else WARN, "%d row(s) sent for %d answer(s)" % (sent, len(mine)) if full else
+                       "%d row(s) sent, %d waiting for %d answer(s)%s: send the rest with python3 -m benchmark.sheet_sync sync <run folder>" % (
+                           sent, left, len(mine), " (stopped: %s)" % ", ".join(stopped) if stopped else "")))
     by_lane: dict[str, dict[str, Any]] = {}
     for r in mine:
         e = events.get(str(r.get("trace_id"))) or {}
