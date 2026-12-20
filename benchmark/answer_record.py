@@ -90,6 +90,8 @@ class Citation:
     claim_text: str = ""   # the span of the ANSWER the citation is attached to (start_index to end_index): OpenAI and Google give the span, Anthropic the whole text block (D50)
     start_index: int = -1
     end_index: int = -1
+    answer_start: int = -1  # D50: where the cited span begins in answer_text, in characters; -1 = unknown (a record written before this field existed)
+    answer_end: int = -1    # where it ends; -2 = the span is not in the answer text (narration before the last search). cite_view puts its marker here
 
 
 @dataclass

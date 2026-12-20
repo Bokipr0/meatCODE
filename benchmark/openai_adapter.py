@@ -34,6 +34,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from . import cite_view
 from .answer_record import (AnswerRecord, Citation, SearchQuery, Source, cell_id, doi_from_url, domain_of, sha256_text,
                             trace_id_for, trace_seed)
 from .vendor_http import VendorError, VendorHTTP, error_text
@@ -135,6 +136,7 @@ def parse_response(resp: dict[str, Any]) -> dict[str, Any]:
     sources: list[Source] = []
     citations: list[Citation] = []
     texts: list[tuple[int, str]] = []
+    text_keys: list[int] = []
     block_types: Counter = Counter()
     errors: list[str] = []
     seen_urls: set[str] = set()
@@ -177,6 +179,7 @@ def parse_response(resp: dict[str, Any]) -> dict[str, Any]:
                 if bt == "output_text":
                     text = str(block.get("text", ""))
                     texts.append((pos, text))
+                    text_keys.append(pos * 100 + j)
                     for a in block.get("annotations") or []:
                         if isinstance(a, dict) and a.get("type") == "url_citation":
                             s, e = int(a.get("start_index", -1)), int(a.get("end_index", -1))
@@ -193,6 +196,7 @@ def parse_response(resp: dict[str, Any]) -> dict[str, Any]:
 
     answer = "".join(tx for p, tx in texts if p > last_search_pos)
     pre = "".join(tx for p, tx in texts if p < last_search_pos)
+    cite_view.assign_offsets([(p, k, tx) for (p, tx), k in zip(texts, text_keys)], last_search_pos, citations, whole_block=False)    # D50
     u = resp.get("usage") or {}
     usage = {"input_tokens": int(u.get("input_tokens") or 0), "output_tokens": int(u.get("output_tokens") or 0),
              "cached_input_tokens": int((u.get("input_tokens_details") or {}).get("cached_tokens") or 0),

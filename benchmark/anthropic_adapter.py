@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from . import cite_view
 from .answer_record import (AnswerRecord, Citation, SearchQuery, Source, cell_id, doi_from_url,
                             domain_of, sha256_text, trace_id_for, trace_seed)
 
@@ -174,6 +175,7 @@ def parse_segments(segments: list[dict[str, Any]]) -> dict[str, Any]:
 
     answer = "".join(t for pos, t in texts if pos > last_result_pos)
     pre = "".join(t for pos, t in texts if pos < last_result_pos)
+    cite_view.assign_offsets([(pos, pos, t) for pos, t in texts], last_result_pos, citations, whole_block=True)     # D50: where each citation sits in the answer
 
     usage = {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
     billed: Optional[int] = None

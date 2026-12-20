@@ -26,6 +26,28 @@ from . import recipes
 MAX_CLAIM = 600     # the adapters keep at most this many characters of a cited span (claim_text); the indices still give the true length
 
 
+def assign_offsets(blocks: list[tuple[int, int, str]], last_pos: int, citations: list[Any], whole_block: bool) -> None:
+    """Called by the adapters while they parse an answer. `blocks` = [(position in the response, the key a citation names in block_index, the block's
+    text)] in order; the answer is the text of the blocks after `last_pos` (the last search), in order. Sets answer_start and answer_end of each
+    citation (characters of the answer text): Anthropic cites the WHOLE block (`whole_block`; an empty block puts its citation at the end of the
+    text before it), Google and OpenAI give a span inside the block (start_index and end_index, already in characters). A citation whose block is
+    not in the answer gets answer_end -2."""
+    base: dict[int, int] = {}
+    length: dict[int, int] = {}
+    acc = 0
+    for pos, key, text in blocks:
+        if pos > last_pos:
+            base[key], length[key] = acc, len(text)
+            acc += len(text)
+    for c in citations:
+        if c.block_index not in base:
+            c.answer_start, c.answer_end = -2, -2
+        elif whole_block:
+            c.answer_start, c.answer_end = base[c.block_index], base[c.block_index] + length[c.block_index]
+        elif 0 <= c.start_index <= c.end_index:
+            c.answer_start, c.answer_end = base[c.block_index] + c.start_index, base[c.block_index] + c.end_index
+
+
 def _sources_by_url(rec: dict[str, Any]) -> dict[str, int]:
     """normalised url -> 1-based position in the record's source list (the id score_run.source_views gives it); first one wins."""
     out: dict[str, int] = {}
@@ -43,9 +65,11 @@ def _groups(citations: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for c in citations:
         if not isinstance(c, dict):
             continue
-        key = (c.get("block_index", -1), c.get("start_index", -1), c.get("end_index", -1), c.get("claim_text") or "")
+        key = (c.get("block_index", -1), c.get("start_index", -1), c.get("end_index", -1), c.get("claim_text") or "",
+               c.get("answer_start", -1), c.get("answer_end", -1))
         if key not in by:
-            by[key] = {"claim": str(c.get("claim_text") or ""), "start": int(c.get("start_index", -1)), "end": int(c.get("end_index", -1)), "urls": []}
+            by[key] = {"claim": str(c.get("claim_text") or ""), "start": int(c.get("start_index", -1)), "end": int(c.get("end_index", -1)),
+                       "a_start": int(c.get("answer_start", -1)), "a_end": int(c.get("answer_end", -1)), "urls": []}
             order.append(key)
         url = str(c.get("url") or "")
         if url and url not in [u for u, _ in by[key]["urls"]]:
@@ -61,6 +85,13 @@ def _place(text: str, groups: list[dict[str, Any]]) -> tuple[list[tuple[int, int
     missing, cursor = 0, 0
     for g in groups:
         claim = g["claim"]
+        a0, a1 = g["a_start"], g["a_end"]
+        if a1 == -2:
+            missing += 1                   # the adapter says the span is not in the answer
+            continue
+        if 0 <= a0 <= a1 <= len(text) and text[a0:a1][:len(claim)] == claim[:len(text[a0:a1])]:
+            placed.append((a0, a1, g))     # exact: the adapter wrote where the span is (an empty block's citation ends the text before it)
+            continue
         if not claim:
             missing += 1
             continue
@@ -88,7 +119,7 @@ def marked(rec: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     text = str(rec.get("answer_text") or "")
     citations = rec.get("citations") or []
     inline = len(recipes.citations_in(text))
-    rep: dict[str, Any] = {"structured": len(citations), "spans": 0, "markers": 0, "link_form": 0, "not_in_answer": 0, "mid_word_cuts": 0, "inline": inline,
+    rep: dict[str, Any] = {"structured": len(citations), "spans": 0, "markers": 0, "link_form": 0, "not_in_answer": 0, "mid_word_cuts": 0, "in_text": 0, "inline": inline,
                            "retrieved": len(rec.get("sources") or []), "cited_sources": 0, "form": "none", "notes": []}
     if rec.get("arm") == "meatcode" or not citations or not text:
         rep["form"] = "inline" if inline else "none"
@@ -104,9 +135,13 @@ def marked(rec: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     inside = 0
     for start, end, g in placed:
         inside += _inside_word(text, start) or _inside_word(text, end)
+        linked = {m[4:] for m in recipes.citations_in(text[start:end]) if m.startswith("url:")}      # OpenAI's cited span IS the link the model wrote
         for url, title in g["urls"]:
-            at.setdefault(end, []).append((url, title))
             cited.add(recipes._norm_url(url))
+            if recipes._norm_url(url) in linked:
+                rep["in_text"] += 1                 # the text already carries this citation as a link: no second marker
+                continue
+            at.setdefault(end, []).append((url, title))
     rep["cited_sources"] = len(cited)
     rep["mid_word_cuts"] = inside
     if len(placed) >= 3 and inside * 4 > len(placed):
@@ -137,9 +172,9 @@ def marked(rec: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         out = out[:ins] + " " + mark + (" " if tail and tail[0].isalnum() else "") + out[ins:]
         rep["markers"] += 1 if nums else 0
         rep["link_form"] += 1 if links else 0
-    rep["form"] = ("both" if inline else "structured") if (rep["markers"] or rep["link_form"]) else ("inline" if inline else "none")
-    if inline and (rep["markers"] or rep["link_form"]):
-        rep["notes"].append("the answer holds its own citations as well as the vendor's: a number the model wrote itself may not match the source list")
+    rep["form"] = ("both" if inline else "structured") if (rep["markers"] or rep["link_form"]) else ("inline" if (inline or rep["in_text"]) else "none")
+    if (rep["markers"] or rep["link_form"]) and any(not m.startswith("url:") for m in recipes.citations_in(text)):
+        rep["notes"].append("the answer holds [n] markers of its own as well as the vendor's: a number the model wrote itself may not match the source list")
     if rep["not_in_answer"]:
         rep["notes"].append("%d cited span(s) are not in the answer text (narration before the last search): no marker" % rep["not_in_answer"])
     return out, rep
