@@ -397,7 +397,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                  f"searches {rec.search_count_logged}/{rec.search_count_billed if rec.search_count_billed is not None else '?'}")
         print(f"  {c.cell:<38} {q['id']:<12} r{rep} {rec.status:<9} {found} · "
               f"${rec.cost_usd.get('total', 0.0):.3f} · {rec.latency_s:.1f}s"
-              f"{(' · CUT OFF, asked once more' if rec.asks < 2 else ' · CUT OFF again: it counts as the answer, marked truncated') if rec.status == 'truncated' else ''}"
+              f"{(' · CUT OFF, asked once more' if ask_log.may_re_ask(rec.trace_id) else ' · CUT OFF again: it counts as the answer, marked truncated') if rec.status == 'truncated' else ''}"
               f"{' · LEAK ' + str(len(rec.leak_flags)) if rec.leak_flags else ''}"
               f"{' · ' + '; '.join(rec.notes) if rec.notes else ''}"
               f"{' · ERRORS: ' + '; '.join(rec.errors) if rec.errors else ''}{again}")
