@@ -335,9 +335,17 @@ class ReferenceStageTests(Case):
         self.assertIn("no references (--no-references: the keyless core only)", out)
         self.assertIn("assumed 23 calls", out)                                                         # the keyless core: no reference recipes, no references to build
         self.assertNotIn("building the references", out)
+        ns = full_run.build_parser().parse_args(self.args("plan"))
+        setup = full_run.Setup(ns)
+        keyless = full_run.estimates(setup.cells, 2, 2, setup.judge_model, references=False)
+        self.assertIn("judge about $%.2f" % keyless["judge_usd"], out)
+        self.assertIn("total about $%.2f" % keyless["total_usd"], out)                                 # the total of the keyless core: no reference calls in it
         rc, out, err = run(self.args("plan"))
         self.assertIn("assumed 30 calls", out)
         self.assertIn("building the references", out)
+        full = full_run.estimates(setup.cells, 2, 2, setup.judge_model, references=True)
+        self.assertIn("total about $%.2f" % full["total_usd"], out)
+        self.assertGreater(full["total_usd"], keyless["total_usd"])
 
     def test_all_runs_the_stages_in_order_and_the_score_uses_the_frozen_references(self):
         rc, out, err = run(self.args("all", "--must-not-include", self.mni()))
