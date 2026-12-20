@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · tests for the citation-form check · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
+# Last updated: 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · tests of the judge-cost projection · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · tests for the citation-form check · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_smoke.py   (from anywhere)"""
 import contextlib
 import io
@@ -124,6 +124,22 @@ class CheckRecordTests(Case):
         self.assertEqual(smoke.verdict_of([("a", smoke.WARN, ""), ("b", smoke.FAIL, "")]), smoke.FAIL)
 
 
+class JudgeProjectionTests(Case):
+    def test_the_judge_cost_of_the_full_run_is_the_one_answer_times_the_answers_and_is_set_against_the_old_figure(self):
+        def proj(per, answers=195):
+            return smoke.project_judge_cost({"judge_cost_usd": per, "judge_calls": 23, "judge_tokens_in": 70000, "judge_tokens_out": 6000}, answers)
+        p = proj(0.01)
+        self.assertEqual((p["judge_usd_full_run"], p["judge_calls_one_answer"], p["answers"], p["old_estimate_usd"]), (1.95, 23, 195, 7.0))
+        self.assertEqual(proj(0.01)["against_old_estimate"], "below")                 # $1.95 against $7
+        self.assertEqual(proj(0.03)["against_old_estimate"], "about the same")        # $5.85
+        self.assertEqual(proj(0.05)["against_old_estimate"], "about the same")        # $9.75: 1.39 times
+        self.assertEqual(proj(0.06)["against_old_estimate"], "above")                 # $11.70: 1.67 times
+        self.assertEqual(proj(0.08)["against_old_estimate"], "much above")            # $15.60: 2.2 times
+        self.assertEqual(proj(0.0)["judge_usd_full_run"], 0.0)
+        self.assertEqual(smoke.project_judge_cost({}, 195)["judge_usd_full_run"], 0.0)
+        self.assertEqual(proj(0.01, answers=10)["judge_usd_full_run"], 0.1)
+
+
 class HelperTests(Case):
     def test_redact_hides_key_like_text_and_keeps_ordinary_text(self):
         text = "Bearer abcdef123456 and sk-proj-AbCd123456 and AIzaSyA1234567890 and 0123456789abcdef0123456789abcdef01 but a plain sentence stays"
@@ -200,6 +216,12 @@ class MainTests(Case):
         self.assertEqual(set(report["stages"]), {"judge", "recipes"})
         self.assertEqual(report["stages"]["recipes"]["data"]["cell_scored"].split(":")[0], "models")
         self.assertEqual(report["projection"]["full_run_answers"], 195)
+        jp = report["projection"]["judge"]                                           # the judge cost of the full run, from the one scored answer
+        self.assertGreater(jp["judge_calls_one_answer"], 15)
+        self.assertEqual(jp["answers"], 195)
+        self.assertAlmostEqual(jp["judge_usd_full_run"], round(jp["judge_usd_one_answer"] * 195, 2), places=2)
+        self.assertEqual(jp["old_estimate_usd"], 7.0)
+        self.assertIn("Judge cost projected from the one scored answer (DRY RUN", stdout)
         for text in (json.dumps(report), stdout):
             self.assertNotIn(MARKER, text)
         self.assertEqual(len((out / "answers.jsonl").read_text(encoding="utf-8").splitlines()), 13)
