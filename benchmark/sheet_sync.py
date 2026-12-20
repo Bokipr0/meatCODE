@@ -658,6 +658,11 @@ def check(env: Optional[dict[str, str]] = None, sleep: Callable[[float], None] =
         return "FAIL", "sheet", exc.message
 
 
+def _run_id(rows: list[dict[str, Any]], run_dir: Path) -> str:
+    """The run id the tabs are named after: the one in the answers, else the folder's name (all three tabs of a run use the same)."""
+    return str(rows[0].get("run_id")) if rows else Path(run_dir).name
+
+
 def sync_run(client: SheetClient, run_dir: Path, questions: Optional[dict[str, str]] = None) -> dict[str, int]:
     """Rebuild the answers tab of a run from answers.jsonl (the latest line of every answer), then record what was sent. Safe to run any time."""
     run_dir = Path(run_dir)
@@ -683,6 +688,59 @@ def sync_run(client: SheetClient, run_dir: Path, questions: Optional[dict[str, s
     except OSError:
         pass
     return {"rows": len(items)}
+
+
+def sync_scores(client: SheetClient, run_dir: Path, scoring_dir: Optional[Path] = None) -> dict[str, Any]:
+    """D47b: (re)fill the `<run id>-scores` tab from the run's scoring/scores.jsonl and consistency.jsonl: the tab is created if needed, cleared below
+    its header and refilled, so a second call never doubles a row. Nothing scored yet: no tab is created and `rows` is 0. Safe to run any time."""
+    run_dir = Path(run_dir)
+    src = Path(scoring_dir) if scoring_dir else run_dir / "scoring"
+    items = score_rows(answer_store.read_jsonl(src / "scores.jsonl"), answer_store.read_jsonl(src / "consistency.jsonl"))
+    if not items:
+        return {"rows": 0, "tab": ""}
+    tab = tab_name(_run_id(answer_store.latest_rows(answer_store.read_jsonl(answer_store.answers_path(run_dir))), run_dir), "scores")
+    client.ensure_tab(tab, SCORE_HEADER)
+    client.clear_below_header(tab)
+    for chunk in chunks_by_size(items):
+        client.append(tab, [row for _, row in chunk])
+    return {"rows": len(items), "tab": tab}
+
+
+def push_scores(mode: str, *, live: bool, run_dir: Path, complete: bool = True, say: Callable[[str], None] = print,
+                env: Optional[dict[str, str]] = None, sleep: Callable[[float], None] = time.sleep) -> Optional[dict[str, Any]]:
+    """The last step of the score stage (D47b). `off` -> None. `auto` -> only for a live run with a sheet configured (a dry run never writes to the
+    real sheet). `on` -> also for a dry run, and a missing sheet id is reported. Never raises and never changes the result of the stage: the
+    scores are already in scoring/*.jsonl, so a sheet that does not work is said once, in words, with the command that sends them later.
+    `complete=False` (scoring stopped at its spend cap) fills nothing: a half-scored tab would show pooled and consistency parameters that are
+    still missing. -> the counts and a reason code (also written to run.json as `sheet_scores`; never the id, the key path or a score), or None."""
+    if mode == "off" or (mode == "auto" and not live):
+        return None
+    run_dir = Path(run_dir)
+    info: dict[str, Any] = {"scores_tab": "", "rows_sent": 0, "stopped": ""}
+    try:
+        cfg = config_from_env(env)
+        if cfg is None:
+            if mode == "on":
+                raise SheetError("config", "--sheet on needs %s (the sheet's id or address) in the environment." % ENV_ID)
+            return None
+        if not complete:
+            info["stopped"] = "incomplete"
+            say("  scores tab not filled: scoring stopped before it was complete. Run the score stage again, then it is filled "
+                "(or send what exists with: python3 -m benchmark.sheet_sync sync <run folder> --only scores).")
+        else:
+            done = sync_scores(SheetClient(cfg, ServiceAccountAuth(cfg), sleep=sleep), run_dir)
+            info.update(scores_tab=done["tab"], rows_sent=done["rows"])
+            say("  scores tab: %d row(s) sent to the live sheet" % done["rows"] if done["rows"] else "  scores tab: nothing to send (no scored answer yet)")
+    except SheetError as exc:
+        info["stopped"] = exc.kind
+        say("  SCORES TAB NOT FILLED (%s): %s The scores are safe in scoring/scores.jsonl; once the sheet works, send them with: "
+            "python3 -m benchmark.sheet_sync sync <run folder> --only scores" % (exc.kind, exc.message))
+    info["at"] = answer_store.now_iso()
+    try:
+        answer_store.AnswerStore(run_dir).update_run_record(sheet_scores=info)
+    except Exception:                                      # the record is a courtesy; the tab and the scores files are what matter
+        pass
+    return info
 
 
 def _read_questions(path: Optional[str]) -> dict[str, str]:
@@ -711,9 +769,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p_check = sub.add_parser("check", help="free: is the key accepted and the sheet reachable?")
     p_check.add_argument("--keys-file", help="read %s and %s from this file (default: the environment)" % (ENV_ID, ENV_KEY_FILE))
-    p_sync = sub.add_parser("sync", help="rebuild the answers tab of a run from its answers.jsonl")
+    p_sync = sub.add_parser("sync", help="rebuild the answers tab of a run from its answers.jsonl, and its scores tab from scoring/ when there are scores")
     p_sync.add_argument("run", help="the run folder (data/benchmark/runs/<run id>) or its answers.jsonl")
     p_sync.add_argument("--questions", help="the private questions file: adds the question text column")
+    p_sync.add_argument("--only", choices=("answers", "scores"), help="rebuild just that tab (default: the answers tab, and the scores tab if the run has scores)")
     p_sync.add_argument("--keys-file")
     args = ap.parse_args(argv)
     env = _env_from_keys_file(args.keys_file) if args.keys_file else None
@@ -727,11 +786,20 @@ def main(argv: Optional[list[str]] = None) -> int:
             print("STOPPED: %s is not set." % ENV_ID)
             return 2
         run = Path(args.run)
-        done = sync_run(SheetClient(cfg, ServiceAccountAuth(cfg)), run.parent if run.is_file() else run, _read_questions(args.questions))
+        folder = run.parent if run.is_file() else run
+        client = SheetClient(cfg, ServiceAccountAuth(cfg))
+        if args.only != "scores":
+            print("sent %d row(s) to the answers tab" % sync_run(client, folder, _read_questions(args.questions))["rows"])
+        if args.only != "answers":
+            sent = sync_scores(client, folder)["rows"]
+            if sent:
+                print("sent %d row(s) to the scores tab" % sent)
+            elif args.only == "scores":
+                print("STOPPED: no scores found (scoring/scores.jsonl in the run folder is missing or empty).")
+                return 1
     except SheetError as exc:
         print("STOPPED (%s): %s" % (exc.kind, exc.message))
         return 1
-    print("sent %d row(s) to the answers tab" % done["rows"])
     return 0
 
 
