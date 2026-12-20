@@ -15,6 +15,9 @@ the server first (version, health, graph) and writes the result to oracle_prefli
 
 Questions are read from a PRIVATE file outside git (one JSON object per line: {"id": "...", "text": "..."}).
 Output goes to data/benchmark/runs/<run_id>/ (answers.jsonl, raw/). `data/` is git-ignored.
+--lanes (D43): `1` (default here) asks one answer after another in the plan's order; `auto` runs one sequential LANE per provider and model at the same
+time (Sonnet, Opus, OpenAI, each Gemini model, and ONE lane for all three MeatCODE cells), `N` the same with at most N lanes at once. See benchmark/lanes.py.
+Every answer is written by one writer to answers.jsonl (benchmark/answer_store.py); lanes.jsonl and run.json say which lane ran what and when.
 --repetitions N (default 1) runs N complete rounds: a round is every (question x cell) pair once, so round 2 starts only when
 round 1 is done; every answer is its own request in a blank chat (D25). Within a round the order of pairs is shuffled with
 the run id and the round number as seed so that vendor drift hits every cell alike. The repetition number is stored in every
@@ -33,13 +36,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from . import google_adapter, judge as judge_mod, openai_adapter
+from . import answer_store, google_adapter, judge as judge_mod, lanes as lanes_mod, openai_adapter
 from .anthropic_adapter import ARM, VENDOR, AnthropicCell, AnthropicSearchAdapter, cost_usd, settings_for
 from .fakes import FakeAnthropicClient, FakeGoogleServer, FakeOpenAIServer, FakeOracleServer, sample_message
 from .google_adapter import GoogleAdapter, GoogleCell
 from .openai_adapter import OpenAIAdapter, OpenAICell
 from .vendor_http import VendorError
 from .leak_check import check_record, load_deny
+from .redact import redact
 from .oracle_adapter import ARM as ORACLE_ARM, DEFAULT_ENV_FILE, KINDS as ORACLE_KINDS, VENDOR as ORACLE_VENDOR
 from .oracle_adapter import OracleAdapter, OracleCell, OracleClient, OracleError, load_run_env
 from .oracle_adapter import preflight as oracle_preflight
@@ -162,6 +166,44 @@ def env_report(cells: list[Any], *, langfuse: bool, judge: bool, oracle_env: Pat
     return out
 
 
+def parse_lanes(value: Any) -> tuple[bool, Optional[int]]:
+    """--lanes -> (serial, max_parallel). `1`: one answer after another in the plan's order (the old behaviour). `auto` or `0`: one lane per
+    provider and model, all at once. `N` (2 or more): the lanes, at most N at a time."""
+    v = str(value).strip().lower()
+    if v in ("auto", "0", ""):
+        return False, None
+    n = int(v)
+    if n < 1:
+        raise ValueError("--lanes takes auto, 1 or a number of lanes")
+    return (n == 1), (None if n == 1 else n)
+
+
+def build_vendor_clients(cells: list[Any], live: bool, stack: contextlib.ExitStack) -> tuple[Any, dict[str, Any]]:
+    """-> (the Anthropic client or None, {"openai": client, "google": client}) for the cells given: the real ones for a live run (keys read from the
+    environment, never printed), the loopback fakes for a dry run. Raises VendorError with the missing name. Used by the answers stage and by connect.py."""
+    client: Any = None
+    if any(isinstance(c, AnthropicCell) for c in cells):
+        if live:
+            key = os.environ.get("ANTHROPIC_API_KEY")
+            if not key:
+                raise VendorError("ANTHROPIC_API_KEY is not set in the environment (use a dedicated benchmark key).")
+            import anthropic  # imported only for live runs
+            client = anthropic.Anthropic(api_key=key, max_retries=0, timeout=900.0)
+        else:
+            client = FakeAnthropicClient(factory=sample_message)
+    http_clients: dict[str, Any] = {}
+    for kind, adapter_mod, fake_cls, cls in (("openai", openai_adapter, FakeOpenAIServer, OpenAICell),
+                                              ("google", google_adapter, FakeGoogleServer, GoogleCell)):
+        if not any(isinstance(c, cls) for c in cells):
+            continue
+        if live:
+            http_clients[kind] = adapter_mod.make_client(adapter_mod.api_key_from_env())
+        else:
+            fake = stack.enter_context(fake_cls())
+            http_clients[kind] = adapter_mod.make_client(fake.key, fake.url)
+    return client, http_clients
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run-id", default=datetime.now(timezone.utc).strftime("bm-pilot-%Y%m%d-%H%M"))
@@ -185,7 +227,22 @@ def main(argv: Optional[list[str]] = None) -> int:
                     help="list the environment variable NAMES this run needs (cells, the judge, Langfuse) and which are missing; no value is printed")
     ap.add_argument("--oracle-env", default=str(DEFAULT_ENV_FILE),
                     help="run file of the local Oracle (address and token), written by tools/run_oracle_local.command")
+    ap.add_argument("--lanes", default="1", help="1 = one answer after another (default); auto = one lane per provider and model, all at once; "
+                    "N = the lanes, at most N at a time (D43)")
+    ap.add_argument("--max-cost", type=float, default=None, help="USD spend cap of the answers: no lane starts a new answer once it is reached "
+                    "(answers in flight finish, at most one per lane)")
+    ap.add_argument("--breaker", type=int, default=lanes_mod.DEFAULT_BREAKER, help="a lane stops after this many failed answers in a row")
+    ap.add_argument("--retry-cooldown", type=float, default=lanes_mod.DEFAULT_COOLDOWN_S,
+                    help="seconds a vendor lane waits before it asks its failed answers once more (never on the Oracle lane)")
     args = ap.parse_args(argv)
+    try:
+        serial, max_parallel = parse_lanes(args.lanes)
+    except ValueError:
+        sys.stderr.write("--lanes takes auto, 1 or a number of lanes (2 or more).\n")
+        return 2
+    if args.max_cost is not None and args.max_cost <= 0:
+        sys.stderr.write("--max-cost must be above zero.\n")
+        return 2
 
     if args.live and not args.confirm_spend:
         sys.stderr.write("Refusing to call the live API without --confirm-spend.\n")
@@ -230,30 +287,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     tracer = build_tracer(out_dir, use_langfuse=not args.no_langfuse and args.live, text_policy=args.text_policy)
 
     stack = contextlib.ExitStack()
-    model_cells = [c for c in cells if isinstance(c, AnthropicCell)]
     oracle_cells = [c for c in cells if isinstance(c, OracleCell)]
-    client: Any = None
-    if model_cells:
-        if args.live:
-            key = os.environ.get("ANTHROPIC_API_KEY")
-            if not key:
-                sys.stderr.write("ANTHROPIC_API_KEY is not set in the environment (use a dedicated benchmark key).\n")
-                return 2
-            import anthropic  # imported only for live runs
-            client = anthropic.Anthropic(api_key=key, max_retries=0, timeout=900.0)
-        else:
-            client = FakeAnthropicClient(factory=sample_message)
-    http_clients: dict[str, Any] = {}
     try:
-        for kind, adapter_mod, fake_cls, cls in (("openai", openai_adapter, FakeOpenAIServer, OpenAICell),
-                                                  ("google", google_adapter, FakeGoogleServer, GoogleCell)):
-            if not any(isinstance(c, cls) for c in cells):
-                continue
-            if args.live:
-                http_clients[kind] = adapter_mod.make_client(adapter_mod.api_key_from_env())
-            else:
-                fake = stack.enter_context(fake_cls())
-                http_clients[kind] = adapter_mod.make_client(fake.key, fake.url)
+        client, http_clients = build_vendor_clients(cells, args.live, stack)
     except VendorError as exc:
         sys.stderr.write(f"STOPPED: {exc}\n")
         return 2
@@ -293,31 +329,72 @@ def main(argv: Optional[list[str]] = None) -> int:
           f"{args.repetitions} repetitions = {full}) · estimate about ${est:.2f} · out {out_dir}")
 
     deny = load_deny(args.deny_file)
-    spent = 0.0
-    for q, c, rep in plan:
-        ad = adapters[c.cell]
-        mine = isinstance(c, OracleCell)
+    store: answer_store.AnswerStore = tracer.sink.store
+    lane_plan = lanes_mod.split(plan, serial=serial)
+    budget = lanes_mod.Budget(args.max_cost)
+    store.update_run_record(run_id=args.run_id, mode="live" if args.live else "dry", session={
+        "started_at": answer_store.now_iso(), "answers_planned": len(plan), "concurrency": "one after another" if serial else "lanes",
+        "lanes": {lane: len(tasks) for lane, tasks in lane_plan.items()}, "max_parallel_lanes": max_parallel, "spend_cap_usd": args.max_cost,
+        "note": "" if serial else "latencies were measured with the lanes running at the same time"})
+    if plan:
+        print("  %s: %s" % ("one lane, one answer after another" if serial else "lanes at the same time" + (f" (at most {max_parallel})" if max_parallel else ""),
+                            " · ".join(f"{lane} {len(tasks)}" for lane, tasks in lane_plan.items())))
+
+    def execute(task: lanes_mod.Task) -> Any:                 # runs on a lane thread: only the adapter call, nothing is written here
+        q, c, rep = task
+        return adapters[c.cell].answer(run_id=args.run_id, question_id=q["id"], question_text=q["text"], system_text=system_text, repetition=rep)
+
+    def deliver(out: lanes_mod.Outcome) -> None:              # runs on this thread only: the one writer of answers.jsonl, lanes.jsonl and the screen
+        q, c, rep = out.task
+        rec, mine = out.record, isinstance(c, OracleCell)
+        again = " · second try after a cool-down" if out.pass_no > 1 else ""
+        if rec is None:
+            store.append_lane_event({"lane": out.lane, "cell_id": c.cell, "question_id": q["id"], "repetition": rep, "pass": out.pass_no,
+                                     "started_at": out.started_at, "wall_s": out.wall_s, "status": "not run", "error": out.error})
+            print(f"  {c.cell:<38} {q['id']:<12} r{rep} NOT RUN · {out.error}{again}")
+            return
         arm, vendor = arm_vendor(c)
         ctx = AnswerContext(run_id=args.run_id, cell=c.cell, arm=arm, vendor=vendor,
-                            model=c.model, level=c.level, question_id=q["id"], trace_id=ad.trace_id(args.run_id, q["id"], rep), repetition=rep,
+                            model=c.model, level=c.level, question_id=q["id"], trace_id=rec.trace_id, repetition=rep,
                             settings=settings_of(c),
                             question_text=q["text"], system_text=system_text or "")
         with tracer.answer(ctx) as handle:
-            rec = ad.answer(run_id=args.run_id, question_id=q["id"], question_text=q["text"], system_text=system_text, repetition=rep)
             if not mine:                                    # the leak check asks whether a model's web search reached our own site
                 rec.leak_flags = check_record(rec, deny)
             handle.finish(rec)
-        spent += rec.cost_usd.get("total", 0.0)
+        store.append_lane_event({"trace_id": rec.trace_id, "lane": out.lane, "cell_id": c.cell, "question_id": q["id"], "repetition": rep,
+                                 "pass": out.pass_no, "started_at": out.started_at, "wall_s": out.wall_s, "status": rec.status})
         found = (f"sources {len(rec.sources)}" if mine else
                  f"searches {rec.search_count_logged}/{rec.search_count_billed if rec.search_count_billed is not None else '?'}")
         print(f"  {c.cell:<38} {q['id']:<12} r{rep} {rec.status:<9} {found} · "
               f"${rec.cost_usd.get('total', 0.0):.3f} · {rec.latency_s:.1f}s"
               f"{' · LEAK ' + str(len(rec.leak_flags)) if rec.leak_flags else ''}"
               f"{' · ' + '; '.join(rec.notes) if rec.notes else ''}"
-              f"{' · ERRORS: ' + '; '.join(rec.errors) if rec.errors else ''}")
-    tracer.close()
-    stack.close()
-    print(f"done · recorded cost ${spent:.2f} · {out_dir / 'answers.jsonl'}")
+              f"{' · ERRORS: ' + '; '.join(rec.errors) if rec.errors else ''}{again}")
+
+    try:
+        summary = lanes_mod.run_lanes(lane_plan, execute=execute, deliver=deliver, max_parallel=max_parallel, budget=budget, breaker=args.breaker,
+                                      cooldown_s=args.retry_cooldown, scrub=redact)
+    finally:
+        tracer.close()
+        stack.close()
+    stopped = [lane for lane, st in summary["lanes"].items() if st["tripped"]]
+    if not serial or stopped or summary["budget_stopped"]:
+        print("  lane summary (wall %s):" % lanes_mod.fmt_duration(summary["wall_s"]))
+        for lane, st in summary["lanes"].items():
+            print("    %-30s planned %3d · answered %3d · failed %d · not started %d · %s%s" % (
+                lane, st["planned"], st["delivered"] - st["retried"], st["failed"], st["skipped"], lanes_mod.fmt_duration(st["wall_s"]),
+                " · STOPPED after %d failed answers in a row" % args.breaker if st["tripped"] else ""))
+    if summary["budget_stopped"]:
+        print(f"  STOPPED by the spend cap of ${args.max_cost:.2f} (spent ${budget.spent:.2f}); run the answers stage again to ask the rest.")
+    store.update_run_record(finish_session={"finished_at": answer_store.now_iso(), "wall_s": summary["wall_s"], "spent_usd": round(budget.spent, 4),
+                                            "lane_results": summary["lanes"], "interrupted": summary["interrupted"],
+                                            "budget_stopped": summary["budget_stopped"], "crashes": summary["crashes"]})
+    print(f"done · recorded cost ${budget.spent:.2f} · {out_dir / 'answers.jsonl'}")
+    if summary["interrupted"]:
+        return 130
+    if stopped or summary["budget_stopped"] or summary["crashes"]:
+        return 3
     return 0
 
 
