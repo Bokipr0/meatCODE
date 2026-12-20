@@ -546,10 +546,21 @@ def _compact_agreement(a: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
             "one_only": len(a.get("units_in_one_pass_only") or []), "score_difference": a.get("score_difference")}
 
 
-def _score(judge: Any, inp: recipes.AnswerInputs, params: Sequence[str], run_id: str, sink: list[Any]) -> dict[str, dict[str, Any]]:
+class _Tap:
+    """Wraps the judge and keeps every record it returns, so the calls (and their cost) of an answer are counted even when a later
+    step of the same answer raises."""
+
+    def __init__(self, judge: Any, sink: list[Any]):
+        self.judge, self.sink = judge, sink
+
+    def call(self, **kw: Any) -> Any:
+        rec = self.judge.call(**kw)
+        self.sink.append(rec)
+        return rec
+
+
+def _score(judge: Any, inp: recipes.AnswerInputs, params: Sequence[str], run_id: str) -> dict[str, dict[str, Any]]:
     res = recipes.score_answer(judge, inp, run_id=run_id, params=list(params))
-    for r in res.results:
-        sink.extend(r.judge_records)
     return {r.param: {"status": _status(r.status), "score": r.score, "agreement": _compact_agreement(r.agreement)} for r in res.results}
 
 
@@ -566,8 +577,9 @@ def run_unit(judge: Any, rec: dict[str, Any], inp: recipes.AnswerInputs, plan: P
     row: dict[str, Any] = {"run_id": run_id, "trace_id": trace, "cell": rec.get("cell_id"), "question_id": rec.get("question_id"),
                            "repetition": rec.get("repetition", 1), "qtype": inp.qtype}
     records: list[Any] = []
+    tap = _Tap(judge, records)
     try:
-        base = _score(judge, replace(inp, trace_id=trace), needed_params(plan), run_id, records)
+        base = _score(tap, replace(inp, trace_id=trace), needed_params(plan), run_id)
         row["baseline"], row["variants"] = base, {}
         for name, mutate, params in _variants(plan):
             m = mutate(inp.answer, rng_for(plan.seed, trace, name))
@@ -576,7 +588,7 @@ def run_unit(judge: Any, rec: dict[str, Any], inp: recipes.AnswerInputs, plan: P
                 continue
             new_text, change = m
             todo = [p for p in params if base.get(p, {}).get("status") == "scored"]       # a recipe that gave no score on the original is not run again
-            alt = _score(judge, replace(inp, answer=new_text, trace_id="%s~%s" % (trace, name)), todo, run_id, records) if todo else {}
+            alt = _score(tap, replace(inp, answer=new_text, trace_id="%s~%s" % (trace, name)), todo, run_id) if todo else {}
             row["variants"][name] = {"applied": True, "change": redact_change(change), "scores": alt}
     except Exception as exc:                                    # a crash in one answer must not stop the pool
         row["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:200])
@@ -777,7 +789,7 @@ def build_report(rows: Sequence[dict[str, Any]], sample: Sequence[dict[str, Any]
     for s in sample:
         cells[str(s["cell"])] = cells.get(str(s["cell"]), 0) + 1
     report: dict[str, Any] = {
-        "what": "judge acceptance probes (brief 6D.4): numbers to read beside the scores; nothing here decides whether a score counts (D35)",
+        "what": "judge probes (brief 6D.4): numbers to read beside the scores; nothing here decides whether a score counts (D35)",
         "mode": mode, "numbers_are_meaningful": mode == "live",
         "partial": len(rows_ok) < len(sample), "stopped_by_spend_cap": stopped_by_cap,
         "seeds": {"sample_and_mutations": plan.seed, "stream_rule": "random.Random('<seed>|<trace id>|<variant>') per answer and variant; the draw uses '<seed>|draw'"},

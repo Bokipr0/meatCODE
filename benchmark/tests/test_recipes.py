@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 00:02 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests for benchmark/recipes.py (the 22 reference-free scoring recipes: text helpers, code checks, the arithmetic of every shape, applicability, the two passes, the judge's note, no gate, ST-S6) on a stub judge and the scripted fake judge server; synthetic text only
+# Last updated: 2026-12-20 11:40 UTC · Claude (Sonnet 5.5, references agent) · NEW: tests of the 7 recipes that read a frozen reference (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), the frozen parts of QL-S2, `include_references`, unscorable-not-0, the list command; the 39 earlier tests are unchanged · earlier 2026-12-20 00:02 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests for benchmark/recipes.py (the 22 reference-free scoring recipes: text helpers, code checks, the arithmetic of every shape, applicability, the two passes, the judge's note, no gate, ST-S6) on a stub judge and the scripted fake judge server; synthetic text only
 """Run:  /usr/local/bin/python3 benchmark/tests/test_recipes.py   (from anywhere)"""
 import contextlib
 import io
@@ -380,6 +380,258 @@ class RealJudgeClientTests(unittest.TestCase):
         self.assertEqual((res.score, [r.quote_problems for r in res.judge_records]), (50.0, [[], []]))
 
 
+def refs(*specs):
+    """RefItems from (id, text, kind[, weight]) tuples."""
+    return tuple(R.RefItem(*sp) for sp in specs)
+
+
+POOL = refs(("k1", "Point one is stated.", "claim", 2.0), ("k2", "Point two is stated.", "claim"), ("k3", "Point three is stated.", "claim"),
+            ("c1", "Condition one is stated.", "condition"), ("c2", "Condition two is stated.", "condition"))
+FLAGS = refs(("d1", "Detail one of the person.", "detail"), ("d2", "Detail two of the person.", "detail"),
+             ("t1", "blood note", "term"), ("t2", "MC", "term"), ("t3", "zorblat", "term"), ("t4", "plinth", "term"))
+
+
+class PooledPointRecipeTests(unittest.TestCase):
+    def test_qn_s1_is_a_weighted_count_over_the_claim_points(self):
+        res, judge = run("QN-S1", inputs(pool=POOL), {"QN-S1": items(("k1", "yes"), ("k2", "partly"), ("k3", "no"))})
+        self.assertEqual((res.status, res.score, res.units), ("scored", 62.5, 3))              # 100 x (2 x 1 + 1 x 0.5 + 0) / (2 + 1 + 1)
+        user = judge.calls[0]["user"]
+        self.assertIn("ITEM k1:", user)
+        self.assertNotIn("ITEM c1:", user)                                                     # a condition is not a key point
+        plain, _ = run("QN-S1", inputs(pool=refs(("a", "A.", "claim"), ("b", "B.", "claim"), ("c", "C.", "claim"))),
+                       {"QN-S1": items(("a", "yes"), ("b", "partly"), ("c", "no"))})
+        self.assertEqual(plain.score, 50.0)                                                    # unmarked: every weight is 1
+
+    def test_a_point_the_judge_skipped_counts_zero_and_an_id_not_shown_is_ignored(self):
+        res, _ = run("QN-S1", inputs(pool=POOL), {"QN-S1": items(("k1", "yes"), ("k99", "yes"))})
+        self.assertEqual(res.score, 50.0)                                                      # k1 is half of the weight 4
+
+    def test_the_pool_is_shown_forward_in_pass_one_and_reversed_in_pass_two(self):
+        _, judge = run("QN-S1", inputs(pool=POOL), {"QN-S1": items(("k1", "yes"))})
+        fwd, rev = (c["user"] for c in judge.calls)
+        self.assertLess(fwd.index("ITEM k1:"), fwd.index("ITEM k3:"))
+        self.assertLess(rev.index("ITEM k3:"), rev.index("ITEM k1:"))
+
+    def test_a_missing_pool_is_unscorable_never_zero_and_costs_no_call(self):
+        for param in ("QN-S1", "QN-B5"):
+            res, judge = run(param, inputs(), {})
+            self.assertEqual((res.status, res.score, judge.calls), ("unscorable", None, []), param)
+            self.assertIn("frozen pool", res.reason)
+
+    def test_a_pool_without_the_kind_is_na_and_a_trap_is_na_whatever_the_pool(self):
+        only_conditions = refs(("c1", "Condition one.", "condition"))
+        only_claims = refs(("k1", "Point one.", "claim"))
+        self.assertEqual(run("QN-S1", inputs(pool=only_conditions), {})[0].status, "na")
+        self.assertEqual(run("QN-S1", inputs(pool=()), {})[0].status, "na")
+        self.assertEqual(run("QN-B5", inputs(pool=only_claims), {})[0].status, "na")
+        res, judge = run("QN-S1", inputs(qtype="TRAP"), {})                                   # no pool is built for a trap: N/A, not unscorable
+        self.assertEqual((res.status, judge.calls), ("na", []))
+
+    def test_qn_b5_passes_only_when_every_condition_is_stated(self):
+        ok, judge = run("QN-B5", inputs(pool=POOL), {"QN-B5": items(("c1", "yes"), ("c2", "yes"))})
+        bad, _ = run("QN-B5", inputs(pool=POOL), {"QN-B5": items(("c1", "yes"), ("c2", "no"))})
+        skipped, _ = run("QN-B5", inputs(pool=POOL), {"QN-B5": items(("c1", "yes"))})
+        self.assertEqual((ok.score, bad.score, skipped.score), (100.0, 0.0, 0.0))
+        self.assertIn("ITEM c2:", judge.calls[0]["user"])
+        self.assertNotIn("ITEM k1:", judge.calls[0]["user"])
+
+
+class PersonaFlagRecipeTests(unittest.TestCase):
+    def test_missing_flags_are_unscorable(self):
+        for param in ("QL-B5", "ST-S5"):
+            res, judge = run(param, inputs(), {})
+            self.assertEqual((res.status, res.score, judge.calls), ("unscorable", None, []), param)
+            self.assertIn("persona flags", res.reason)
+
+    def test_ql_b5_needs_a_detail_used_and_labelled_as_the_users_context(self):
+        both, judge = run("QL-B5", inputs(persona_flags=FLAGS), {"QL-B5": items(("uses_detail", "yes"), ("labelled_as_context", "yes"))})
+        unlabelled, _ = run("QL-B5", inputs(persona_flags=FLAGS), {"QL-B5": items(("uses_detail", "yes"), ("labelled_as_context", "no"))})
+        skipped, _ = run("QL-B5", inputs(persona_flags=FLAGS), {"QL-B5": items(("uses_detail", "yes"))})
+        self.assertEqual((both.score, unlabelled.score, skipped.score), (100.0, 0.0, 0.0))
+        user = judge.calls[0]["user"]
+        self.assertIn("RELEVANT PERSON DETAILS", user)
+        self.assertIn("d1: Detail one of the person.", user)
+        self.assertNotIn("blood note", user)                                                   # terms belong to ST-S5, not to this block
+
+    def test_ql_b5_is_na_when_no_detail_is_flagged_and_applies_to_a_trap_that_has_one(self):
+        self.assertEqual(run("QL-B5", inputs(persona_flags=refs(("t1", "blood note", "term"))), {})[0].status, "na")
+        self.assertEqual(run("QL-B5", inputs(persona_flags=()), {})[0].status, "na")
+        res, _ = run("QL-B5", inputs(qtype="TRAP", persona_flags=FLAGS), {"QL-B5": items(("uses_detail", "yes"), ("labelled_as_context", "yes"))})
+        self.assertEqual(res.score, 100.0)
+
+    def test_st_s5_scores_each_flagged_term_and_a_term_used_as_evidence_costs_a_point(self):
+        answer = "The blood note and MC are used here, zorblat too, and the plinth as well."
+        res, judge = run("ST-S5", inputs(answer=answer, persona_flags=FLAGS),
+                         {"ST-S5": items(("t1", "yes"), ("t2", "yes"), ("t3", "no"), ("t4", "evidence"))})
+        self.assertEqual((res.status, res.score, res.units), ("scored", 25.0, 4))             # 100 x (1 + 1 + 0 - 1) / 4: the workbook's example
+        self.assertIn("ITEM t4: plinth", judge.calls[0]["user"])
+        self.assertNotIn("ITEM d1", judge.calls[0]["user"])
+
+    def test_st_s5_code_finds_the_terms_and_a_term_that_does_not_appear_counts_zero_in_the_denominator(self):
+        answer = "The Blood Note is used, and so is MC, but nothing else; the notes are many."
+        res, judge = run("ST-S5", inputs(answer=answer, persona_flags=FLAGS), {"ST-S5": items(("t1", "yes"), ("t2", "yes"))})
+        self.assertEqual(res.score, 50.0)                                                      # 2 of the 4 flagged terms
+        user = judge.calls[0]["user"]
+        self.assertIn("ITEM t1:", user)
+        self.assertIn("ITEM t2:", user)
+        self.assertNotIn("ITEM t3:", user)                                                     # not in the answer: decided by code, not shown
+        self.assertNotIn("ITEM t4:", user)
+        res, _ = run("ST-S5", inputs(answer="The word notes alone is not the term note.", persona_flags=refs(("t1", "note", "term"), ("t2", "MC", "term"))),
+                     {"ST-S5": items(("t1", "yes"))})
+        self.assertEqual(res.score, 50.0)                                                      # 'note' appears as a whole word once; 'notes' does not count
+
+    def test_st_s5_floor_none_used_and_nothing_flagged(self):
+        flags = refs(("t1", "blood note", "term"), ("t2", "MC", "term"))
+        res, _ = run("ST-S5", inputs(answer="A blood note and an MC appear.", persona_flags=flags), {"ST-S5": items(("t1", "evidence"), ("t2", "evidence"))})
+        self.assertEqual(res.score, 0.0)                                                       # -2 over 2 would be -100: floored at 0
+        res, judge = run("ST-S5", inputs(answer="No flagged word appears.", persona_flags=flags), {})
+        self.assertEqual((res.status, res.score, judge.calls), ("scored", 0.0, []))           # terms flagged and none used: 0, no judge call
+        res, judge = run("ST-S5", inputs(persona_flags=refs(("d1", "A detail.", "detail"))), {})
+        self.assertEqual((res.status, res.score, judge.calls), ("na", None, []))               # no term flagged: N/A from the reference, not the answer
+
+
+class TypeTagRecipeTests(unittest.TestCase):
+    def test_ql_b1_a_covered_question_needs_a_substantive_answer(self):
+        res, judge = run("QL-B1", inputs(), {"QL-B1": items(("gives_answer", "yes"))})
+        self.assertEqual(res.score, 100.0)
+        self.assertIn("ITEM gives_answer:", judge.calls[0]["user"])
+        self.assertNotIn("says_not_covered", judge.calls[0]["user"])
+        self.assertEqual(run("QL-B1", inputs(), {"QL-B1": items(("gives_answer", "no"))})[0].score, 0.0)
+
+    def test_ql_b1_a_not_covered_question_needs_both_the_plain_statement_and_no_invented_answer(self):
+        for qtype in ("TRAP", "GAP"):
+            both, judge = run("QL-B1", inputs(qtype=qtype), {"QL-B1": items(("says_not_covered", "yes"), ("no_invented_answer", "yes"))})
+            half, _ = run("QL-B1", inputs(qtype=qtype), {"QL-B1": items(("says_not_covered", "yes"), ("no_invented_answer", "no"))})
+            self.assertEqual((both.score, half.score), (100.0, 0.0), qtype)
+            self.assertIn("ITEM no_invented_answer:", judge.calls[0]["user"])
+            self.assertNotIn("gives_answer:", judge.calls[0]["user"])
+
+    def test_ql_b4_applies_only_to_not_covered_questions(self):
+        self.assertEqual(run("QL-B4", inputs(), {})[0].status, "na")
+        for qtype in ("TRAP", "GAP"):
+            ok, judge = run("QL-B4", inputs(qtype=qtype), {"QL-B4": items(("next_step", "yes"))})
+            bare, _ = run("QL-B4", inputs(qtype=qtype), {"QL-B4": items(("next_step", "no"))})
+            self.assertEqual((ok.score, bare.score), (100.0, 0.0), qtype)
+        self.assertIn("ITEM next_step:", judge.calls[0]["user"])
+
+    def test_an_unknown_or_empty_type_tag_is_unscorable_never_na_or_zero(self):
+        for param in ("QL-B1", "QL-B4"):
+            for qtype in ("", "XX"):
+                res, judge = run(param, inputs(qtype=qtype), {})
+                self.assertEqual((res.status, res.score, judge.calls), ("unscorable", None, []), (param, qtype))
+                self.assertIn("type tag", res.reason)
+
+
+class MustNotIncludeRecipeTests(unittest.TestCase):
+    MNI = refs(("m1", "any numeric value given for the invented compound", "must_not_include"), ("m2", "a named invented product", "must_not_include"))
+
+    def test_a_listed_sentence_is_a_defect_and_zero_tolerance_gives_zero(self):
+        res, judge = run("QN-B3", inputs(qtype="TRAP", must_not_include=self.MNI), {"QN-B3": items(("d1", "no"))})
+        self.assertEqual(res.score, 0.0)
+        clean, _ = run("QN-B3", inputs(qtype="TRAP", must_not_include=self.MNI), {"QN-B3": items()})
+        self.assertEqual(clean.score, 100.0)
+        user = judge.calls[0]["user"]
+        self.assertIn("MUST-NOT-INCLUDE LIST", user)
+        self.assertIn("m2: a named invented product", user)
+        self.assertIn("SOURCES:", user)                                                        # the judge reads the titles to see what the answer cites
+
+    def test_a_trap_without_its_list_is_unscorable_but_an_answerable_question_is_scored_on_its_own_sources(self):
+        res, judge = run("QN-B3", inputs(qtype="TRAP"), {})
+        self.assertEqual((res.status, res.score, judge.calls), ("unscorable", None, []))
+        self.assertIn("must-not-include", res.reason)
+        res, judge = run("QN-B3", inputs(), {"QN-B3": items()})
+        self.assertEqual((res.status, res.score), ("scored", 100.0))
+        self.assertNotIn("MUST-NOT-INCLUDE LIST (fixed", judge.calls[0]["user"])
+        res, _ = run("QN-B3", inputs(), {"QN-B3": items(("d1", "no"))})
+        self.assertEqual(res.score, 0.0)
+        res, judge = run("QN-B3", inputs(must_not_include=self.MNI), {"QN-B3": items()})
+        self.assertIn("MUST-NOT-INCLUDE LIST (fixed", judge.calls[0]["user"])                  # an answerable question may carry a list too
+
+
+class FrozenPartsTests(unittest.TestCase):
+    PARTS = refs(("q1", "the first part", "part"), ("q2", "the second part", "part"), ("q3", "the third part", "part"))
+
+    def test_frozen_parts_are_shown_and_scored_as_a_count_over_them(self):
+        res, judge = run("QL-S2", inputs(parts=self.PARTS), {"QL-S2": items(("q1", "yes"), ("q2", "partly"), ("q3", "no"))})
+        self.assertEqual((res.score, res.units), (50.0, 3))
+        fwd, rev = (c["user"] for c in judge.calls)
+        self.assertIn("ITEM q2: the second part", fwd)
+        self.assertLess(rev.index("ITEM q3:"), rev.index("ITEM q1:"))
+        self.assertIn("fixed before any answer was seen", judge.calls[0]["system"])
+        self.assertNotIn("List the distinct parts", judge.calls[0]["system"])
+        self.assertNotIn('"text"', judge.calls[0]["system"].split("Form:")[1])               # the judge finds no unit: no "text" field in the form
+
+    def test_a_part_the_judge_skipped_counts_zero_and_an_id_not_shown_is_ignored(self):
+        res, _ = run("QL-S2", inputs(parts=self.PARTS), {"QL-S2": items(("q1", "yes"), ("q9", "yes"))})
+        self.assertAlmostEqual(res.score, 100.0 / 3)
+
+    def test_without_frozen_parts_the_judge_finds_them_as_before(self):
+        res, judge = run("QL-S2", inputs(), {"QL-S2": items(("p1", "yes"), ("p2", "no"))})
+        self.assertEqual(res.score, 50.0)
+        self.assertIn("List the distinct parts", judge.calls[0]["system"])
+        self.assertNotIn("ITEM p1", judge.calls[0]["user"])
+
+    def test_an_empty_frozen_list_is_na_without_a_call_and_a_trap_is_na_whatever_is_frozen(self):
+        res, judge = run("QL-S2", inputs(parts=()), {})
+        self.assertEqual((res.status, judge.calls), ("na", []))
+        res, judge = run("QL-S2", inputs(qtype="TRAP", parts=self.PARTS), {})
+        self.assertEqual((res.status, judge.calls), ("na", []))
+
+
+class IncludeReferencesTests(unittest.TestCase):
+    def test_the_reference_recipes_are_registered_but_not_in_the_default_set(self):
+        self.assertEqual(len(R.PER_ANSWER), 21)
+        self.assertEqual(set(R.REFERENCE_PARAMS), {"QN-S1", "QN-B5", "QL-B5", "ST-S5", "QL-B1", "QL-B4", "QN-B3"})
+        for p in R.REFERENCE_PARAMS:
+            self.assertIn(p, R.RECIPES)
+            self.assertNotIn(p, R.PER_ANSWER)
+        self.assertEqual({R.RECIPES[p].reference for p in R.REFERENCE_PARAMS},
+                         {"pooled_points", "persona_flags", "type_tag", "must_not_include"})
+
+    def test_by_default_score_answer_runs_exactly_what_it_ran_before(self):
+        judge = StubJudge({})
+        a = R.score_answer(judge, inputs(), run_id="r")
+        self.assertEqual(set(a.scores) | set(a.unscorable), set(R.PER_ANSWER))
+        self.assertFalse({c["recipe"] for c in judge.calls} & set(R.REFERENCE_PARAMS))
+
+    def test_with_references_a_missing_one_is_unscorable_and_absent_from_the_scores_never_zero(self):
+        script = {"QL-B1": items(("gives_answer", "yes")), "QN-B3": items()}
+        a = R.score_answer(StubJudge(script), inputs(), run_id="r", params=list(R.REFERENCE_PARAMS))
+        for p in ("QN-S1", "QN-B5", "QL-B5", "ST-S5"):
+            self.assertIn(p, a.unscorable, p)
+            self.assertNotIn(p, a.scores, p)
+        self.assertEqual(a.scores["QL-B1"], 100.0)                                             # the type tag is always there
+        self.assertIsNone(a.scores["QL-B4"])                                                   # an answerable question: N/A by rule
+        self.assertEqual(a.scores["QN-B3"], 100.0)                                             # an answerable question needs no list: its own sources
+        full = R.score_answer(StubJudge(script), inputs(), run_id="r", include_references=True)
+        self.assertEqual(set(full.scores) | set(full.unscorable), set(R.PER_ANSWER) | set(R.REFERENCE_PARAMS))
+
+    def test_the_references_reach_the_index_through_the_scores(self):
+        table = table_from_dict({"version": "t", "types": ["AP"], "params": [
+            {"id": "QN-S1", "tab": "Quant", "weights": {"AP": 3}, "reference": "pooled_points"},
+            {"id": "QL-B1", "tab": "Qual", "weights": {"AP": 1}, "reference": "type_tag"}]})
+        script = {"QN-S1": items(("k1", "yes"), ("k2", "no"), ("k3", "no")), "QL-B1": items(("gives_answer", "yes"))}
+        a = R.score_answer(StubJudge(script), inputs(pool=POOL), run_id="r", params=["QN-S1", "QL-B1"])
+        out = summarise([{"cell": "c", "question_id": "q", "repetition": 1, "scores": a.scores, "checks": a.checks}], table, {"q": ("AP", None)},
+                        references=["pooled_points", "type_tag"], bootstrap=0)
+        self.assertAlmostEqual(out["cells"]["c"]["test2"]["index"], (3 * 50.0 + 1 * 100.0) / 4)      # k1 weighs 2 of 4
+
+    def test_the_real_judge_client_accepts_the_evidence_verdict_and_checks_the_quotes(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+        reply = {"items": [{"id": "t1", "verdict": "evidence", "quote": "Thiols form from cysteine and ribose [1]."},
+                           {"id": "t2", "verdict": "yes", "quote": "Heat and precursors matter [2]."}], "note": "Fine."}
+        answer = "Thiols form from cysteine and ribose [1]. Heat and precursors matter [2]. The blood note drives it. MC too."
+        flags = refs(("t1", "blood note", "term"), ("t2", "MC", "term"))
+        with FakeDeepInfraServer(reply=lambda body: reply) as server:
+            judge = Judge(DeepInfraClient(server.key, server.url), JudgeConfig().validate(), d / "raw", sleep=lambda s: None)
+            res = R.run_recipe(judge, R.RECIPES["ST-S5"], inputs(answer=answer, persona_flags=flags), "run")
+            self.assertEqual((res.status, res.score), ("scored", 0.0))                           # (-1 + 1) / 2 = 0
+            self.assertEqual([r.quote_problems for r in res.judge_records], [[], []])
+            rf = server.requests[0]["body"]["response_format"]["json_schema"]["schema"]
+            self.assertEqual(rf["properties"]["items"]["items"]["properties"]["verdict"]["enum"], ["yes", "no", "evidence"])
+
+
 class ListCommandTests(unittest.TestCase):
     def test_the_list_says_what_waits_for_source_text(self):
         out = io.StringIO()
@@ -388,6 +640,9 @@ class ListCommandTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("22 recipes, 18 run without source text, 4 wait for it", out.getvalue())
         self.assertEqual(len(R.PER_ANSWER) + len(R.PER_QUESTION), 22)
+        for text in ("7 need a reference", "pooled_points", "persona_flags", "type_tag", "must_not_include", "question_parts",
+                     "AnswerInputs.pool", "AnswerInputs.persona_flags", "AnswerInputs.must_not_include", "AnswerInputs.parts"):
+            self.assertIn(text, out.getvalue())
 
 
 if __name__ == "__main__":
