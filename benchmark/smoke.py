@@ -33,6 +33,7 @@ from typing import Any, Optional
 
 from . import judge as judge_mod, model_note, recipes, run_pilot
 from .answer_record import sha256_text
+from .answer_store import AnswerStore
 from .anthropic_adapter import AnthropicCell
 from .fakes import FakeDeepInfraServer, schema_reply
 from .google_adapter import GoogleCell
@@ -212,16 +213,8 @@ def project_cost(reports: list[CellReport], estimates: dict[str, float], questio
 
 # ---------------------------------------------------------------------------------------------------------------------- the stages
 def read_records(path: Path, run_id: str, question_id: str) -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            try:
-                rec = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if rec.get("run_id") == run_id and rec.get("question_id") == question_id:
-                out[rec.get("cell_id")] = rec            # a later line is a re-run of the same cell
-    return out
+    return {rec.get("cell_id"): rec for rec in AnswerStore(path).latest()          # a later line is a re-run of the same cell
+            if rec.get("run_id") == run_id and rec.get("question_id") == question_id}
 
 
 def run_family(argv: list[str]) -> tuple[int, str, str]:

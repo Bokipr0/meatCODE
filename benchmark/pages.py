@@ -73,7 +73,8 @@ from typing import Any, Callable, Iterable, Optional, Sequence
 from urllib import robotparser
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
-from . import recipes
+from . import answer_store, recipes
+from .answer_store import read_jsonl      # the one reader of the answers (D43)
 from .answer_record import doi_from_url, sha256_text
 
 USER_AGENT = "benchmark-pagecheck/1 (evaluation research)"

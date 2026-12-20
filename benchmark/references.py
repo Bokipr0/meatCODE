@@ -102,7 +102,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
-from . import judge as judge_mod, model_note
+from . import answer_store, judge as judge_mod, model_note
+from .answer_store import latest_rows, read_jsonl      # the one reader of the answers (D43)
 from .answer_record import sha256_text
 from .judge import Judge, JudgeRecord, check_quotes
 from .recipes import NOT_COVERED_TYPES, NOTE_RULE, RefItem

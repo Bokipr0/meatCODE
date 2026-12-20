@@ -50,7 +50,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
-from . import judge as judge_mod, recipes
+from . import answer_store, judge as judge_mod, recipes
 from .fakes import FakeDeepInfraServer, schema_reply
 from .score_run import inputs_for, judge_cost, load_types, pool_run, read_jsonl
 
