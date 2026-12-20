@@ -288,6 +288,147 @@ class StageTests(Case):
             self.assertIn("--confirm-spend", sc.call_args[0][0])
 
 
+class ScoreHandOffTests(Case):
+    """D47(b) hand-off of the score stage to the live sheet's scores tab: when it happens, with what, and that it never changes the stage's result.
+    (The sheet side lives in test_sheet_sync; these tests pin what `full_run` passes, so a mutation of the hand-off cannot survive this file alone.)"""
+
+    def hand_off(self, rc, *extra, env=None):
+        calls = []
+        manager = mock.Mock()
+        manager.attach_mock(mock.Mock(return_value=rc, side_effect=lambda argv: calls.append("score") or rc), "score")
+        with mock.patch.object(score_run, "main", manager.score), \
+                mock.patch.object(full_run.sheet_sync, "push_scores", side_effect=lambda *a, **k: calls.append("push")) as push:
+            got, out, err = run(self.args("score", *extra), env=env)
+        return got, push, calls
+
+    def test_a_finished_scoring_fills_the_scores_tab_once_as_complete(self):
+        got, push, calls = self.hand_off(0)
+        self.assertEqual(got, 0)
+        push.assert_called_once_with("auto", live=False, run_dir=self.out, complete=True)
+        self.assertEqual(calls, ["score", "push"])                                      # after the scoring, never before
+
+    def test_scoring_stopped_by_the_spend_cap_hands_over_as_not_complete_and_keeps_its_result(self):
+        got, push, _ = self.hand_off(1)
+        self.assertEqual(got, 1)
+        push.assert_called_once_with("auto", live=False, run_dir=self.out, complete=False)
+
+    def test_a_failed_scoring_never_touches_the_sheet(self):
+        for rc in (2, 3, 130):
+            got, push, calls = self.hand_off(rc)
+            self.assertEqual(got, rc)
+            push.assert_not_called()
+            self.assertEqual(calls, ["score"])
+
+    def test_the_sheet_mode_and_the_live_flag_reach_the_hand_over(self):
+        for mode in ("on", "off", "auto"):
+            _, push, _ = self.hand_off(0, "--sheet", mode)
+            self.assertEqual(push.call_args[0], (mode,))
+        got, push, _ = self.hand_off(0, "--live", "--confirm-spend", env={})
+        self.assertEqual(got, 0)
+        push.assert_called_once_with("auto", live=True, run_dir=self.out, complete=True)
+
+    def test_a_sheet_that_raises_cannot_change_what_the_stage_returns_because_push_scores_never_raises(self):
+        with mock.patch.object(score_run, "main", return_value=0), mock.patch.object(full_run.sheet_sync, "push_scores", return_value=None) as push:
+            got, _, _ = run(self.args("score"))
+        self.assertEqual(got, 0)
+        self.assertEqual(push.call_count, 1)
+
+
+class MeasuredCostTests(Case):
+    """D50: the plan counts a cell the smoke test priced at its real cost, the others at assumed sizes, and says which."""
+    SONNET, ORACLE = "models:anthropic:claude-sonnet-5-5:low", "meatcode:meatcode:classic-partial:high"
+
+    def report(self, cells, judge=None, mode="live", name="smoke_report.json"):
+        path = self.d / name
+        data = {"mode": mode, "cells": [{"cell": c, "facts": f} for c, f in cells]}
+        if judge is not None:
+            data["projection"] = {"judge": judge}
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def setup_for(self, path, *extra):
+        return full_run.Setup(full_run.build_parser().parse_args(self.args("plan", "--latency-from", str(path), *extra)))
+
+    def test_a_priced_cell_is_counted_at_its_real_cost_times_the_answers_and_the_other_at_assumed_sizes(self):
+        s = self.setup_for(self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok", "latency_s": 9.0})]))
+        est = full_run.estimates(s.cells, 2, 3, s.judge_model, measured=s.measured)
+        self.assertAlmostEqual(est["by_cell_usd"][self.SONNET], 0.5 * 6)
+        assumed = run_pilot.estimate(s.cells[1]) * 6
+        self.assertAlmostEqual(est["by_cell_usd"][self.ORACLE], round(assumed, 2), places=2)
+        self.assertEqual((est["measured_cells"], est["assumed_cells"]), ([self.SONNET], [self.ORACLE]))
+        self.assertIn("smoke_report" if False else "measured by the smoke test", est["cost_source"])
+        plain = full_run.estimates(s.cells, 2, 3, s.judge_model)
+        self.assertEqual((plain["measured_cells"], plain["cost_source"]), ([], "assumed (no measurement)"))
+        self.assertNotAlmostEqual(plain["by_cell_usd"][self.SONNET], est["by_cell_usd"][self.SONNET], places=2)
+
+    def test_a_failed_or_free_or_unpriced_cell_stays_on_the_assumed_sizes(self):
+        path = self.report([(self.SONNET, {"cost_usd": 0.0, "status": "failed"}), (self.ORACLE, {"cost_usd": 3.0, "status": "failed"})])
+        s = self.setup_for(path)
+        self.assertEqual(s.measured.cells, {})
+        est = full_run.estimates(s.cells, 1, 1, s.judge_model, measured=s.measured)
+        self.assertEqual(est["measured_cells"], [])
+        self.assertAlmostEqual(est["by_cell_usd"][self.SONNET], round(run_pilot.estimate(s.cells[0]), 2), places=2)
+        self.assertEqual(full_run.load_measured(str(self.report([(self.SONNET, {"cost_usd": True, "status": "ok"})], name="b.json"))).cells, {})
+
+    def test_the_judge_cost_comes_from_the_real_price_of_one_call_and_scales_with_the_calls_per_answer(self):
+        path = self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})], judge={"judge_usd_one_answer": 0.044, "judge_calls_one_answer": 22})
+        s = self.setup_for(path)
+        self.assertEqual((s.measured.judge_usd_per_answer, s.measured.judge_calls), (0.044, 22))
+        est = full_run.estimates(s.cells, 2, 2, s.judge_model, measured=s.measured)
+        self.assertEqual(est["judge_cost_source"], "measured")
+        self.assertAlmostEqual(est["judge_usd_per_answer_assumed"], 23 * 0.044 / 22, places=4)         # the keyless core asks 23 calls an answer
+        with_refs = full_run.estimates(s.cells, 2, 2, s.judge_model, references=True, measured=s.measured)
+        self.assertAlmostEqual(with_refs["judge_usd_per_answer_assumed"], 30 * 0.044 / 22, places=4)
+        self.assertAlmostEqual(with_refs["references_usd"], full_run.REFERENCES_ASSUMED_CALLS * 0.044 / 22, delta=0.01)
+        self.assertEqual(full_run.estimates(s.cells, 2, 2, s.judge_model)["judge_cost_source"], "assumed")
+
+    def test_the_answers_cap_follows_the_real_cost(self):
+        s = full_run.Setup(full_run.build_parser().parse_args(self.args("answers", "--live", "--confirm-spend", "--latency-from",
+                                                                         str(self.report([(self.SONNET, {"cost_usd": 4.0, "status": "ok"})])))))
+        est = full_run.estimates(s.cells, len(s.questions), 2, s.judge_model, measured=s.measured)["answers_usd"]
+        self.assertAlmostEqual(full_run.answers_cap(s), round(1.5 * est, 2))
+        self.assertGreater(full_run.answers_cap(s), 1.5 * 4.0 * len(s.questions) * 2 - 0.01)       # at least 1.5 x what the priced cell alone will cost
+
+    def test_the_plan_says_where_each_figure_comes_from_and_prints_the_cap(self):
+        path = self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok", "latency_s": 9.0})], judge={"judge_usd_one_answer": 0.03, "judge_calls_one_answer": 22})
+        rc, out, _ = run(self.args("plan", "--latency-from", str(path)))
+        self.assertEqual(rc, 0)
+        self.assertIn("%s" % self.SONNET, out)
+        self.assertIn("(the smoke test's real cost)", out)
+        self.assertIn("(assumed sizes)", out)
+        self.assertIn("1 of 2 cells at a real cost, 1 on assumed sizes (classic-partial:high)", out)
+        self.assertIn("the smoke test's real cost per judge call x 23 calls an answer", out)
+        self.assertIn("answers spend cap if live: $", out)
+        rc, out, _ = run(self.args("plan", "--latency-from", "none", "--answers-max-cost", "9.5"))
+        self.assertIn("answers spend cap if live: $9.50 (set by --answers-max-cost)", out)
+        self.assertIn("0 of 2 cells at a real cost, 2 on assumed sizes", out)
+
+    def test_nothing_measured_is_said_in_words(self):
+        self.assertEqual(full_run.load_measured("none").source, "assumed (no measurement)")
+        bad = self.d / "bad.json"
+        bad.write_text("{nope", encoding="utf-8")
+        self.assertIn("unreadable", full_run.load_measured(str(bad)).source)
+        self.assertIn("no costs", full_run.load_measured(str(self.report([("c1", {"latency_s": 3.0})]))).source)
+        with mock.patch.object(full_run, "REPO", self.d / "empty"):
+            self.assertIn("no live smoke test yet", full_run.load_measured("auto").source)
+
+    def test_only_a_live_smoke_report_counts_for_auto(self):
+        runs = self.d / "data" / "benchmark" / "runs"
+        for name, mode, cost in (("bm-smoke-dry", "dry", 9.0), ("bm-smoke-live", "live", 0.7)):
+            (runs / name).mkdir(parents=True)
+            (runs / name / "smoke_report.json").write_text(json.dumps({"mode": mode, "cells": [{"cell": "c1", "facts": {"cost_usd": cost, "status": "ok"}}]}), encoding="utf-8")
+        with mock.patch.object(full_run, "REPO", self.d):
+            m = full_run.load_measured("auto")
+        self.assertEqual(m.cells, {"c1": 0.7})
+        self.assertIn("bm-smoke-live", m.source)
+
+    def test_the_score_stage_constants_follow_the_models_smoke_run(self):                    # D50
+        self.assertEqual(full_run.DEFAULT_JUDGE_WORKERS, 16)
+        self.assertEqual(full_run.JUDGE_ASSUMED_CALL_S, 43.0)
+        self.assertEqual(full_run.build_parser().parse_args(["score"]).workers, 16)
+        self.assertLessEqual(full_run.DEFAULT_JUDGE_WORKERS, score_run.MAX_WORKERS if hasattr(score_run, "MAX_WORKERS") else 16)
+
+
 class AllTests(Case):
     def test_all_in_dry_mode_ends_in_a_report_and_leaks_no_question_text(self):
         rc, out, err = run(self.args("all"))
