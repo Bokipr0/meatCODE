@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · --sheet passed on, plan line and preflight check for the live sheet; Langfuse on by default with --no-langfuse (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · lanes, per-lane connect checks in preflight, time projection in plan, answers cap, --latency-from, 12 judge workers (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · stages references, pool, probes; --no-references, --must-not-include, --with-probes; score gets --references-dir; cost estimate with the reference calls · earlier 2026-12-20 11:34 UTC · Claude (Sonnet 5.5, advisory) · NEW: the one-command run (plan, preflight, answers, check, score, report, all): dry on the fakes by default, nothing live without --live --confirm-spend
+# Last updated: 2026-12-20 15:33 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): the score stage fills the sheet's scores tab when scoring ends (never changes the stage's result) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · --sheet passed on, plan line and preflight check for the live sheet; Langfuse on by default with --no-langfuse (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · lanes, per-lane connect checks in preflight, time projection in plan, answers cap, --latency-from, 12 judge workers (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · stages references, pool, probes; --no-references, --must-not-include, --with-probes; score gets --references-dir; cost estimate with the reference calls · earlier 2026-12-20 11:34 UTC · Claude (Sonnet 5.5, advisory) · NEW: the one-command run (plan, preflight, answers, check, score, report, all): dry on the fakes by default, nothing live without --live --confirm-spend
 """The whole benchmark run, one command per stage or all of them.
 
     python3 -m benchmark.full_run plan       # what would run and what it would cost: 13 cells x 5 questions x 3 repetitions = 195 answers
@@ -186,7 +186,8 @@ def stage_plan(s: Setup) -> int:
     configured = bool(os.environ.get(sheet_sync.ENV_ID, "").strip())
     print("  live sheet: %s" % ("off (--sheet off)" if mode == "off" else
                                 "not configured (BENCHMARK_SHEET_ID is empty): the answers file is the only record" if not configured else
-                                "on: a row per answer while the lanes answer (tabs %s-answers and %s-lanes)" % (s.run_id, s.run_id) if (s.live or mode == "on")
+                                "on: a row per answer while the lanes answer (tabs %s-answers and %s-lanes), the scores when scoring ends (tab %s-scores)" % (
+                                    s.run_id, s.run_id, s.run_id) if (s.live or mode == "on")
                                 else "configured, but a dry run does not write to it (--sheet on does)"))
     print("  judge stage about %d calls · %d workers · about %s (assumed %d s a call; the smoke test measures it)" % (
         judge_calls, s.args.workers, lanes_mod.fmt_duration(judge_calls * JUDGE_ASSUMED_CALL_S / max(1, s.args.workers)), int(JUDGE_ASSUMED_CALL_S)))
@@ -376,7 +377,10 @@ def stage_score(s: Setup) -> int:
             argv += ["--must-not-include", str(s.must_not_path)]
     if s.live:
         argv += ["--live", "--confirm-spend"]
-    return score_run.main(argv)
+    rc = score_run.main(argv)
+    if rc in (0, 1):                                        # D47b: the scores tab of the live sheet, once, when scoring is over; never changes rc
+        sheet_sync.push_scores(a.sheet, live=s.live, run_dir=s.out, complete=(rc == 0))
+    return rc
 
 
 def stage_report(s: Setup) -> int:
@@ -426,7 +430,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--workers", type=int, default=DEFAULT_JUDGE_WORKERS, help="parallel judge calls in the score stage and the probes (1 to 16)")
     ap.add_argument("--lanes", default="auto", help="answers stage (D44): auto = one sequential lane per provider and model, all at the same time (default); "
                     "1 = one answer after another; N = the lanes, at most N at once")
-    ap.add_argument("--sheet", choices=("auto", "on", "off"), default="auto", help="answers stage (D46): the live Google Sheet; auto = on for a live run when "
+    ap.add_argument("--sheet", choices=("auto", "on", "off"), default="auto", help="answers stage (D46) and the end of the score stage (D47b): the live Google Sheet; auto = on for a live run when "
                     "BENCHMARK_SHEET_ID is set (a dry run never writes to the real sheet); on = also for a dry run; off = never")
     ap.add_argument("--split-oracle", action="store_true", help="answers stage: the graph cell on its own lane (only if the smoke test shows one Oracle lane is too slow)")
     ap.add_argument("--answers-max-cost", type=float, default=None, help="USD cap of the answers stage (default live: 1.5 x the plan's estimate): no lane starts "
