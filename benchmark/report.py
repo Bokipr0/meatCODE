@@ -1,0 +1,288 @@
+# Last updated: 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · NEW: the report writer: one readable report.md per run from scoring/results.json and run_check.json, with the caveats first and every number beside its checks
+"""The report of a benchmark run.
+
+    python3 -m benchmark.report --run <run folder> [--out report.md] [--probes <probes json>]
+
+Reads what the other steps left in the run folder: scoring/results.json (score_run), run_check.json (run_check), oracle_preflight.json and
+oracle_corpus_pin.json (run_pilot and the Oracle adapter), scoring/judge.jsonl (for the judge model name only) and, optionally, a probes file.
+Writes ONE markdown file (default <run>/report.md): the caveats first, then the ranking of the cells in Test 1 and Test 2 with their intervals,
+the per-parameter table, the raw speed and cost, the integrity of the run, the checks of the judge, and what was NOT measured.
+
+Rules this file keeps (D35 and the brief):
+  * No gate: nothing here passes or fails a result. Checks are reported beside the numbers and never change them.
+  * The caveats are built from FACTS of the run (is there a partial-corpus cell, were references available, was it a dry run, how many held-back
+    papers were cited ...), so a caveat that does not apply is not printed and one that applies cannot be left out.
+  * Numbers and ids only: no question text, no answer text, no persona text, no keys. The report can be read by anyone Lior shows it to; it still
+    stays in the run folder (private), because the run results are not public.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+PARTIAL_NOTE = ("The classic MeatCODE cell on the 172 listed papers cannot see the 61 papers held back; the graph cell can (the graph holds all 233). "
+                "The 61 are about as relevant as the 172 at full-text level, so the two classic cells differ by corpus size, not by topic.")
+GRAPH_FLOW = ("The graph cell answers from the knowledge graph, and its report does not carry the excerpts the model saw; its source text comes from the "
+              "stored full texts only where the cited paper is among the 172 listed ones.")
+
+
+def cell_label(cell_id: str) -> str:
+    """A readable name for a cell id."""
+    parts = str(cell_id).split(":")
+    if parts[0] == "meatcode" and len(parts) >= 3:
+        kind = parts[2]
+        return {"classic-full": "MeatCODE classic, full pool", "classic-partial": "MeatCODE classic, 172 listed papers", "graph": "MeatCODE graph"}.get(kind, "MeatCODE " + kind)
+    if parts[0] == "models" and len(parts) >= 4:
+        return "%s (%s)" % (parts[2], parts[3])
+    return str(cell_id)
+
+
+def load_json(path: Path) -> Optional[Any]:
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def first_judge_model(path: Path) -> Optional[str]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                if line.strip():
+                    d = json.loads(line)
+                    return str(d.get("model_returned") or d.get("model_requested") or "") or None
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def fmt(v: Any, nd: int = 1) -> str:
+    return "–" if v is None else ("%.*f" % (nd, v) if isinstance(v, (int, float)) else str(v))
+
+
+def interval(iv: Any) -> str:
+    return "[%s, %s]" % (fmt(iv[0]), fmt(iv[1])) if isinstance(iv, (list, tuple)) and len(iv) == 2 else "–"
+
+
+def table(head: list[str], rows: list[list[Any]]) -> str:
+    out = ["| " + " | ".join(head) + " |", "|" + "|".join("---" for _ in head) + "|"]
+    out += ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
+    return "\n".join(out)
+
+
+def overlap(a: Any, b: Any) -> bool:
+    if not (isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)) and len(a) == 2 and len(b) == 2):
+        return True                                            # no interval: nothing can be said to be separated
+    return not (a[1] < b[0] or b[1] < a[0])
+
+
+def check_by_name(check: Optional[dict[str, Any]], name: str) -> Optional[dict[str, Any]]:
+    return next((c for c in (check or {}).get("checks", []) if c.get("name") == name), None)
+
+
+# ------------------------------------------------------------------------------------------------------------------------- sections
+def caveats(results: dict[str, Any], check: Optional[dict[str, Any]], judge_model: Optional[str]) -> list[str]:
+    summary, stats = results.get("summary", {}), results.get("stats", {})
+    cells = list(summary.get("cells", {}))
+    out: list[str] = []
+    if results.get("mode") == "dry":
+        out.append("**THIS IS A DRY RUN.** The answers and the judge were synthetic: none of the numbers below mean anything.")
+    out.append("Every quality number is the judge's reading (%s), not a person's: there is no human check and no answer key in this run. The scores say how the "
+               "judge reads the answers, and the judge can be wrong in ways that favour some answer styles (see the probes, when they were run)." % (judge_model or "one judge model"))
+    out.append("The shared prompt and the weights are drafts until they are frozen (weights version `%s`, hash `%s`)." % (
+        summary.get("weights_version"), str(summary.get("weights_sha256") or "")[:12]))
+    qs = sorted({q for c in summary.get("cells", {}).values() for q in (c.get("test1") or {}).get("questions", {})})
+    n_answers = sorted({c.get("answers") for c in summary.get("cells", {}).values()})
+    out.append("Small sample: %d question(s) with about %s answer(s) per cell. The intervals resample the questions and then the repetitions; they say how far "
+               "the index could move with other draws of the same questions, not how it would behave on other questions." % (
+                   len(qs), "/".join(str(n) for n in n_answers if n is not None) or "?"))
+    if any(":classic-partial:" in c for c in cells):
+        out.append(PARTIAL_NOTE)
+        held = check_by_name(check, "held back")
+        if held is None:
+            out.append("The check for answers that cite one of the held-back papers was NOT run: graph answers may cite some.")
+        elif held.get("data", {}).get("by_cell"):
+            by = held["data"]["by_cell"]
+            out.append("Answers that cite one of the 61 held-back papers (by DOI): %s. Their scores are in the tables; read them knowing the classic partial "
+                       "cell could not have cited these papers." % ", ".join("%s: %d" % (cell_label(c), len(v)) for c, v in sorted(by.items())))
+    if any(c.endswith(":graph:high") or ":graph:" in c for c in cells):
+        out.append(GRAPH_FLOW)
+    if not summary.get("references_available"):
+        out.append("No reference material (answer keys, pooled key points, persona flags) was used: the recipes that need one read `unscorable` and are missing from "
+                   "the index of every cell alike. The index is the keyless core only.")
+    rules = summary.get("rules_in_prompt") or []
+    out.append("Prompt rules read by the judge: %s." % (", ".join(rules) if rules else "none"))
+    uns = stats.get("unscorable_by_parameter") or {}
+    if uns:
+        out.append("Not scorable in this run (counts of answers): %s. A missing score is not a zero." % ", ".join("%s %s" % (p, n) for p, n in sorted(uns.items())))
+    if stats.get("recipes_failed") or stats.get("answers_with_error"):
+        out.append("%s answer(s) had a scoring error and %s recipe call(s) failed: those scores are missing, not low." % (stats.get("answers_with_error", 0), stats.get("recipes_failed", 0)))
+    if results.get("skipped_by_status"):
+        out.append("Answers not scored because of their status: %s." % json.dumps(results["skipped_by_status"], sort_keys=True))
+    return out
+
+
+def ranking(results: dict[str, Any], test: int) -> str:
+    cells = results["summary"]["cells"]
+    ranks = results["summary"].get("ranks", {}).get("test%d" % test, {})
+    key = "test%d" % test
+    order = sorted(cells, key=lambda c: (ranks.get(c, 10 ** 6), c))
+    leader = order[0] if order else None
+    rows = []
+    for c in order:
+        t = cells[c].get(key) or {}
+        same = "" if c == leader else ("not separated" if overlap(t.get("interval_95"), (cells[leader].get(key) or {}).get("interval_95")) else "below")
+        rows.append([ranks.get(c, "–"), cell_label(c), fmt(t.get("index")), interval(t.get("interval_95")), cells[c].get("answers"),
+                     cells[c].get("answers_with_missing_scores"), same])
+    note = "'not separated' = the 95% interval overlaps the leader's; 'below' = it does not. Neither is a pass or a fail."
+    return table(["rank", "cell", "index", "95% interval", "answers", "answers with a missing score", "vs leader"], rows) + "\n\n" + note
+
+
+def rank_changes(results: dict[str, Any]) -> str:
+    ch = results["summary"].get("rank_changes_test1_to_test2") or {}
+    if not ch:
+        return "No cell changes rank between Test 1 (equal weights) and Test 2 (Daniel's weights)."
+    return table(["cell", "rank in Test 1 → Test 2"], [[cell_label(c), "%s → %s" % tuple(v) if isinstance(v, (list, tuple)) else v] for c, v in sorted(ch.items())])
+
+
+def effort_table(results: dict[str, Any]) -> str:
+    cells = results["summary"]["cells"]
+    rows = []
+    for c in sorted(cells):
+        if not c.startswith("models:") or not c.endswith(":low"):
+            continue
+        hi = c[:-3] + "high"
+        if hi in cells:
+            a, b = (cells[c].get("test1") or {}).get("index"), (cells[hi].get("test1") or {}).get("index")
+            rows.append([c.split(":")[2], fmt(a), fmt(b), fmt(b - a) if a is not None and b is not None else "–",
+                         "overlap" if overlap((cells[c].get("test1") or {}).get("interval_95"), (cells[hi].get("test1") or {}).get("interval_95")) else "apart"])
+    return table(["model", "low", "high", "high − low (Test 1)", "intervals"], rows) if rows else ""
+
+
+def parameter_matrix(results: dict[str, Any]) -> str:
+    cells = results["summary"]["cells"]
+    order = sorted(cells)
+    params = sorted({p for c in cells.values() for p in c.get("parameters", {})})
+    rows = []
+    for p in params:
+        row = [p]
+        for c in order:
+            e = cells[c].get("parameters", {}).get(p)
+            row.append("–" if not e or e.get("mean") is None else "%s (%s)" % (fmt(e["mean"]), e.get("scored")))
+        rows.append(row)
+    return table(["parameter"] + [cell_label(c) for c in order], rows) + "\n\nEach entry: mean score 0–100 (number of answers scored). – = never scored in that cell (not scorable or not applicable)."
+
+
+def readings_table(check: Optional[dict[str, Any]]) -> str:
+    rd = (check or {}).get("readings")
+    if not rd:
+        return "No raw readings: the run check was not run on this folder."
+    rows = [[cell_label(c), r.get("answers_ok"), fmt(r.get("latency_median_s")), fmt(r.get("latency_p90_s")), fmt(r.get("cost_per_answer_usd"), 4),
+             fmt(r.get("cost_total_usd"), 2), fmt(r.get("searches_median"), 0), fmt(r.get("answer_chars_median"), 0), r.get("answers_with_retries")] for c, r in sorted(rd.items())]
+    return table(["cell", "answers ok", "median s", "p90 s", "$ per answer", "$ total", "searches (median)", "answer chars (median)", "answers retried"], rows) + \
+        "\n\nSpeed and cost are raw readings of this run; the model cells were run in one interleaved round, so slow hours hit every cell alike."
+
+
+def integrity(check: Optional[dict[str, Any]]) -> str:
+    if not check:
+        return "The run check (`python3 -m benchmark.run_check`) was not run on this folder: grid completeness, settings, corpus pin and leaks are UNCHECKED."
+    rows = [[c["level"], c["name"], c["detail"]] for c in check.get("checks", [])]
+    head = "Run check verdict: **%s** (%d answer lines in the file, %d superseded by a re-run)." % (check.get("verdict"), check.get("answers_in_file", 0), check.get("superseded_lines", 0))
+    return head + "\n\n" + table(["level", "check", "detail"], rows)
+
+
+def judge_section(results: dict[str, Any], judge_model: Optional[str]) -> str:
+    st = results.get("stats", {})
+    rows = [["judge model", judge_model or "unknown"], ["judge calls", st.get("judge_calls")], ["calls not ok", st.get("judge_calls_not_ok")],
+            ["quote problems", st.get("quote_problems")], ["schema problems", st.get("schema_problems")],
+            ["verdicts that flipped between the two passes", st.get("flipped_verdicts_between_passes")], ["answers with a scoring error", st.get("answers_with_error")],
+            ["recipe calls failed", st.get("recipes_failed")], ["judge cost this call (USD)", fmt(results.get("judge_spend_usd_this_call"), 2)],
+            ["judge cost in the run files (USD)", fmt(st.get("judge_cost_usd"), 2)]]
+    return table(["check", "value"], rows)
+
+
+def probes_section(probes: Any) -> str:
+    if not probes:
+        return "The judge probes (planted defects, padding, order swap) were not run on this folder: the judge's sensitivity and bias are UNMEASURED."
+    lines = ["Numbers from the probes file (see its own notes for what each one is):", ""]
+
+    def walk(o: Any, prefix: str = "") -> None:
+        if isinstance(o, dict):
+            for k, v in o.items():
+                walk(v, prefix + str(k) + " › ")
+        elif isinstance(o, (int, float, str, bool)) or o is None:
+            lines.append("- %s%s" % (prefix[:-3] + ": " if prefix else "", fmt(o, 3) if isinstance(o, float) else o))
+    walk(probes)
+    return "\n".join(lines[:80])
+
+
+def not_measured(results: dict[str, Any], check: Optional[dict[str, Any]], probes: Any) -> list[str]:
+    s = results.get("summary", {})
+    out = ["Whether the answers are TRUE: no human and no answer key checked a claim.",
+           "Anything the judge cannot see: text of web pages the model cells cited (their source-text recipes read `unscorable` unless a fetcher was used).",
+           "Behaviour on other questions than the ones in this run."]
+    if not s.get("references_available"):
+        out.append("The recipes that need a reference (pooled key points, persona flags, question lists, type tags, must-not-include) were not scored.")
+    if not probes:
+        out.append("The judge's sensitivity to planted defects and its bias to length and order.")
+    if not check:
+        out.append("Run integrity (the run check was not run).")
+    return out
+
+
+def build_report(results: dict[str, Any], check: Optional[dict[str, Any]] = None, preflight: Optional[dict[str, Any]] = None, pin: Optional[dict[str, Any]] = None,
+                 judge_model: Optional[str] = None, probes: Any = None, now: Optional[str] = None, run_dir: str = "") -> str:
+    summary = results.get("summary", {})
+    stamp = now or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    plan = (check or {}).get("plan") or {}
+    out = ["# Benchmark report · run `%s`" % results.get("run_id"), "",
+           "_Generated %s · mode **%s** · private: this report holds run results and stays in the run folder._" % (stamp, results.get("mode", "?")), ""]
+    facts = ["- Cells: %d · questions: %s · repetitions: %s" % (len(summary.get("cells", {})), ", ".join(plan.get("questions") or []) or "(see the tables)", plan.get("repetitions", "?"))]
+    if preflight:
+        facts.append("- MeatCODE server commit `%s`, answers by `%s`, graph `%s` (version %s, %s papers)" % (
+            str(preflight.get("commit"))[:12], preflight.get("answer_model"), preflight.get("graph_source"), preflight.get("graph_version"), preflight.get("graph_papers")))
+    if pin:
+        facts.append("- Partial list pinned at the start of the run: manifest hash `%s…`, %s papers listed, %s held back" % (str(pin.get("manifest_sha256"))[:16], pin.get("papers"), pin.get("excluded_papers")))
+    out += ["## Run", ""] + facts + ["", "## Read this first", ""] + ["- " + c for c in caveats(results, check, judge_model)] + [""]
+    out += ["## Test 1: all parameters weigh the same", "", ranking(results, 1), "", "## Test 2: Daniel's weights", "", ranking(results, 2), "",
+            "### Rank changes between the two tests", "", rank_changes(results), ""]
+    eff = effort_table(results)
+    if eff:
+        out += ["### Low against high effort", "", eff, ""]
+    out += ["## Per parameter", "", parameter_matrix(results), "", "## Speed and cost", "", readings_table(check), "", "## Run integrity", "", integrity(check), "",
+            "## The judge", "", judge_section(results, judge_model), "", "## Judge probes", "", probes_section(probes), "", "## Not measured", ""]
+    out += ["- " + n for n in not_measured(results, check, probes)] + [""]
+    out += ["_No gate (D35): these checks are reported beside the scores and never change them._", ""]
+    return "\n".join(out)
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--run", required=True, help="the run folder (with scoring/results.json)")
+    ap.add_argument("--out", help="where to write the report (default <run>/report.md)")
+    ap.add_argument("--probes", help="optional probes result JSON")
+    args = ap.parse_args(argv)
+    run = Path(args.run)
+    results = load_json(run / "scoring" / "results.json")
+    if not isinstance(results, dict) or "summary" not in results:
+        sys.stderr.write("STOPPED: no scoring/results.json in %s (run benchmark.score_run first, with --weights)\n" % run)
+        return 2
+    if not (results["summary"].get("cells")):
+        sys.stderr.write("STOPPED: results.json has no cell index: run score_run with --weights\n")
+        return 2
+    probes = load_json(Path(args.probes)) if args.probes else None
+    text = build_report(results, load_json(run / "run_check.json"), load_json(run / "oracle_preflight.json"), load_json(run / "oracle_corpus_pin.json"),
+                        first_judge_model(run / "scoring" / "judge.jsonl"), probes, run_dir=str(run))
+    out = Path(args.out) if args.out else run / "report.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
+    print("report written: %s (%d lines)" % (out, text.count("\n") + 1))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
