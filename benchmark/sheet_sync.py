@@ -234,8 +234,12 @@ class SheetClient:
                     status, headers, text = http.get(path, timeout=60)
                 else:
                     status, headers, text, _ = http.post(path, body or {}, timeout=120)
-            except SheetError:
-                raise
+            except SheetError as exc:
+                if exc.kind != "network":
+                    raise
+                last = (exc.kind, exc.message)
+                self._sleep(min(2.0 ** attempt, 20.0))
+                continue
             except (ConnectionError, TimeoutError, VendorError) as exc:
                 last = ("network", "Google Sheets could not be reached (%s)." % type(exc).__name__)
                 self._sleep(min(2.0 ** attempt, 20.0))
@@ -420,7 +424,6 @@ class SheetPusher:
         self.stopped = ""                    # reason code once pushing has stopped for good
         self.stopped_text = ""
         self._thread: Optional[threading.Thread] = None
-        self._closing = threading.Event()
         self._summary_done = False
         self._id_hash = hashlib.sha256(client.cfg.sheet_id.encode()).hexdigest()[:12]
 
@@ -458,7 +461,7 @@ class SheetPusher:
     def close(self, summary: Optional[dict[str, Any]] = None, timeout: float = 60.0) -> dict[str, Any]:
         if self._thread is not None and not self._summary_done:
             self.board.finish(summary)
-            self._closing.set()
+            self._q.put(("stop", None))
             self._thread.join(timeout)
         self._summary_done = True
         return self.summary()
@@ -470,20 +473,30 @@ class SheetPusher:
 
     # ---------------------------------------------------------------- the thread
     def _loop(self) -> None:
+        closing = False
         while True:
-            closing = self._closing.is_set()
-            deadline = time.monotonic() + (0.0 if closing else self.interval)
-            while True:
+            deadline = time.monotonic() + self.interval            # rows that arrive within one interval go out together
+            while not closing:
                 try:
-                    kind, payload = self._q.get(timeout=max(0.0, deadline - time.monotonic()) if not closing else 0.0)
+                    kind, payload = self._q.get(timeout=max(0.0, deadline - time.monotonic()))
                 except queue.Empty:
                     break
+                if kind == "stop":
+                    closing = True
+                    break
                 self._take(kind, payload)
+            while True:                                            # whatever is still queued goes into this flush
+                try:
+                    kind, payload = self._q.get_nowait()
+                except queue.Empty:
+                    break
+                if kind == "stop":
+                    closing = True
+                else:
+                    self._take(kind, payload)
             self._flush()
-            if self.stopped or (closing and self._q.empty() and not self._pending and not self.board.dirty):
-                return
-            if closing and self.failures:
-                return                                         # one last try failed: leave the rest to `sync`
+            if self.stopped or closing:
+                return                                             # a last failure is left to `sync`; the rows are in answers.jsonl
 
     def _take(self, kind: str, payload: Any) -> None:
         try:
@@ -547,15 +560,13 @@ def open_for_run(mode: str, *, live: bool, run_id: str, run_dir: Path, questions
                  interval: float = 5.0) -> Optional[SheetPusher]:
     """`off` -> None. `auto` -> a pusher only for a live run with a sheet configured (a dry run never writes to the real sheet).
     `on` -> a pusher whatever the run is; raises SheetError when it cannot start. In `auto` a sheet that cannot start is reported and the run goes on."""
-    if mode == "off":
+    if mode == "off" or (mode == "auto" and not live):
         return None
     try:
         cfg = config_from_env(env)
         if cfg is None:
             if mode == "on":
                 raise SheetError("config", "--sheet on needs %s (the sheet's id or address) in the environment." % ENV_ID)
-            return None
-        if mode == "auto" and not live:
             return None
         pusher = SheetPusher(SheetClient(cfg, ServiceAccountAuth(cfg), sleep=sleep), run_id, run_dir, mode="live" if live else "dry",
                              questions=questions, lane_plan=lane_plan, interval=interval, say=say)
