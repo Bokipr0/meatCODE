@@ -55,6 +55,7 @@ REFERENCES_ASSUMED_CALLS = 110       # question lists, persona flags and the poo
 JUDGE_ASSUMED = {"calls": 34, "tokens_in": 4000, "tokens_out": 1500}      # per answer, the keyless core, THREE passes (D51); the dry run on the real files made 22.7 calls a answer with two, 34.05 with three
 JUDGE_ASSUMED_CALL_S = 43.0               # seconds one judge call takes (reasoning on): the MEAN of 22 real calls in the models smoke run (range 5 to 115 s; D50); used for the plan's judge-time line only
 DEFAULT_JUDGE_WORKERS = 32                # D57 (Lior): 32 answers at once, dropping to 16 at the first HTTP 429 (score_run takes 1 to 32); a call takes about 39 s, so 4 would need hours
+FALLBACK_WORKERS = score_run.FALLBACK_WORKERS      # the level the pool drops to at the first HTTP 429 (score_run.pool_run)
 PROBE_MAX_WORKERS = 16                    # probes.py keeps its own maximum of 16: the planted-defect probes are small, and a 429 there is not worth a second pool
 JUDGE_REFERENCE_CALLS_EXTRA = 11          # per answer, when the reference recipes run too (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), three passes: 45 calls in total (D51: 195 x 45 = 8,775)
 GOOGLE_DAILY_QUOTA = 1500                 # Grounding with Google Search: the default limit per project and day, per Google's pricing page (advisory, 20 Dec, D52); the console shows the real one
