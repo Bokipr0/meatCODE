@@ -310,6 +310,16 @@ def stage_plan(s: Setup) -> int:
     print("  judge stage: THREE passes on everything (forward, reversed, seeded shuffle; D51) · %s requests (%d answers x %d calls) · about $%.2f · %d workers · about %s (%s)" % (
         format(judge_calls, ","), est["answers"], judge_calls_per_answer(s.use_references), est["judge_usd"], s.args.workers,
         lanes_mod.fmt_duration(judge_calls * judge_s / max(1, s.args.workers)), judge_s_from))
+    par = s.measured.host_check.get("parallel")
+    if par:                                                                  # D56 (Lior): the plan says what 32 workers would save; the default and the maximum stay as they are
+        at_32 = judge_calls * judge_s / max(1, int(par.get("workers") or judge_mod.PARALLEL_WORKERS))
+        print("    %d judge calls at once in the latest live smoke test: %d of %d ok, %d HTTP 429, %s s a call; %s" % (
+            par.get("workers") or 0, par.get("ok") or 0, par.get("calls") or 0, par.get("http_429") or 0, par.get("latency_s_mean"),
+            ("at %d workers the judge stage would take about %s instead of %s at %d: the maximum (score_run: 16) can be raised, but the default stays %d workers until you decide" % (
+                par.get("workers"), lanes_mod.fmt_duration(at_32), lanes_mod.fmt_duration(judge_calls * judge_s / max(1, s.args.workers)), s.args.workers, DEFAULT_JUDGE_WORKERS))
+            if par.get("clean") else "NOT clean: stay at %d workers" % s.args.workers))
+    else:
+        print("    %d judge calls at once: not tested yet (the next live smoke test does it, a few cents); the default stays %d workers" % (judge_mod.PARALLEL_WORKERS, DEFAULT_JUDGE_WORKERS))
     print("    a reply that is invalid or cut off is asked once more with a larger budget (the first ask is paid for and counted in the cap); a recipe with fewer than three ok passes keeps the mean of the passes it has and is MARKED (single_pass / two_pass) in the scores and counted per cell in the report")
     cap = float(s.args.max_cost)
     print("  judge spend cap $%.2f against the estimate $%.2f%s" % (cap, est["judge_usd"], "" if cap >= est["judge_usd"] * 1.25 else
@@ -400,6 +410,12 @@ def stage_preflight(s: Setup) -> int:
         print("  %-7s judge host (latest live smoke test): model returned %s (pinned %s) · effort %s %s · strict JSON %s · %s s a call · %s HTTP 429 · no fallback host" % (
             "ok" if pinned_ok and host.get("strict_json_ok") and host.get("effort_honoured") else "WARN", host.get("model_returned"), host.get("pinned"), host.get("effort"),
             "honoured" if host.get("effort_honoured") else "NOT honoured", "ok" if host.get("strict_json_ok") else "NOT ok", host.get("latency_s_mean"), host.get("http_429")))
+        par = host.get("parallel")
+        if par:
+            print("  %-7s judge host with %d calls at once (latest live smoke test): %d of %d ok · %d HTTP 429 · %s s a call · %s s for all" % (
+                "ok" if par.get("clean") else "WARN", par.get("workers"), par.get("ok"), par.get("calls"), par.get("http_429"), par.get("latency_s_mean"), par.get("wall_s")))
+        else:
+            notes.append("the latest live smoke test has no %d-calls-at-once test of the judge host (the next live smoke test does it, a few cents)" % judge_mod.PARALLEL_WORKERS)
         if not pinned_ok:
             problems.append("the judge host answered with another model than the pinned one in the smoke test: there is no fallback host (D51)")
     else:
