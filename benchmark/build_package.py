@@ -55,7 +55,7 @@ FILES = [
     ("04_runner_scaffold", "benchmark/answer_record.py", "One record per answer, same shape for every vendor", False),
     ("04_runner_scaffold", "benchmark/anthropic_adapter.py", "Sonnet 5.5 / Opus 5.5 with Anthropic web search", False),
     ("04_runner_scaffold", "benchmark/tracing.py", "JSONL sink and Langfuse tracer (integration, 6B)", False),
-    ("04_runner_scaffold", "benchmark/judge.py", "The judge: DeepSeek V4.1-Flash-1214 through DeepInfra (client, checks, two passes, smoke test)", False),
+    ("04_runner_scaffold", "benchmark/judge.py", "The judge: DeepSeek V4.1-Flash-1214 through DeepInfra (client, checks, three passes with one re-ask, smoke test)", False),
     ("04_runner_scaffold", "benchmark/scoring.py", "Scorer: index, Test 1 and Test 2 from the same scores, judge self-checks carried beside them, no gate", False),
     ("04_runner_scaffold", "benchmark/oracle_adapter.py", "Runner side of the three MeatCODE cells", False),
     ("04_runner_scaffold", "benchmark/openai_adapter.py", "GPT-6.2 Sol with OpenAI web search (fakes only)", False),

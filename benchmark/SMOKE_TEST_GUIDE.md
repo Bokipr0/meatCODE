@@ -1,4 +1,4 @@
-_Last updated: 2026-12-20 16:42 UTC · Claude (Sonnet 5.5, advisory) · D50: seven lanes (Carbon split in two) · earlier 2026-12-20 15:21 UTC · Claude (Sonnet 5.5, advisory) · one line on the live sheet (D46) · earlier 2026-12-20 15:02 UTC · Claude (Sonnet 5.5, advisory) · NEW: one-page guide to launching the smoke test_
+_Last updated: 2026-12-20 20:21 UTC · Claude (Sonnet 5.5, advisory 2) · D51/D53: the real run's cost and time refreshed (about 91 USD on three judge passes, about 87 on two) · earlier 2026-12-20 16:42 UTC · Claude (Sonnet 5.5, advisory) · D50: seven lanes (Carbon split in two) · earlier 2026-12-20 15:21 UTC · Claude (Sonnet 5.5, advisory) · one line on the live sheet (D46) · earlier 2026-12-20 15:02 UTC · Claude (Sonnet 5.5, advisory) · NEW: one-page guide to launching the smoke test_
 
 # Smoke test: one page
 
@@ -25,4 +25,4 @@ _Last updated: 2026-12-20 16:42 UTC · Claude (Sonnet 5.5, advisory) · D50: sev
 
 ## After a clean smoke test
 
-Next are the plan and the real run (about 39 USD, about 1 h 30 min of answers plus the judge). Claude will give you the two commands; the real run only starts when you start it.
+Next are the plan and the real run (about 91 USD with the judge's three passes, about 87 USD on two; about 2 h 30 min of answers at the speeds the first smoke test measured, the Gemini Carbon high lane is the longest, then about 6 h 30 min of judging; the second smoke test re-measures all of this). Claude will give you the two commands; the real run only starts when you start it.

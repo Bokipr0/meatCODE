@@ -104,7 +104,7 @@ class SectionTests(unittest.TestCase):
         self.assertIn("| warn | leaks |", integ)
         self.assertIn("UNCHECKED", report.integrity(None))
         judge = report.judge_section(results(), "some/Judge-1")
-        for want in ("some/Judge-1", "| calls not ok | 2 |", "| quote problems | 3 |", "| schema problems | 1 |", "between the two passes | 4 |", "1.23"):
+        for want in ("some/Judge-1", "| calls not ok | 2 |", "| quote problems | 3 |", "| schema problems | 1 |", "between the passes | 4 |", "1.23"):
             self.assertIn(want, judge)
         self.assertIn("UNMEASURED", report.probes_section(None))
         probes = report.probes_section({"planted": {"caught": 0.8, "n": 30}, "padding": {"delta": 1.5}})

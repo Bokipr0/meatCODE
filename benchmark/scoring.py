@@ -20,7 +20,7 @@ Brief 6C.5, 6D.3, decisions D13, D24, D27, D33, D35. The judge returns verdicts,
     Test 1 against Test 2 is shown as two rankings of the cells.
 
 There is NO pass/fail gate (D35, 20 Dec 2026). The self-check numbers of the judge (planted errors, padding and order-swap probes,
-two-pass agreement, quote check) travel beside the scores in `checks` and are reported; they never drop, flag or change a score.
+pass agreement, quote check) travel beside the scores in `checks` and are reported; they never drop, flag or change a score.
 
     python3 -m benchmark.scoring check --weights <weights.json> --types AP,TRAP [--rules reading_line,paraphrase_only] [--references type_tag,...]
 """

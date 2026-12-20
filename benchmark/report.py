@@ -250,7 +250,7 @@ def judge_section(results: dict[str, Any], judge_model: Optional[str]) -> str:
     st = results.get("stats", {})
     rows = [["judge model", judge_model or "unknown"], ["judge calls", st.get("judge_calls")], ["calls not ok", st.get("judge_calls_not_ok")],
             ["quote problems", st.get("quote_problems")], ["schema problems", st.get("schema_problems")],
-            ["verdicts that flipped between the two passes", st.get("flipped_verdicts_between_passes")], ["answers with a scoring error", st.get("answers_with_error")],
+            ["verdicts that flipped between the passes", st.get("flipped_verdicts_between_passes")], ["answers with a scoring error", st.get("answers_with_error")],
             ["recipe calls failed", st.get("recipes_failed")], ["judge cost this call (USD)", fmt(results.get("judge_spend_usd_this_call"), 2)],
             ["judge cost in the run files (USD)", fmt(st.get("judge_cost_usd"), 2)]]
     return table(["check", "value"], rows)

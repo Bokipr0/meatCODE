@@ -5,7 +5,7 @@ Decision D38 (20 Dec 2026): run 1 has no human-written answer keys; the answer c
 scores it. Of the 40 parameters 8 need a reference (`reference` in the weights file). 22 recipes (benchmark/recipes.py) need none. This
 module builds the references the other parameters need, so they can be scored without a key, under the same rules as every other recipe:
 THE JUDGE NEVER WRITES A SCORE (it returns lists and closed verdicts, each with a quote that code checks against the text it was copied
-from), CODE does the arithmetic, two passes (the second in the opposite order), a short `note` stored and never scored, and NO pass/fail gate
+from), CODE does the arithmetic, three passes (D51: forward, reversed, seeded shuffle), a short `note` stored and never scored, and NO pass/fail gate
 (D35): the problems found are numbers beside the reference, not a switch that decides whether it counts. (One difference, said once: a
 point or flag whose proving quote is missing or not in the text is NOT put into a reference, because a reference is frozen and everyone is
 scored against it; the number dropped is stored in the file's `checks`.)

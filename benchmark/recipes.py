@@ -3,9 +3,9 @@
 tab (recipes A, B, F and the pass/fail rows), decisions D18, D24, D27, D33, D35, D37.
 
 The rule that shapes all of it: THE JUDGE NEVER WRITES A SCORE. It returns small closed verdicts, each with the sentence that proves it, and
-CODE does the arithmetic. Two passes per answer (pass 2 shows the items in reversed order, or tells the judge to work from the end of the
-answer); the score is the mean of the passes. Every judge call also returns a short free-text `note` on the answer (Lior, 20 Dec): it is
-stored and shown, never scored. There is NO pass/fail gate (D35): quote problems, schema problems and two-pass disagreement are returned in
+CODE does the arithmetic. Three passes per answer since D51 (forward, reversed, and a seeded shuffle of the items, or a note that tells the judge to work from
+the end of the answer); the score is the mean of the ok passes. Every judge call also returns a short free-text `note` on the answer (Lior, 20 Dec): it is
+stored and shown, never scored. There is NO pass/fail gate (D35): quote problems, schema problems and disagreement between the passes are returned in
 `checks` beside the scores and never drop or change one.
 
 Shapes (all but `code` call the judge):
