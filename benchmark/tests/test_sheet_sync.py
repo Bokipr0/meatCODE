@@ -827,7 +827,7 @@ class ScoresTab(Base):
         tab = srv.tabs["r1-scores"]
         self.assertEqual(tab[0], sheet_sync.SCORE_HEADER)
         self.assertEqual(len(tab) - 1, 11)                                  # 5 parameters x 2 answers + the one ST-S6 row
-        self.assertEqual(tab[-1][3], "ST-S6")
+        self.assertEqual([r[3] for r in tab[1:]].count("ST-S6"), 1)
 
     def test_a_second_call_replaces_the_rows_and_never_doubles_them(self):
         srv = self.server()
