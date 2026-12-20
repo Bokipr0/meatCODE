@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50 (Lior): the Gemini Carbon cells run on two lanes, low and high, side by side · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: the answer run must finish in under 2 hours): one sequential lane per provider, lanes in parallel, one writer
+# Last updated: 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: reask hook (a cut-off answer is asked once more, never trips the breaker) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50 (Lior): the Gemini Carbon cells run on two lanes, low and high, side by side · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: the answer run must finish in under 2 hours): one sequential lane per provider, lanes in parallel, one writer
 """Lanes: how the answers of a run are spread over time (D42, D44).
 
 The work of the answer step is waiting for APIs, not computing, so the answers of different providers can run at the same time. A LANE is
