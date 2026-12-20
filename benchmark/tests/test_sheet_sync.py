@@ -789,8 +789,11 @@ class ScoreRows(unittest.TestCase):
     def test_key_like_text_in_a_note_or_a_reason_is_hidden_and_a_long_note_is_cut(self):
         key = "sk-" + "A1b2C3d4" * 5
         long = "x" * 60_000
-        items = sheet_sync.score_rows([score_line(1, notes={"QN-S1": "see " + key + " here", "QN-B1": long}, unscorable={"QN-S2a": "echoed " + key})], [])
-        by = {row[3]: row for _, row in items}
+        err = {"run_id": "r1", "trace_id": "t8", "cell": "c1", "question_id": "q8", "repetition": 1, "error": "KeyError: " + key}
+        items = sheet_sync.score_rows([score_line(1, notes={"QN-S1": "see " + key + " here", "QN-B1": long}, unscorable={"QN-S2a": "echoed " + key}), err],
+                                      [group_line(qid="q1", reason="echoed " + key, note="see " + key)])
+        self.assertNotIn(key, json.dumps(items))                            # not in a note, a reason, an error line or a consistency row
+        by = {row[3]: row for _, row in items if row[8] == "t1"}
         self.assertNotIn(key, by["QN-S1"][7])
         self.assertIn("[hidden]", by["QN-S1"][7])
         self.assertNotIn(key, by["QN-S2a"][6])
