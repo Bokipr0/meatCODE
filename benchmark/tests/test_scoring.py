@@ -291,6 +291,106 @@ class CheckCommandTests(unittest.TestCase):
         self.assertEqual(self.run_cli(["check", "--weights", str(self.d / "w.json"), "--types", "ZZ"])[0], 2)
 
 
+class ComparisonViewTests(unittest.TestCase):
+    """D51 (Lior, 20 Dec): two comparison views beside the official Test 1 / Test 2, from the same verdicts. P1 stands in for a pass/fail parameter."""
+
+    def two_cells(self, graded_a=100, graded_b=95):
+        a, b = row("A", "q1", 1, P1=100, P2=60), row("B", "q1", 1, P1=0, P2=70)
+        a["graded_scores"], b["graded_scores"] = {"P1": graded_a}, {"P1": graded_b}
+        return [a, b]
+
+    def run_it(self, rows, pf=("P1",)):
+        return summarise(rows, TABLE, QTYPES, run_id="r", bootstrap=0, passfail_params=pf)
+
+    def test_without_pass_fail_params_the_output_has_no_views_and_the_official_numbers_are_the_same(self):
+        plain = summarise(self.two_cells(), TABLE, QTYPES, run_id="r", bootstrap=0)
+        with_views = self.run_it(self.two_cells())
+        self.assertNotIn("views", plain["cells"]["A"])
+        self.assertNotIn("view_order", plain)
+        self.assertEqual(sorted(plain["ranks"]), ["test1", "test2"])
+        for cell in "AB":
+            for k in ("test1", "test2"):
+                self.assertEqual(plain["cells"][cell][k], with_views["cells"][cell][k])      # the official tests do not move
+        self.assertEqual(plain["ranks"]["test2"], with_views["ranks"]["test2"])
+
+    def test_graded_view_uses_the_graded_value_only_for_pass_fail_parameters_that_scored(self):
+        s = self.run_it(self.two_cells())
+        a, b = s["cells"]["A"]["views"]["graded"], s["cells"]["B"]["views"]["graded"]
+        self.assertAlmostEqual(a["test2"]["index"], (3 * 100 + 2 * 60) / 5)
+        self.assertAlmostEqual(b["test2"]["index"], (3 * 95 + 2 * 70) / 5)          # 95 instead of 0 for P1, P2 is not a pass/fail parameter
+        self.assertAlmostEqual(s["cells"]["B"]["test2"]["index"], (3 * 0 + 2 * 70) / 5)
+        rows = self.two_cells()
+        rows[1]["graded_scores"] = {"P1": 95, "P2": 10}                              # P2 is not in passfail_params: its graded value is ignored
+        self.assertAlmostEqual(self.run_it(rows)["cells"]["B"]["views"]["graded"]["test2"]["index"], (3 * 95 + 2 * 70) / 5)
+
+    def test_a_pass_fail_parameter_that_did_not_score_is_not_given_a_graded_value(self):
+        rows = self.two_cells()
+        rows[1]["scores"]["P1"] = None                                                  # N/A on this answer
+        s = self.run_it(rows)
+        self.assertAlmostEqual(s["cells"]["B"]["views"]["graded"]["test2"]["index"], 70.0)
+
+    def test_the_without_pass_fail_view_leaves_those_parameters_out_and_renormalises(self):
+        s = self.run_it(self.two_cells())
+        self.assertAlmostEqual(s["cells"]["A"]["views"]["without_pass_fail"]["test2"]["index"], 60.0)      # P2 alone
+        self.assertAlmostEqual(s["cells"]["B"]["views"]["without_pass_fail"]["test2"]["index"], 70.0)
+        rows = [row("A", "q1", 1, P1=100, P2=60, P3=20)]
+        both = self.run_it(rows, pf=("P1", "P3"))["cells"]["A"]["views"]["without_pass_fail"]["test2"]["index"]
+        self.assertAlmostEqual(both, 60.0)                                                  # P1 and P3 out
+        self.assertAlmostEqual(self.run_it(rows, pf=("P1",))["cells"]["A"]["views"]["without_pass_fail"]["test2"]["index"], (2 * 60 + 1 * 20) / 3)
+
+    def test_each_view_comes_with_test_one_weights_too_and_the_same_block_shape(self):
+        s = self.run_it(self.two_cells())
+        v = s["cells"]["A"]["views"]
+        self.assertEqual(sorted(v), ["graded", "without_pass_fail"])
+        self.assertEqual(sorted(v["graded"]), ["test1", "test2"])
+        self.assertEqual(sorted(v["graded"]["test2"]), sorted(s["cells"]["A"]["test2"]))
+        self.assertAlmostEqual(v["graded"]["test1"]["index"], (100 + 60) / 2)               # equal weights
+        self.assertIn("q1", v["graded"]["test2"]["questions"])
+
+    def test_the_four_views_are_ranked_and_the_report_says_whether_the_order_holds(self):
+        s = self.run_it(self.two_cells())
+        self.assertEqual(s["ranks"]["test2"], {"A": 1, "B": 2})
+        self.assertEqual(s["ranks"]["graded"], {"B": 1, "A": 2})
+        self.assertEqual(s["ranks"]["without_pass_fail"], {"B": 1, "A": 2})
+        vo = s["view_order"]
+        self.assertFalse(vo["same_order_in_all_views"])
+        self.assertEqual(vo["cells_compared"], 2)
+        self.assertEqual(vo["cells_whose_rank_differs"]["A"], {"test1": 1, "test2": 1, "graded": 2, "without_pass_fail": 2})
+        self.assertEqual(vo["views"], ["test1", "test2", "graded", "without_pass_fail"])
+        self.assertEqual(vo["passfail_params"], ["P1"])
+        self.assertNotIn("winner", json.dumps(s).lower())                                   # open item 22: no win rule, nothing declares a winner
+
+    def test_when_the_order_does_not_change_the_line_says_so(self):
+        rows = [row("A", "q1", 1, P1=100, P2=90), row("B", "q1", 1, P1=100, P2=50)]
+        for r in rows:
+            r["graded_scores"] = {"P1": 100}
+        vo = self.run_it(rows)["view_order"]
+        self.assertTrue(vo["same_order_in_all_views"])
+        self.assertEqual(vo["cells_whose_rank_differs"], {})
+
+    def test_a_cell_with_no_index_in_a_view_is_left_out_of_that_comparison(self):
+        rows = self.two_cells() + [row("C", "q1", 1, P1=100)]                              # only a pass/fail score: nothing left when P1 is out
+        s = self.run_it(rows)
+        self.assertIsNone(s["cells"]["C"]["views"]["without_pass_fail"]["test2"]["index"])
+        self.assertNotIn("C", s["ranks"]["without_pass_fail"])
+        self.assertEqual(s["view_order"]["cells_compared"], 2)
+
+    def test_the_view_bootstrap_is_seeded_and_the_views_carry_an_interval(self):
+        rows = []
+        for q in ("q1", "q2"):
+            for rep, d in ((1, -5), (2, 0), (3, 5)):
+                r = row("A", q, rep, P1=100, P2=60 + d)
+                r["graded_scores"] = {"P1": 90 + d}
+                rows.append(r)
+        a = summarise(rows, TABLE, QTYPES, run_id="r", bootstrap=50, passfail_params=["P1"])
+        b = summarise(rows, TABLE, QTYPES, run_id="r", bootstrap=50, passfail_params=["P1"])
+        iv = a["cells"]["A"]["views"]["graded"]["test2"]["interval_95"]
+        self.assertEqual(iv, b["cells"]["A"]["views"]["graded"]["test2"]["interval_95"])
+        self.assertEqual(len(iv), 2)
+        self.assertLessEqual(iv[0], a["cells"]["A"]["views"]["graded"]["test2"]["index"] + 1e-9)
+        self.assertIsNotNone(a["cells"]["A"]["views"]["without_pass_fail"]["test2"]["interval_95"])
+
+
 class RealTableTests(unittest.TestCase):
     PATH = Path(__file__).resolve().parents[1] / "private" / "parameters" / "weights_v0.2_PROPOSED.json"
 
