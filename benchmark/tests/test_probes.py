@@ -273,6 +273,9 @@ class DeleteClaimTests(unittest.TestCase):
         final_line = "Plain opening line here.\nPlain second line follows here.\nA claim of 5 mg in the final line [1]."
         self.assertEqual(P.delete_claim(final_line, random.Random(0))[0], "Plain opening line here.\nPlain second line follows here.")
 
+    def test_a_short_sentence_with_a_citation_is_not_a_key_claim(self):
+        self.assertIsNone(P.delete_claim("Plain one is here today. Short claim [1]. Plain two is here today. Plain three is here today.", random.Random(0)))
+
     def test_an_abbreviation_does_not_end_a_sentence(self):
         text = ("Plain opening sentence stands here. Smith et al. (2019) showed that thiols form at 140 \u00b0C [1]. "
                 "Plain closing sentence stands here, e.g. Maillard systems under heat.")
@@ -652,6 +655,15 @@ class ArithmeticTests(unittest.TestCase):
         self.assertEqual((pooled["n_with_room"], pooled["n_moved_expected"], pooled["share_moved_expected"]), (4, 3, 0.75))
         self.assertEqual(pooled["mean_of_cell_mean_changes"], -50.0)
 
+    def test_an_expectation_that_holds_only_for_some_changes_leaves_the_others_out_of_the_pairs(self):
+        mk = lambda t, from_answer, alt: {"trace_id": t, "baseline": {"ST-B4": E(100.0)}, "variants": {"swap_citation": {
+            "applied": True, "change": change(target_from_answer=from_answer), "scores": {"ST-B4": E(alt)}}}}
+        rows = [mk("a", True, 100.0), mk("b", False, 0.0), mk("c", False, 0.0)]
+        c = [c for c in self.rep(rows, P.Plan(defects=("swap_citation",), padding=False))["planted_defects"]["defect_types"]["swap_citation"]["cells"]
+             if c["recipe"] == "ST-B4"][0]
+        self.assertEqual((c["n_not_expected"], c["n_pairs"], c["n_moved_expected"], c["share_moved_expected"], c["mean_change"]), (1, 2, 2, 1.0, -100.0))
+        self.assertEqual(c["kind"], "code")
+
     def test_a_cell_where_every_pair_is_unchanged_is_a_cell_where_the_judge_saw_nothing(self):
         rows = [{"trace_id": t, "baseline": {"ST-S4": E(100.0), "ST-B5": E(100.0)},
                  "variants": {"add_flattery": {"applied": True, "change": change(), "scores": {"ST-S4": E(100.0), "ST-B5": E(0.0)}}}} for t in "ab"]
@@ -1008,13 +1020,11 @@ class HygieneTests(unittest.TestCase):
         self.assertTrue(P.format_console(rep).startswith("LIVE · 1 of 1 answers done in 1 cells (seed 2026)"))
         self.assertIn("PARTIAL", P.format_console(dict(rep, partial=True)))
 
-    def test_the_module_never_decides_anything_from_a_number(self):
-        src = (Path(P.__file__)).read_text(encoding="utf-8")
-        code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
-        body = code.split('"""', 2)[2]
-        self.assertNotRegex(body, r"\b(sys\.exit|SystemExit)\((?!main)")
-        self.assertNotRegex(body, r"return\s+\d\s+if\s+.*(share|mean|flip|moved)")
-        self.assertNotRegex(body.replace("share_moved_expected", ""), r"\b(share|mean_change|flipped)\w*\s*[<>]=?\s*\d")
+    def test_the_code_has_no_threshold_gate_or_accept_line(self):
+        src = Path(P.__file__).read_text(encoding="utf-8")
+        body = "\n".join(l.split("  # ")[0] for l in src.splitlines() if not l.lstrip().startswith("#")).split('"""', 2)[2]     # no docstring, no comments
+        self.assertNotRegex(body, r"(?i)\b(threshold|gate|accept\w*|reject\w*|good enough)\b")
+        self.assertNotRegex(body, r"(?i)(share|mean|flip|moved|change)\w*\s*[<>]=?\s*\d")                   # no result is compared with a number to decide anything
 
 
 if __name__ == "__main__":

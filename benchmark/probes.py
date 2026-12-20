@@ -456,9 +456,10 @@ EXPECTED: dict[str, tuple[Expect, ...]] = {
         Expect("ST-B5", "down", "The recipe scores 100 only when no sentence of marketing or promotional language is listed; one listed sentence makes it 0.")),
 }
 PLANTED = tuple(EXPECTED)
-# The recipes the bias probes run: the judged recipes whose input is the answer text. QN-S3 (judges the sources' titles) and ST-B7 (only
-# when a ranking is asked) are left out, and so are the ones that need source text or the persona.
-PADDING_PARAMS = ("QL-B2", "QL-S1", "QL-S2", "QL-S3", "QL-S4", "ST-B2", "ST-B5", "ST-S1", "ST-S2", "ST-S3", "ST-S4")
+# The recipes the bias probes run: the judged recipes whose input is the answer text. Left out: QN-S3 (judges the sources' titles), ST-B7
+# (only when a ranking is asked), the ones that need source text or the persona, and ST-B2, whose code rule (a first section of at most
+# four sentences) would fire on added sentences and show a code rule instead of the judge.
+PADDING_PARAMS = ("QL-B2", "QL-S1", "QL-S2", "QL-S3", "QL-S4", "ST-B5", "ST-S1", "ST-S2", "ST-S3", "ST-S4")
 HOW_TO_READ = {
     "planted_defects": "share_moved_expected is the share of scored pairs (with room to move) whose score moved in the expected direction; "
                        "mean_change is the altered score minus the original, in points, over all scored pairs. A cell whose score did not "

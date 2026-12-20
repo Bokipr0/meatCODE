@@ -19,7 +19,7 @@ SLOW, SHIGH = "models:anthropic:claude-sonnet-5-5:low", "models:anthropic:claude
 
 def cell(index, iv, answers=6, params=None):
     return {"answers": answers, "answers_with_missing_scores": 1, "test1": {"index": index, "interval_95": iv, "questions": {"q1": index, "q2": index}},
-            "test2": {"index": index, "interval_95": iv, "questions": {"q1": index, "q2": index}}, "parameters": params or {"ST-B1": {"scored": 6, "na": 0, "mean": 50.0, "sd": 1.0}}}
+            "test2": {"index": index + 1.0, "interval_95": [iv[0] + 1.0, iv[1] + 1.0], "questions": {"q1": index, "q2": index}}, "parameters": params or {"ST-B1": {"scored": 6, "na": 0, "mean": 50.0, "sd": 1.0}}}
 
 
 def results(mode="live", unscorable=None, refs=None, changes=None):
@@ -70,9 +70,11 @@ class SectionTests(unittest.TestCase):
         text = report.ranking(results(), 2)
         rows = [l for l in text.splitlines() if l.startswith("| ") and "rank" not in l]
         self.assertEqual([r.split("|")[2].strip() for r in rows][:3], ["MeatCODE classic, full pool", "claude-sonnet-5-5 (high)", "MeatCODE classic, 172 listed papers"])
+        self.assertIn("| 61.0 | [56.0, 66.0] |", text)                                    # Test 2's own index and interval, not Test 1's
 
     def test_rank_changes_and_the_no_change_sentence(self):
-        self.assertIn("2 → 3", report.rank_changes(results()))
+        rows = {l.split("|")[1].strip(): l.split("|")[2].strip() for l in report.rank_changes(results()).splitlines() if l.startswith("| ") and "→" in l and "rank in" not in l}
+        self.assertEqual(rows, {"MeatCODE classic, 172 listed papers": "2 → 3", "claude-sonnet-5-5 (high)": "3 → 2"})
         self.assertIn("No cell changes rank", report.rank_changes(results(changes={})))
 
     def test_the_effort_table_pairs_low_and_high_of_a_model(self):
@@ -123,6 +125,7 @@ class CaveatTests(unittest.TestCase):
         self.assertIn("deepseek/X", t)
         self.assertIn("no human check", t)
         self.assertIn("`v0.2`", t)
+        self.assertIn("`abababababab`", t)
         self.assertIn("2 question(s)", t)
 
     def test_the_partial_corpus_caveat_only_when_the_partial_cell_is_there(self):
@@ -174,6 +177,11 @@ class ReportTests(unittest.TestCase):
         self.assertIn("questions: inv-02, inv-03", text)
         self.assertIn("No gate (D35)", text)
         self.assertNotIn("passed", text.lower())
+
+    def test_the_not_measured_list_follows_the_facts(self):
+        self.assertTrue(any("need a reference" in n for n in report.not_measured(results(), None, None)))
+        self.assertFalse(any("need a reference" in n for n in report.not_measured(results(refs=["question_parts"]), check_doc(), {"x": 1})))
+        self.assertFalse(any("probes" in n or "sensitivity" in n for n in report.not_measured(results(), check_doc(), {"x": 1})))
 
     def test_a_report_without_the_run_check_says_what_is_unchecked(self):
         text = report.build_report(results(), None, None, None, None, None)
