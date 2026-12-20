@@ -1,0 +1,248 @@
+# Last updated: 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/score_run.py (the whole-run scorer: worker pool, resume, spend cap, ST-S6 groups, the summary)
+"""Run:  /usr/local/bin/python3 benchmark/tests/test_score_run.py   (from anywhere)"""
+import contextlib
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from benchmark import recipes, run_pilot, score_run
+
+MARKER = "QMARK-a synthetic question text that must not reach the results file"
+
+
+def quiet(argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = score_run.main(argv)
+    return rc, out.getvalue(), err.getvalue()
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.d, ignore_errors=True))
+
+    def make_run(self, reps=3, cells="sonnet-5-5:low,gpt-6.2-sol:low"):
+        run = self.d / "run"
+        with contextlib.redirect_stdout(io.StringIO()):
+            run_pilot.main(["--out", str(run), "--run-id", "r1", "--cells", cells, "--repetitions", str(reps), "--no-langfuse"])
+        q = self.d / "q.jsonl"
+        q.write_text(json.dumps({"id": "sample-q1", "text": MARKER, "class": "answerable"}) + "\n" +
+                     json.dumps({"id": "sample-q2", "text": "Synthetic sample question 2.", "class": "trap"}) + "\n", encoding="utf-8")
+        w = self.d / "w.json"
+        w.write_text(json.dumps({"version": "synthetic", "types": ["AP", "TRAP"], "params": [
+            {"id": p, "tab": "x", "weights": {"AP": 2, "TRAP": 1}} for p in list(recipes.RECIPES) + ["ST-S6"]]}), encoding="utf-8")
+        return run, q, w
+
+    def lines(self, path):
+        return [json.loads(l) for l in Path(path).read_text(encoding="utf-8").splitlines() if l.strip()]
+
+
+class InputTests(Case):
+    def test_question_types_come_from_the_file_the_class_or_an_override(self):
+        qs = {"a": {"class": "answerable"}, "b": {"class": "trap"}, "c": {"types": ["MECH", "GAP"]}, "d": {}, "e": {"class": "trap"}}
+        f = self.d / "t.json"
+        f.write_text(json.dumps({"e": ["PRAC", None]}), encoding="utf-8")
+        got = score_run.load_types(qs, f)
+        self.assertEqual(got, {"a": ("AP", None), "b": ("TRAP", None), "c": ("MECH", "GAP"), "d": ("AP", None), "e": ("PRAC", None)})
+        self.assertEqual(score_run.load_types({"a": {"class": "trap"}})["a"], ("TRAP", None))
+
+    def test_a_meatcode_answer_keeps_its_own_source_ids_and_a_model_answer_is_numbered_from_one(self):
+        rows = [{"url": "u1", "title": "t1"}, {"url": "u2", "title": "t2"}]
+        oracle = score_run.source_views({"sources": rows, "settings": {"source_ids_in_order": [101, 205]}})
+        self.assertEqual([s.id for s in oracle], ["101", "205"])
+        model = score_run.source_views({"sources": rows, "settings": {}})
+        self.assertEqual([s.id for s in model], ["1", "2"])
+        broken = score_run.source_views({"sources": rows, "settings": {"source_ids_in_order": [101]}})   # a list that does not fit is not trusted
+        self.assertEqual([s.id for s in broken], ["1", "2"])
+        self.assertEqual(oracle[0].text, "")                                                              # no source text without a fetcher
+
+    def test_a_citation_to_a_meatcode_source_id_resolves_in_st_b4(self):
+        rec = {"answer_text": "A claim [101] and another [205].", "sources": [{"url": "u1", "title": "t"}, {"url": "u2", "title": "t"}],
+               "settings": {"source_ids_in_order": [101, 205]}, "trace_id": "t"}
+        inp = score_run.inputs_for(rec, {"text": "q"}, "AP", "", ())
+        self.assertEqual(recipes.code_citation_format(inp).score, 100.0)
+        rec["settings"] = {}                                                                              # positional ids 1, 2: [101] would not resolve
+        self.assertEqual(recipes.code_citation_format(score_run.inputs_for(rec, {"text": "q"}, "AP", "", ())).score, 0.0)
+
+
+class SummaryTests(Case):
+    def test_build_rows_takes_the_last_line_drops_errors_and_adds_st_s6_only_when_scored(self):
+        rows = [{"trace_id": "a", "cell": "c1", "question_id": "q", "repetition": 1, "scores": {"P": 10.0}},
+                {"trace_id": "a", "cell": "c1", "question_id": "q", "repetition": 1, "scores": {"P": 50.0}},
+                {"trace_id": "b", "cell": "c1", "question_id": "q", "repetition": 2, "error": "boom"},
+                {"trace_id": "c", "cell": "c2", "question_id": "q", "repetition": 1, "scores": {"P": 70.0}}]
+        cons = [{"cell": "c1", "question_id": "q", "status": "scored", "score": 80.0}, {"cell": "c2", "question_id": "q", "status": "unscorable", "score": None}]
+        got = {r["cell"]: r["scores"] for r in score_run.build_rows(rows, cons)}
+        self.assertEqual(got, {"c1": {"P": 50.0, "ST-S6": 80.0}, "c2": {"P": 70.0}})
+
+    def test_run_stats_count_what_the_checks_report(self):
+        rows = [{"trace_id": "a", "recipe_status": {"X": "scored", "Y": "failed"}, "unscorable": {"Q": "no text"},
+                 "checks": {"two_pass_agreement": {"X": {"flipped": ["c1"]}, "Z": None}}}, {"trace_id": "b", "error": "boom"}]
+        judge = [{"status": "ok", "quote_problems": ["x"], "schema_problems": [], "cost_usd": 0.01}, {"status": "invalid", "quote_problems": [], "schema_problems": ["s1", "s2"], "reported_cost_usd": 0.02}]
+        st = score_run.run_stats(rows, [{"status": "scored"}, {"status": "unscorable"}], judge)
+        self.assertEqual((st["answers_scored"], st["answers_with_error"], st["recipes_failed"], st["flipped_verdicts_between_passes"]), (1, 1, 1, 1))
+        self.assertEqual((st["judge_calls"], st["judge_calls_not_ok"], st["quote_problems"], st["schema_problems"], st["judge_cost_usd"]), (2, 1, 1, 2, 0.03))
+        self.assertEqual(st["unscorable_by_parameter"], {"Q": 1})
+
+
+class PoolTests(Case):
+    def test_every_task_runs_and_the_results_are_handled_on_the_calling_thread(self):
+        seen, threads = [], set()
+        tasks = [(lambda i=i: ({"i": i}, [])) for i in range(12)]
+        def handle(row, jr):
+            threads.add(threading.get_ident())
+            seen.append(row["i"])
+            return 0.5
+        spent, stopped = score_run.pool_run(tasks, 4, None, handle)
+        self.assertEqual((sorted(seen), spent, stopped), (list(range(12)), 6.0, False))
+        self.assertEqual(threads, {threading.get_ident()})
+
+    def test_the_spend_cap_stops_new_work(self):
+        started = []
+        def task(i):
+            started.append(i)
+            return {"i": i}, []
+        spent, stopped = score_run.pool_run([(lambda i=i: task(i)) for i in range(50)], 1, 2.0, lambda row, jr: 1.0)
+        self.assertTrue(stopped)
+        self.assertLess(len(started), 10)                      # two units reach the cap; only the ones already queued finish
+        self.assertGreaterEqual(spent, 2.0)
+
+    def test_the_tasks_really_run_in_parallel(self):
+        gate = threading.Barrier(3, timeout=5)
+        def task():
+            gate.wait()                                         # three threads must be inside at the same time
+            return {}, []
+        score_run.pool_run([task, task, task], 3, None, lambda r, j: 0.0)
+
+
+class MainTests(Case):
+    def test_a_dry_run_scores_every_answer_and_writes_the_files_and_the_summary(self):
+        run, q, w = self.make_run()
+        rc, out, err = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "4"])
+        self.assertEqual((rc, err), (0, ""), out)
+        sc = run / "scoring"
+        self.assertEqual(len(self.lines(sc / "scores.jsonl")), 12)
+        self.assertEqual(len(self.lines(sc / "consistency.jsonl")), 4)                                   # 2 questions x 2 cells
+        self.assertTrue(all(r["status"] in ("scored", "unscorable") for r in self.lines(sc / "consistency.jsonl")))
+        judge_rows = self.lines(sc / "judge.jsonl")
+        self.assertGreater(len(judge_rows), 12 * 10)
+        res = json.loads((sc / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(res["summary"]["cells"]), {"models:anthropic:claude-sonnet-5-5:low", "models:openai:gpt-6.2-sol:low"})
+        self.assertEqual(res["summary"]["rules_in_prompt"], ["paraphrase_only", "reading_line"])
+        self.assertEqual(res["summary"]["references_available"], [])
+        self.assertEqual(res["stats"]["answers_scored"], 12)
+        self.assertEqual(res["stats"]["judge_calls"], len(judge_rows))
+        self.assertEqual(res["mode"], "dry")
+        for text in (json.dumps(res), out):
+            self.assertNotIn(MARKER, text)
+        for r in self.lines(sc / "scores.jsonl"):
+            self.assertEqual(r["qtype"], "AP" if r["question_id"] == "sample-q1" else "TRAP")
+
+    def test_st_s6_is_attached_to_every_repetition_but_counted_once_in_the_parameter_table(self):
+        run, q, w = self.make_run()
+        quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w)])
+        sc = run / "scoring"
+        cons = {(r["cell"], r["question_id"]): r for r in self.lines(sc / "consistency.jsonl")}
+        scored = [k for k, r in cons.items() if r["status"] == "scored"]
+        self.assertTrue(scored, cons)
+        rows = score_run.build_rows(self.lines(sc / "scores.jsonl"), list(cons.values()))
+        k = scored[0]
+        reps = [r for r in rows if (r["cell"], r["question_id"]) == k]
+        self.assertEqual(len(reps), 3)
+        self.assertEqual({r["scores"]["ST-S6"] for r in reps}, {cons[k]["score"]})
+        res = json.loads((sc / "results.json").read_text(encoding="utf-8"))["summary"]
+        self.assertEqual(res["cells"][k[0]]["parameters"]["ST-S6"]["scored"], sum(1 for kk in scored if kk[0] == k[0]))   # once per question, not per repetition
+
+    def test_a_rerun_scores_nothing_again_and_a_failed_recipe_is_tried_again(self):
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        base = ["--answers", str(run), "--questions", str(q), "--weights", str(w)]
+        quiet(base)
+        sc = run / "scoring"
+        before = (sc / "scores.jsonl").read_text(encoding="utf-8"), (sc / "judge.jsonl").read_text(encoding="utf-8")
+        rc, out, _ = quiet(base)
+        self.assertEqual(rc, 0)
+        self.assertIn("0 answer(s) to score (2 already done)", out)
+        self.assertEqual(((sc / "scores.jsonl").read_text(encoding="utf-8"), (sc / "judge.jsonl").read_text(encoding="utf-8")), before)
+        rows = self.lines(sc / "scores.jsonl")
+        rows[0]["recipe_status"]["ST-S1"] = "failed"
+        (sc / "scores.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        rc, out, _ = quiet(base)
+        self.assertIn("1 answer(s) to score (1 already done)", out)
+        self.assertEqual(len(self.lines(sc / "scores.jsonl")), 3)                                           # the new line is appended; the last line of an answer wins
+
+    def test_only_answers_with_status_ok_are_scored_and_the_rest_are_listed(self):
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        rows = self.lines(run / "answers.jsonl")
+        rows[0]["status"] = "truncated"
+        (run / "answers.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        rc, out, _ = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w)])
+        self.assertEqual(rc, 0)
+        res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual((res["skipped_by_status"], res["stats"]["answers_scored"]), ({"truncated": 1}, 1))
+
+    def test_the_cap_stops_the_run_and_the_same_command_finishes_it(self):
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low,sonnet-5-5:high,opus-5-5:low")
+        base = ["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "1"]
+        rc, out, _ = quiet(base + ["--max-cost", "0.0001"])
+        self.assertEqual(rc, 1)
+        self.assertIn("STOPPED at the spend cap", out)
+        sc = run / "scoring"
+        partial = len(self.lines(sc / "scores.jsonl"))
+        self.assertLess(partial, 6)
+        self.assertTrue(json.loads((sc / "results.json").read_text(encoding="utf-8"))["stopped_by_cap"])
+        rc, out, _ = quiet(base)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(self.lines(sc / "scores.jsonl")), 6)
+
+    def test_limit_scores_a_trial_and_no_weights_means_no_index(self):
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        rc, out, _ = quiet(["--answers", str(run), "--questions", str(q), "--limit", "1"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(self.lines(run / "scoring" / "scores.jsonl")), 1)
+        self.assertIn("no index computed", out)
+        self.assertEqual(json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))["summary"], {})
+
+    def test_stops_and_refusals(self):
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        base = ["--answers", str(run), "--questions", str(q), "--weights", str(w)]
+        self.assertEqual(quiet(base + ["--live"])[0], 2)                                                     # no --confirm-spend
+        self.assertEqual(quiet(base + ["--workers", "0"])[0], 2)
+        self.assertEqual(quiet(["--answers", str(self.d / "nowhere"), "--questions", str(q)])[0], 2)         # no answers
+        q2 = self.d / "q2.jsonl"
+        q2.write_text(json.dumps({"id": "other", "text": "x"}) + "\n", encoding="utf-8")
+        rc, _, err = quiet(["--answers", str(run), "--questions", str(q2)])
+        self.assertEqual(rc, 2)
+        self.assertIn("which the questions file does not have", err)
+        bad = self.d / "t.json"
+        bad.write_text(json.dumps({"sample-q1": ["NOPE", None]}), encoding="utf-8")
+        self.assertEqual(quiet(base + ["--types-file", str(bad)])[0], 2)                                     # a type the weights do not have
+
+    def test_a_live_run_without_a_key_stops_before_any_call(self):
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            rc, out, err = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--live", "--confirm-spend"])
+        self.assertEqual(rc, 2)
+        self.assertIn("No DeepInfra key", err)
+        self.assertFalse((run / "scoring" / "scores.jsonl").exists())
+
+    def test_the_prompt_rules_and_references_reach_the_scorer(self):
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--rules", "reading_line", "--references", "type_tag,persona_flags"])
+        res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual((res["rules"], res["references"]), (["reading_line"], ["type_tag", "persona_flags"]))
+        self.assertEqual(res["summary"]["rules_in_prompt"], ["reading_line"])
+
+
+if __name__ == "__main__":
+    unittest.main()
