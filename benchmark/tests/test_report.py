@@ -111,6 +111,31 @@ class SectionTests(unittest.TestCase):
         self.assertIn("planted › caught: 0.800", probes)
         self.assertIn("padding › delta: 1.500", probes)
 
+    def test_the_structured_probes_file_is_read_as_defects_padding_and_order(self):
+        doc = {"mode": "live", "numbers_are_meaningful": True, "partial": False, "stopped_by_spend_cap": False, "seeds": {"sample_and_mutations": 2026}, "sample": {"n_done": 28},
+               "planted_defects": {"defect_types": {"add_flattery": {"cells": [
+                   {"defect": "add_flattery", "recipe": "ST-S4", "kind": "judge", "expected": "down", "n_with_room": 20, "n_moved_expected": 17, "share_moved_expected": 0.85, "mean_change": -12.34, "n_not_scored": 1}]}},
+                   "saw_nothing_cells": [{"recipe": "ST-B5", "defect": "add_flattery", "n_with_room": 3}],
+                   "no_data_cells": [{"recipe": "QN-S5", "defect": "change_number"}]},
+               "bias_probes": {"padding": {"pooled": {"mean_change": 4.56, "n_up": 9, "n_down": 2, "n_pairs": 40}, "by_recipe": {"ST-S2": {"mean_change": 22.5}, "QL-S1": {"mean_change": 0.4}},
+                                           "length": {"mean_words_added": 31.2}},
+                               "order": {"two_readings": {"verdicts_flipped": 6, "units_compared": 300, "share_flipped": 0.02, "mean_abs_score_difference": 1.234, "max_abs_score_difference": 25.0},
+                                         "paragraph_swap": {"mean_change": -0.7, "n_pairs": 12}}},
+               "judge": {"calls": 1500, "calls_not_ok": 3, "quote_problems": 2, "schema_problems": 1, "cost_usd": 11.9}}
+        text = report.probes_section(doc)
+        self.assertNotIn("DRY RUN", text)
+        self.assertNotIn("Partial", text)
+        for want in ("on 28 answers (seed 2026)", "| add_flattery | ST-S4 | judge | down | 20 | 17 | 85% | -12.3 | 1 |", "Did not move at all: ST-B5 × add_flattery.",
+                     "No scored pair", "QN-S5 × change_number", "about 31.2 words added", "pooled mean change 4.6 points (9 up, 2 down, over 40 pairs)", "ST-S2 22.5; QL-S1 0.4",
+                     "6 of 300 items changed verdict (2%)", "mean absolute score difference 1.23 points, largest 25.0", "Paragraph swap**: mean change -0.7 points over 12 pairs",
+                     "Probe judge calls: 1500, not ok 3, quote problems 2, schema problems 1, cost about $11.90"):
+            self.assertIn(want, text)
+        dry = report.probes_section(dict(doc, mode="dry", numbers_are_meaningful=False))
+        self.assertIn("DRY RUN: a fake judge made these numbers", dry)
+        part = report.probes_section(dict(doc, partial=True, stopped_by_spend_cap=True))
+        self.assertIn("Partial: the probes stopped early at the spend cap", part)
+        self.assertIn("Partial: the probes stopped early.", report.probes_section(dict(doc, partial=True)))
+
 
 class CaveatTests(unittest.TestCase):
     def text(self, res, check=None, judge="J"):
@@ -241,6 +266,30 @@ class CommandTests(unittest.TestCase):
         rc, out, err = self.main(["--run", str(self.d), "--out", str(dest), "--probes", str(probes)])
         self.assertEqual(rc, 0)
         self.assertIn("planted › caught: 0.500", dest.read_text(encoding="utf-8"))
+
+    def test_the_probes_file_of_the_run_folder_is_read_without_a_flag_and_the_flag_wins(self):
+        (self.d / "scoring").mkdir()
+        (self.d / "scoring" / "results.json").write_text(json.dumps(results()), encoding="utf-8")
+        (self.d / "probes").mkdir()
+        (self.d / "probes" / "probes.json").write_text(json.dumps({"planted_defects": {"defect_types": {}}, "bias_probes": {"padding": {"pooled": {"mean_change": 9.87, "n_pairs": 3}}},
+                                                                    "sample": {"n_done": 7}}), encoding="utf-8")
+        rc, out, err = self.main(["--run", str(self.d)])
+        self.assertEqual(rc, 0)
+        text = (self.d / "report.md").read_text(encoding="utf-8")
+        self.assertIn("pooled mean change 9.9 points", text)
+        self.assertNotIn("UNMEASURED", text)
+        other = self.d / "p.json"
+        other.write_text(json.dumps({"planted": {"caught": 0.5}}), encoding="utf-8")
+        self.main(["--run", str(self.d), "--probes", str(other)])
+        text = (self.d / "report.md").read_text(encoding="utf-8")
+        self.assertIn("planted › caught: 0.500", text)
+        self.assertNotIn("pooled mean change 9.9", text)
+
+    def test_without_any_probes_file_the_report_says_unmeasured(self):
+        (self.d / "scoring").mkdir()
+        (self.d / "scoring" / "results.json").write_text(json.dumps(results()), encoding="utf-8")
+        self.main(["--run", str(self.d)])
+        self.assertIn("UNMEASURED", (self.d / "report.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
