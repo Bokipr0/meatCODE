@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 15:20 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D45): tests of the live Google Sheet (sign-in, client, rows, pusher, sync, connect check, run_pilot wiring) against the loopback fake
+# Last updated: 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D45): tests of the live Google Sheet (sign-in, client, rows, pusher, sync, connect check, run_pilot wiring) against the loopback fake
 """Run:  /usr/local/bin/python3 benchmark/tests/test_sheet_sync.py   (from anywhere). Needs the system's `openssl` (it signs the sign-in request)."""
 import contextlib
 import io

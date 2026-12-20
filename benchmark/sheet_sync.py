@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 15:05 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D45, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
+# Last updated: 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D45, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
 """The live Google Sheet (D45): every answer appears as a row within seconds of being delivered, a second tab shows each lane's progress.
 
 The answers file of the run (`answers.jsonl`, see answer_store.py) stays the ONE record. The sheet is a view of it: it can be thrown away and
