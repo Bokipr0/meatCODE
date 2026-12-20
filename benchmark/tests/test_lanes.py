@@ -1,6 +1,11 @@
 # Last updated: 2026-12-20 14:40 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D43): tests of the answer lanes
 """Run:  /usr/local/bin/python3 benchmark/tests/test_lanes.py   (from anywhere)"""
+import contextlib
+import io
+import json
+import shutil
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -10,7 +15,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from benchmark import lanes, run_pilot
+from benchmark import answer_store, lanes, run_pilot
 from benchmark.smoke import DEFAULT_CELLS
 
 CELLS = run_pilot.parse_cells(DEFAULT_CELLS)
@@ -300,6 +305,89 @@ class Stopping(unittest.TestCase):
             lanes.run_lanes(lanes.split(make_plan()), execute=lambda t: (time.sleep(0.01), ok())[1], deliver=deliver)
         self.assertGreaterEqual(len(got), 1)
         self.assertLess(len(got), len(make_plan()))
+
+
+class PilotIntegration(unittest.TestCase):
+    """run_pilot with the lanes, on the loopback fakes: same answers as one after another, one writer, a run record, resume, a spend cap."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.d, ignore_errors=True))
+
+    def pilot(self, out, *extra, cells=DEFAULT_CELLS, reps="2"):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            rc = run_pilot.main(["--out", str(out), "--run-id", "r1", "--cells", cells, "--repetitions", reps, "--max-answers", "500",
+                                 "--no-langfuse", "--retry-cooldown", "0", *extra])
+        return rc, buf.getvalue()
+
+    def test_lanes_and_one_after_another_give_the_same_answers(self):
+        rc1, _ = self.pilot(self.d / "serial", "--lanes", "1")
+        rc2, out = self.pilot(self.d / "lanes", "--lanes", "auto")
+        self.assertEqual((rc1, rc2), (0, 0))
+        a, b = answer_store.AnswerStore(self.d / "serial"), answer_store.AnswerStore(self.d / "lanes")
+        self.assertEqual(len(a.rows()), 52)                                      # 13 cells x 2 sample questions x 2 repetitions
+        self.assertEqual({r["trace_id"] for r in a.rows()}, {r["trace_id"] for r in b.rows()})
+        self.assertEqual(len(b.rows()), len({r["trace_id"] for r in b.rows()}))   # nothing written twice, nothing torn
+        self.assertIn("lane summary", out)
+        self.assertEqual(sorted({e["lane"] for e in b.lane_events()}), sorted(lanes.lane_layout(CELLS)))
+        self.assertEqual({e["lane"] for e in a.lane_events()}, {"all"})
+
+    def test_the_run_record_and_the_index(self):
+        self.pilot(self.d / "r", "--lanes", "auto")
+        store = answer_store.AnswerStore(self.d / "r")
+        rec = json.loads((self.d / "r" / "run.json").read_text(encoding="utf-8"))
+        s = rec["sessions"][0]
+        self.assertEqual((rec["run_id"], rec["mode"], s["concurrency"], s["answers_planned"]), ("r1", "dry", "lanes", 52))
+        self.assertEqual(sum(s["lanes"].values()), 52)
+        self.assertIn("same time", s["note"])
+        self.assertIn("finished_at", s)
+        store.build_index()
+        self.assertEqual(store.check_index(), [])
+
+    def test_a_second_start_asks_nothing_twice(self):
+        self.pilot(self.d / "r", "--lanes", "auto")
+        before = answer_store.AnswerStore(self.d / "r").rows()
+        rc, out = self.pilot(self.d / "r", "--lanes", "auto")
+        self.assertEqual(rc, 0)
+        self.assertIn("0 answers to run", out)
+        self.assertEqual(len(answer_store.AnswerStore(self.d / "r").rows()), len(before))
+        runs = json.loads((self.d / "r" / "run.json").read_text(encoding="utf-8"))["sessions"]
+        self.assertEqual(len(runs), 2)                                            # both starts are on record
+
+    def test_the_spend_cap_stops_the_lanes_with_code_3_and_a_re_run_finishes_the_job(self):
+        rc, out = self.pilot(self.d / "r", "--lanes", "auto", "--max-cost", "0.3")
+        self.assertEqual(rc, 3)
+        self.assertIn("STOPPED by the spend cap", out)
+        done = len(answer_store.AnswerStore(self.d / "r").rows())
+        self.assertTrue(0 < done < 52)
+        rc, _ = self.pilot(self.d / "r", "--lanes", "auto")
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(answer_store.AnswerStore(self.d / "r").latest()), 52)
+
+    def test_lanes_option_is_checked(self):
+        for bad in ("-2", "x", "1.5"):
+            rc, out = self.pilot(self.d / "bad", "--lanes", bad)
+            self.assertEqual(rc, 2, bad)
+        self.assertEqual(run_pilot.parse_lanes("auto"), (False, None))
+        self.assertEqual(run_pilot.parse_lanes("0"), (False, None))
+        self.assertEqual(run_pilot.parse_lanes("1"), (True, None))
+        self.assertEqual(run_pilot.parse_lanes("3"), (False, 3))
+
+    def test_a_stopped_lane_ends_the_stage_with_code_3(self):
+        # an Oracle run file that does not exist: the live check cannot run, so use a dry run with a cell whose adapter always fails instead
+        from benchmark import fakes
+        orig = fakes.FakeOpenAIServer.handle
+        fakes.FakeOpenAIServer.handle = lambda self, path, headers, body: (401, {"error": {"message": "bad key"}})
+        try:
+            rc, out = self.pilot(self.d / "r", "--lanes", "auto", cells="gpt-6.2-sol:low,gpt-6.2-sol:high,sonnet-5-5:low", reps="3")
+        finally:
+            fakes.FakeOpenAIServer.handle = orig
+        self.assertEqual(rc, 3)
+        self.assertIn("STOPPED after 3 failed answers in a row", out)
+        store = answer_store.AnswerStore(self.d / "r")
+        self.assertEqual(len([r for r in store.latest() if r["vendor"] == "anthropic"]), 6)       # the other lane was not touched
+        self.assertTrue(all(r["status"] == "failed" for r in store.latest() if r["vendor"] == "openai"))
 
 
 class Projection(unittest.TestCase):
