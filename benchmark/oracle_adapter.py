@@ -427,7 +427,7 @@ class OracleAdapter:
             have_text += 1 if texts else 0
         if bad:
             rec.errors.append("The passage text of source(s) %s does not match the hashes in the same report; the report cannot be trusted." % ", ".join(str(b) for b in bad))
-        elif by_id and have_text == 0 and any(s.get("passage_sha256") for s in by_id.values()) and not any("passages" in s for s in by_id.values()):
+        elif by_id and have_text == 0 and any(s.get("passage_sha256") for s in by_id.values()):
             rec.notes.append("The server report has passage hashes but no passage text (a server without the passages patch): the source-text recipes cannot run.")
 
     def _check_corpus(self, rec: AnswerRecord, report: dict[str, Any]) -> None:

@@ -263,7 +263,7 @@ def as_exclude(exclude: Any) -> ExcludeSet:
 def load_exclude(path: Any) -> ExcludeSet:
     """The held-back list from a PRIVATE text file: one DOI, url or host per line, `#` comments, DOIs lower-cased and normalised."""
     text = Path(path).read_text(encoding="utf-8-sig")
-    return ExcludeSet(line.split("#", 1)[0] if not line.lstrip().startswith(("http", "doi")) else line for line in text.splitlines())
+    return ExcludeSet(re.split(r"\s+#", line.strip(), maxsplit=1)[0] for line in text.splitlines())
 
 
 def load_manifest_exclude(path: Any) -> ExcludeSet:
@@ -290,6 +290,13 @@ def load_manifest_exclude(path: Any) -> ExcludeSet:
 
 
 # ============================================================================================================== the cache
+def _unlink_quietly(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
 class PageCache:
     """One JSON file per URL in `folder` (private: data/ is git-ignored). Key = sha256 of the normalised URL. An entry is never fetched again.
 
@@ -334,14 +341,7 @@ class PageCache:
                     fh.write(data)
                 os.replace(tmp, path)
             finally:
-                with_suppress_unlink(tmp)
-
-
-def with_suppress_unlink(path: Path) -> None:
-    try:
-        path.unlink()
-    except OSError:
-        pass
+                _unlink_quietly(tmp)
 
 
 # ============================================================================================================== the URL policy
@@ -519,7 +519,7 @@ class UrlPolicy:
             except UnicodeError:
                 raise Refused("bad host name", raw) from None
             labels = host.split(".")
-            if "." not in host or host == "localhost" or host.endswith(_LOCAL_SUFFIXES) or "metadata" in labels[0] and labels[-1] in ("internal", "local"):
+            if "." not in host or host == "localhost" or host.endswith(_LOCAL_SUFFIXES):
                 raise Refused("local host name", raw)
             if _NUMERIC_LAST_LABEL.match(labels[-1]):
                 raise Refused("host written as a number", raw)
@@ -1167,7 +1167,7 @@ class FulltextProvider:
                 text = obj.get("full_text") if isinstance(obj, dict) else None
                 if not doi or not isinstance(text, str) or not text.strip():
                     self.stats["skipped"] += 1
-                elif held.has_doi(doi) or held.matches(doi=doi):
+                elif held.has_doi(doi):
                     self.stats["dropped_held_back"] += 1
                 elif doi not in self.texts:
                     self.texts[doi] = text
@@ -1292,7 +1292,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.exclude_manifest:
             held = held | load_manifest_exclude(args.exclude_manifest)
     except (OSError, ValueError) as exc:
-        sys.stderr.write("STOPPED: %s\n" % (exc if isinstance(exc, (ManifestError, ValueError)) and not isinstance(exc, UnicodeError) else type(exc).__name__))
+        sys.stderr.write("STOPPED: %s\n" % (str(exc) if isinstance(exc, ValueError) and not isinstance(exc, UnicodeError)
+                                             else "%s %s" % (type(exc).__name__, getattr(exc, "filename", "") or "")))
         return 2
     cache = PageCache(args.cache) if args.cache else PageCache(answers_path.parent / "pages")
     urls, st = collect_fetch_urls(rows, exclude=held, cited_only=args.cited_only, allow_web_fetch=args.allow_web_fetch)

@@ -169,6 +169,16 @@ class PassageTests(Case):
         ad._attach_passages(rec, {"sources": [{"id": 7, "passage_sha256": [], "passages": [], "pdf_access": 5, "pdf_license": ["x"]}]})
         self.assertEqual((rec.sources[0].pdf_access, rec.sources[0].pdf_license, rec.errors), (None, None, []))
 
+    def test_a_passage_that_is_not_text_fails_even_when_the_rest_matches(self):
+        from benchmark.answer_record import AnswerRecord, Source
+        ad = self.adapter(self.serve(), "classic-full")
+        rec = AnswerRecord(run_id="r", cell_id="c", arm="meatcode", vendor="meatcode", model_requested="m", level="high", question_id="q", trace_id="t", started_at="now")
+        rec.sources = [Source(url="u")]
+        rec.settings["source_ids_in_order"] = [7]
+        ad._attach_passages(rec, {"sources": [{"id": 7, "passage_sha256": [sha256_text("x")], "passages": ["x", 5]}]})
+        self.assertTrue(any("does not match" in e for e in rec.errors))
+        self.assertEqual(rec.sources[0].passages, [])
+
     def test_misaligned_ids_store_nothing_instead_of_guessing(self):
         from benchmark.answer_record import AnswerRecord, Source
         ad = self.adapter(self.serve(), "classic-full")
