@@ -1,8 +1,8 @@
 #!/bin/bash
-# Last updated: 2026-12-20 16:38 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50, Lior: test the older Anthropic search tool first): double-click launcher of the citation test; contains no secret
+# Last updated: 2026-12-20 22:42 UTC · Claude (Sonnet 5.5, advisory) · D56: wording · earlier 2026-12-20 16:38 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50, Lior: test the older Anthropic search tool first): double-click launcher of the citation test; contains no secret
 # ============================================================================
-# run_citation_test.command: does the OLDER Anthropic search tool (web_search_20250305) send citations on the text blocks, where the default tool
-# (web_search_20260318, dynamic filtering) sent none? ONE question, two answers (Sonnet 5.5 low, Opus 5.5 low), about 0.50 USD, about 3 minutes.
+# run_citation_test.command: does the OLDER Anthropic search tool (web_search_20250305) send citations on the text blocks, where the newer tool
+# (web_search_20260318, dynamic filtering) sent none? (D56: the older tool has since become the default) ONE question, two answers (Sonnet 5.5 low, Opus 5.5 low), about 0.50 USD, about 3 minutes.
 # Afterwards it prints, for each answer, how many structured citations the API sent and how many [n] markers the citation view (benchmark/cite_view.py)
 # makes of them. Counts only: no answer text is printed. Loads the keys from benchmark/private/benchmark_keys.env (names and values never printed).
 # Langfuse is off for this test. The answers go to data/benchmark/runs/bm-citetest-<time>/ (git-ignored).

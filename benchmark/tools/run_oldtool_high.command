@@ -1,10 +1,10 @@
 #!/bin/bash
-# Last updated: 2026-12-20 20:35 UTC · earlier 2026-12-20 20:15 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50/D54, Lior: compare both Anthropic search tools at the high cells in smoke test 2): double-click launcher; contains no secret
+# Last updated: 2026-12-20 22:42 UTC · Claude (Sonnet 5.5, advisory) · D56: the older tool is now the default; baseline lines say newer · earlier 2026-12-20 20:35 UTC · earlier 2026-12-20 20:15 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50/D54, Lior: compare both Anthropic search tools at the high cells in smoke test 2): double-click launcher; contains no secret
 # ============================================================================
 # run_oldtool_high.command: Sonnet 5.5 high and Opus 5.5 high with the OLDER Anthropic search tool (web_search_20250305), the same question and the
-# same shared prompt as the smoke test, in a run folder of their own (so the lanes and the answer store of smoke test 2 are untouched). Run it next
-# to smoke test 2. About 1.50 USD, about 4 minutes. Afterwards it prints, per answer (counts only, no text): time, cost, searches, structured citations
-# and the [n] markers the citation view makes of them; under it the default-tool answers of every smoke test so far for the same two cells, so the
+# same shared prompt as the smoke test, in a run folder of their own (so the lanes and the answer store of smoke test 2 are untouched). Run it before the full run (smoke test 2 is done).
+# About 1.50 USD, about 4 minutes. Afterwards it prints, per answer (counts only, no text): time, cost, searches, structured citations
+# and the [n] markers the citation view makes of them; under it the answers of every smoke test so far for the same two cells, which ran the NEWER tool (web_search_20260318), so the
 # two tools can be read side by side. Loads the keys from benchmark/private/benchmark_keys.env (names and values never printed). Langfuse is off.
 # The answers go to data/benchmark/runs/bm-oldtool-<time>/ (git-ignored).
 # ============================================================================
@@ -39,7 +39,7 @@ PYEOF
   --questions "$OUT/question.jsonl" --system-file "$PROMPT" --max-answers 2 --max-cost 4 2>&1 | grep -v "ydantic\|__pydantic_serializer"
 rc=${PIPESTATUS[0]}
 echo
-echo "---- older tool (web_search_20250305), then the default tool of every smoke test so far (counts only, no text) ----"
+echo "---- older tool (web_search_20250305), then the NEWER tool (web_search_20260318) of every smoke test so far (counts only, no text) ----"
 "$PY" - "$OUT/answers.jsonl" "$BASELINES" "$REPO" <<'PYEOF'
 import json, sys
 sys.path.insert(0, sys.argv[3])
@@ -67,7 +67,7 @@ for f in sorted(glob.glob(os.path.join(sys.argv[2], "bm-smoke-*", "answers.jsonl
         continue
     for r in rows(f):
         if r.get("vendor") == "anthropic" and str(r.get("cell_id", "")).endswith(":high") and r.get("status") == "ok":
-            show("default", r)
+            show("newer", r)
 PYEOF
 echo
 echo "Done (exit code $rc). Tell Claude: the lines above are all that is needed."
