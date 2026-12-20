@@ -219,7 +219,10 @@ def tab_name(run_id: str, kind: str) -> str:
 class SheetClient:
     def __init__(self, cfg: SheetConfig, auth: ServiceAccountAuth, *, sleep: Callable[[float], None] = time.sleep, attempts: int = 5):
         self.cfg, self.auth, self._sleep, self._attempts = cfg, auth, sleep, attempts
-        VendorHTTP(cfg.api_base, SHEETS_HOST, {})                 # refuses a wrong host before any token is made
+        try:
+            VendorHTTP(cfg.api_base, SHEETS_HOST, {})             # refuses a wrong host before any token is made
+        except VendorError:
+            raise SheetError("config", "the token is only sent to https://%s (or a loopback address in tests)." % SHEETS_HOST) from None
 
     def _scrub(self, text: str) -> str:
         return redact(str(text).replace(self.cfg.sheet_id, "<sheet>").replace(str(self.cfg.key_file), "<key file>"))
