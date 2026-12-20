@@ -781,12 +781,13 @@ def _html_pass(markup: str, skip: frozenset[str]) -> tuple[str, int]:
 
 def html_to_text(markup: str) -> str:
     """Visible text of a page: script, style, nav, header, footer, aside, form and noscript dropped, the title kept, paragraph breaks kept,
-    whitespace collapsed. A page that is almost empty after that (the whole page sits inside a form, say) is read again keeping those parts."""
+    whitespace collapsed. A page that is almost empty after that while those parts hold much more text (the whole page sits inside a form,
+    say) is read again keeping them."""
     markup = _CONTROL.sub("", markup)
     text, words = _html_pass(markup, _SKIP_TAGS)
     if words < MIN_TEXT_WORDS:
         again, more = _html_pass(markup, _RESCUE_SKIP)
-        if more > words:
+        if more > 4 * words + 60:                                      # only when the dropped parts hold most of the page
             return again
     return text
 

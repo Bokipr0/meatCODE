@@ -67,6 +67,16 @@ class InputTests(Case):
         self.assertEqual([s.id for s in broken], ["1", "2"])
         self.assertEqual(oracle[0].text, "")                                                              # no source text without a fetcher
 
+    def test_stored_passages_become_the_source_text_and_other_sources_have_none(self):
+        rows = [{"url": "u1", "title": "t1", "passages": ["  First excerpt. ", "", "Second excerpt."]}, {"url": "u2", "title": "t2", "passages": []},
+                {"url": "u3", "title": "t3"}, {"url": "u4", "title": "t4", "passages": "not a list"}, {"url": "u5", "title": "t5", "passages": [5, None, "ok"]}]
+        views = score_run.source_views({"sources": rows, "settings": {"source_ids_in_order": [1, 2, 3, 4, 5]}})
+        self.assertEqual([v.text for v in views], ["First excerpt.\n\nSecond excerpt.", "", "", "", "ok"])
+        inp = score_run.inputs_for({"answer_text": "a", "sources": rows, "settings": {}, "trace_id": "t"}, {"text": "q"}, "AP", "", ())
+        self.assertTrue(inp.has_source_text)
+        none = score_run.inputs_for({"answer_text": "a", "sources": [{"url": "u"}], "settings": {}, "trace_id": "t"}, {"text": "q"}, "AP", "", ())
+        self.assertFalse(none.has_source_text)
+
     def test_a_citation_to_a_meatcode_source_id_resolves_in_st_b4(self):
         rec = {"answer_text": "A claim [101] and another [205].", "sources": [{"url": "u1", "title": "t"}, {"url": "u2", "title": "t"}],
                "settings": {"source_ids_in_order": [101, 205]}, "trace_id": "t"}

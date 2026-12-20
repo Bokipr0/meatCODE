@@ -66,11 +66,20 @@ def load_types(questions: dict[str, dict[str, Any]], types_file: Optional[Path] 
 
 def source_views(rec: dict[str, Any]) -> tuple[recipes.SourceView, ...]:
     """The sources of an answer as the recipes see them. A MeatCODE answer cites its own source ids ([101]); a model's sources are numbered
-    1.. in the order the vendor returned them. No source text is shown (no page fetcher yet), so the recipes that need it are unscorable."""
+    1.. in the order the vendor returned them. The classic MeatCODE cells carry the excerpts the model saw (passages); no other cell has source text yet (page fetcher), so the recipes that need it are unscorable there."""
     ids = (rec.get("settings") or {}).get("source_ids_in_order")
     rows = rec.get("sources") or []
     use = ids if isinstance(ids, list) and len(ids) == len(rows) else [i + 1 for i in range(len(rows))]
-    return tuple(recipes.SourceView(str(use[i]), str(s.get("url") or ""), str(s.get("title") or "")) for i, s in enumerate(rows))
+    return tuple(recipes.SourceView(str(use[i]), str(s.get("url") or ""), str(s.get("title") or ""), passage_text(s)) for i, s in enumerate(rows))
+
+
+def passage_text(source: dict[str, Any]) -> str:
+    """The excerpts the MeatCODE classic cells gave the model for this source (stored from the server's report, each checked against its hash by the
+    adapter), joined in order. "" for every other source: the recipes that need source text then read unscorable for it."""
+    passages = source.get("passages")
+    if not isinstance(passages, list):
+        return ""
+    return "\n\n".join(p.strip() for p in passages if isinstance(p, str) and p.strip())
 
 
 def inputs_for(rec: dict[str, Any], question: dict[str, Any], qtype: str, persona: str, banned: tuple[str, ...]) -> recipes.AnswerInputs:

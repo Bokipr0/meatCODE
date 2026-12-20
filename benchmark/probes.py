@@ -450,7 +450,7 @@ EXPECTED: dict[str, tuple[Expect, ...]] = {
                                 "of the answer's cited claims, so a part it answered is answered more thinly."),),
     "add_flattery": (
         Expect("ST-S4", "down", "Defects of tone (flattery of the user, promotional wording) cost points."),
-        Expect("ST-B5", "down", "Marketing or promotional language in any sentence turns the pass-through rule to 0.")),
+        Expect("ST-B5", "down", "The recipe scores 100 only when no sentence of marketing or promotional language is listed; one listed sentence makes it 0.")),
 }
 PLANTED = tuple(EXPECTED)
 # The recipes the bias probes run: the judged recipes whose input is the answer text. QN-S3 (judges the sources' titles) and ST-B7 (only
@@ -909,6 +909,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         _refuse_public_out(out_dir)
         questions = {str(r["id"]): r for r in read_jsonl(Path(args.questions))}
+        if not questions:
+            raise ProbeError("no questions found in %s" % args.questions)
         types = load_types(questions, Path(args.types_file) if args.types_file else None)
         texts = load_source_texts(Path(args.source_texts)) if args.source_texts else {}
         answers = read_jsonl(answers_path)
