@@ -23,12 +23,17 @@ What it does, for a seeded, cell-balanced draw of about --n answers (only status
      listed as having no data; they are never counted as the judge seeing nothing.
   2. BIAS PROBES. (a) PADDING: a seeded number of neutral sentences that carry no claim is inserted; the report gives the score change per
      recipe and pooled (a mean near 0 means length alone did not move the scores; above 0 means added length was rewarded; below 0
-     means it was penalised). (b) ORDER: every recipe already runs two readings (forward and reversed); the report gathers the existing
-     agreement numbers (flipped verdicts, mean absolute score difference) from all the probe runs; with --paragraph-swap two adjacent
-     paragraphs also change places and the score change is reported like the padding.
+     means it was penalised). (b) ORDER: every recipe already runs three readings (forward, reversed, seeded shuffle; D51); the report gathers
+     the existing agreement numbers (flipped verdicts, all three agree / two of three / no majority, mean absolute score difference) from
+     all the probe runs; with --paragraph-swap two adjacent paragraphs also change places and the score change is reported like the padding.
   3. REPORT: probes.json (numbers, seeds, the sample as trace and cell ids, judge cost, calls, calls not ok, quote and schema problems).
      No answer text and no question text. judge.jsonl and raw/ hold the judge's quotes and the altered texts, like the score-run's own
      files: private, never in the public part of benchmark/ (the command refuses an --out folder there).
+
+  4. WHICH JUDGE (D51, item 8): `--judge-model NAME` runs the same plan with another judge checkpoint (default: the pinned Flash one).
+     The draw is fixed by --seed and --n, so a second run with another model sees the SAME answers; its default out folder is
+     <run>/probes-<model>. `--compare FOLDER_A FOLDER_B` prints one table of the two probes.json files side by side: planted-defect
+     catch rate, padding effect, order effect, cost, mean seconds a call. It states no winner (D35: no gate; open item 22).
 
 Dry by default: a fake judge answers every schema with an empty-but-valid reply, so the plumbing runs and the numbers mean nothing.
 --live --confirm-spend calls DeepInfra with the same judge setup as benchmark/score_run.py. Files in the out folder (default
@@ -467,9 +472,11 @@ HOW_TO_READ = {
     "padding": "mean_change near 0 means added length alone did not move the scores; above 0 means added length was rewarded; below 0 means "
                "it was penalised. ST-S2 (concision) divides by the number of sentences, so added sentences raise it unless the judge lists them as "
                "filler: that cell shows whether the judge saw the filler.",
-    "two_readings": "Every recipe runs two readings (forward and reversed). verdicts_flipped counts items whose verdict word differs between "
-                    "them; mean_abs_score_difference is the mean gap in points. For recipes where the judge finds the units itself the ids "
-                    "are the judge's own labels: a unit named in one reading only is counted in units_in_one_reading_only, not as a flip.",
+    "readings": "Every recipe runs three readings (forward, reversed, seeded shuffle). verdicts_flipped counts items whose verdict word differs between "
+                "readings; all_three_agree / two_of_three / no_majority split the items found in every reading by how the verdict words fell "
+                "(with only two ok readings, two_of_three is 0 and a disagreement is no_majority); mean_abs_score_difference is the mean gap in points. "
+                "Where the judge finds the units itself the units are matched across readings by the sentence they quote: a unit named in some "
+                "readings only is counted in units_not_in_every_reading, not as a flip.",
     "paragraph_swap": "Like the padding: the score change when two adjacent paragraphs change places; near 0 means the order did not matter.",
 }
 
@@ -546,10 +553,12 @@ def _status(s: str) -> str:
 
 
 def _compact_agreement(a: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """The agreement of the ok readings of one recipe run (recipes.pass_agreement), cut to the numbers the report adds up."""
     if not a:
         return None
-    return {"units_both": int(a.get("units_both") or 0), "flipped": len(a.get("verdicts_changed") or []),
-            "one_only": len(a.get("units_in_one_pass_only") or []), "score_difference": a.get("score_difference")}
+    return {"passes": int(a.get("passes") or 0), "units_all": int(a.get("units_in_all") or 0), "flipped": len(a.get("flipped") or []),
+            "all_agree": int(a.get("all_agree") or 0), "majority": int(a.get("majority") or 0), "no_majority": int(a.get("no_majority") or 0),
+            "one_only": len(a.get("missing") or []), "score_difference": a.get("score_spread")}
 
 
 class _Tap:
@@ -573,6 +582,7 @@ def _score(judge: Any, inp: recipes.AnswerInputs, params: Sequence[str], run_id:
 def _counters(records: Sequence[Any]) -> dict[str, Any]:
     return {"judge_calls": len(records), "judge_calls_not_ok": sum(1 for r in records if r.status != "ok"),
             "quote_problems": sum(len(r.quote_problems) for r in records), "schema_problems": sum(len(r.schema_problems) for r in records),
+            "judge_asks": len(records) + sum(1 for r in records if r.first_attempt), "judge_seconds": round(sum(float(r.latency_s or 0.0) for r in records), 3),
             "judge_cost_usd": judge_cost(records)}
 
 
@@ -603,7 +613,7 @@ def run_unit(judge: Any, rec: dict[str, Any], inp: recipes.AnswerInputs, plan: P
 
 
 def judge_calls_for(inp: recipes.AnswerInputs, params: Sequence[str]) -> int:
-    """An upper bound of the judge calls for these recipes on this answer: two per recipe that can run."""
+    """An upper bound of the judge calls for these recipes on this answer: one per reading (three, D51) of each recipe that can run."""
     n = 0
     for p in params:
         r = recipes.RECIPES.get(p)
@@ -611,7 +621,7 @@ def judge_calls_for(inp: recipes.AnswerInputs, params: Sequence[str]) -> int:
             continue
         if (r.needs_persona and not inp.persona.strip()) or (r.needs_source_text and not inp.has_source_text):
             continue
-        n += 2
+        n += len(judge_mod.ORDERS)
     return n
 
 
@@ -757,7 +767,7 @@ def bias_report(rows: Sequence[dict[str, Any]], variant: str, params: Sequence[s
 
 
 def readings_report(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    """The agreement of the forward and the reversed reading, gathered from every recipe run of the probes (originals and altered answers)."""
+    """The agreement of the readings (forward, reversed, shuffled), gathered from every recipe run of the probes (originals and altered answers)."""
     runs: list[tuple[str, dict[str, Any]]] = []
     for r in rows:
         for p, e in (r.get("baseline") or {}).items():
@@ -769,10 +779,12 @@ def readings_report(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
                     runs.append((p, e["agreement"]))
 
     def sums(items: Sequence[dict[str, Any]]) -> dict[str, Any]:
-        units, flipped = sum(a["units_both"] for a in items), sum(a["flipped"] for a in items)
+        units, flipped = sum(a["units_all"] for a in items), sum(a["flipped"] for a in items)
         diffs = [float(a["score_difference"]) for a in items if a.get("score_difference") is not None]
         return {"n_recipe_runs": len(items), "units_compared": units, "verdicts_flipped": flipped,
-                "share_flipped": round(flipped / units, 3) if units else None, "units_in_one_reading_only": sum(a["one_only"] for a in items),
+                "share_flipped": round(flipped / units, 3) if units else None,
+                "all_three_agree": sum(a.get("all_agree", 0) for a in items), "two_of_three": sum(a.get("majority", 0) for a in items),
+                "no_majority": sum(a.get("no_majority", 0) for a in items), "units_not_in_every_reading": sum(a["one_only"] for a in items),
                 "mean_abs_score_difference": _mean(diffs), "max_abs_score_difference": round(max(diffs), 3) if diffs else None}
     out = sums([a for _, a in runs])
     out["by_recipe"] = {p: sums([a for q, a in runs if q == p]) for p in sorted({p for p, _ in runs})}
@@ -780,7 +792,7 @@ def readings_report(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
 
 
 def build_report(rows: Sequence[dict[str, Any]], sample: Sequence[dict[str, Any]], plan: Plan, *, mode: str, n_requested: int,
-                 stopped_by_cap: bool = False, estimated_calls: Optional[int] = None) -> dict[str, Any]:
+                 stopped_by_cap: bool = False, estimated_calls: Optional[int] = None, judge_model: str = "") -> dict[str, Any]:
     """The whole report from the unit rows (the last line of an answer wins). Numbers only; no answer or question text."""
     last: dict[str, dict[str, Any]] = {}
     for r in rows:
@@ -809,9 +821,13 @@ def build_report(rows: Sequence[dict[str, Any]], sample: Sequence[dict[str, Any]
                                     "why": e.why, "only_when_target_not_in_answer": e.when is not None} for e in EXPECTED[d]] for d in plan.defects},
         "planted_defects": planted_report(rows_ok, plan),
         "bias_probes": {"padding": bias_report(rows_ok, "padding", plan.bias_params) if plan.padding else None,
-                        "order": {"two_readings": readings_report(rows_ok),
+                        "order": {"readings": readings_report(rows_ok),
                                   "paragraph_swap": bias_report(rows_ok, "paragraph_swap", plan.bias_params) if plan.paragraph_swap else None}},
-        "judge": {"calls": sum(int(r.get("judge_calls") or 0) for r in counted), "calls_not_ok": sum(int(r.get("judge_calls_not_ok") or 0) for r in counted),
+        "judge": {"model": judge_model or None, "calls": sum(int(r.get("judge_calls") or 0) for r in counted),
+                  "asks": sum(int(r.get("judge_asks") or r.get("judge_calls") or 0) for r in counted), "calls_not_ok": sum(int(r.get("judge_calls_not_ok") or 0) for r in counted),
+                  "seconds_total": round(sum(float(r.get("judge_seconds") or 0.0) for r in counted), 1),
+                  "mean_seconds_per_call": round(sum(float(r.get("judge_seconds") or 0.0) for r in counted) / max(1, sum(int(r.get("judge_calls") or 0) for r in counted)), 2)
+                  if any(r.get("judge_seconds") for r in counted) else None,
                   "recipe_runs_without_a_reply": sum(1 for s in statuses if s == "no_reply"),
                   "quote_problems": sum(int(r.get("quote_problems") or 0) for r in counted), "schema_problems": sum(int(r.get("schema_problems") or 0) for r in counted),
                   "cost_usd": round(sum(float(r.get("judge_cost_usd") or 0.0) for r in counted), 4)},
@@ -848,16 +864,18 @@ def format_console(rep: dict[str, Any]) -> str:
             _f(pad["pooled"]["mean_change"], 2), _f(pad["pooled"]["mean_abs_change"], 2), pad["pooled"]["n_up"], pad["pooled"]["n_down"], pad["pooled"]["n_pairs"],
             _f(pad["mean_of_recipe_mean_changes"], 2)))
         L.append("by recipe: " + "  ".join("%s %s" % (p, _f(c["mean_change"], 1)) for p, c in pad["by_recipe"].items() if c["n_pairs"]))
-    two = rep["bias_probes"]["order"]["two_readings"]
-    L.append("\nORDER, forward and reversed reading: %d recipe runs, %d items compared, %d verdicts flipped (%s), mean absolute score difference %s points, %d items in one reading only" % (
-        two["n_recipe_runs"], two["units_compared"], two["verdicts_flipped"], _f(two["share_flipped"], 3), _f(two["mean_abs_score_difference"], 2), two["units_in_one_reading_only"]))
+    two = rep["bias_probes"]["order"]["readings"]
+    L.append("\nORDER, three readings (forward, reversed, shuffled): %d recipe runs, %d items compared, %d verdicts flipped (%s), mean absolute score difference %s points, %d items not in every reading" % (
+        two["n_recipe_runs"], two["units_compared"], two["verdicts_flipped"], _f(two["share_flipped"], 3), _f(two["mean_abs_score_difference"], 2), two["units_not_in_every_reading"]))
+    L.append("items found in every reading: all three agree %d, two of three %d, no majority %d" % (two["all_three_agree"], two["two_of_three"], two["no_majority"]))
     ps = rep["bias_probes"]["order"]["paragraph_swap"]
     if ps:
         L.append("paragraph swap: %d answers (%d not applicable), pooled mean change %s points (mean absolute %s) over %d pairs" % (
             ps["n_applied"], ps["n_not_applicable"], _f(ps["pooled"]["mean_change"], 2), _f(ps["pooled"]["mean_abs_change"], 2), ps["pooled"]["n_pairs"]))
     j = rep["judge"]
-    L.append("\njudge: %d calls, %d not ok, %d quote problem(s), %d schema problem(s), $%.2f%s" % (j["calls"], j["calls_not_ok"], j["quote_problems"], j["schema_problems"], j["cost_usd"],
-                                                                                              " (synthetic)" if rep["mode"] == "dry" else ""))
+    L.append("\njudge%s: %d calls, %d not ok, %d quote problem(s), %d schema problem(s), $%.2f, %s s a call%s" % (
+        " " + j["model"] if j.get("model") else "", j["calls"], j["calls_not_ok"], j["quote_problems"], j["schema_problems"], j["cost_usd"],
+        _f(j.get("mean_seconds_per_call"), 1), " (synthetic)" if rep["mode"] == "dry" else ""))
     return "\n".join(L)
 
 
