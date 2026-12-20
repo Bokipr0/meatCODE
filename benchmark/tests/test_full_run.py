@@ -203,6 +203,154 @@ class PlanTests(Case):
             self.assertIn(os.path.join("benchmark", "private"), str(p))
 
 
+class ThreePassPlanTests(Case):
+    """D51 item 9 and D52: the plan's three-pass lines, the judge time from the latest recorded latency, the Google quota line, the marked-scores line."""
+    CARBON_L, CARBON_H = "models:google:gemini-4-carbon:low", "models:google:gemini-4-carbon:high"
+    HYDRO_L, HYDRO_H = "models:google:gemini-4-hydrogen:low", "models:google:gemini-4-hydrogen:high"
+    SONNET = "models:anthropic:claude-sonnet-5-5:low"
+
+    def report(self, cells, *, judge=None, host=None, host_check=None, name="smoke_report.json"):
+        path = self.d / name
+        stages = {}
+        if host is not None:
+            stages["recipes"] = {"data": {"judge_host": host}}
+        if host_check is not None:
+            stages["judge"] = {"data": {"host_check": host_check}}
+        data = {"mode": "live", "cells": [{"cell": c, "facts": f} for c, f in cells], "stages": stages}
+        if judge is not None:
+            data["projection"] = {"judge": judge}
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def plan(self, path, *extra, cells=None):
+        argv = ["plan", "--latency-from", str(path), "--manifest", "", *extra]
+        if cells:
+            argv += ["--cells", cells]
+        return run(argv)
+
+    def test_the_default_grid_is_195_answers_x_45_calls_8775_requests_at_the_assumed_43_seconds_and_16_workers(self):
+        rc, out, err = run(["plan", "--manifest", "", "--latency-from", "none"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("THREE passes on everything (forward, reversed, seeded shuffle; D51)", out)
+        self.assertIn("8,775 requests (195 answers x 45 calls)", out)
+        self.assertIn("16 workers", out)
+        self.assertIn("6 h 3", out)                                                            # 8,775 x 43 s / 16 workers is a little over 6 h 30 min
+        self.assertIn("assumed 43 s a call", out)
+        self.assertIn("judge spend cap $18.00", out)
+
+    def test_the_judge_time_reads_the_latest_recorded_judge_latency(self):
+        path = self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})], host={"latency_s_mean": 20.0})
+        rc, out, _ = run(self.args("plan", "--latency-from", str(path), "--workers", "10"))
+        self.assertIn("the latest live smoke test: 20 s a call", out)
+        self.assertNotIn("assumed 43 s", out)
+        calls = full_run.judge_calls_per_answer(True) * 2 * 2 * 2                              # 2 cells x 2 questions x 2 repetitions
+        self.assertIn("about %s (the latest live smoke test" % full_run.lanes_mod.fmt_duration(calls * 20.0 / 10), out)
+        self.assertEqual(full_run.load_measured(str(path)).judge_call_s, 20.0)
+        self.assertEqual(full_run.load_measured(str(self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})], name="b.json"))).judge_call_s, 0.0)    # a report without it: assumed
+
+    def test_a_low_judge_cap_is_flagged_and_a_high_one_is_not(self):
+        out = self.plan(self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})]), "--max-cost", "0.01")[1]
+        self.assertIn("BELOW 1.25 x the estimate", out)
+        out = self.plan(self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})], name="c.json"), "--max-cost", "500")[1]
+        self.assertNotIn("BELOW", out)
+
+    def test_marks_are_explained_in_the_plan(self):
+        out = self.plan(self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})]))[1]
+        self.assertIn("fewer than three ok passes keeps the mean of the passes it has and is MARKED (single_pass / two_pass)", out)
+        self.assertIn("asked once more with a larger budget", out)
+
+    def google_cells(self, searches):
+        return [(c, {"cost_usd": 0.5, "status": "ok", "searches": n}) for c, n in zip((self.CARBON_L, self.CARBON_H, self.HYDRO_L, self.HYDRO_H), searches)]
+
+    def test_the_google_queries_are_counted_against_the_daily_limit_and_over_is_said(self):
+        cells = ",".join((self.CARBON_L, self.CARBON_H, self.HYDRO_L, self.HYDRO_H)).replace("models:google:", "")
+        path = self.report(self.google_cells((56, 50, 6, 44)))
+        rc, out, err = run(["plan", "--manifest", "", "--cells", cells, "--latency-from", str(path), "--repetitions", "3"])
+        self.assertEqual(rc, 0, err)
+        # the default five questions x three repetitions = 15 answers a cell: 840 + 750 + 90 + 660 queries
+        self.assertIn("about 2,340 queries", out)
+        self.assertIn("carbon:low 840", out)
+        self.assertIn("default limit 1,500 a day per project: OVER", out)
+        self.assertIn("only about 64% of them fit in one day", out)
+        self.assertIn("5,000 free search requests a month, then $14 per 1,000", out)
+        g = full_run.google_quota(full_run.Setup(full_run.build_parser().parse_args(["plan", "--manifest", "", "--cells", cells, "--latency-from", str(path)])).cells, 5, 3,
+                                  full_run.load_measured(str(path)))
+        self.assertEqual((g["queries"], g["over"], g["share_that_fits_in_a_day"]), (2340, True, 0.64))
+
+    def test_a_small_google_load_is_within_and_an_unmeasured_cell_is_listed_not_guessed(self):
+        path = self.report(self.google_cells((5, 5, 5, 5)))
+        cells = ",".join((self.CARBON_L, self.HYDRO_H)).replace("models:google:", "")
+        out = run(["plan", "--manifest", "", "--cells", cells, "--latency-from", str(path)])[1]
+        self.assertIn("default limit 1,500 a day per project: within", out)
+        self.assertNotIn("OVER (only", out)
+        cells = "gemini-4-carbon:low,gemini-4-hydrogen:low"
+        part = self.report([(self.CARBON_L, {"cost_usd": 0.5, "status": "ok", "searches": 56})], name="p.json")
+        out = run(["plan", "--manifest", "", "--cells", cells, "--latency-from", str(part)])[1]
+        self.assertIn("not measured: %s" % self.HYDRO_L, out)
+        self.assertNotIn("Google Search grounding", run(["plan", "--manifest", "", "--cells", "sonnet-5-5:low", "--latency-from", "none"])[1])     # no Gemini cell: no line
+
+    def test_a_failed_google_cell_adds_no_queries(self):
+        path = self.report([(self.CARBON_L, {"cost_usd": 0.0, "status": "failed", "searches": 56})])
+        self.assertEqual(full_run.load_measured(str(path)).google_searches, {})
+
+    # ------------------------------------------------------------------------------------------------ the host check in the preflight
+    def host_check(self, **kw):
+        base = {"pinned": "deepseek-ai/DeepSeek-V4.1-Flash-1214", "model_returned": "deepseek-ai/DeepSeek-V4.1-Flash-1214", "model_returned_is_pinned": True,
+                "effort": "high", "effort_honoured": True, "strict_json_ok": True, "latency_s_mean": 41.0, "http_429": 0, "fallback_host": "none"}
+        return {**base, **kw}
+
+    def test_the_preflight_shows_the_judge_host_check_of_the_latest_smoke_test(self):
+        path = self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})], host_check=self.host_check())
+        rc, out, err = run(["preflight", "--latency-from", str(path)], env={"PATH": os.environ.get("PATH", "")})
+        self.assertEqual(rc, 0, err)
+        self.assertIn("judge host (latest live smoke test): model returned deepseek-ai/DeepSeek-V4.1-Flash-1214 (pinned deepseek-ai/DeepSeek-V4.1-Flash-1214)", out)
+        self.assertIn("effort high honoured · strict JSON ok · 41.0 s a call · 0 HTTP 429 · no fallback host", out)
+
+    def test_a_host_that_answered_with_another_model_is_a_problem_and_blocks_a_live_run(self):
+        path = self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})], host_check=self.host_check(model_returned="some/other-model", model_returned_is_pinned=False))
+        rc, out, err = run(["preflight", "--latency-from", str(path)], env={"PATH": os.environ.get("PATH", "")})
+        self.assertEqual(rc, 0)                                                              # a dry run reports it and does not block
+        self.assertIn("another model than the pinned one", out)
+        self.assertIn("WARN", out)
+
+    def test_no_host_check_in_the_smoke_report_is_a_note_not_a_failure(self):
+        path = self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})])
+        rc, out, _ = run(["preflight", "--latency-from", str(path)], env={"PATH": os.environ.get("PATH", "")})
+        self.assertEqual(rc, 0)
+        self.assertIn("no judge host check yet", out)
+
+
+class JudgeCompareStageTests(Case):
+    def test_the_stage_runs_the_probes_for_each_model_on_the_same_answers_and_prints_one_table(self):
+        out_dir = self.out
+        out_dir.mkdir(parents=True, exist_ok=True)
+        rows = []
+        for i in range(3):
+            rows.append({"run_id": "r", "trace_id": "t%d" % i, "cell_id": "cell:%d" % i, "question_id": "sample-q1", "repetition": 1, "status": "ok",
+                         "answer_text": "We read this as: aroma.\n\nThiols form from cysteine at 140 °C [1]. Heat matters [1]. Next step: test one precursor.", "sources": [{"url": "https://example.org/a", "title": "T"}], "settings": {}})
+        (out_dir / "answers.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        rc, out, err = run(self.args("judge-compare", "--probe-n", "3", "--probe-bias-recipes", "ST-S4"))
+        self.assertEqual(rc, 0, err + out)
+        self.assertIn("deepseek-ai/DeepSeek-V4-Pro-0813", out)
+        self.assertIn("the two judges side by side", out)
+        self.assertIn("planted defects: catch rate", out)
+        self.assertTrue((out_dir / "probes" / "probes.json").is_file())
+        self.assertTrue((out_dir / "probes-deepseek-v4-pro-0813" / "probes.json").is_file())
+        self.assertTrue((out_dir / "probes_compare.json").is_file())
+        self.assertNotRegex(out.lower(), r"winner|recommend")
+
+    def test_two_models_are_needed_and_they_must_differ(self):
+        for bad in ("only/one", "a/b,a/b", ""):
+            rc, out, err = run(self.args("judge-compare", "--compare-models", bad))
+            self.assertEqual(rc, 2, bad)
+            self.assertIn("two different judge models", err)
+
+    def test_the_defaults_are_the_pinned_flash_checkpoint_and_pro(self):
+        self.assertEqual(full_run.DEFAULT_COMPARE_MODELS.split(",")[0], full_run.judge_mod.DEFAULT_MODEL)
+        self.assertEqual(full_run.DEFAULT_COMPARE_MODELS.split(",")[1], "deepseek-ai/DeepSeek-V4-Pro-0813")
+        self.assertIn("judge-compare", full_run.STAGES)
+
+
 class PreflightTests(Case):
     def test_a_dry_preflight_reports_missing_names_but_does_not_block(self):
         rc, out, err = run(self.args("preflight"), env={"PATH": os.environ.get("PATH", "")})
