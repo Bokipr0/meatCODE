@@ -12,6 +12,7 @@ import unittest
 from collections import defaultdict
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -534,43 +535,51 @@ def cut_off():
 class ReAskOfCutOffAnswers(unittest.TestCase):
     """D56: a cut-off answer is asked once more in its lane; a second cut-off counts as the answer. A cut-off is no outage, so it never trips the breaker."""
 
-    def run_it(self, results, tasks=None, breaker=3, reask=None):
+    def run_it(self, results, tasks=None, breaker=3, hook=True):
         tasks = tasks or [({"id": "q1", "text": "t"}, CELLS[0], 1)]
+        log = answer_store.AskLog()                                  # the same bookkeeping as run_pilot: asks are counted where the answer is made
         asked: list = []
         got: list = []
         replies = iter(results)
 
         def execute(task):
             asked.append(task)
-            return next(replies)
+            rec = next(replies)
+            rec.trace_id = "%s/%s" % (task[0]["id"], task[2])
+            rec.asks = log.record(rec.trace_id, rec.status)
+            return rec
         summary = lanes.run_lanes(lanes.split(tasks), execute=execute, deliver=got.append, breaker=breaker, cooldown_s=0, sleep=lambda s: None,
-                                  reask=reask if reask is not None else (lambda rec: rec.status == "truncated" and len([o for o in got if o.record.status == "truncated"]) + 0 <= 1))
+                                  **({"reask": lambda rec: rec.status == "truncated" and log.may_re_ask(rec.trace_id)} if hook else {}))
         return asked, got, summary
 
-    def test_a_cut_off_answer_is_asked_once_more_and_the_second_try_replaces_it(self):
+    def lane(self, summary):
+        return summary["lanes"]["anthropic:claude-sonnet-5-5"]
+
+    def test_a_cut_off_answer_is_asked_once_more_and_the_second_try_is_delivered_after_it(self):
         asked, got, summary = self.run_it([cut_off(), ok()])
         self.assertEqual([o.pass_no for o in got], [1, 2])
         self.assertEqual([o.record.status for o in got], ["truncated", "ok"])
-        self.assertEqual((len(asked), summary["failed"], summary["lanes"]["anthropic:claude-sonnet-5-5"]["retried"]), (2, 0, 1))
+        self.assertEqual([o.record.asks for o in got], [1, 2])
+        self.assertEqual((len(asked), summary["failed"], self.lane(summary)["retried"]), (2, 0, 1))
 
     def test_a_second_cut_off_counts_and_there_is_no_third_ask(self):
         asked, got, summary = self.run_it([cut_off(), cut_off(), ok()])
         self.assertEqual(len(asked), 2)
-        self.assertEqual(summary["failed"], 0)                      # a still-cut-off answer is not "failed": a re-run does not ask it again
+        self.assertEqual(summary["failed"], 0)                      # a still-cut-off answer is not "failed": a re-run of the stage does not ask it again
 
     def test_without_the_hook_a_cut_off_answer_is_not_asked_again(self):
-        asked, got, _ = self.run_it([cut_off(), ok()], reask=lambda rec: False)
+        asked, got, _ = self.run_it([cut_off(), ok()], hook=False)
         self.assertEqual(len(asked), 1)
 
     def test_cut_off_answers_never_trip_the_breaker(self):
         tasks = [({"id": "q%d" % i, "text": "t"}, CELLS[0], 1) for i in range(1, 6)]
-        asked, got, summary = self.run_it([cut_off()] * 5 + [cut_off()] * 5, tasks=tasks, breaker=2, reask=lambda rec: rec.status == "truncated" and len(asked_so_far) < 5)
-        self.assertFalse(summary["lanes"]["anthropic:claude-sonnet-5-5"]["tripped"])
-        self.assertEqual(summary["lanes"]["anthropic:claude-sonnet-5-5"]["skipped"], 0)
+        asked, got, summary = self.run_it([cut_off() for _ in range(10)], tasks=tasks, breaker=2)
+        self.assertFalse(self.lane(summary)["tripped"])
+        self.assertEqual((len(asked), self.lane(summary)["skipped"]), (10, 0))        # five answers, each asked twice
 
-    def test_the_failed_answer_is_still_asked_again_and_a_cut_off_one_is_asked_in_the_same_pass(self):
+    def test_a_failed_answer_is_still_asked_again_beside_a_cut_off_one(self):
         tasks = [({"id": "q1", "text": "t"}, CELLS[0], 1), ({"id": "q2", "text": "t"}, CELLS[0], 1)]
-        asked, got, summary = self.run_it([failed(), cut_off(), ok(), ok()], tasks=tasks, reask=lambda rec: rec.status == "truncated")
+        asked, got, summary = self.run_it([failed(), cut_off(), ok(), ok()], tasks=tasks)
         self.assertEqual(len(asked), 4)
         self.assertEqual(sorted(o.pass_no for o in got), [1, 1, 2, 2])
         self.assertEqual(summary["failed"], 0)

@@ -256,7 +256,6 @@ class CutOffTests(Case):
 
     def test_the_ask_log_counts_every_ask_and_allows_exactly_one_re_ask_across_sessions(self):
         log = store_mod.AskLog([rec("a", status="truncated"), rec("b", status="failed")])          # asked in an earlier session
-        self.assertTrue(log.may_re_ask("a") is False or True)                                      # (see below: decided by the cut-off count)
         self.assertTrue(log.may_re_ask("a"))                                                       # one cut-off so far: the re-ask is still to come
         self.assertEqual(log.record("a", "truncated"), 2)                                          # the re-ask was cut off again
         self.assertFalse(log.may_re_ask("a"))                                                      # no third ask
