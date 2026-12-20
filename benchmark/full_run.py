@@ -50,10 +50,12 @@ DEFAULT_MUST_NOT = PRIVATE / "questions" / "trap_must_not_include_DRAFT.json"
 STAGES = ("plan", "preflight", "references", "answers", "check", "pool", "score", "probes", "report", "all")
 REFERENCES_ASSUMED_CALLS = 110       # question lists, persona flags and the pooled key points of 5 questions (the traps are skipped): an assumption
 # What the judge costs per answer is only an assumption until `smoke --score` has run on a real answer (it prints the real projection).
-JUDGE_ASSUMED = {"calls": 23, "tokens_in": 4000, "tokens_out": 1500}      # per answer, the keyless core; the dry run on the real files made 22.7 calls per answer
+JUDGE_ASSUMED = {"calls": 34, "tokens_in": 4000, "tokens_out": 1500}      # per answer, the keyless core, THREE passes (D51); the dry run on the real files made 22.7 calls a answer with two, 34.05 with three
 JUDGE_ASSUMED_CALL_S = 43.0               # seconds one judge call takes (reasoning on): the MEAN of 22 real calls in the models smoke run (range 5 to 115 s; D50); used for the plan's judge-time line only
 DEFAULT_JUDGE_WORKERS = 16                # score_run takes 1 to 16 (D50: its maximum, because a call takes 43 s on average); 4 would need hours for about 4,400 calls
-JUDGE_REFERENCE_CALLS_EXTRA = 7           # per answer, when the reference recipes run too (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3): the dry run made 30.0 in total
+JUDGE_REFERENCE_CALLS_EXTRA = 11          # per answer, when the reference recipes run too (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), three passes: 45 calls in total (D51: 195 x 45 = 8,775)
+GOOGLE_DAILY_QUOTA = 1500                 # Grounding with Google Search: the default limit per project and day, per Google's pricing page (advisory, 20 Dec, D52); the console shows the real one
+GOOGLE_FREE_MONTHLY = 5000                # free search requests a month, shared by Gemini 3 and newer; then 14 USD per 1,000 (the same page; scope per project or billing account not stated)
 
 
 def load_keys_file(path: Path, environ: Optional[dict[str, str]] = None) -> list[str]:
@@ -98,11 +100,29 @@ def estimates(cells: list[Any], n_questions: int, repetitions: int, judge_model:
         per_call = m.judge_usd_per_answer / m.judge_calls                      # the real mean price of one judge call, reasoning tokens included
     per_answer = judge_calls_per_answer(references) * per_call
     refs = per_call * REFERENCES_ASSUMED_CALLS if references else 0.0
-    return {"answers": answers, "by_cell_usd": {k: round(v, 2) for k, v in per_cell.items()}, "answers_usd": round(sum(per_cell.values()), 2),
+    quota = google_quota(cells, n_questions, repetitions, m)
+    return {"answers": answers, "judge_calls": answers * judge_calls_per_answer(references), "google": quota, "by_cell_usd": {k: round(v, 2) for k, v in per_cell.items()}, "answers_usd": round(sum(per_cell.values()), 2),
             "measured_cells": [c.cell for c in cells if c.cell in m.cells], "assumed_cells": [c.cell for c in cells if c.cell not in m.cells],
             "cost_source": m.source, "judge_cost_source": "measured" if (m.judge_usd_per_answer and m.judge_calls) else "assumed",
             "judge_usd_per_answer_assumed": round(per_answer, 4), "judge_usd": round(per_answer * answers, 2), "references_usd": round(refs, 2),
             "total_usd": round(sum(per_cell.values()) + per_answer * answers + refs, 2)}
+
+
+def google_quota(cells: list[Any], n_questions: int, repetitions: int, m: "Measured") -> dict[str, Any]:
+    """D52 (advisory, 20 Dec): the Google Search queries of the Gemini cells against the default daily limit. Each cell's queries are the smoke test's
+    logged count for one answer x the answers of that cell. A Gemini cell the smoke test did not measure is listed, not guessed."""
+    per_cell = {c.cell: m.google_searches[c.cell] * n_questions * repetitions for c in cells if c.cell in m.google_searches}
+    unmeasured = [c.cell for c in cells if ":google:" in c.cell and c.cell not in m.google_searches]
+    total = sum(per_cell.values())
+    return {"queries": total, "by_cell": per_cell, "unmeasured_cells": unmeasured, "daily_limit": GOOGLE_DAILY_QUOTA, "over": total > GOOGLE_DAILY_QUOTA,
+            "share_that_fits_in_a_day": round(GOOGLE_DAILY_QUOTA / total, 2) if total > GOOGLE_DAILY_QUOTA else 1.0, "free_monthly": GOOGLE_FREE_MONTHLY}
+
+
+def judge_call_seconds(m: "Measured") -> tuple[float, str]:
+    """-> (seconds a judge call takes for the plan's time line, where the figure comes from): the latest live smoke test's mean when it recorded one (D51)."""
+    if m.judge_call_s:
+        return m.judge_call_s, "the latest live smoke test: %.0f s a call" % m.judge_call_s
+    return JUDGE_ASSUMED_CALL_S, "assumed %d s a call: the mean of 22 real calls in the models smoke run, range 5 to 115 s; the smoke test's recipes stage records the real figure" % int(JUDGE_ASSUMED_CALL_S)
 
 
 class Setup:
@@ -179,6 +199,9 @@ class Measured:
     cells: dict[str, float] = field(default_factory=dict)
     judge_usd_per_answer: float = 0.0
     judge_calls: int = 0
+    judge_call_s: float = 0.0                                  # D51: seconds a judge call took in the latest live smoke test (0.0: the report has none: the assumed figure is used)
+    google_searches: dict[str, int] = field(default_factory=dict)   # D52: logged Google Search queries of one answer, per Gemini cell
+    host_check: dict[str, Any] = field(default_factory=dict)    # D51 item 7: the judge host's answers in the latest live smoke test
     source: str = "assumed (no measurement)"
 
 
@@ -196,7 +219,13 @@ def load_measured(spec: str) -> Measured:
     usd, calls = judge.get("judge_usd_one_answer"), judge.get("judge_calls_one_answer")
     ok = isinstance(usd, (int, float)) and usd > 0 and isinstance(calls, int) and calls > 0
     src = "measured by the smoke test %s (one answer per cell)" % path.parent.name if (cells or ok) else "assumed (the smoke report has no costs)"
-    return Measured(cells, float(usd) if ok else 0.0, int(calls) if ok else 0, src)
+    stages = data.get("stages") or {}
+    host = ((stages.get("recipes") or {}).get("data") or {}).get("judge_host") or {}
+    lat = host.get("latency_s_mean")
+    searches = {str(c.get("cell")): int((c.get("facts") or {}).get("searches") or 0) for c in data.get("cells", [])
+                if ":google:" in str(c.get("cell")) and isinstance((c.get("facts") or {}).get("searches"), int) and (c.get("facts") or {}).get("status", "ok") == "ok"}
+    return Measured(cells, float(usd) if ok else 0.0, int(calls) if ok else 0, float(lat) if isinstance(lat, (int, float)) and lat > 0 else 0.0, searches,
+                    ((stages.get("judge") or {}).get("data") or {}).get("host_check") or {}, src)
 
 
 # ------------------------------------------------------------------------------------------------------------------------- stages
@@ -234,7 +263,15 @@ def stage_plan(s: Setup) -> int:
     print("  answers wall time about %s%s · latencies: %s · limit %d min: %s" % (
         lanes_mod.fmt_duration(wall), "" if serial else " (one answer after another: about %s)" % lanes_mod.fmt_duration(proj["serial_s"]), lat_from,
         s.args.time_limit_min, "within" if wall <= limit_s else "OVER (use more lanes, or read the smoke test's real latencies first)"))
-    judge_calls = est["answers"] * judge_calls_per_answer(s.use_references)
+    g = est["google"]
+    if g["queries"] or g["unmeasured_cells"]:
+        print("  Google Search grounding: about %s queries (%s; the smoke test's logged count x the answers of each cell) · default limit %s a day per project: %s%s" % (
+            format(g["queries"], ","), ", ".join("%s %s" % (c.split(":", 2)[-1], format(n, ",")) for c, n in g["by_cell"].items()) or "none measured", format(g["daily_limit"], ","),
+            "within" if not g["over"] else "OVER (only about %d%% of them fit in one day: ask Google for a higher limit in the console, or spread the Gemini lanes over days)" % round(
+                100 * g["share_that_fits_in_a_day"]), ("; not measured: %s" % ", ".join(g["unmeasured_cells"])) if g["unmeasured_cells"] else ""))
+        print("    pricing (Google's page): %s free search requests a month, then $14 per 1,000; the answers estimate counts every logged query at $0.014, so it is a ceiling if the free allowance applies" % format(g["free_monthly"], ","))
+    judge_calls = est["judge_calls"]
+    judge_s, judge_s_from = judge_call_seconds(s.measured)
     mode = s.args.sheet
     configured = bool(os.environ.get(sheet_sync.ENV_ID, "").strip())
     print("  live sheet: %s" % ("off (--sheet off)" if mode == "off" else
@@ -242,8 +279,13 @@ def stage_plan(s: Setup) -> int:
                                 "on: a row per answer while the lanes answer (tabs %s-answers and %s-lanes), the scores when scoring ends (tab %s-scores)" % (
                                     s.run_id, s.run_id, s.run_id) if (s.live or mode == "on")
                                 else "configured, but a dry run does not write to it (--sheet on does)"))
-    print("  judge stage about %d calls · %d workers · about %s (%d s a call: the mean of 22 real calls in the models smoke run, range 5 to 115 s)" % (
-        judge_calls, s.args.workers, lanes_mod.fmt_duration(judge_calls * JUDGE_ASSUMED_CALL_S / max(1, s.args.workers)), int(JUDGE_ASSUMED_CALL_S)))
+    print("  judge stage: THREE passes on everything (forward, reversed, seeded shuffle; D51) · %s requests (%d answers x %d calls) · about $%.2f · %d workers · about %s (%s)" % (
+        format(judge_calls, ","), est["answers"], judge_calls_per_answer(s.use_references), est["judge_usd"], s.args.workers,
+        lanes_mod.fmt_duration(judge_calls * judge_s / max(1, s.args.workers)), judge_s_from))
+    print("    a reply that is invalid or cut off is asked once more with a larger budget (the first ask is paid for and counted in the cap); a recipe with fewer than three ok passes keeps the mean of the passes it has and is MARKED (single_pass / two_pass) in the scores and counted per cell in the report")
+    cap = float(s.args.max_cost)
+    print("  judge spend cap $%.2f against the estimate $%.2f%s" % (cap, est["judge_usd"], "" if cap >= est["judge_usd"] * 1.25 else
+                                                                  ": BELOW 1.25 x the estimate, so the stage may stop before the last answers (--max-cost sets another)"))
     return 0
 
 
@@ -324,6 +366,16 @@ def stage_preflight(s: Setup) -> int:
                 problems.append("the must-not-include file cannot be read")
         else:
             notes.append("no must-not-include file: QN-B3 reads unscorable on the trap questions (a missing reference is never a zero)")
+    host = s.measured.host_check
+    if host:
+        pinned_ok = host.get("model_returned_is_pinned") is True
+        print("  %-7s judge host (latest live smoke test): model returned %s (pinned %s) · effort %s %s · strict JSON %s · %s s a call · %s HTTP 429 · no fallback host" % (
+            "ok" if pinned_ok and host.get("strict_json_ok") and host.get("effort_honoured") else "WARN", host.get("model_returned"), host.get("pinned"), host.get("effort"),
+            "honoured" if host.get("effort_honoured") else "NOT honoured", "ok" if host.get("strict_json_ok") else "NOT ok", host.get("latency_s_mean"), host.get("http_429")))
+        if not pinned_ok:
+            problems.append("the judge host answered with another model than the pinned one in the smoke test: there is no fallback host (D51)")
+    else:
+        notes.append("no judge host check yet: the latest live smoke test has none (run python3 -m benchmark.smoke --live --confirm-spend --score again, or only --only judge)")
     for n in notes:
         print("  note    " + n)
     est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model, s.use_references, s.measured)
