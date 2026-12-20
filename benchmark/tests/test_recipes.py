@@ -530,6 +530,14 @@ class TypeTagRecipeTests(unittest.TestCase):
             self.assertIn("ITEM no_invented_answer:", judge.calls[0]["user"])
             self.assertNotIn("gives_answer:", judge.calls[0]["user"])
 
+    def test_every_type_tag_of_the_weights_table_is_known(self):
+        self.assertEqual(R.KNOWN_TYPES, ("AP", "MECH", "NU", "GAP", "TRAP", "PRAC", "ECO"))
+        for qtype in R.KNOWN_TYPES:
+            res, _ = run("QL-B1", inputs(qtype=qtype), {"QL-B1": items(("gives_answer", "yes"), ("says_not_covered", "yes"), ("no_invented_answer", "yes"))})
+            self.assertEqual(res.status, "scored", qtype)                                      # a known tag is never unscorable
+            self.assertEqual(run("QL-B4", inputs(qtype=qtype), {"QL-B4": items(("next_step", "yes"))})[0].status,
+                             "scored" if qtype in ("TRAP", "GAP") else "na", qtype)
+
     def test_ql_b4_applies_only_to_not_covered_questions(self):
         self.assertEqual(run("QL-B4", inputs(), {})[0].status, "na")
         for qtype in ("TRAP", "GAP"):
