@@ -231,8 +231,14 @@ class MainTests(Case):
         report = json.loads((out / "smoke_report.json").read_text(encoding="utf-8"))
         self.assertEqual((rc, {c["family"] for c in report["cells"]}, set(report["stages"])), (0, {"google"}, {"judge"}))
 
+    def test_a_live_run_without_confirm_spend_is_refused_before_anything_else(self):
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "k"}, clear=True), mock.patch.object(smoke.run_pilot, "main") as pilot:
+            rc, _, stderr = quiet(["--live", "--only", "anthropic", "--out", str(self.d / "o"), "--questions", self.questions()])
+        self.assertEqual(rc, 2)
+        self.assertIn("--confirm-spend", stderr)
+        pilot.assert_not_called()
+
     def test_refusals(self):
-        self.assertEqual(quiet(["--live", "--out", str(self.d / "o1"), "--questions", self.questions()])[0], 2)             # no --confirm-spend
         self.assertEqual(quiet(["--live", "--confirm-spend", "--out", str(self.d / "o2")])[0], 2)                         # no questions file
         self.assertEqual(quiet(["--only", "nope", "--out", str(self.d / "o3")])[0], 2)
         self.assertEqual(quiet(["--score", "--only", "anthropic", "--out", str(self.d / "o4")])[0], 2)                    # recipes need the judge

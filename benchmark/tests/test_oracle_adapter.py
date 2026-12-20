@@ -207,7 +207,17 @@ class FailureTests(Case):
         rec = self.ask(self.adapter(self.serve(), "classic-full"))
         self.assertEqual((rec.status, rec.settings["corpus"]["corpus_id"]), ("ok", "classic-full"))
         graph = self.ask(self.adapter(self.serve(), "graph"))
-        self.assertEqual((graph.status, "corpus" in graph.settings), ("ok", False))
+        self.assertEqual((graph.status, "corpus" in graph.settings, any("corpus" in n for n in graph.notes)), ("ok", False, False))
+
+    def test_a_partial_manifest_hash_must_be_a_sha256(self):
+        from benchmark.answer_record import AnswerRecord
+        ad = self.adapter(self.serve(), "classic-partial")
+        for bad in ("short", "", None, "G" * 64):
+            rec = AnswerRecord(run_id="r", cell_id="c", arm="meatcode", vendor="meatcode", model_requested="m", level="high",
+                               question_id="q", trace_id="t", started_at="now")
+            ad._check_corpus(rec, {"corpus": {"corpus_id": "classic-partial", "papers": 172, "excluded_papers": 61, "manifest_sha256": bad}})
+            self.assertTrue(any("manifest hash is missing" in e for e in rec.errors), (bad, rec.errors))
+        self.assertFalse(ad.pin_path.exists())
 
     def test_an_answer_from_another_pool_or_other_counts_fails(self):
         self.failed("wrong_pool", "classic-partial", "pool 'classic-full'")
