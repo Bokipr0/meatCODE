@@ -1,7 +1,7 @@
 #!/bin/bash
-# Last updated: 2026-12-20 15:02 UTC · Claude (Sonnet 5.5, advisory) · double-click launcher of the live smoke test: Langfuse on, all lanes at once, works with or without the Oracle; contains no secret
+# Last updated: 2026-12-20 16:42 UTC · Claude (Sonnet 5.5, advisory) · D50: seven lanes (comment only) · earlier double-click launcher of the live smoke test: Langfuse on, all lanes at once, works with or without the Oracle; contains no secret
 # ============================================================================
-# run_smoke.command: the live smoke test, ONE question on EVERY adapter at the same time (the six lanes of the full run), then the judge,
+# run_smoke.command: the live smoke test, ONE question on EVERY adapter at the same time (the seven lanes of the full run), then the judge,
 # then the scoring recipes on one real answer. About 15 minutes and about 2 USD. Langfuse tracing is ON (the traces appear in your Langfuse
 # project). Loads the keys from benchmark/private/benchmark_keys.env (names and values are never printed).
 #
