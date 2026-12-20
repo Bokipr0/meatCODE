@@ -3,11 +3,14 @@
 
     python3 -m benchmark.full_run plan       # what would run and what it would cost: 13 cells x 5 questions x 3 repetitions = 195 answers
     python3 -m benchmark.full_run preflight  # is everything there? (key NAMES, the Oracle, the questions, the prompt, the weights, the partial list)
+    python3 -m benchmark.full_run references # before the answers: frozen question parts and persona flags (judge, a few cents)
     python3 -m benchmark.full_run answers    # generate the 195 answers (resumable: a second call only does what is missing or failed)
     python3 -m benchmark.full_run check      # run_check: complete, same settings, one corpus pin; exit 1 if the run is not valid
-    python3 -m benchmark.full_run score      # score_run: the recipes through the judge (worker pool, spend cap, resumable)
+    python3 -m benchmark.full_run pool       # after the check: the pooled key points (QN-S1, QN-B5), built blind and frozen (judge, a few cents)
+    python3 -m benchmark.full_run score      # score_run: the recipes through the judge (worker pool, spend cap, resumable), with the frozen references
+    python3 -m benchmark.full_run probes     # optional: judge probes (planted defects, padding, order), numbers only
     python3 -m benchmark.full_run report     # report.md in the run folder
-    python3 -m benchmark.full_run all        # preflight, answers, check, score, report; stops before scoring if the check finds a FAIL
+    python3 -m benchmark.full_run all        # preflight, references, answers, check, pool, score, report (+ probes with --with-probes); stops before the judge if the check finds a FAIL
 
 DRY by default: every stage runs on the fakes (a fake Oracle, fake vendors, a fake judge), costs nothing and touches no key. A LIVE run needs both
 `--live --confirm-spend`. Live, the keys come from the environment, or from benchmark/private/benchmark_keys.env (read here, names and values
@@ -28,7 +31,7 @@ from typing import Any, Optional
 
 from . import judge as judge_mod
 from . import report as report_mod
-from . import run_check, run_pilot, score_run
+from . import probes as probes_mod, references as refs_mod, run_check, run_pilot, score_run
 from .oracle_adapter import (OracleClient, OracleError, OracleCell, load_run_env, parse_env_text, preflight as oracle_preflight)
 from .fakes import FakeOracleServer
 
@@ -39,7 +42,9 @@ DEFAULT_SYSTEM = PRIVATE / "prompts" / "shared_prompt_DRAFT.txt"
 DEFAULT_WEIGHTS = PRIVATE / "parameters" / "weights_v0.2_PROPOSED.json"
 DEFAULT_MANIFEST = PRIVATE / "corpus" / "classic_partial_manifest_PRIVATE.json"
 DEFAULT_KEYS = PRIVATE / "benchmark_keys.env"
-STAGES = ("plan", "preflight", "answers", "check", "score", "report", "all")
+DEFAULT_MUST_NOT = PRIVATE / "questions" / "trap_must_not_include_DRAFT.json"
+STAGES = ("plan", "preflight", "references", "answers", "check", "pool", "score", "probes", "report", "all")
+REFERENCES_ASSUMED_CALLS = 110       # question lists, persona flags and the pooled key points of 5 questions (the traps are skipped): an assumption
 # What the judge costs per answer is only an assumption until `smoke --score` has run on a real answer (it prints the real projection).
 JUDGE_ASSUMED = {"calls": 23, "tokens_in": 4000, "tokens_out": 1500}
 
@@ -72,9 +77,11 @@ def estimates(cells: list[Any], n_questions: int, repetitions: int, judge_model:
     answers = n_questions * repetitions * len(cells)
     pin, pout, _ = judge_mod.PRICES.get(judge_model, (0.0, 0.0, 0.0))
     per_answer = JUDGE_ASSUMED["calls"] * (JUDGE_ASSUMED["tokens_in"] * pin + JUDGE_ASSUMED["tokens_out"] * pout) / 1e6
+    per_call = (JUDGE_ASSUMED["tokens_in"] * pin + JUDGE_ASSUMED["tokens_out"] * pout) / 1e6
+    refs = per_call * REFERENCES_ASSUMED_CALLS
     return {"answers": answers, "by_cell_usd": {k: round(v, 2) for k, v in per_cell.items()}, "answers_usd": round(sum(per_cell.values()), 2),
-            "judge_usd_per_answer_assumed": round(per_answer, 4), "judge_usd": round(per_answer * answers, 2),
-            "total_usd": round(sum(per_cell.values()) + per_answer * answers, 2)}
+            "judge_usd_per_answer_assumed": round(per_answer, 4), "judge_usd": round(per_answer * answers, 2), "references_usd": round(refs, 2),
+            "total_usd": round(sum(per_cell.values()) + per_answer * answers + refs, 2)}
 
 
 class Setup:
@@ -92,7 +99,17 @@ class Setup:
         self.cells = run_pilot.parse_cells(args.cells)
         self.questions = read_questions(self.questions_path)
         self.repetitions = args.repetitions
+        self.use_references = not args.no_references
+        self.must_not_path = Path(args.must_not_include) if args.must_not_include else None
         self.judge_model = judge_mod.JudgeConfig().model
+
+    @property
+    def ref_dir(self) -> Path:
+        return self.out / "references"
+
+    @property
+    def live_flags(self) -> list[str]:
+        return ["--live", "--confirm-spend"] if self.live else []
 
     @property
     def grid(self) -> int:
@@ -109,8 +126,10 @@ def stage_plan(s: Setup) -> int:
     for c in s.cells:
         print("    %-40s about $%.2f" % (c.cell, est["by_cell_usd"][c.cell]))
     print("  answers about $%.2f · judge about $%.2f (assumed %d calls and %d tokens in / %d out per answer at the judge's price; "
-          "python3 -m benchmark.smoke --score prints the real projection) · total about $%.2f" % (
-              est["answers_usd"], est["judge_usd"], JUDGE_ASSUMED["calls"], JUDGE_ASSUMED["tokens_in"], JUDGE_ASSUMED["tokens_out"], est["total_usd"]))
+          "python3 -m benchmark.smoke --score prints the real projection)%s · total about $%.2f" % (
+              est["answers_usd"], est["judge_usd"], JUDGE_ASSUMED["calls"], JUDGE_ASSUMED["tokens_in"], JUDGE_ASSUMED["tokens_out"],
+              (" · references (key-point pool, persona flags, question lists) about $%.2f" % est["references_usd"]) if s.use_references else " · no references (--no-references: the keyless core only)",
+              est["total_usd"] if s.use_references else est["total_usd"] - est["references_usd"]))
     print("  judge model %s · judge spend cap for the score stage: $%.2f" % (s.judge_model, s.args.max_cost))
     return 0
 
@@ -160,10 +179,25 @@ def stage_preflight(s: Setup) -> int:
                 problems.append("the manifest cannot be read")
         else:
             notes.append("no manifest file: the run check cannot compare the pin with the manifest (the pin itself is still written and checked)")
+    if s.use_references:
+        if s.must_not_path and Path(s.must_not_path).is_file():
+            try:
+                lists, _ = refs_mod.load_must_not_include(Path(s.must_not_path))
+                missing = [str(q["id"]) for q in s.questions if str(q.get("class", "")).lower() == "trap" and str(q["id"]) not in lists]
+                print("  %-7s must-not-include lists for %d question(s)%s" % ("ok" if not missing else "WRONG", len(lists), "" if not missing else "; no list for trap question(s) " + ", ".join(missing)))
+                if missing:
+                    problems.append("QN-B3 has no must-not-include list for a trap question")
+            except refs_mod.ReferenceFileError as exc:
+                print("  FAILED  must-not-include file: %s" % exc)
+                problems.append("the must-not-include file cannot be read")
+        else:
+            notes.append("no must-not-include file: QN-B3 reads unscorable on the trap questions (a missing reference is never a zero)")
     for n in notes:
         print("  note    " + n)
     est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model)
-    print("  cost projection: answers about $%.2f + judge about $%.2f = about $%.2f for %d answers" % (est["answers_usd"], est["judge_usd"], est["total_usd"], s.grid))
+    print("  cost projection: answers about $%.2f + judge about $%.2f%s = about $%.2f for %d answers" % (
+        est["answers_usd"], est["judge_usd"], (" + references about $%.2f" % est["references_usd"]) if s.use_references else "",
+        est["total_usd"] if s.use_references else est["total_usd"] - est["references_usd"], s.grid))
     if problems:
         print("PREFLIGHT: %d problem(s)%s" % (len(problems), "" if s.live else " (not blocking in a dry run)"))
         for p in problems:
@@ -171,6 +205,43 @@ def stage_preflight(s: Setup) -> int:
         return 2 if s.live else 0
     print("PREFLIGHT: ready")
     return 0
+
+
+def refs_argv(s: Setup, sub: str, *extra: str) -> list[str]:
+    return [sub, "--questions", str(s.questions_path), "--out", str(s.ref_dir), "--run-id", s.run_id, *extra, *s.live_flags]
+
+
+def stage_references(s: Setup) -> int:
+    """Before any answer exists: the frozen question parts (QL-S2) and persona flags (QL-B5, ST-S5). Judge calls, a few cents; a frozen file is never rebuilt."""
+    if not s.use_references:
+        print("REFERENCES · skipped (--no-references): the keyless core only")
+        return 0
+    if s.live:
+        load_keys_file(Path(s.args.keys_file))
+    print("REFERENCES · %s · question lists and persona flags -> %s" % ("LIVE" if s.live else "DRY", s.ref_dir))
+    rc = refs_mod.main(refs_argv(s, "question-lists"))
+    return rc or refs_mod.main(refs_argv(s, "persona-flags", "--persona-file", str(s.system_path)))
+
+
+def stage_pool(s: Setup) -> int:
+    """After the answers exist and the run check passed: the pooled key points (QN-S1, QN-B5), built blind from one answer per cell and frozen."""
+    if not s.use_references:
+        print("POOL · skipped (--no-references)")
+        return 0
+    if s.live:
+        load_keys_file(Path(s.args.keys_file))
+    print("POOL · %s · pooled key points from one answer per cell -> %s" % ("LIVE" if s.live else "DRY", s.ref_dir))
+    return refs_mod.main(refs_argv(s, "build-pool", "--answers", str(s.out)))
+
+
+def stage_probes(s: Setup) -> int:
+    a = s.args
+    if s.live:
+        load_keys_file(Path(a.keys_file))
+    argv = ["--answers", str(s.out), "--questions", str(s.questions_path), "--n", str(a.probe_n), "--bias-recipes", a.probe_bias_recipes, "--workers", str(a.workers),
+            "--max-cost", str(a.probe_max_cost), "--run-id", s.run_id, *s.live_flags]
+    print("PROBES · %s · planted defects, padding, order on about %d answers (numbers only) -> %s" % ("LIVE" if s.live else "DRY", a.probe_n, s.out / "probes"))
+    return probes_mod.main(argv)
 
 
 def pilot_argv(s: Setup) -> list[str]:
@@ -209,6 +280,10 @@ def stage_score(s: Setup) -> int:
         load_keys_file(Path(a.keys_file))
     argv = ["--answers", str(s.out), "--questions", str(s.questions_path), "--weights", str(s.weights_path), "--system-file", str(s.system_path),
             "--workers", str(a.workers), "--max-cost", str(a.max_cost), "--rules", a.rules]
+    if s.use_references and s.ref_dir.is_dir():
+        argv += ["--references-dir", str(s.ref_dir)]
+        if s.must_not_path and Path(s.must_not_path).is_file():
+            argv += ["--must-not-include", str(s.must_not_path)]
     if s.live:
         argv += ["--live", "--confirm-spend"]
     return score_run.main(argv)
@@ -220,7 +295,12 @@ def stage_report(s: Setup) -> int:
 
 def stage_all(s: Setup) -> int:
     stage_plan(s)
-    for name, fn in (("preflight", stage_preflight), ("answers", stage_answers), ("check", stage_check), ("score", stage_score), ("report", stage_report)):
+    steps = [("preflight", stage_preflight), ("references", stage_references), ("answers", stage_answers), ("check", stage_check), ("pool", stage_pool),
+             ("score", stage_score)]
+    if s.args.with_probes:
+        steps.append(("probes", stage_probes))
+    steps.append(("report", stage_report))
+    for name, fn in steps:
         print("\n=== %s ===" % name)
         rc = fn(s)
         if rc != 0:
@@ -252,6 +332,12 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--max-cost", type=float, default=score_run.DEFAULT_MAX_COST, help="USD cap on the judge spend of the score stage")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--rules", default=",".join(score_run.DEFAULT_RULES))
+    ap.add_argument("--no-references", action="store_true", help="skip the references (pooled key points, persona flags, question lists): the keyless core only")
+    ap.add_argument("--must-not-include", default=str(DEFAULT_MUST_NOT) if DEFAULT_MUST_NOT.is_file() else None, help="private JSON {question id: [entries]} for QN-B3")
+    ap.add_argument("--with-probes", action="store_true", help="`all` also runs the judge probes (about 4 USD for the default size); off: run `probes` alone later")
+    ap.add_argument("--probe-n", type=int, default=20, help="answers in the probe draw")
+    ap.add_argument("--probe-bias-recipes", default="QL-S1,QL-S2,ST-S2,ST-S4")
+    ap.add_argument("--probe-max-cost", type=float, default=6.0, help="USD cap on the probes' judge spend")
     ap.add_argument("--langfuse", action="store_true", help="also trace to Langfuse (off: the Langfuse project is still an open item)")
     ap.add_argument("--live", action="store_true", help="the real APIs, the real Oracle and the real judge (costs money)")
     ap.add_argument("--confirm-spend", action="store_true", help="required together with --live")
@@ -273,7 +359,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     except (OSError, ValueError, KeyError) as exc:
         sys.stderr.write("STOPPED: %s\n" % (exc if isinstance(exc, (ValueError, KeyError)) else "%s: %s" % (type(exc).__name__, exc.filename if hasattr(exc, "filename") else "")))
         return 2
-    stage = {"plan": stage_plan, "preflight": stage_preflight, "answers": stage_answers, "check": stage_check, "score": stage_score, "report": stage_report, "all": stage_all}[args.stage]
+    stage = {"plan": stage_plan, "preflight": stage_preflight, "references": stage_references, "answers": stage_answers, "check": stage_check, "pool": stage_pool,
+             "score": stage_score, "probes": stage_probes, "report": stage_report, "all": stage_all}[args.stage]
     return stage(setup)
 
 if __name__ == "__main__":
