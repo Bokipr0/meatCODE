@@ -64,26 +64,28 @@ def load_types(questions: dict[str, dict[str, Any]], types_file: Optional[Path] 
     return out
 
 
-def source_views(rec: dict[str, Any]) -> tuple[recipes.SourceView, ...]:
+def source_views(rec: dict[str, Any], source_texts: bool = False) -> tuple[recipes.SourceView, ...]:
     """The sources of an answer as the recipes see them. A MeatCODE answer cites its own source ids ([101]); a model's sources are numbered
-    1.. in the order the vendor returned them. The classic MeatCODE cells carry the excerpts the model saw (passages); no other cell has source text yet (page fetcher), so the recipes that need it are unscorable there."""
+    1.. in the order the vendor returned them. D40 (20 Dec): NO source text goes to the judge for any cell, so by default every source has no text
+    and the recipes that need it (QN-S2a, QN-S2b, QN-S5, QL-B3) read `unscorable`. `source_texts=True` (the --source-texts switch, off) uses the
+    excerpts the classic MeatCODE cells stored from the server's report (each one checked against its hash by the adapter)."""
     ids = (rec.get("settings") or {}).get("source_ids_in_order")
     rows = rec.get("sources") or []
     use = ids if isinstance(ids, list) and len(ids) == len(rows) else [i + 1 for i in range(len(rows))]
-    return tuple(recipes.SourceView(str(use[i]), str(s.get("url") or ""), str(s.get("title") or ""), passage_text(s)) for i, s in enumerate(rows))
+    return tuple(recipes.SourceView(str(use[i]), str(s.get("url") or ""), str(s.get("title") or ""), passage_text(s) if source_texts else "")
+                 for i, s in enumerate(rows))
 
 
 def passage_text(source: dict[str, Any]) -> str:
-    """The excerpts the MeatCODE classic cells gave the model for this source (stored from the server's report, each checked against its hash by the
-    adapter), joined in order. "" for every other source: the recipes that need source text then read unscorable for it."""
+    """The stored excerpts of one source (classic MeatCODE cells), joined in order; "" when there are none."""
     passages = source.get("passages")
     if not isinstance(passages, list):
         return ""
     return "\n\n".join(p.strip() for p in passages if isinstance(p, str) and p.strip())
 
 
-def inputs_for(rec: dict[str, Any], question: dict[str, Any], qtype: str, persona: str, banned: tuple[str, ...]) -> recipes.AnswerInputs:
-    return recipes.AnswerInputs(question=str(question["text"]), answer=str(rec.get("answer_text") or ""), qtype=qtype, sources=source_views(rec),
+def inputs_for(rec: dict[str, Any], question: dict[str, Any], qtype: str, persona: str, banned: tuple[str, ...], source_texts: bool = False) -> recipes.AnswerInputs:
+    return recipes.AnswerInputs(question=str(question["text"]), answer=str(rec.get("answer_text") or ""), qtype=qtype, sources=source_views(rec, source_texts),
                                 persona=persona, banned_labels=banned, trace_id=str(rec.get("trace_id") or ""))
 
 
@@ -207,6 +209,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--banned-labels", help="private text file, one banned label per line")
     ap.add_argument("--rules", default=",".join(DEFAULT_RULES), help="prompt rules that were really in the prompt (default: the two of the shared prompt, D38)")
     ap.add_argument("--references", default="none", help="kinds of reference that exist: none | a comma list (default none: a keyless run)")
+    ap.add_argument("--source-texts", action="store_true", help="OFF by default (D40): give the judge the stored excerpts of the classic MeatCODE cells as source text")
     ap.add_argument("--out", help="output folder (default <run>/scoring)")
     ap.add_argument("--run-id", help="default: the run id found in the answers")
     ap.add_argument("--only-cells", help="comma list of cell ids to score")
@@ -302,7 +305,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 return float(row.get("judge_cost_usd") or 0.0)
             return handle
 
-        tasks = [(lambda rec=rec: score_one(judge, rec, inputs_for(rec, questions[str(rec["question_id"])], types[str(rec["question_id"])][0], persona, banned),
+        tasks = [(lambda rec=rec: score_one(judge, rec, inputs_for(rec, questions[str(rec["question_id"])], types[str(rec["question_id"])][0], persona, banned, args.source_texts),
                                             types[str(rec["question_id"])][0], run_id)) for rec in todo]
         spent, stopped = pool_run(tasks, args.workers, max_cost, writer(scores_path))
         if not stopped and group_todo:

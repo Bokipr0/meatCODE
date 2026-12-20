@@ -67,12 +67,16 @@ class InputTests(Case):
         self.assertEqual([s.id for s in broken], ["1", "2"])
         self.assertEqual(oracle[0].text, "")                                                              # no source text without a fetcher
 
-    def test_stored_passages_become_the_source_text_and_other_sources_have_none(self):
+    def test_stored_passages_are_source_text_only_when_the_switch_is_on_d40(self):
         rows = [{"url": "u1", "title": "t1", "passages": ["  First excerpt. ", "", "Second excerpt."]}, {"url": "u2", "title": "t2", "passages": []},
                 {"url": "u3", "title": "t3"}, {"url": "u4", "title": "t4", "passages": "not a list"}, {"url": "u5", "title": "t5", "passages": [5, None, "ok"]}]
-        views = score_run.source_views({"sources": rows, "settings": {"source_ids_in_order": [1, 2, 3, 4, 5]}})
+        rec = {"sources": rows, "settings": {"source_ids_in_order": [1, 2, 3, 4, 5]}}
+        self.assertEqual([v.text for v in score_run.source_views(rec)], ["", "", "", "", ""])                        # D40: off by default
+        views = score_run.source_views(rec, source_texts=True)
         self.assertEqual([v.text for v in views], ["First excerpt.\n\nSecond excerpt.", "", "", "", "ok"])
-        inp = score_run.inputs_for({"answer_text": "a", "sources": rows, "settings": {}, "trace_id": "t"}, {"text": "q"}, "AP", "", ())
+        full = {"answer_text": "a", "sources": rows, "settings": {}, "trace_id": "t"}
+        self.assertFalse(score_run.inputs_for(full, {"text": "q"}, "AP", "", ()).has_source_text)
+        inp = score_run.inputs_for(full, {"text": "q"}, "AP", "", (), source_texts=True)
         self.assertTrue(inp.has_source_text)
         none = score_run.inputs_for({"answer_text": "a", "sources": [{"url": "u"}], "settings": {}, "trace_id": "t"}, {"text": "q"}, "AP", "", ())
         self.assertFalse(none.has_source_text)
