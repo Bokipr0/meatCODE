@@ -15,6 +15,13 @@ its model, tokens and search count, sources and citations were parsed, our own s
 FAIL; the checks never touch a score (D35 is about scores, not about wiring). The report ends with the cost of the full run projected from
 this one question: one question is one sample, so read it as an order of magnitude.
 
+The answers go through the LANES of the full run (D43, benchmark/lanes.py) and are written by its one writer into the answer store
+(benchmark/answer_store.py), so this smoke test also debugs the answer module itself: a `store` stage checks that every answer line is whole, that
+each answer has a lane event in the right lane, that answers.sqlite agrees with answers.jsonl and that the judge route can read every answer. The
+default asks one family at a time (a stop in one never hides the others; the families with two models run two lanes at once); `--mode together`
+asks every cell in ONE call, all lanes at the same time, like the full run (needs the local Oracle running). The report ends with the wall time of
+the full answers stage from THIS question's latencies, against the 2-hour limit.
+
 A run with the same --run-id resumes: an answer already recorded as ok is not asked (or paid for) again, so after fixing one key only
 the failed cells run. Nothing here is written outside data/ (git-ignored); the report holds numbers and flags, no question or answer text.
 """
@@ -31,7 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from . import judge as judge_mod, model_note, recipes, run_pilot
+from . import answer_store, judge as judge_mod, lanes as lanes_mod, model_note, recipes, run_pilot
 from .answer_record import sha256_text
 from .answer_store import answers_path, latest_rows, read_jsonl
 from .anthropic_adapter import AnthropicCell
@@ -200,6 +207,18 @@ def project_judge_cost(data: dict[str, Any], answers: int) -> dict[str, Any]:
                                          else "above" if total <= OLD_JUDGE_ESTIMATE_USD * 2 else "much above")}
 
 
+def project_time(reports: list[CellReport], cells: list[Any], questions: int, repetitions: int, *, split_oracle: bool = False,
+                 limit_min: int = 120) -> dict[str, Any]:
+    """The wall time of the full answers stage from this one question's latency of each cell (a single sample each, asked without contention
+    when the default mode ran), with the lanes and one after another, against the time limit."""
+    lat = {r.cell: float(r.facts["latency_s"]) for r in reports if isinstance(r.facts.get("latency_s"), (int, float)) and r.facts["latency_s"] > 0}
+    proj = lanes_mod.project(cells, questions, repetitions, latency_by_cell=lat, split_oracle=split_oracle)
+    proj["limit_min"] = limit_min
+    proj["fits"] = proj["wall_s"] <= limit_min * 60
+    proj["cells_measured"] = len(lat)
+    return proj
+
+
 def project_cost(reports: list[CellReport], estimates: dict[str, float], questions: int, repetitions: int) -> dict[str, Any]:
     """The full run from this one question: the cost of every cell that reported one, times questions times repetitions."""
     priced = [r for r in reports if isinstance(r.facts.get("cost_usd"), (int, float)) and r.facts["cost_usd"] > 0]
@@ -229,6 +248,51 @@ def run_family(argv: list[str]) -> tuple[int, str, str]:
         rc = 99
         err.write("%s: %s\n" % (type(exc).__name__, exc))
     return int(rc or 0), redact(out.getvalue()), redact(err.getvalue())
+
+
+def store_stage(out_dir: Path, run_id: str, qid: str, cells: list[Any], split_oracle: bool) -> tuple[list[Check], dict[str, Any]]:
+    """The answer module checked as a whole: the file, the lanes, the index, the way the judge route reads it. Plumbing only; nothing here reads a score."""
+    checks: list[Check] = []
+    store = answer_store.AnswerStore(out_dir)
+    raw_lines = [l for l in (store.path.read_text(encoding="utf-8").splitlines() if store.path.is_file() else []) if l.strip()]
+    rows = store.rows()
+    checks.append(("lines whole", PASS if len(rows) == len(raw_lines) and rows else FAIL,
+                   "%d lines, %d readable%s" % (len(raw_lines), len(rows), "" if rows else " (answers.jsonl is missing or empty)")))
+    mine = [r for r in store.latest() if r.get("run_id") == run_id and r.get("question_id") == qid]
+    expected = {c.cell for c in cells}
+    got = {str(r.get("cell_id")) for r in mine}
+    checks.append(("one answer per cell", PASS if got == expected and len(mine) == len(expected) else FAIL,
+                   "%d of %d cells have an answer" % (len(got & expected), len(expected)) + ("" if got >= expected else "; missing: " + ", ".join(sorted(expected - got)[:4]))))
+    ids = [str(r.get("trace_id")) for r in mine]
+    checks.append(("no answer written twice", PASS if len(ids) == len(set(ids)) else FAIL, "%d trace ids, %d distinct" % (len(ids), len(set(ids)))))
+    events = {str(e.get("trace_id")): e for e in store.lane_events() if e.get("trace_id")}
+    want = {c.cell: lanes_mod.lane_of(c, split_oracle) for c in cells}
+    wrong = [str(r.get("cell_id")) for r in mine if str(r.get("trace_id")) not in events
+             or (events[str(r.get("trace_id"))].get("lane") not in (want.get(str(r.get("cell_id"))), lanes_mod.SERIAL_LANE))]
+    checks.append(("lane of every answer", PASS if not wrong else FAIL, "every answer has a lane event in its own lane" if not wrong else "wrong or missing lane event: " + ", ".join(wrong[:4])))
+    try:
+        store.build_index()
+        problems = store.check_index()
+    except Exception as exc:                                              # an index that cannot be built is a finding, not a crash
+        problems = ["%s: %s" % (type(exc).__name__, short(str(exc), 100))]
+    checks.append(("index agrees with the file", PASS if not problems else FAIL, "answers.sqlite matches answers.jsonl" if not problems else "; ".join(problems)))
+    groups = store.groups()
+    reachable = [c for c in expected if (qid, c) in groups]
+    checks.append(("judge route can read it", PASS if len(reachable) == len(got) and got else FAIL,
+                   "%d (question, cell) groups, each with its repetition" % len(reachable)))
+    try:
+        rec = json.loads((out_dir / answer_store.RUN_FILE).read_text(encoding="utf-8"))
+        done = bool(rec.get("sessions") and rec["sessions"][-1].get("finished_at"))
+    except (OSError, ValueError):
+        done = False
+    checks.append(("run record", PASS if done else WARN, "run.json has a finished session" if done else "run.json is missing or the last session has not finished"))
+    by_lane: dict[str, dict[str, Any]] = {}
+    for r in mine:
+        e = events.get(str(r.get("trace_id"))) or {}
+        d = by_lane.setdefault(str(e.get("lane")), {"answers": 0, "wall_s": 0.0})
+        d["answers"] += 1
+        d["wall_s"] = round(d["wall_s"] + float(e.get("wall_s") or 0.0), 2)
+    return checks, {"answers": len(mine), "by_lane": by_lane, "index": str(out_dir / answer_store.INDEX_FILE)}
 
 
 def judge_stage(live: bool, out_dir: Path, stack: contextlib.ExitStack) -> tuple[list[Check], dict[str, Any]]:
@@ -350,6 +414,12 @@ def print_report(reports: list[CellReport], stages: dict[str, tuple[list[Check],
     print("\nFull run projected from this one question%s: %d answers, about $%.2f (the 17 Dec estimate for the same cells: $%.2f); %d cell(s) had no cost%s" % (
         " (DRY RUN: synthetic numbers)" if dry else "", p["full_run_answers"], p["full_run_usd_from_this_sample"],
         p["full_run_usd_by_the_17_dec_estimate"], p["cells_not_priced"], "" if p["cells_priced"] else " (no cell reported a cost)"))
+    tp = p.get("time")
+    if tp:
+        print("Answers stage projected from this one question%s: with lanes about %s (one after another about %s) · latencies %d of %d cells measured · limit %d min: %s" % (
+            " (DRY RUN: synthetic numbers)" if dry else "", lanes_mod.fmt_duration(tp["wall_s"]), lanes_mod.fmt_duration(tp["serial_s"]), tp["cells_measured"],
+            sum(len(r["cells"]) for r in tp["lanes"]), tp["limit_min"], "within" if tp["fits"] else "OVER"))
+        print("    " + " · ".join("%s %s" % (r["lane"], lanes_mod.fmt_duration(r["est_s"])) for r in tp["lanes"]))
     jp = p.get("judge")
     if jp:
         print("Judge cost projected from the one scored answer%s: %s calls, %s tokens in / %s out, $%.4f -> %d answers about $%.2f; the old estimate was $%.0f ($3 judge + $4 self-check): %s" % (
@@ -373,6 +443,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--out", help="output directory (default data/benchmark/runs/<run-id>)")
     ap.add_argument("--oracle-env", default=str(run_pilot.DEFAULT_ENV_FILE))
     ap.add_argument("--deny-file")
+    ap.add_argument("--mode", choices=("families", "together"), default="families",
+                    help="families (default): one family at a time, a stop in one never hides the others; together: every cell in ONE call, all lanes at the same time (needs the Oracle)")
+    ap.add_argument("--split-oracle", action="store_true", help="the graph cell on its own lane (as the full run would with --split-oracle)")
+    ap.add_argument("--time-limit-min", type=int, default=120, help="the limit the projected answers time is compared with")
     ap.add_argument("--full-questions", type=int, default=5, help="questions of the full run, for the projection (D33: 5)")
     ap.add_argument("--full-repetitions", type=int, default=3, help="repetitions of the full run, for the projection (D33: 3)")
     args = ap.parse_args(argv)
@@ -421,10 +495,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     qfile.write_text(json.dumps({"id": qid, "text": question["text"]}, ensure_ascii=False) + "\n", encoding="utf-8")
     system_text = Path(args.system_file).read_text(encoding="utf-8") if args.system_file else ""
     stops: dict[str, str] = {}
-    for fam in families:
-        fam_specs = [s for s, c in pairs if family_of(c) == fam]
+    groups = [("all", [s for s, c in pairs if family_of(c) in families])] if args.mode == "together" else \
+        [(fam, [s for s, c in pairs if family_of(c) == fam]) for fam in families]
+    for fam, fam_specs in groups:
         argv_f = ["--run-id", args.run_id, "--cells", ",".join(fam_specs), "--questions", str(qfile), "--out", str(out_dir),
-                  "--max-answers", str(len(fam_specs)), "--oracle-env", args.oracle_env]
+                  "--max-answers", str(len(fam_specs)), "--oracle-env", args.oracle_env, "--lanes", "auto", "--retry-cooldown", "5"]
+        argv_f += ["--split-oracle"] if args.split_oracle else []
         argv_f += ["--system-file", args.system_file] if args.system_file else []
         argv_f += ["--live", "--confirm-spend"] if args.live else []
         argv_f += [] if args.langfuse else ["--no-langfuse"]
@@ -433,7 +509,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         (out_dir / ("smoke_%s.log" % fam)).write_text(out + (("\n--- stderr ---\n" + err) if err else ""), encoding="utf-8")
         print("  %-9s exit %d · %d cell(s)" % (fam, rc, len(fam_specs)))
         if rc != 0:
-            stops[fam] = (err.strip().splitlines() or out.strip().splitlines() or ["the runner stopped with exit %d" % rc])[-1]
+            why = (err.strip().splitlines() or out.strip().splitlines() or ["the runner stopped with exit %d" % rc])[-1]
+            for f in (families if fam == "all" else [fam]):
+                stops[f] = why
 
     records = read_records(out_dir / "answers.jsonl", args.run_id, qid)
     reports = build_cell_reports([(s, c) for s, c in pairs if family_of(c) in families], records, stops)
@@ -444,7 +522,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.score:
             stages["recipes"] = score_stage(args.live, out_dir, stack, pick_answer(records), question=str(question["text"]), qtype=qtype,
                                             persona=system_text, run_id=args.run_id)
+    if families and (out_dir / answer_store.ANSWERS_FILE).is_file():
+        stages["store"] = store_stage(out_dir, args.run_id, qid, chosen, args.split_oracle)
     projection = project_cost(reports, estimates, args.full_questions, args.full_repetitions)
+    projection["time"] = project_time(reports, [c for _, c in pairs], args.full_questions, args.full_repetitions, split_oracle=args.split_oracle,
+                                      limit_min=args.time_limit_min)
     if "recipes" in stages and stages["recipes"][1].get("judge_calls"):
         projection["judge"] = project_judge_cost(stages["recipes"][1], projection["full_run_answers"])
     overall = verdict_of([c for r in reports for c in r.checks] + [c for ch, _ in stages.values() for c in ch])
