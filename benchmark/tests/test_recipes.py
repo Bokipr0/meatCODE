@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 11:42 UTC · Claude (Sonnet 5.5, references agent) · NEW: tests (strengthened after a 117-mutation check) of the 7 recipes that read a frozen reference (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), the frozen parts of QL-S2, `include_references`, unscorable-not-0, the list command; the 39 earlier tests are unchanged · earlier 2026-12-20 00:02 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests for benchmark/recipes.py (the 22 reference-free scoring recipes: text helpers, code checks, the arithmetic of every shape, applicability, the two passes, the judge's note, no gate, ST-S6) on a stub judge and the scripted fake judge server; synthetic text only
+# Last updated: 2026-12-20 17:05 UTC · Claude (Sonnet 5.5, advisory 2) · D51: tests of three passes, the shared prefix, graded values, flags and agreement · earlier 2026-12-20 11:42 UTC · Claude (Sonnet 5.5, references agent) · NEW: tests (strengthened after a 117-mutation check) of the 7 recipes that read a frozen reference (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), the frozen parts of QL-S2, `include_references`, unscorable-not-0, the list command; the 39 earlier tests are unchanged · earlier 2026-12-20 00:02 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests for benchmark/recipes.py (the 22 reference-free scoring recipes: text helpers, code checks, the arithmetic of every shape, applicability, the two passes, the judge's note, no gate, ST-S6) on a stub judge and the scripted fake judge server; synthetic text only
 """Run:  /usr/local/bin/python3 benchmark/tests/test_recipes.py   (from anywhere)"""
 import contextlib
 import io
@@ -693,6 +693,163 @@ class IncludeReferencesTests(unittest.TestCase):
             self.assertEqual([r.quote_problems for r in res.judge_records], [[], [], []])
             rf = server.requests[0]["body"]["response_format"]["json_schema"]["schema"]
             self.assertEqual(rf["properties"]["items"]["items"]["properties"]["verdict"]["enum"], ["yes", "no", "evidence"])
+
+
+class SharedPrefixTests(unittest.TestCase):
+    """D51: the shared text comes first and is byte-identical across the recipes of one answer, so the host can cache it."""
+
+    def all_requests(self, inp, order="forward"):
+        out = {}
+        for param, rec in R.RECIPES.items():
+            if rec.shape != "code":
+                out[param] = rec.build(inp, order, "seed")
+        return out
+
+    def test_the_system_message_and_the_start_of_the_user_message_are_the_same_for_every_recipe_of_one_answer(self):
+        inp = inputs(persona="PERSONA-MARKER", pool=POOL, persona_flags=FLAGS, parts=refs(("q1", "first part", "part")),
+                     must_not_include=refs(("m1", "x", "must_not_include")))
+        shared = R.shared_block(inp)
+        self.assertTrue(shared.startswith("QUESTION:\n" + QUESTION) and shared.endswith("\n\n"))
+        self.assertIn("ANSWER:\n" + ANSWER.strip(), shared)
+        for order in ("forward", "reversed", "shuffled"):
+            requests = self.all_requests(inp, order)
+            self.assertGreater(len(requests), 20)
+            self.assertEqual({system for system, _ in requests.values()}, {R.PREAMBLE}, order)
+            for param, (system, user) in requests.items():
+                self.assertTrue(user.startswith(shared), (order, param))
+            prefix = {system + user[:len(shared)] for system, user in requests.values()}
+            self.assertEqual(len(prefix), 1, order)                                          # one prefix, byte for byte
+
+    def test_what_is_particular_to_a_recipe_comes_after_the_shared_text(self):
+        inp = inputs(persona="PERSONA-MARKER")
+        shared = R.shared_block(inp)
+        _, user = R.RECIPES["QL-S5"].build(inputs(qtype="PRAC", persona="PERSONA-MARKER"), "forward", "s")
+        tail = user[len(R.shared_block(inputs(qtype="PRAC", persona="PERSONA-MARKER"))):]
+        self.assertTrue(tail.startswith("TASK. "))
+        self.assertIn("PERSONA-MARKER", tail)
+        self.assertNotIn("PERSONA-MARKER", shared)
+        _, user = R.RECIPES["QN-S3"].build(inp, "forward", "s")
+        self.assertLess(user.index("ANSWER:"), user.index("TASK. "))
+        self.assertLess(user.index("TASK. "), user.index("SOURCES:"))
+
+    def test_the_shuffled_order_repeats_with_the_same_seed_and_differs_with_another(self):
+        inp = inputs(pool=POOL)
+        a = R.RECIPES["QN-S1"].build(inp, "shuffled", "run|t1|QN-S1")
+        self.assertEqual(a, R.RECIPES["QN-S1"].build(inp, "shuffled", "run|t1|QN-S1"))
+        orders = {R.RECIPES["QN-S1"].build(inp, "shuffled", "seed%d" % i)[1] for i in range(12)}
+        self.assertGreater(len(orders), 1)
+        fwd = R.RECIPES["QN-S1"].build(inp, "forward")[1]
+        rev = R.RECIPES["QN-S1"].build(inp, "reversed")[1]
+        self.assertNotIn(fwd, orders)
+        self.assertNotIn(rev, orders)
+
+    def test_the_run_uses_the_run_id_the_answer_and_the_recipe_as_the_seed(self):
+        inp = inputs(pool=POOL)
+        _, one = run("QN-S1", inp, {"QN-S1": items(("k1", "yes"))})
+        _, again = run("QN-S1", inp, {"QN-S1": items(("k1", "yes"))})
+        self.assertEqual(one.calls[2]["user"], again.calls[2]["user"])
+        other = StubJudge({"QN-S1": items(("k1", "yes"))})
+        orders = set()
+        for rid in ("run-a", "run-b", "run-c", "run-d", "run-e", "run-f"):
+            j = StubJudge({"QN-S1": items(("k1", "yes"))})
+            R.run_recipe(j, R.RECIPES["QN-S1"], inp, rid)
+            orders.add(j.calls[2]["user"])
+        self.assertGreater(len(orders), 1)
+
+
+class GradedAndFlagTests(unittest.TestCase):
+    def test_the_nine_pass_fail_parameters_of_the_comparison_view(self):
+        passfail = sorted(p for p, r in R.RECIPES.items() if r.shape == "passfail")
+        self.assertEqual(passfail, sorted(["QL-B1", "QL-B2", "QL-B3", "QL-B4", "QL-B5", "QN-B3", "QN-B5", "ST-B2", "ST-B5", "ST-B7"]))
+        self.assertEqual(sorted(set(passfail) - {"QL-B3"}), sorted(["QL-B1", "QL-B2", "QL-B4", "QL-B5", "QN-B3", "QN-B5", "ST-B2", "ST-B5", "ST-B7"]))
+        self.assertTrue(R.RECIPES["QL-B3"].needs_source_text)          # D40: no source text, so QL-B3 is never scored in this run
+
+    def test_a_passfail_recipe_with_several_units_gets_the_share_that_passed_beside_its_100_or_0(self):
+        res, _ = run("QL-B2", inputs(), {"QL-B2": items(("c1", "yes"), ("c2", "yes"), ("c3", "no"), ("c4", "yes"))})
+        self.assertEqual((res.score, res.graded), (0.0, 75.0))
+        res, _ = run("QL-B2", inputs(), {"QL-B2": items(("c1", "yes"), ("c2", "yes"))})
+        self.assertEqual((res.score, res.graded), (100.0, 100.0))
+        res, _ = run("QL-B2", inputs(), {("QL-B2", 1): items(("a", "yes"), ("b", "no")), ("QL-B2", 2): items(("a", "no"), ("b", "no")),
+                                         ("QL-B2", 3): items(("a", "yes"), ("b", "yes"))})
+        self.assertAlmostEqual(res.score, 100.0 / 3, places=6)                                # (0 + 0 + 100) / 3: the 100 or 0 of each pass, averaged
+        self.assertEqual(res.graded, 50.0)                                                    # (50 + 0 + 100) / 3: the graded value of each pass, averaged
+        res, _ = run("QL-B2", inputs(), {"QL-B2": items()})
+        self.assertEqual((res.score, res.graded), (0.0, None))                                # no unit: nothing to grade, the score stays
+
+    def test_a_listed_passfail_recipe_counts_a_shown_unit_the_judge_left_out_as_not_passed(self):
+        res, _ = run("QN-B5", inputs(pool=POOL), {"QN-B5": items(("c1", "yes"))})              # two conditions shown, one returned
+        self.assertEqual((res.score, res.graded), (0.0, 50.0))
+        res, _ = run("QN-B5", inputs(pool=POOL), {"QN-B5": items(("c1", "yes"), ("c2", "yes"), ("zz", "no"))})
+        self.assertEqual((res.score, res.graded), (100.0, 100.0))                             # only the ids shown count
+
+    def test_a_recipe_that_lists_defects_has_no_graded_value_and_other_shapes_neither(self):
+        res, _ = run("QN-B3", inputs(), {"QN-B3": items(("d1", "no"))})
+        self.assertEqual((res.score, res.graded), (0.0, None))
+        res, _ = run("QL-S1", inputs(), {"QL-S1": items(("c1", "yes"), ("c2", "no"))})
+        self.assertEqual((res.score, res.graded), (50.0, None))
+
+    def test_score_answer_returns_the_graded_value_of_each_scored_passfail_recipe_and_the_flags_of_each_recipe(self):
+        judge = StubJudge({"QL-B2": items(("c1", "yes"), ("c2", "no")), "QL-S1": items(("c1", "yes")), ("QL-S1", 3): None})
+        got = R.score_answer(judge, inputs(), run_id="r", params=["QL-B2", "QL-S1"])
+        self.assertEqual(got.graded, {"QL-B2": 50.0})
+        self.assertEqual(got.flags, {"QL-S1": {"two_pass": True}})
+        self.assertEqual(got.scores, {"QL-B2": 0.0, "QL-S1": 100.0})
+        self.assertEqual(sorted(got.checks["pass_agreement"]), ["QL-B2", "QL-S1"])
+        self.assertEqual(got.checks["judge_asks"], 6)
+
+    def test_flags_mark_retried_truncated_invalid_and_missing_quotes_without_touching_the_score(self):
+        def rec(status="ok", verdicts=None, first=None, quotes=()):
+            r = JudgeRecord(run_id="r", answer_trace_id="t", recipe="X", pass_no=1, order="forward", config_sha256="c", model_requested="m", started_at="t")
+            r.status, r.verdicts, r.first_attempt, r.quote_problems = status, verdicts, first, list(quotes)
+            return r
+        good = {"items": [{"id": "a", "verdict": "yes", "quote": "q"}, {"id": "b", "verdict": "no", "quote": ""}]}
+        flags = R.recipe_flags([rec(verdicts=good, first={"status": "truncated"}, quotes=["a: not found"]), rec(verdicts=good), rec("truncated"), rec("invalid")], [80.0, 90.0], None)
+        self.assertEqual(flags, {"two_pass": True, "retried": 1, "truncated": 1, "schema_problem": 1, "quote_not_found": 0.25})
+        self.assertEqual(R.recipe_flags([rec(verdicts=good)] * 3, [80.0, 100.0, 90.0], None), {"passes_far_apart": 20.0})
+        self.assertEqual(R.recipe_flags([rec(verdicts=good)] * 3, [80.0, 99.0, 90.0], None), {})
+        self.assertEqual(R.recipe_flags([rec(verdicts=good)] * 3, [80.0, 80.0, None], {"flipped": ["x", "y"]}), {"flipped_between_passes": 2})
+        self.assertEqual(R.recipe_flags([], [], None), {})
+
+    def test_a_real_retry_shows_up_as_the_retried_flag_and_its_cost_is_in_the_record(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+        good = {"items": [{"id": "self_contained", "verdict": "yes", "quote": "Short answer: sulfur compounds and pyrazines drive it [1]."}], "note": "ok"}
+        with FakeDeepInfraServer(reply=lambda body: "not json at all" if body["max_tokens"] == 24000 else good) as server:
+            judge = Judge(DeepInfraClient(server.key, server.url), JudgeConfig().validate(), d / "raw", sleep=lambda s: None)
+            res = R.run_recipe(judge, R.RECIPES["ST-B2"], inputs(), "run")
+        self.assertEqual(res.status, "scored")
+        self.assertEqual(res.flags.get("retried"), 3)                                         # every pass: first 24,000-token ask invalid, second ask 48,000 fine
+        self.assertTrue(all(r.first_attempt for r in res.judge_records))
+        self.assertNotIn("schema_problem", res.flags)
+
+
+class FoundAgreementTests(unittest.TestCase):
+    """Where the judge finds the units, each pass names its own: they are matched by the sentence they quote."""
+
+    def found(self, *claims):
+        return {"items": [{"id": "x%d" % i, "text": "u", "verdict": v, "quote": q} for i, (q, v) in enumerate(claims)], "note": "n"}
+
+    def test_the_share_of_the_claims_found_in_every_pass_and_the_unit_counts(self):
+        one = self.found(("Alpha claim is stated here.", "yes"), ("Beta claim is stated here.", "yes"), ("Gamma claim is stated here.", "no"))
+        two = self.found(("beta claim is stated here.", "yes"), ("Alpha claim is stated here.", "partly"))
+        three = self.found(("Alpha claim is stated here.", "yes"), ("Beta claim is stated here.", "yes"), ("Delta claim is stated here.", "yes"))
+        res, _ = run("QL-S1", inputs(), {("QL-S1", 1): one, ("QL-S1", 2): two, ("QL-S1", 3): three})
+        a = res.agreement
+        self.assertTrue(a["found"])
+        self.assertEqual(a["unit_counts"], [3, 2, 3])
+        self.assertEqual(a["units_in_all"], 2)                                                # alpha and beta
+        self.assertEqual(a["share_found_in_all"], 0.5)                                       # 2 of the 4 distinct claims
+        self.assertEqual((a["all_agree"], a["majority"], a["no_majority"]), (1, 1, 0))       # beta agrees everywhere, alpha: yes, partly, yes
+        self.assertEqual(len(a["missing"]), 2)                                                # gamma and delta
+        self.assertEqual(res.flags["flipped_between_passes"], 1)
+
+    def test_listed_recipes_compare_the_verdicts_item_by_item(self):
+        res, _ = run("QN-S3", inputs(), {("QN-S3", 1): items(("1", "yes"), ("2", "no")), ("QN-S3", 2): items(("1", "yes"), ("2", "yes")),
+                                         ("QN-S3", 3): items(("1", "yes"), ("2", "no"))})
+        a = res.agreement
+        self.assertFalse(a["found"])
+        self.assertEqual((a["units_in_all"], a["all_agree"], a["majority"], a["no_majority"], a["flipped"]), (2, 1, 1, 0, ["2"]))
+        self.assertNotIn("share_found_in_all", a)
 
 
 class ListCommandTests(unittest.TestCase):
