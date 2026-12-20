@@ -822,7 +822,7 @@ def load_references(out_dir: Path | str, question_id: str, question_text: str, *
 # ============================================================================================================================ dry judge
 def _first_sentence(block: str) -> str:
     block = block.strip().split("\n\n")[0].strip()
-    return re.split(r"(?<=[.!?])\s", block, 1)[0].strip()
+    return re.split(r"(?<=[.!?])\s", block, maxsplit=1)[0].strip()
 
 
 def dry_reply(body: dict[str, Any]) -> Any:
