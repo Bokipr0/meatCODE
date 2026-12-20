@@ -29,7 +29,8 @@ THE KINDS
       1. For ONE question the judge lists the key points of EACH answer (one answer per cell; kind claim, or condition = a value with a
          condition that matters for it: temperature, pH, water activity, time, matrix, dose), each with the sentence that proves it. The
          answers are shown WITHOUT cell names (a cell name inside an answer text is replaced), one per call, in an order shuffled with a seed
-         (labels A01, A02, ... follow the shuffle, so a label says nothing about the cell), and the judge is never told which system wrote
+         (the order in which the listed points reach the merge follows the shuffle, so no cell or vendor is systematically first; the labels
+         A01, A02, ... follow it too and appear only in file names and the frozen file), and the judge is never told which system wrote
          what. One answer per call lets code check every quote against its own answer and keeps the judge from comparing systems. Two passes
          per answer (the second works from the last paragraph to the first); the points of both passes go on.
       2. The judge merges the listed points into ONE pool of distinct points (claims and conditions merged separately), each pooled point
@@ -360,9 +361,10 @@ def shuffled_labels(answers: Sequence[PoolAnswer], seed: str, question_id: str) 
 
 
 def blind_text(text: str, names: Sequence[str]) -> str:
-    """Replace every occurrence of a cell name inside an answer by [system] (longest name first); the judge sees only this text."""
+    """Replace every occurrence of a cell name inside an answer by [system] (longest name first, whole names only, case ignored); the judge
+    sees only this text."""
     for name in sorted({n for n in names if n}, key=len, reverse=True):
-        text = re.sub(re.escape(name), "[system]", text, flags=re.I)
+        text = re.sub(r"(?<!\w)" + re.escape(name) + r"(?!\w)", "[system]", text, flags=re.I)
     return text
 
 
