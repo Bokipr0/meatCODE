@@ -329,7 +329,7 @@ class FakeDeepInfraServer:
     `reply` (optional): a function from the request body to the JSON to return (the tests of the recipes use it).
     `mode`: ok | bad_json | fenced | think | schema_bad | truncated | rate_limit (429 twice, then ok) | always_500 | unauthorized |
     wrong_model | quote_wrong | no_choices | flip (the first key point changes its verdict when the list is reversed) |
-    catalog_missing | ignores_effort (reasoning tokens do not follow reasoning_effort). `verdicts` maps an id to yes | partly | no (default yes). `requests` records every request."""
+    catalog_missing | ignores_effort (reasoning tokens do not follow reasoning_effort) | bad_json_once and truncated_once (only the FIRST reply is spoiled: the re-ask of D51 gets a good one). `verdicts` maps an id to yes | partly | no (default yes). `requests` records every request."""
 
     def __init__(self, key: str = "fake-key-for-the-dry-run", mode: str = "ok", model: str = "deepseek-ai/DeepSeek-V4.1-Flash-1214",
                  verdicts: Optional[dict[str, str]] = None, reply: Optional[Callable[[dict[str, Any]], Any]] = None):
@@ -337,6 +337,7 @@ class FakeDeepInfraServer:
         self.reply = reply        # a function from the request body to the JSON the judge "returns": it replaces the key-point logic
         self.requests: list[dict[str, Any]] = []
         self._rate_limited = 0
+        self._served = 0                # replies of the key-point logic so far (the `*_once` modes spoil only the first)
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -382,6 +383,8 @@ class FakeDeepInfraServer:
                                             "choices": [{"index": 0, "finish_reason": "stop", "message": {
                                                 "role": "assistant", "content": scripted if isinstance(scripted, str) else json.dumps(scripted)}}],
                                             "usage": {"prompt_tokens": 900, "completion_tokens": 300, "total_tokens": 1200}})
+                outer._served += 1
+                first = outer._served == 1
                 user = next((m["content"] for m in body.get("messages", []) if m.get("role") == "user"), "")
                 answer = user.split("ANSWER:", 1)[-1].split("KEY POINTS:", 1)[0].strip()
                 ids = re.findall(r"^KEY POINT (\S+?):", user, re.M)
@@ -400,7 +403,7 @@ class FakeDeepInfraServer:
                 if outer.mode == "schema_bad":
                     payload = {"items": [{"id": "k1", "verdict": "maybe", "quote": ""}]}
                 content = json.dumps(payload)
-                if outer.mode == "bad_json":
+                if outer.mode == "bad_json" or (outer.mode == "bad_json_once" and first):
                     content = "I think the answer states both points, but here is no JSON."
                 elif outer.mode == "fenced":
                     content = "```json\n" + content + "\n```"
@@ -408,7 +411,7 @@ class FakeDeepInfraServer:
                     content = "<think>checking the first key point</think>" + content
                 reply = {"id": "fake-1", "object": "chat.completion", "created": 0,
                          "model": "some-other/Model" if outer.mode == "wrong_model" else outer.model,
-                         "choices": [{"index": 0, "finish_reason": "length" if outer.mode == "truncated" else "stop",
+                         "choices": [{"index": 0, "finish_reason": "length" if (outer.mode == "truncated" or (outer.mode == "truncated_once" and first)) else "stop",
                                       "message": {"role": "assistant", "content": content, "reasoning_content": "synthetic reasoning"}}],
                          "usage": {"prompt_tokens": 1200, "completion_tokens": 800, "total_tokens": 2000, "estimated_cost": 0.0036,
                                    "completion_tokens_details": {"reasoning_tokens": 0 if (body.get("reasoning_effort") == "none"
