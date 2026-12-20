@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: the answer run must finish in under 2 hours): one sequential lane per provider, lanes in parallel, one writer
+# Last updated: 2026-12-20 16:40 UTC · Claude (Sonnet 5.5, advisory 2) · D50 (Lior): the Gemini Carbon cells run on two lanes, low and high, side by side · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: the answer run must finish in under 2 hours): one sequential lane per provider, lanes in parallel, one writer
 """Lanes: how the answers of a run are spread over time (D42, D44).
 
 The work of the answer step is waiting for APIs, not computing, so the answers of different providers can run at the same time. A LANE is
@@ -6,7 +6,9 @@ the list of answers that go to one backend; the answers of a lane run one after 
 on one lane, and the order inside the lane keeps the seeded shuffle), the lanes run side by side:
 
     anthropic:claude-sonnet-5-5   (the low and the high cell)        openai:gpt-6.2-sol
-    anthropic:claude-opus-5-5     (low, high)                        google:gemini-4-carbon     google:gemini-4-hydrogen
+    anthropic:claude-opus-5-5     (low, high)                        google:gemini-4-hydrogen   (low, high)
+                                                                     google:gemini-4-carbon:low   google:gemini-4-carbon:high   (D50: two lanes,
+                                                                     because one measured high answer took 588 s and the single lane would miss 2 h)
     oracle                        ALL THREE MeatCODE cells on ONE lane: they share the local server, the dev database and the hosted graph
                                   service (0.5 CPU), and one stream keeps the latency figures clean. (`--split-oracle`: the graph cell on its own
                                   lane, only if the smoke test shows one Oracle lane is too slow for the time limit.)
@@ -41,6 +43,10 @@ ORACLE_LANE = "oracle"
 SERIAL_LANE = "all"
 DEFAULT_BREAKER = 3
 DEFAULT_COOLDOWN_S = 30.0
+# D50 (Lior, 20 Dec, after the models smoke run): these provider lanes are cut by thinking level, the low cell and the high cell each get a lane of their
+# own and run side by side. Gemini Carbon: one high answer took 588 s (two attempts), a low one 102 s, so one lane for its 30 answers projected 2 h 52 min
+# against the 2 h of D44. Only Carbon is cut; every other model keeps one lane for its levels, and the Oracle lane assumptions are untouched.
+SPLIT_BY_LEVEL = ("google:gemini-4-carbon",)
 
 # What one answer takes on the wall clock, GUESSED until the smoke test measures it (nothing has run live). Used only for the plan's projection.
 ASSUMED_LATENCY_S = {"low": 45.0, "high": 120.0, "oracle:classic-full": 90.0, "oracle:classic-partial": 90.0, "oracle:graph": 150.0}
@@ -50,14 +56,8 @@ def is_oracle_lane(lane: str) -> bool:
     return lane == ORACLE_LANE or lane.startswith(ORACLE_LANE + ":")
 
 
-def lane_of(cell: Any, split_oracle: bool = False) -> str:
-    """The lane of a cell: the Oracle cells share one (`split_oracle`: the graph cell gets a lane of its own, the two classic cells keep theirs: a
-    switch for the case that one Oracle lane is too slow for the time limit; the graph service then sees one query at a time, the classic route none);
-    a model cell goes to the lane of its provider and model (its low and high cells together)."""
-    if isinstance(cell, OracleCell):
-        if split_oracle:
-            return "oracle:graph" if cell.kind == "graph" else "oracle:classic"
-        return ORACLE_LANE
+def provider_lane(cell: Any) -> str:
+    """`family:model` of a model cell (what a key and a rate limit belong to), whatever lane the cell runs on."""
     if isinstance(cell, OpenAICell):
         return "openai:%s" % cell.model
     if isinstance(cell, GoogleCell):
@@ -65,6 +65,24 @@ def lane_of(cell: Any, split_oracle: bool = False) -> str:
     if isinstance(cell, AnthropicCell):
         return "anthropic:%s" % cell.model
     raise ValueError("no lane for a cell of type %s" % type(cell).__name__)
+
+
+def provider_of_lane(lane: str) -> str:
+    """`family:model` of a lane name: the thinking-level suffix of a split lane (`google:gemini-4-carbon:high`) is dropped."""
+    return ":".join(lane.split(":")[:2])
+
+
+def lane_of(cell: Any, split_oracle: bool = False) -> str:
+    """The lane of a cell: the Oracle cells share one (`split_oracle`: the graph cell gets a lane of its own, the two classic cells keep theirs: a
+    switch for the case that one Oracle lane is too slow for the time limit; the graph service then sees one query at a time, the classic route none);
+    a model cell goes to the lane of its provider and model (its low and high cells together), except the models in SPLIT_BY_LEVEL (D50), whose
+    cells go to one lane per thinking level."""
+    if isinstance(cell, OracleCell):
+        if split_oracle:
+            return "oracle:graph" if cell.kind == "graph" else "oracle:classic"
+        return ORACLE_LANE
+    lane = provider_lane(cell)
+    return "%s:%s" % (lane, cell.level) if lane in SPLIT_BY_LEVEL else lane
 
 
 def lane_layout(cells: list[Any], split_oracle: bool = False) -> dict[str, list[Any]]:

@@ -87,7 +87,7 @@ class Citation:
     title: str = ""
     cited_text: str = ""   # Anthropic: the SOURCE passage, 150 characters at most; empty for OpenAI and Google
     block_index: int = -1  # index of the text block (or output item) that carries the citation
-    claim_text: str = ""   # OpenAI and Google: the span of the ANSWER the citation is attached to (start_index to end_index)
+    claim_text: str = ""   # the span of the ANSWER the citation is attached to (start_index to end_index): OpenAI and Google give the span, Anthropic the whole text block (D50)
     start_index: int = -1
     end_index: int = -1
 

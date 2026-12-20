@@ -149,5 +149,3 @@ def apply(rec: dict[str, Any]) -> dict[str, Any]:
     out["answer_text"] = marked_text(rec)
     return out
 
-
-_MARK = re.compile(r" \[\d+(?:, \d+)*\](?: \[[^\]]*\]\([^)]*\))*(?= |$)")

@@ -159,11 +159,14 @@ def parse_segments(segments: list[dict[str, Any]]) -> dict[str, Any]:
                         q.n_results += 1
             last_result_pos = i
         elif t == "text":
-            texts.append((i, str(blk.get("text", ""))))
+            block_text = str(blk.get("text", ""))
+            texts.append((i, block_text))
             for c in blk.get("citations") or []:
                 if c.get("type") == "web_search_result_location":
+                    # Anthropic attaches a citation to the WHOLE text block, so the block is the cited span (D50: benchmark/cite_view.py places the marker at its end)
                     citations.append(Citation(url=str(c.get("url", "")), title=str(c.get("title", "")),
-                                              cited_text=str(c.get("cited_text", "")), block_index=i))
+                                              cited_text=str(c.get("cited_text", "")), block_index=i,
+                                              claim_text=block_text[:600], start_index=0, end_index=len(block_text)))
 
     cited_urls = {c.url for c in citations}
     for s in sources:
