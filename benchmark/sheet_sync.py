@@ -12,6 +12,10 @@ What goes where (three tabs per run, named `<run id>-answers`, `<run id>-lanes` 
               billed, seconds, cost, tokens, flags, trace id. Cells are cut at 49,000 characters (the sheet's limit is 50,000); the full text
               is always in answers.jsonl. Everything is sent as RAW values, so an answer that starts with "=" stays text.
     lanes     one row per lane: planned, answered, failed, left, average seconds, cost, last answer, state; a total row; run id and mode.
+    scores    (D47b) one row per answer and parameter: cell, question id, repetition, parameter, score, verdict (scored / N/A / not scorable /
+              judge failed), why there is no score, the judge's note, trace id; then one ST-S6 row per question and cell. It is written ONCE, as
+              the last step of `full_run score` (or by `sync`), from scoring/scores.jsonl and consistency.jsonl, so it is complete or absent:
+              nothing is scored live per answer. The tab is cleared and refilled each time, so a second push never doubles a row.
 What is NOT sent: the shared prompt (persona), raw vendor JSON, keys, the Oracle's token or address.
 
 Where the secrets are: the sheet id (BENCHMARK_SHEET_ID, a long id or the whole sheet address) and the path of the service-account key file
@@ -67,6 +71,9 @@ ANSWER_HEADER = ["delivered (UTC)", "lane", "cell", "question id", "rep", "statu
                  "source list (* = cited)", "search queries", "searches logged / billed", "seconds", "cost USD", "tokens in", "tokens out",
                  "flags", "trace id"]
 LANE_HEADER = ["lane", "planned", "answered", "failed", "left", "avg seconds", "cost USD", "last answer (UTC)", "state"]
+SCORE_HEADER = ["cell", "question id", "rep", "parameter", "score", "verdict", "why there is no score", "judge's note", "trace id"]
+VERDICT_WORDS = {"scored": "scored", "na": "N/A (nothing to score)", "unscorable": "not scorable", "failed": "judge failed", "error": "error"}
+GROUP_REP = "all reps"                                   # the ST-S6 row of a question and cell covers every repetition
 
 
 class SheetError(Exception):
@@ -360,6 +367,51 @@ def chunks_by_size(items: list[tuple[str, list[Any]]], limit: int = REQUEST_BYTE
     return out
 
 
+def _number(value: Any) -> Any:
+    """A score as a number rounded for reading, or "" (N/A, not scorable, failed)."""
+    return round(float(value), 2) if isinstance(value, (int, float)) and not isinstance(value, bool) else ""
+
+
+def _rep_order(rep: Any) -> int:
+    try:
+        return int(rep)
+    except (TypeError, ValueError):
+        return 0
+
+
+def score_rows(score_lines: list[dict[str, Any]], consistency_lines: list[dict[str, Any]]) -> list[tuple[str, list[Any]]]:
+    """-> [(row key, row)] for the scores tab (D47b), sorted by question, cell, repetition and the recipe order, the ST-S6 row of a question and
+    cell after its answers. One row per answer and parameter from scores.jsonl (the LAST line of an answer wins, as everywhere: a re-scored
+    answer replaces its older line), keyed `trace id|parameter`; one row per question and cell from consistency.jsonl, keyed `ST-S6|cell|question`.
+    Free text (the reason and the judge's note) is passed through the key scrubber like every other text that leaves the Mac."""
+    latest: dict[str, dict[str, Any]] = {}
+    for r in score_lines:
+        if r.get("trace_id"):
+            latest[str(r["trace_id"])] = r
+    keyed: dict[str, tuple[tuple[str, str, int, int], list[Any]]] = {}
+    for trace, r in latest.items():
+        cell, qid, rep = str(r.get("cell") or ""), str(r.get("question_id") or ""), r.get("repetition", "")
+        at = (qid, cell, _rep_order(rep))
+        if "error" in r:                                   # a recipe raised: the whole answer has one row that says so
+            keyed["%s|(all)" % trace] = (at + (0,), [cell, qid, rep, "(all)", "", VERDICT_WORDS["error"], redact(str(r["error"])), "", trace])
+            continue
+        scores, unscorable, notes = r.get("scores") or {}, r.get("unscorable") or {}, r.get("notes") or {}
+        status = r.get("recipe_status") or {}
+        for n, param in enumerate(dict.fromkeys([*status, *scores, *unscorable])):
+            state = status.get(param) or ("unscorable" if param in unscorable else "scored" if scores.get(param) is not None else "na")
+            keyed["%s|%s" % (trace, param)] = (at + (n,), [cell, qid, rep, param, _number(scores.get(param)), VERDICT_WORDS.get(state, state),
+                                                          redact(str(unscorable.get(param) or "")), redact(str(notes.get(param) or "")), trace])
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    for r in consistency_lines:
+        if r.get("cell") is not None and r.get("question_id") is not None:
+            groups[(str(r["cell"]), str(r["question_id"]))] = r     # the last line of a group wins
+    for (cell, qid), r in groups.items():
+        state = str(r.get("status") or "")
+        keyed["ST-S6|%s|%s" % (cell, qid)] = ((qid, cell, 10_000, 0), [cell, qid, GROUP_REP, "ST-S6", _number(r.get("score")), VERDICT_WORDS.get(state, state),
+                                                                       redact(str(r.get("reason") or "")), redact(str(r.get("note") or "")), ""])
+    return [(key, [_cell(v) for v in row]) for key, (_, row) in sorted(keyed.items(), key=lambda kv: kv[1][0])]
+
+
 class LaneBoard:
     """The `lanes` tab: what each lane has done so far. Fed by the pusher thread only."""
 
@@ -610,6 +662,7 @@ def sync_run(client: SheetClient, run_dir: Path, questions: Optional[dict[str, s
     """Rebuild the answers tab of a run from answers.jsonl (the latest line of every answer), then record what was sent. Safe to run any time."""
     run_dir = Path(run_dir)
     rows = answer_store.latest_rows(answer_store.read_jsonl(answer_store.answers_path(run_dir)))
+    run_id = _run_id(rows, run_dir)
     lane_of: dict[str, str] = {}
     try:
         for ev in answer_store.AnswerStore(run_dir).lane_events():
@@ -617,7 +670,6 @@ def sync_run(client: SheetClient, run_dir: Path, questions: Optional[dict[str, s
                 lane_of[str(ev["trace_id"])] = str(ev.get("lane") or "")
     except Exception:
         pass
-    run_id = str(rows[0].get("run_id")) if rows else run_dir.name
     tab = tab_name(run_id, "answers")
     client.ensure_tab(tab, ANSWER_HEADER)
     client.clear_below_header(tab)
