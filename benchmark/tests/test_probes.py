@@ -219,7 +219,7 @@ class NumberAndUnitTests(unittest.TestCase):
 
     def test_decimals_are_kept_clean(self):
         outs = {P.change_number("Near 0.5 ppb in water.", random.Random(s))[1]["edits"][0]["new"] for s in range(40)}
-        self.assertTrue(outs <= {"1", "1.5", "2.5", "5", "0.25", "0.1", "0.05", "0.5"} - {"0.5"} | {"1", "2.5", "5", "0.25", "0.1", "0.05"} | {"1.5"}, outs)
+        self.assertTrue(outs <= {"1", "1.5", "2.5", "5", "0.25", "0.1", "0.05"}, outs)               # 0.5 times 2, 3, 5, 10, 0.5, 0.2, 0.1: never the same value, no trailing zeros
         self.assertNotIn("0.5", outs)
         self.assertGreater(len(outs), 2)
 
@@ -249,7 +249,7 @@ class DeleteClaimTests(unittest.TestCase):
         self.assertNotIn("cysteine", new)
         self.assertIn("The pathway is described below. Other routes also exist", new)            # joined by exactly one space
         self.assertTrue(new.startswith("We read this as:"))
-        self.assertEqual(words(ONE_CLAIM) - words(new), 8)
+        self.assertEqual(words(ONE_CLAIM) - words(new), 10)
 
     def test_it_is_deterministic_and_only_claim_sentences_are_candidates(self):
         for seed in range(25):
@@ -517,7 +517,7 @@ class DetectionTests(unittest.TestCase):
         rep = self.report([with_cite, without], plan)["planted_defects"]["defect_types"]
         self.assertEqual((rep["swap_citation"]["n_tried"], rep["swap_citation"]["n_not_applicable"], rep["swap_citation"]["n_applied"]), (2, 1, 1))
         self.assertEqual((rep["delete_claim"]["n_tried"], rep["delete_claim"]["n_not_applicable"]), (2, 1))
-        self.assertEqual(len(calls), 0 if False else len(calls))
+        self.assertEqual(len(calls), 2)                                                           # only the original's two readings of QL-S2: a variant that was not made costs nothing
 
     def test_recipes_that_cannot_run_have_no_pairs_and_are_listed_apart_from_the_blind_ones(self):
         plan = P.Plan(defects=("swap_citation", "change_number"), padding=False)
