@@ -125,7 +125,8 @@ def run_lanes(lanes: dict[str, list[Task]], *, execute: Callable[[Task], Any], d
               sleep: Callable[[float], None] = time.sleep, scrub: Callable[[str], str] = lambda s: s,
               notice: Callable[[str], None] = lambda s: sys.stderr.write(s + "\n")) -> dict[str, Any]:
     """Run every lane on its own thread. `execute(task)` runs on a lane thread; `deliver(outcome)` runs on THIS thread only.
-    -> {"lanes": {lane: {planned, delivered, failed, skipped, tripped, retried, wall_s}}, "wall_s", "interrupted", "budget_stopped", "delivered", "failed"}"""
+    -> {"lanes": {lane: {planned, delivered (outcomes, retries included), failed (answers whose LAST try failed), skipped (never started),
+    tripped, retried, wall_s}}, "wall_s", "interrupted", "budget_stopped", "crashes", "delivered", "failed"}"""
     stop = threading.Event()
     results: "queue.Queue[tuple]" = queue.Queue()
     slots = threading.Semaphore(max_parallel) if max_parallel and 0 < max_parallel < len(lanes) else None
@@ -225,17 +226,14 @@ def run_lanes(lanes: dict[str, list[Task]], *, execute: Callable[[Task], Any], d
             else:
                 out: Outcome = msg[1]
                 bad = out.record is None or is_failed(out.record)
-                st = info[out.lane]
-                if out.pass_no == 1 or not bad:
-                    st["delivered"] += 0 if (out.pass_no > 1) else 1
-                st["failed"] += 1 if bad else 0
+                info[out.lane]["delivered"] += 1
+                last_bad[(out.lane, str(out.task[0].get("id")), out.task[1].cell, out.task[2])] = bad
                 try:
                     deliver(out)                           # the ONLY place that writes
                 except Exception as exc:                   # e.g. a full disk: stop the lanes, but keep trying to write what is in flight
                     deliver_error.append(exc)
                     stop.set()
                 delivered += 1
-                failed += 1 if bad else 0
 
     interrupted = False
     try:
@@ -247,10 +245,13 @@ def run_lanes(lanes: dict[str, list[Task]], *, execute: Callable[[Task], Any], d
         drain()
     for t in threads:
         t.join(timeout=5.0)
+    for key, bad in last_bad.items():
+        info[key[0]]["failed"] += 1 if bad else 0           # answers whose last try failed: what a re-run of the stage will ask again
     if deliver_error:
         raise deliver_error[0]
     return {"lanes": info, "wall_s": round(time.monotonic() - t_start, 3), "interrupted": interrupted, "crashes": crashes,
-            "budget_stopped": bool(budget is not None and budget.exhausted), "delivered": delivered, "failed": failed}
+            "budget_stopped": bool(budget is not None and budget.exhausted), "delivered": delivered,
+            "failed": sum(st["failed"] for st in info.values())}
 
 
 # --------------------------------------------------------------------------------------------------------- the projection of the wall time
