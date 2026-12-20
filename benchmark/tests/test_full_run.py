@@ -176,13 +176,13 @@ class PlanTests(Case):
         self.assertEqual(est["references_usd"], 0.0)                                       # the keyless core builds no references
         per_call = (4000 * 0.20 + 1500 * 0.60) / 1e6
         with_refs = full_run.estimates(s.cells, 2, 2, s.judge_model, references=True)
-        self.assertEqual(full_run.judge_calls_per_answer(True), 30)
-        self.assertAlmostEqual(with_refs["judge_usd_per_answer_assumed"], 30 * per_call, places=3)
+        self.assertEqual(full_run.judge_calls_per_answer(True), 45)                          # D51: three passes: 34 + 11
+        self.assertAlmostEqual(with_refs["judge_usd_per_answer_assumed"], 45 * per_call, places=3)
         self.assertAlmostEqual(with_refs["references_usd"], full_run.REFERENCES_ASSUMED_CALLS * per_call, delta=0.01)
         self.assertGreater(with_refs["references_usd"], 0.1)
         self.assertAlmostEqual(with_refs["total_usd"], with_refs["answers_usd"] + with_refs["judge_usd"] + with_refs["references_usd"], delta=0.02)
         self.assertAlmostEqual(est["judge_usd"], est["judge_usd_per_answer_assumed"] * 8, delta=0.01)
-        per = 23 * (4000 * 0.20 + 1500 * 0.60) / 1e6                                       # 23 calls at the judge's price per million tokens
+        per = 34 * (4000 * 0.20 + 1500 * 0.60) / 1e6                                       # 34 calls (three passes) at the judge's price per million tokens
         self.assertAlmostEqual(est["judge_usd_per_answer_assumed"], per, places=3)
         self.assertEqual(full_run.estimates(s.cells, 2, 2, "no/such-model")["judge_usd"], 0.0)
         rc, out, err = run(self.args("plan"))
@@ -374,9 +374,9 @@ class MeasuredCostTests(Case):
         self.assertEqual((s.measured.judge_usd_per_answer, s.measured.judge_calls), (0.044, 22))
         est = full_run.estimates(s.cells, 2, 2, s.judge_model, measured=s.measured)
         self.assertEqual(est["judge_cost_source"], "measured")
-        self.assertAlmostEqual(est["judge_usd_per_answer_assumed"], 23 * 0.044 / 22, places=4)         # the keyless core asks 23 calls an answer
+        self.assertAlmostEqual(est["judge_usd_per_answer_assumed"], 34 * 0.044 / 22, places=4)         # the keyless core asks 34 calls an answer (three passes, D51)
         with_refs = full_run.estimates(s.cells, 2, 2, s.judge_model, references=True, measured=s.measured)
-        self.assertAlmostEqual(with_refs["judge_usd_per_answer_assumed"], 30 * 0.044 / 22, places=4)
+        self.assertAlmostEqual(with_refs["judge_usd_per_answer_assumed"], 45 * 0.044 / 22, places=4)
         self.assertAlmostEqual(with_refs["references_usd"], full_run.REFERENCES_ASSUMED_CALLS * 0.044 / 22, delta=0.01)
         self.assertEqual(full_run.estimates(s.cells, 2, 2, s.judge_model)["judge_cost_source"], "assumed")
 
@@ -395,7 +395,7 @@ class MeasuredCostTests(Case):
         self.assertIn("(the smoke test's real cost)", out)
         self.assertIn("(assumed sizes)", out)
         self.assertIn("1 of 2 cells at a real cost, 1 on assumed sizes (classic-partial:high)", out)
-        self.assertIn("the smoke test's real cost per judge call x 30 calls an answer", out)      # references are on by default: 23 + 7 calls
+        self.assertIn("the smoke test's real cost per judge call x 45 calls an answer", out)      # references are on by default: 34 + 11 calls (three passes)
         self.assertIn("answers spend cap if live: $", out)
         rc, out, _ = run(self.args("plan", "--latency-from", "none", "--answers-max-cost", "9.5"))
         self.assertIn("answers spend cap if live: $9.50 (set by --answers-max-cost)", out)
@@ -499,7 +499,7 @@ class ReferenceStageTests(Case):
         self.assertEqual((res["references"], res["reference_hashes"]), ([], {}))
         rc, out, err = run(self.args("plan", "--no-references"))
         self.assertIn("no references (--no-references: the keyless core only)", out)
-        self.assertIn("assumed 23 calls", out)                                                         # the keyless core: no reference recipes, no references to build
+        self.assertIn("assumed 34 calls", out)                                                         # the keyless core: no reference recipes, no references to build
         self.assertNotIn("building the references", out)
         ns = full_run.build_parser().parse_args(self.args("plan"))
         setup = full_run.Setup(ns)
@@ -507,7 +507,7 @@ class ReferenceStageTests(Case):
         self.assertIn("judge about $%.2f" % keyless["judge_usd"], out)
         self.assertIn("total about $%.2f" % keyless["total_usd"], out)                                 # the total of the keyless core: no reference calls in it
         rc, out, err = run(self.args("plan"))
-        self.assertIn("assumed 30 calls", out)
+        self.assertIn("assumed 45 calls", out)
         self.assertIn("building the references", out)
         full = full_run.estimates(setup.cells, 2, 2, setup.judge_model, references=True)
         self.assertIn("total about $%.2f" % full["total_usd"], out)

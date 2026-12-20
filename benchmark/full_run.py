@@ -9,6 +9,7 @@
     python3 -m benchmark.full_run pool       # after the check: the pooled key points (QN-S1, QN-B5), built blind and frozen (judge, a few cents)
     python3 -m benchmark.full_run score      # score_run: the recipes through the judge (worker pool, spend cap, resumable), with the frozen references
     python3 -m benchmark.full_run probes     # optional: judge probes (planted defects, padding, order), numbers only
+    python3 -m benchmark.full_run judge-compare --out <smoke run folder>   # D53: the probes with two judge models on the SAME stored answers, one table (+ a sheet tab)
     python3 -m benchmark.full_run report     # report.md in the run folder
     python3 -m benchmark.full_run all        # preflight, references, answers, check, pool, score, report (+ probes with --with-probes); stops before the judge if the check finds a FAIL
 
@@ -47,7 +48,8 @@ DEFAULT_WEIGHTS = PRIVATE / "parameters" / "weights_v0.2_PROPOSED.json"
 DEFAULT_MANIFEST = PRIVATE / "corpus" / "classic_partial_manifest_PRIVATE.json"
 DEFAULT_KEYS = PRIVATE / "benchmark_keys.env"
 DEFAULT_MUST_NOT = PRIVATE / "questions" / "trap_must_not_include_DRAFT.json"
-STAGES = ("plan", "preflight", "references", "answers", "check", "pool", "score", "probes", "report", "all")
+STAGES = ("plan", "preflight", "references", "answers", "check", "pool", "score", "probes", "judge-compare", "report", "all")
+DEFAULT_COMPARE_MODELS = "deepseek-ai/DeepSeek-V4.1-Flash-1214,deepseek-ai/DeepSeek-V4-Pro-0813"      # D51 item 8: the pinned Flash checkpoint and Pro
 REFERENCES_ASSUMED_CALLS = 110       # question lists, persona flags and the pooled key points of 5 questions (the traps are skipped): an assumption
 # What the judge costs per answer is only an assumption until `smoke --score` has run on a real answer (it prints the real projection).
 JUDGE_ASSUMED = {"calls": 34, "tokens_in": 4000, "tokens_out": 1500}      # per answer, the keyless core, THREE passes (D51); the dry run on the real files made 22.7 calls a answer with two, 34.05 with three
@@ -417,6 +419,32 @@ def stage_pool(s: Setup) -> int:
     return refs_mod.main(refs_argv(s, "build-pool", "--answers", str(s.out)))
 
 
+def stage_judge_compare(s: Setup) -> int:
+    """D51 item 8 / D53: the probes (planted defects, padding, order) once per judge model on the SAME stored answers, then one table of the two. Meant for
+    smoke test 2's answers (about 10), before the references stage; the table is also sent to the tab <run id>-judge-comparison of the live sheet when it is
+    configured (a display copy: a sheet failure costs nothing). Prints numbers, names no winner."""
+    a = s.args
+    models = [m.strip() for m in a.compare_models.split(",") if m.strip()]
+    if len(models) != 2 or models[0] == models[1]:
+        sys.stderr.write("--compare-models needs two different judge models, owner/Name,owner/Name.\n")
+        return 2
+    if s.live:
+        load_keys_file(Path(a.keys_file))
+    print("JUDGE COMPARISON · %s · the probes on up to %d stored answers of %s with %s and %s, then one table" % ("LIVE" if s.live else "DRY", a.probe_n, s.out, *models))
+    base = ["--answers", str(s.out), "--questions", str(s.questions_path), "--n", str(a.probe_n), "--bias-recipes", a.probe_bias_recipes, "--workers", str(a.workers),
+            "--max-cost", str(a.probe_max_cost), "--run-id", s.run_id, *s.live_flags]
+    folders = []
+    for m in models:
+        print("\n--- judge %s ---" % m)
+        rc = probes_mod.main(base + ["--judge-model", m])
+        if rc != 0:
+            print("STOPPED: the probes with %s ended with exit %d; run the same command again to continue (every run resumes)." % (m, rc))
+            return rc
+        folders.append(s.out / ("probes" if m == judge_mod.DEFAULT_MODEL else "probes-" + probes_mod.model_slug(m)))
+    print("\n=== the two judges side by side ===")
+    return probes_mod.main(["--compare", *[str(f) for f in folders], "--sheet", a.sheet])
+
+
 def stage_probes(s: Setup) -> int:
     a = s.args
     if s.live:
@@ -549,7 +577,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--with-probes", action="store_true", help="`all` also runs the judge probes (about 4 USD for the default size); off: run `probes` alone later")
     ap.add_argument("--probe-n", type=int, default=20, help="answers in the probe draw")
     ap.add_argument("--probe-bias-recipes", default="QL-S1,QL-S2,ST-S2,ST-S4")
-    ap.add_argument("--probe-max-cost", type=float, default=6.0, help="USD cap on the probes' judge spend")
+    ap.add_argument("--probe-max-cost", type=float, default=6.0, help="USD cap on the probes' judge spend (per model in judge-compare)")
+    ap.add_argument("--compare-models", default=DEFAULT_COMPARE_MODELS, help="judge-compare: the two judge checkpoints, owner/Name,owner/Name (default: the pinned Flash and Pro)")
     ap.add_argument("--langfuse", dest="langfuse", action="store_true", default=True,
                     help="trace the live answers to Langfuse (the default since 20 Dec, Lior; a dry run never sends anything); the preflight then needs the "
                     "three LANGFUSE_* names and checks the keys for free")
@@ -580,7 +609,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         sys.stderr.write("STOPPED: %s\n" % (exc if isinstance(exc, (ValueError, KeyError)) else "%s: %s" % (type(exc).__name__, exc.filename if hasattr(exc, "filename") else "")))
         return 2
     stage = {"plan": stage_plan, "preflight": stage_preflight, "references": stage_references, "answers": stage_answers, "check": stage_check, "pool": stage_pool,
-             "score": stage_score, "probes": stage_probes, "report": stage_report, "all": stage_all}[args.stage]
+             "score": stage_score, "probes": stage_probes, "judge-compare": stage_judge_compare, "report": stage_report, "all": stage_all}[args.stage]
     return stage(setup)
 
 if __name__ == "__main__":
