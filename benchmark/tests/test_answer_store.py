@@ -171,6 +171,14 @@ class Index(Case):
         self.store.build_index()
         self.assertEqual(self.store.check_index(), [])                   # rebuilt: agrees again
 
+    def test_an_index_with_the_same_count_but_other_answers_is_not_trusted(self):
+        self.fill()
+        self.store.build_index()
+        text = self.store.path.read_text(encoding="utf-8").replace('"trace_id": "a"', '"trace_id": "z"')     # same number of answers, one of them another
+        self.store.path.write_text(text, encoding="utf-8")
+        problems = self.store.check_index()
+        self.assertTrue(any("different trace ids" in p for p in problems), problems)
+
     def test_the_missing_index_is_reported_and_open_index_builds_it(self):
         self.fill()
         self.assertIn("no index file", self.store.check_index()[0])

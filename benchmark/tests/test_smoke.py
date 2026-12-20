@@ -265,6 +265,15 @@ class StoreStageTests(Case):
         lanes_path.write_text("", encoding="utf-8")                                              # no lane events at all
         self.assertEqual(self.level(self.run_store(out)[0], "lane of every answer"), smoke.FAIL)
 
+    def test_an_index_that_disagrees_with_the_file_fails_the_store_stage(self):
+        out, _, _ = self.dry()
+        with mock.patch.object(smoke.answer_store.AnswerStore, "check_index", return_value=["the index has 5 answers, answers.jsonl has 13"]):
+            checks = self.run_store(out)[0]
+        self.assertEqual(self.level(checks, "index agrees with the file"), smoke.FAIL)
+        with mock.patch.object(smoke.answer_store.AnswerStore, "build_index", side_effect=OSError("disk full")):
+            checks = self.run_store(out)[0]
+        self.assertEqual(self.level(checks, "index agrees with the file"), smoke.FAIL)
+
     def test_an_unfinished_run_record_is_a_warning(self):
         out, _, _ = self.dry()
         rec = json.loads((out / "run.json").read_text(encoding="utf-8"))

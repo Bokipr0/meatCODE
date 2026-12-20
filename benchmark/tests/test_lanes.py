@@ -424,6 +424,26 @@ class PilotIntegration(unittest.TestCase):
         self.assertTrue(all(r["status"] == "failed" for r in store.latest() if r["vendor"] == "openai"))
 
 
+class SinkUsesTheStore(unittest.TestCase):
+    def test_the_always_on_sink_writes_through_the_answer_store(self):
+        from unittest import mock
+        from benchmark import tracing
+        from benchmark.answer_record import AnswerRecord
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+        sink = tracing.JsonlSink(d)
+        rec = AnswerRecord(run_id="r", cell_id="c", arm="models", vendor="anthropic", model_requested="m", level="low", question_id="q", trace_id="t1", started_at="now")
+        ctx = tracing.AnswerContext(run_id="r", cell="c", arm="models", vendor="anthropic", model="m", level="low", question_id="q", trace_id="t1")
+        with mock.patch.object(answer_store.AnswerStore, "append", autospec=True) as appended:
+            with sink.answer(ctx) as handle:
+                handle.finish(rec)
+        self.assertEqual(appended.call_count, 1)
+        with sink.answer(ctx) as handle:                                           # and for real
+            handle.finish(rec)
+        self.assertEqual([r["trace_id"] for r in answer_store.AnswerStore(d).rows()], ["t1"])
+        self.assertEqual(sink.done_trace_ids(), {"t1"})
+
+
 class Projection(unittest.TestCase):
     def test_the_lanes_take_as_long_as_the_longest_lane(self):
         p = lanes.project(CELLS, 5, 3)
