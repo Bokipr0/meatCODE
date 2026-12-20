@@ -73,6 +73,15 @@ class ScriptJudge:
         return [c for c in self.calls if c["recipe"] == recipe]
 
 
+class NotOkJudge(ScriptJudge):
+    """A scripted judge whose pass 2 comes back with a status that is not ok but with the verdicts still attached: a reference must not trust it."""
+    def call(self, **kw):
+        rec = ScriptJudge.call(self, **kw)
+        if kw["pass_no"] == 2 and rec.verdicts is not None:
+            rec.status = "invalid"
+        return rec
+
+
 def stage1_handler(kw):
     answer = kw["user"].split("ANSWER:\n", 1)[1].strip()
     first = answer.split(". ")[0] + "."
@@ -354,6 +363,32 @@ class PoolBuildTests(Case):
         self.assertEqual(loose.doc["min_cells"], 1)
         strict, _ = self.pool(min_cells=3)
         self.assertEqual(set(self.by_text(strict.doc)), {SULFUR[1]})
+
+    def test_a_pass_that_is_not_ok_is_not_trusted_in_any_builder(self):
+        handlers = {"REF-pool-points": stage1_handler, "REF-pool-merge-claim": merge_handler, "REF-pool-merge-condition": merge_handler,
+                    "REF-persona-flags": flags_handler, "REF-question-parts": parts_handler}
+        built = F.build_pool(NotOkJudge(handlers), question_id="q1", question=QUESTION, answers=pool_answers())
+        self.assertTrue(built.doc["checks"]["merge"]["claim"]["single_pass"])                  # the first merge pass alone, and said so
+        self.assertEqual(built.doc["checks"]["calls_not_ok"], 4 + 2)
+        flags = F.build_persona_flags(NotOkJudge(handlers), question_id="q1", question=QUESTION, persona=PERSONA)
+        self.assertEqual(flags.doc["checks"]["dropped"]["passes_failed"], 1)
+        self.assertTrue(all(i["stable"] is None for i in flags.doc["items"]))
+        parts = F.freeze_question_lists(NotOkJudge(handlers), "q1", QUESTION2, "AP")
+        self.assertEqual(parts.doc["checks"]["dropped"]["passes_failed"], 1)
+        self.assertTrue(all(p["stable"] is None for p in parts.doc["parts"]))
+        stage = F.build_pool(NotOkJudge(handlers), question_id="q1", question=QUESTION, answers=pool_answers())
+        self.assertEqual(stage.doc["checks"]["stage1"]["passes_failed"], 4)                    # pass 2 of each of the 4 answers
+
+    def test_an_id_listed_twice_in_one_pooled_point_counts_once(self):
+        def twice(kw):
+            out = merge_handler(kw)
+            for p in out["points"]:
+                p["from"] = p["from"] + p["from"][:1]
+            return out
+        built, _ = self.pool(good_pool_judge({"REF-pool-merge-claim": twice}))
+        for p in built.doc["points"]:
+            self.assertEqual(len(p["from"]), len(set(p["from"])))
+        self.assertGreater(built.doc["checks"]["merge"]["claim"]["repeated_sources"], 0)
 
     def test_too_few_cells_is_a_build_error(self):
         one = [F.PoolAnswer("alpha:one", ANSWERS["alpha:one"], 1), F.PoolAnswer("alpha:one", ANSWERS["alpha:one"], 2)]
@@ -783,7 +818,7 @@ class QuestionListTests(Case):
 class MustNotIncludeTests(Case):
     def write(self, data, raw=None):
         p = self.d / "mni.json"
-        p.write_text(raw if raw is not None else json.dumps(data), encoding="utf-8")
+        p.write_text(raw if raw is not None else json.dumps(data, indent=2) + "\n", encoding="utf-8")
         return p
 
     def test_the_lists_are_read_from_a_private_file_by_path_and_hashed(self):
@@ -796,7 +831,7 @@ class MustNotIncludeTests(Case):
         self.assertNotIn("qz", lists)                                                         # a question with no entry has no list: a trap is then unscorable
 
     def test_a_malformed_file_is_refused_without_quoting_it(self):
-        for data, raw in (([1, 2], None), ({"qa": "not a list"}, None), ({"qa": ["fine", "  "]}, None), ({"qa": [5]}, None), (None, "{broken SECRET-LIST-TEXT")):
+        for data, raw in (([1, 2], None), ({"qa": "not a list"}, None), ({"qa": "abc"}, None), ({"qa": 5}, None), ({"qa": None}, None), ({"qa": ["fine", "  "]}, None), ({"qa": [5]}, None), (None, "{broken SECRET-LIST-TEXT")):
             with self.assertRaises(F.ReferenceFileError) as cm:
                 F.load_must_not_include(self.write(data, raw))
             self.assertNotIn("SECRET-LIST-TEXT", str(cm.exception))
@@ -839,6 +874,17 @@ class LoadReferencesTests(Case):
                            params=["QN-S1", "QN-B5", "QL-B5", "ST-S5"])
         self.assertEqual(sorted(a.unscorable), ["QL-B5", "QN-B5", "QN-S1", "ST-S5"])
         self.assertEqual(a.scores, {})                                                        # never a zero for a missing reference
+
+    def test_a_list_file_with_no_entry_for_this_question_leaves_it_missing(self):
+        self.freeze_all()
+        loaded = F.load_references(self.d, "q1", QUESTION2, persona=PERSONA, must_not_include={"qz": (RefItem("m1", "a thing", "must_not_include"),)},
+                                   must_not_include_sha256="m" * 64)
+        self.assertNotIn("must_not_include", loaded.kwargs)
+        self.assertEqual(loaded.missing, ["must_not_include"])
+        self.assertNotIn("must_not_include", loaded.hashes)
+        empty = F.load_references(self.d, "q1", QUESTION2, persona=PERSONA, must_not_include={"q1": ()})
+        self.assertEqual(empty.kwargs["must_not_include"], ())                                # an empty list is a list: nothing to avoid, not missing
+        self.assertEqual(empty.missing, [])
 
     def test_a_file_made_for_another_question_wording_persona_or_hash_is_refused(self):
         pool, flags, _ = self.freeze_all()
