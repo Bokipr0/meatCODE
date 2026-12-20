@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 11:19 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/run_check.py (grid, settings, model drift, Oracle commit/persona/pin/manifest, held-back DOIs, leaks, readings, exit codes)
+# Last updated: 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: held-back tests (a note) · earlier 2026-12-20 11:19 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/run_check.py (grid, settings, model drift, Oracle commit/persona/pin/manifest, held-back DOIs, leaks, readings, exit codes)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_run_check.py   (from anywhere)"""
 import contextlib
 import copy
@@ -264,32 +264,35 @@ class HeldBackTests(Case):
             r["sources"].append({"url": url or "https://example.org/x", "title": "t", "domain": "example.org", "doi": doi, "cited": True})
         self.edit(f, where=lambda r: r["cell_id"] == cell and (only is None or r["question_id"] == only))
 
-    def test_without_a_manifest_the_check_says_it_did_not_look(self):
+    def test_without_a_manifest_there_is_no_held_back_line_at_all(self):
         rc, _, _, res = self.check(manifest=False)
-        self.assertEqual(self.level(res, "held back"), "warn")
-        self.assertIn("NOT looked for", self.detail(res, "held back"))
+        self.assertFalse([c for c in res["checks"] if c["name"].startswith("held back")])
 
-    def test_nobody_cites_a_held_back_paper_passes(self):
-        self.assertEqual(self.level(self.check()[3], "held back"), "pass")
+    def test_nobody_cites_a_held_back_paper_is_a_note_that_says_so(self):
+        res = self.check()[3]
+        self.assertEqual(self.level(res, "held back (note)"), "pass")
+        self.assertIn("no answer cites", self.detail(res, "held back (note)"))
 
-    def test_a_graph_answer_citing_a_held_back_paper_is_flagged_by_normalised_doi(self):
+    def test_a_graph_answer_citing_a_held_back_paper_is_counted_by_normalised_doi_but_never_warns(self):
         self.cite(GRAPH, doi="https://doi.org/" + HELD_DOI.upper() + ".", only="sample-q1")
+        self.edit(lambda r: r.__setitem__("answer_text", "x" * 400))
         rc, _, _, res = self.check()
         self.assertEqual(rc, 0)
-        self.assertEqual(self.level(res, "held back"), "warn")
-        data = next(c for c in res["checks"] if c["name"] == "held back")["data"]
+        self.assertEqual(self.level(res, "held back (note)"), "pass")                  # D40: no warning, no gate
+        self.assertEqual(res["verdict"], "pass")
+        data = next(c for c in res["checks"] if c["name"] == "held back (note)")["data"]
         self.assertEqual(sorted(data["by_cell"]), [GRAPH])
         self.assertEqual(len(data["by_cell"][GRAPH]), 3)                       # q1 x 3 repetitions
 
-    def test_a_doi_inside_a_url_counts_and_a_model_cell_is_checked_too(self):
+    def test_a_doi_inside_a_url_counts_and_a_model_cell_is_counted_too(self):
         self.cite(SONNET, url="https://doi.org/" + HELD_DOI, only="sample-q2")
         res = self.check()[3]
-        data = next(c for c in res["checks"] if c["name"] == "held back")["data"]
+        data = next(c for c in res["checks"] if c["name"] == "held back (note)")["data"]
         self.assertEqual(sorted(data["by_cell"]), [SONNET])
 
-    def test_a_listed_paper_is_not_flagged(self):
+    def test_a_listed_paper_is_not_counted(self):
         self.cite(PARTIAL, doi="10.1234/synthetic.a")
-        self.assertEqual(self.level(self.check()[3], "held back"), "pass")
+        self.assertIn("no answer cites", self.detail(self.check()[3], "held back (note)"))
 
     def test_doi_normalisation_matches_the_rule_of_the_corpus_tool(self):
         n = run_check.normalise_doi

@@ -948,7 +948,6 @@ def main(argv: Optional[list[str]] = None) -> int:
             raise ValueError("question id not in the questions file: %s" % ", ".join(unknown))
         persona = Path(args.persona_file).read_text(encoding="utf-8") if args.cmd == "persona-flags" else ""
         answers_by_q: dict[str, list[PoolAnswer]] = {}
-        all_cells: set[str] = set()
         if args.cmd == "build-pool":
             src = Path(args.answers)
             rows = _read_jsonl(src / "answers.jsonl" if src.is_dir() else src)
@@ -959,7 +958,6 @@ def main(argv: Optional[list[str]] = None) -> int:
                     latest[str(r["trace_id"])] = r
             for r in latest.values():
                 if r.get("status") == "ok" and str(r.get("answer_text") or "").strip():
-                    all_cells.add(str(r.get("cell_id")))
                     answers_by_q.setdefault(str(r.get("question_id")), []).append(
                         PoolAnswer(str(r.get("cell_id")), str(r["answer_text"]), int(r.get("repetition") or 1)))
             if not answers_by_q:
@@ -980,6 +978,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         for qid in wanted:
             text = str(questions[qid]["text"])
             try:
+                kind_of = {"build-pool": KIND_POOL, "persona-flags": KIND_PERSONA, "question-lists": KIND_LISTS}[args.cmd]
+                existing = default_path(out_dir, kind_of, qid)
+                if existing.exists():                         # a frozen file is never rebuilt or overwritten: check it and move on
+                    frozen = load_frozen(existing, kind=kind_of)
+                    print("%-14s %-10s already frozen and verified · sha256 %s · %s" % (args.cmd, qid, frozen["sha256"][:16], existing.name))
+                    continue
                 if args.cmd == "build-pool":
                     if types[qid] in NOT_COVERED_TYPES:
                         print("%-14s %-10s skipped: type %s (QN-S1 and QN-B5 are N/A there)" % ("pool", qid, types[qid]))

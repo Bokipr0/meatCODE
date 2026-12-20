@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 11:18 UTC · Claude (Sonnet 5.5, advisory) · NEW: the post-run check: is the run complete and comparable before it is scored (grid, settings, models, corpus pin and manifest, Oracle commit and persona, leaks, answers citing a held-back paper), plus the raw readings per cell
+# Last updated: 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: the held-back line is a note, never a warning or gate · earlier 2026-12-20 11:18 UTC · Claude (Sonnet 5.5, advisory) · NEW: the post-run check: is the run complete and comparable before it is scored (grid, settings, models, corpus pin and manifest, Oracle commit and persona, leaks, answers citing a held-back paper), plus the raw readings per cell
 """Post-run check: is this run a valid, complete, comparable set of answers BEFORE any judge money is spent on it?
 
     python3 -m benchmark.run_check --answers data/benchmark/runs/<run> --questions <private questions file> [--cells <list>] [--repetitions 3]
@@ -13,8 +13,8 @@ What it answers (each line is pass, warn or FAIL; exit 1 if any FAIL; nothing he
   model       one cell was answered by one model name (an alias that moved during the run shows up here)
   oracle      the three MeatCODE cells: one server commit, one persona hash, the same one in every cell; the partial cell shows one manifest
               hash, 172 listed and 61 excluded, equal to the pin written at the start of the run and (with --manifest) to the manifest file
-  held back   answers (any cell) that cite one of the held-back papers, found by NORMALISED DOI against the manifest. This is the offline,
-              DOI-only version of the post-run flag; pipeline/benchmark_corpus.py flag-excluded (graph database) stays the authoritative one
+  held back   (a NOTE since D40, never a warning or gate) how many answers cite one of the held-back papers, by NORMALISED DOI against the manifest, for the
+              results text only; the licence and rights question is closed
   leaks       answers whose web search reached our own material (leak_flags): listed, not dropped
   searches    model answers with no web search, and very short answers: listed
 Plus the RAW READINGS per cell (no verdict): answers, median and 90th percentile latency, cost per answer and in total, searches, answer length,
@@ -216,15 +216,15 @@ def held_back_hits(rows: Iterable[dict[str, Any]], held: set[str]) -> dict[str, 
 
 
 def check_held_back(by_key: dict, manifest: Optional[dict[str, Any]]) -> list[Check]:
+    """D40: licences and rights are closed, so this is a NOTE for the results text only (never a warning, never a gate, never part of the verdict).
+    It exists because the classic partial cell cannot see the 61 held-back papers and the graph cell can: the results say how many answers cite one."""
     if manifest is None:
-        return [check("held back", WARN, "no --manifest given: answers citing one of the held-back papers were NOT looked for "
-                                        "(run pipeline/benchmark_corpus.py flag-excluded, or pass the private manifest)")]
+        return []
     hits = held_back_hits(by_key.values(), manifest["held_back"])
     n = sum(len(v) for v in hits.values())
-    return [check("held back", WARN if n else PASS,
-                  ("%d answer(s) cite one of the %d held-back papers: %s. The results must say so (the classic partial cell cannot see them by design)" % (
-                      n, len(manifest["held_back"]), "; ".join("%s: %d" % (c.split(":", 2)[-1], len(v)) for c, v in sorted(hits.items()))))
-                  if n else "no answer cites one of the %d held-back papers (DOI match)" % len(manifest["held_back"]),
+    return [check("held back (note)", PASS,
+                  ("note: %d answer(s) cite one of the %d held-back papers by DOI (%s)" % (n, len(manifest["held_back"]), "; ".join("%s: %d" % (c.split(":", 2)[-1], len(v)) for c, v in sorted(hits.items()))))
+                  if n else "note: no answer cites one of the %d held-back papers by DOI" % len(manifest["held_back"]),
                   {"by_cell": hits} if hits else None)]
 
 
