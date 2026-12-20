@@ -112,7 +112,7 @@ class SectionTests(unittest.TestCase):
         self.assertIn("padding › delta: 1.500", probes)
 
     def test_the_structured_probes_file_is_read_as_defects_padding_and_order(self):
-        doc = {"mode": "live", "numbers_are_meaningful": True, "partial": False, "stopped_by_spend_cap": False, "seeds": {"sample_and_mutations": 2026}, "sample": {"n_done": 28},
+        doc = {"mode": "live", "numbers_are_meaningful": True, "partial": False, "stopped_by_spend_cap": False, "seeds": {"sample_and_mutations": 2026}, "sample": {"n_done": 28, "n_drawn": 40},
                "planted_defects": {"defect_types": {"add_flattery": {"cells": [
                    {"defect": "add_flattery", "recipe": "ST-S4", "kind": "judge", "expected": "down", "n_with_room": 20, "n_moved_expected": 17, "share_moved_expected": 0.85, "mean_change": -12.34, "n_not_scored": 1}]}},
                    "saw_nothing_cells": [{"recipe": "ST-B5", "defect": "add_flattery", "n_with_room": 3}],
@@ -132,6 +132,8 @@ class SectionTests(unittest.TestCase):
             self.assertIn(want, text)
         dry = report.probes_section(dict(doc, mode="dry", numbers_are_meaningful=False))
         self.assertIn("DRY RUN: a fake judge made these numbers", dry)
+        self.assertIn("DRY RUN", report.probes_section(dict(doc, numbers_are_meaningful=False)))      # either signal is enough
+        self.assertIn("DRY RUN", report.probes_section(dict(doc, mode="dry")))
         part = report.probes_section(dict(doc, partial=True, stopped_by_spend_cap=True))
         self.assertIn("Partial: the probes stopped early at the spend cap", part)
         self.assertIn("Partial: the probes stopped early.", report.probes_section(dict(doc, partial=True)))
