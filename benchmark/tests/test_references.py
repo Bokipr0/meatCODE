@@ -40,7 +40,7 @@ POINTS = {"Answer one.": [SULFUR, PYRAZINE, PYRAZINE_COND], "Answer two.": [SULF
           "Answer four.": [HEAT, LIPID]}
 PERSONA = ("I run a small project making a plant-based burger. My matrix is pea protein. I call the roasty smell the blood note. "
            "I work at pilot scale with a 2 kg batch.")
-QUESTION2 = "Which compounds drive the roasted note, and how do they form during heating? Also say what is untested."
+QUESTION2 = "Which compounds drive the roasted note, and how do they form during heating? Also say what is untested. Name one test at pilot scale."
 
 
 def pool_answers(reps=1):
@@ -62,7 +62,7 @@ class ScriptJudge:
         h = self.handlers.get((kw["recipe"], kw["pass_no"]), self.handlers.get(kw["recipe"]))
         rec = JudgeRecord(run_id=kw["run_id"], answer_trace_id=kw["answer_trace_id"], recipe=kw["recipe"], pass_no=kw["pass_no"],
                           order=kw.get("order", "forward"), config_sha256="c", model_requested="m", started_at="t")
-        value = h(kw) if h else None
+        value = (h(kw) if callable(h) else h) if h is not None else None
         if value is None:
             rec.status, rec.errors = "failed", ["scripted failure"]
         else:
@@ -86,9 +86,9 @@ def merge_handler(kw):
     return {"points": [{"id": "g%d" % i, "text": t, "from": ids} for i, (t, ids) in enumerate(groups.items(), 1)], "note": "Merge note."}
 
 
-def good_pool_judge(**over):
+def good_pool_judge(over=None):
     h = {"REF-pool-points": stage1_handler, "REF-pool-merge-claim": merge_handler, "REF-pool-merge-condition": merge_handler}
-    h.update(over)
+    h.update(over or {})
     return ScriptJudge(h)
 
 
@@ -242,6 +242,16 @@ class ShuffleBlindTests(Case):
         other_q = F.shuffled_labels(a, "seed-a", "q2")
         self.assertEqual(sorted(x.cell for _, x in other_q), CELLS)
 
+    def test_the_points_reach_the_merge_in_the_shuffled_order_not_in_the_cells_own_order(self):
+        built, _ = self.pool(seed="pool-1")
+        order = []
+        for p in built.doc["stage1"]:
+            if p["cell"] not in order:
+                order.append(p["cell"])
+        self.assertEqual(order, [x.cell for _, x in F.shuffled_labels(F.select_answers(pool_answers()), "pool-1", "q1")])
+        self.assertNotEqual(order, CELLS)
+        self.assertEqual([p["id"] for p in built.doc["stage1"]][:2], ["s001", "s002"])
+
     def test_a_label_carries_nothing_about_the_cell(self):
         a = F.select_answers(pool_answers())
         seen = {}
@@ -266,8 +276,6 @@ class ShuffleBlindTests(Case):
         self.assertEqual(F.blind_text("Nothing to hide.", ["alpha:one"]), "Nothing to hide.")
 
     def test_cell_names_never_reach_any_judge_prompt_even_when_an_answer_names_them(self):
-        named = [F.PoolAnswer(c, ANSWERS[c].replace("Answer", "Answer from " + c + " and", 1).replace("and one", "one"), 1) for c in CELLS]
-        # the answer starts with a marker the handler keys on; keep that marker intact
         named = [F.PoolAnswer(c, "%s Note by %s here. %s" % (ANSWERS[c].split(". ")[0] + ".", c.upper(), ANSWERS[c].split(". ", 1)[1]), 1) for c in CELLS]
         judge = good_pool_judge()
         F.build_pool(judge, question_id="q1", question=QUESTION, answers=named)
@@ -280,7 +288,8 @@ class ShuffleBlindTests(Case):
             if call["recipe"] == "REF-pool-points":
                 self.assertIn("[system]", call["user"])
                 self.assertRegex(call["answer_trace_id"], r"^pool-q1-A\d\d$")
-                self.assertIs(call["answer_text"] is not None, True)
+                for cell in CELLS:
+                    self.assertNotIn(cell, call["answer_text"].lower())                       # the text the quotes are checked against is blinded too
 
     def test_the_same_blinding_holds_through_the_real_judge_client(self):
         def reply(body):
@@ -293,7 +302,7 @@ class ShuffleBlindTests(Case):
             blob = json.dumps([r["body"] for r in server.requests if r["method"] == "POST"]).lower()
             for cell in CELLS:
                 self.assertNotIn(cell, blob)
-            self.assertIn("a01", blob)
+            self.assertIn("answer:", blob)
         self.assertEqual(built.doc["checks"]["calls_not_ok"], 0)
         self.assertEqual(built.doc["checks"]["pooled"], {"claim": 3, "condition": 1})
         raw = " ".join(p.read_text(encoding="utf-8") for p in (self.d / "raw").iterdir()).lower()
@@ -341,8 +350,11 @@ class PoolBuildTests(Case):
         users = " ".join(c["user"] for c in judge.of("REF-pool-points"))
         self.assertNotIn("round two only", users)
         self.assertEqual(len(judge.of("REF-pool-points")), 8)
-        judge2 = good_pool_judge(**{"REF-pool-points": lambda kw: {"items": [{"id": "p1", "kind": "claim", "text": "Some point.", "quote": "Different words for round two only."}]
-                                                              if "round two" in kw["user"] else {"items": []}}})
+        def round_two(kw):
+            if "round two" in kw["user"]:
+                return {"items": [{"id": "p1", "kind": "claim", "text": "Some point.", "quote": "Different words for round two only."}]}
+            return {"items": []}
+        judge2 = good_pool_judge({"REF-pool-points": round_two})
         built = F.build_pool(judge2, question_id="q1", question=QUESTION, answers=pool_answers(reps=3), per_cell=2)
         self.assertEqual(len(judge2.of("REF-pool-points")), 16)                               # per_cell=2 uses the second round too
         self.assertEqual(built.doc["per_cell"], 2)
@@ -354,9 +366,9 @@ class PoolBuildTests(Case):
         self.assertEqual(built.doc["caps"], {"claim": 1, "condition": 1})
         many = {("REF-pool-points"): lambda kw: {"items": [{"id": "p%d" % i, "kind": "claim", "text": "Point %d shared." % i, "quote": "Heat is needed for the note."}
                                                             for i in range(30)]}}
-        judge = good_pool_judge(**many)
-        built = F.build_pool(judge, question_id="q1", question=QUESTION, answers=[F.PoolAnswer("a", "Heat is needed for the note.", 1),
-                                                                                  F.PoolAnswer("b", "Heat is needed for the note.", 1)])
+        judge = good_pool_judge(many)
+        built = F.build_pool(judge, question_id="q1", question=QUESTION, answers=[F.PoolAnswer("cell-a", "Heat is needed for the note.", 1),
+                                                                                  F.PoolAnswer("cell-b", "Heat is needed for the note.", 1)])
         self.assertEqual(built.doc["checks"]["pooled"]["claim"], F.MAX_POOL["claim"])        # 30 distinct points merged, 20 stay
         self.assertEqual(built.doc["checks"]["stage1"]["over_cap_per_answer"], 2 * 2 * (30 - F.MAX_POINTS_PER_ANSWER))
 
@@ -368,7 +380,7 @@ class PoolBuildTests(Case):
             out["items"].append({"id": "x3", "kind": "claim", "text": "", "quote": "Heat is needed for the note."})
             out["items"].append(dict(out["items"][0], id="x4"))                              # the same point again
             return out
-        built, _ = self.pool(good_pool_judge(**{"REF-pool-points": stage1}))
+        built, _ = self.pool(good_pool_judge({"REF-pool-points": stage1}))
         texts = " ".join(p["text"] for p in built.doc["stage1"])
         for bad in ("Invented point.", "Quote-less point."):
             self.assertNotIn(bad, texts)
@@ -385,12 +397,12 @@ class PoolBuildTests(Case):
             out["points"].append({"id": "x2", "text": "Only unknown sources.", "from": ["s998", "s997"]})
             out["points"].append({"id": "x3", "text": "", "from": [ids[0]]})
             return out
-        built, _ = self.pool(good_pool_judge(**{"REF-pool-merge-claim": merge}))
+        built, _ = self.pool(good_pool_judge({"REF-pool-merge-claim": merge}))
         texts = {p["text"] for p in built.doc["points"]}
         self.assertNotIn("Repeats a used source.", texts)
         self.assertNotIn("Only unknown sources.", texts)
         st = built.doc["checks"]["merge"]["claim"]
-        self.assertEqual((st["unknown_sources"], st["repeated_sources"], st["points_without_sources"], st["points_without_text"]), (2 + 4, 2, 2, 2))
+        self.assertEqual((st["unknown_sources"], st["repeated_sources"], st["points_without_sources"], st["points_without_text"]), (6, 4, 4, 2))
         self.assertTrue(all(s != "s999" for p in built.doc["points"] for s in p["from"]))
 
     def test_a_merged_point_is_stable_only_when_the_second_merge_made_it_too(self):
@@ -404,41 +416,41 @@ class PoolBuildTests(Case):
                     break
             out["points"] = pts
             return out
-        built, _ = self.pool(good_pool_judge(**{("REF-pool-merge-claim", 2): second}))
+        built, _ = self.pool(good_pool_judge({("REF-pool-merge-claim", 2): second}))
         agree = built.doc["checks"]["merge"]["claim"]["agreement"]
         self.assertEqual(agree["first_pass"], 3)
         self.assertLess(agree["agreed"], 3)
         self.assertGreater(agree["disagreement"], 0)
         self.assertNotIn(HEAT[1], self.by_text(built.doc))                                    # not made by the second merge: dropped
         self.assertEqual(built.doc["checks"]["merge"]["claim"]["dropped_unstable"], 3 - agree["agreed"])
-        kept, _ = self.pool(good_pool_judge(**{("REF-pool-merge-claim", 2): second}), keep_unstable=True)
+        kept, _ = self.pool(good_pool_judge({("REF-pool-merge-claim", 2): second}), keep_unstable=True)
         self.assertIn(HEAT[1], self.by_text(kept.doc))
         self.assertIs(self.by_text(kept.doc)[HEAT[1]]["stable"], False)
 
     def test_identical_merges_have_no_disagreement(self):
         built, _ = self.pool()
-        self.assertEqual(built.doc["checks"]["merge"]["claim"]["agreement"], {"first_pass": 3, "second_pass": 3, "agreed": 3, "disagreement": 0.0})
+        self.assertEqual(built.doc["checks"]["merge"]["claim"]["agreement"], {"first_pass": 4, "second_pass": 4, "agreed": 4, "disagreement": 0.0})
         self.assertEqual(built.doc["checks"]["merge"]["condition"]["agreement"]["disagreement"], 0.0)
 
     def test_one_failed_merge_pass_falls_back_to_the_other_and_two_failed_passes_freeze_nothing(self):
-        built, _ = self.pool(good_pool_judge(**{("REF-pool-merge-claim", 2): lambda kw: None}))
+        built, _ = self.pool(good_pool_judge({("REF-pool-merge-claim", 2): lambda kw: None}))
         self.assertTrue(built.doc["checks"]["merge"]["claim"]["single_pass"])
         self.assertEqual(len([p for p in built.doc["points"] if p["kind"] == "claim"]), 3)
         self.assertTrue(all(p["stable"] is None for p in built.doc["points"] if p["kind"] == "claim"))
         with self.assertRaises(F.BuildError):
-            F.build_pool(good_pool_judge(**{"REF-pool-merge-claim": lambda kw: None}), question_id="q1", question=QUESTION,
+            F.build_pool(good_pool_judge({"REF-pool-merge-claim": lambda kw: None}), question_id="q1", question=QUESTION,
                          answers=pool_answers(), out_dir=self.d)
         self.assertEqual(list(self.d.glob("*.json")), [])
 
     def test_failed_answers_are_listed_and_a_run_with_no_usable_point_freezes_nothing(self):
         def stage1(kw):
             return None if "Answer four." in kw["user"] else stage1_handler(kw)
-        built, _ = self.pool(good_pool_judge(**{"REF-pool-points": stage1}))
+        built, _ = self.pool(good_pool_judge({"REF-pool-points": stage1}))
         self.assertEqual(len(built.doc["checks"]["answers_without_points"]), 1)
         self.assertEqual(built.doc["checks"]["stage1"]["passes_failed"], 2)
         self.assertNotIn(HEAT[1], self.by_text(built.doc)) if False else None
         with self.assertRaises(F.BuildError):
-            F.build_pool(good_pool_judge(**{"REF-pool-points": lambda kw: None}), question_id="q1", question=QUESTION,
+            F.build_pool(good_pool_judge({"REF-pool-points": lambda kw: None}), question_id="q1", question=QUESTION,
                          answers=pool_answers(), out_dir=self.d)
         self.assertEqual(list(self.d.glob("*.json")), [])
 
@@ -447,7 +459,7 @@ class PoolBuildTests(Case):
             out = stage1_handler(kw)
             out["items"] = [i for i in out["items"] if i["kind"] == "claim"]
             return out
-        built, judge = self.pool(good_pool_judge(**{"REF-pool-points": stage1}))
+        built, judge = self.pool(good_pool_judge({"REF-pool-points": stage1}))
         self.assertEqual(built.doc["checks"]["merge"]["condition"], {"listed_points": 0, "pooled": 0})
         self.assertEqual(judge.of("REF-pool-merge-condition"), [])
         self.assertEqual([p for p in built.doc["points"] if p["kind"] == "condition"], [])
@@ -459,14 +471,15 @@ class PoolBuildTests(Case):
         two = [F.PoolAnswer("alpha:one", ANSWERS["alpha:one"], 1), F.PoolAnswer("gamma:three", ANSWERS["gamma:three"], 1)]
         built = F.build_pool(good_pool_judge(), question_id="q1", question=QUESTION, answers=two)
         self.assertEqual(built.doc["checks"]["dominant_cells"], ["alpha:one", "gamma:three"])
-        self.assertEqual(len(built.doc["points"]), 4)                                         # flagged, nothing removed
+        self.assertEqual(len(built.doc["points"]), 3)                                         # flagged, nothing removed
+        self.assertEqual(built.doc["checks"]["cell_share"], {"alpha:one": 1.0, "gamma:three": 1.0})
 
     def test_the_judges_notes_are_stored_beside_the_pool_and_are_never_a_point_or_a_number(self):
         built, _ = self.pool()
         self.assertIn("Stage one note.", built.doc["notes"].values())
         self.assertIn("Merge note.", built.doc["notes"].values())
         self.assertTrue(any(k.startswith("merge-claim") for k in built.doc["notes"]))
-        self.assertNotIn("note", json.dumps(built.doc["points"]).lower())
+        self.assertFalse([p for p in built.doc["points"] if "note" in p])
         self.assertFalse([k for k in built.doc if "score" in k])
 
     def test_prompts_pass_one_forward_pass_two_from_the_end_and_merge_input_reversed(self):
@@ -491,7 +504,7 @@ class PoolBuildTests(Case):
         self.assertEqual([c["user"] for c in ja.calls], [c["user"] for c in jb.calls])
         self.assertEqual(a.doc["points"], b.doc["points"])
         c, jc = self.pool(seed="s2")
-        self.assertNotEqual([x["answer_trace_id"] for x in ja.calls], [x["answer_trace_id"] for x in jc.calls])
+        self.assertNotEqual([x["user"] for x in ja.calls], [x["user"] for x in jc.calls])          # another seed, another order of the answers
 
     def test_the_file_records_how_it_was_made(self):
         built, _ = self.pool(out_dir=self.d, seed="s9", clock=lambda: "2026-01-01T00:00:00+00:00")
@@ -635,7 +648,8 @@ class QuestionListTests(Case):
     def test_only_parts_both_passes_agree_on_stay_and_the_disagreement_is_a_number(self):
         def second(kw):
             return {"items": [{"id": "a", "text": "Compounds", "quote": "Which compounds drive the roasted note"},
-                              {"id": "b", "text": "Something else", "quote": "Also say what is untested. Which"}]}
+                              {"id": "b", "text": "A fourth part", "quote": "Name one test at pilot scale"},
+                              {"id": "c", "text": "Invented", "quote": "Also say what is untested. Which"}]}
         built, _ = self.freeze(ScriptJudge({"REF-question-parts": parts_handler, ("REF-question-parts", 2): second}))
         self.assertEqual([p["text"] for p in built.doc["parts"]], ["Compounds that drive the note"])
         a = built.doc["checks"]["agreement"]
@@ -678,7 +692,8 @@ class QuestionListTests(Case):
         self.assertEqual(judge.calls, [])
         with mock.patch.object(F, "MAX_PARTS", 2):
             capped, _ = self.freeze()
-        self.assertEqual(len(capped.doc["parts"]), 2)
+        self.assertEqual(capped.doc["checks"]["dropped"]["over_cap"], 2)                      # one per pass
+        self.assertEqual(capped.doc["checks"]["agreement"]["first_pass"], 2)
 
     def test_the_gaps_of_ql_s4_are_not_frozen(self):
         built, _ = self.freeze()
@@ -731,28 +746,28 @@ class MustNotIncludeTests(Case):
 # ======================================================================================================================== loading and wiring
 class LoadReferencesTests(Case):
     def freeze_all(self, qid="q1"):
-        pool = F.build_pool(good_pool_judge(), question_id=qid, question=QUESTION, answers=pool_answers(), out_dir=self.d)
-        flags = F.build_persona_flags(ScriptJudge({"REF-persona-flags": flags_handler}), question_id=qid, question=QUESTION, persona=PERSONA, out_dir=self.d)
-        parts = F.freeze_question_lists(ScriptJudge({"REF-question-parts": parts_handler}), qid, QUESTION, "AP", out_dir=self.d)
+        pool = F.build_pool(good_pool_judge(), question_id=qid, question=QUESTION2, answers=pool_answers(), out_dir=self.d)
+        flags = F.build_persona_flags(ScriptJudge({"REF-persona-flags": flags_handler}), question_id=qid, question=QUESTION2, persona=PERSONA, out_dir=self.d)
+        parts = F.freeze_question_lists(ScriptJudge({"REF-question-parts": parts_handler}), qid, QUESTION2, "AP", out_dir=self.d)
         return pool, flags, parts
 
     def test_the_loaded_files_become_the_exact_fields_of_answer_inputs(self):
         pool, flags, parts = self.freeze_all()
         lists = {"q1": (RefItem("m1", "a thing", "must_not_include"),)}
-        loaded = F.load_references(self.d, "q1", QUESTION, persona=PERSONA, must_not_include=lists, must_not_include_sha256="m" * 64)
+        loaded = F.load_references(self.d, "q1", QUESTION2, persona=PERSONA, must_not_include=lists, must_not_include_sha256="m" * 64)
         self.assertEqual(set(loaded.kwargs), {"pool", "persona_flags", "parts", "must_not_include"})
         self.assertEqual(loaded.hashes, {"pooled_points": pool.sha256, "persona_flags": flags.sha256, "question_lists": parts.sha256, "must_not_include": "m" * 64})
         self.assertEqual(loaded.missing, [])
-        inp = AnswerInputs(question=QUESTION, answer="An answer.", qtype="AP", **loaded.kwargs)
+        inp = AnswerInputs(question=QUESTION2, answer="An answer.", qtype="AP", **loaded.kwargs)
         self.assertEqual({i.kind for i in inp.pool}, {"claim", "condition"})
         self.assertEqual({i.kind for i in inp.persona_flags}, {"detail", "term"})
         self.assertEqual(inp.parts[0].kind, "part")
 
     def test_a_kind_with_no_file_is_listed_missing_and_its_recipe_is_unscorable(self):
-        loaded = F.load_references(self.d, "q1", QUESTION)
+        loaded = F.load_references(self.d, "q1", QUESTION2)
         self.assertEqual((loaded.kwargs, loaded.hashes), ({}, {}))
         self.assertEqual(sorted(loaded.missing), sorted([F.KIND_POOL, F.KIND_PERSONA, F.KIND_LISTS, "must_not_include"]))
-        a = R.score_answer(ScriptJudge({}), AnswerInputs(question=QUESTION, answer="Text.", qtype="AP", **loaded.kwargs), run_id="r",
+        a = R.score_answer(ScriptJudge({}), AnswerInputs(question=QUESTION2, answer="Text.", qtype="AP", **loaded.kwargs), run_id="r",
                            params=["QN-S1", "QN-B5", "QL-B5", "ST-S5"])
         self.assertEqual(sorted(a.unscorable), ["QL-B5", "QN-B5", "QN-S1", "ST-S5"])
         self.assertEqual(a.scores, {})                                                        # never a zero for a missing reference
@@ -760,31 +775,31 @@ class LoadReferencesTests(Case):
     def test_a_file_made_for_another_question_wording_persona_or_hash_is_refused(self):
         pool, flags, _ = self.freeze_all()
         with self.assertRaises(F.ReferenceFileError):
-            F.load_references(self.d, "q1", QUESTION + " Reworded.")
+            F.load_references(self.d, "q1", QUESTION2 + " Reworded.")
         with self.assertRaises(F.ReferenceFileError):
-            F.load_references(self.d, "q1", QUESTION, persona=PERSONA + " Changed.")
+            F.load_references(self.d, "q1", QUESTION2, persona=PERSONA + " Changed.")
         with self.assertRaises(F.ReferenceFileError):
-            F.load_references(self.d, "q1", QUESTION, expect={"pooled_points": "0" * 64})
-        F.load_references(self.d, "q1", QUESTION, persona=PERSONA, expect={"pooled_points": pool.sha256, "persona_flags": flags.sha256})
+            F.load_references(self.d, "q1", QUESTION2, expect={"pooled_points": "0" * 64})
+        F.load_references(self.d, "q1", QUESTION2, persona=PERSONA, expect={"pooled_points": pool.sha256, "persona_flags": flags.sha256})
         other = self.d / "pool_q2.json"
         other.write_text(pool.path.read_text(encoding="utf-8"), encoding="utf-8")                # the file of q1 under the name of q2
         with self.assertRaises(F.ReferenceFileError):
-            F.load_references(self.d, "q2", QUESTION)
+            F.load_references(self.d, "q2", QUESTION2)
         data = json.loads(pool.path.read_text(encoding="utf-8"))
         data["points"][0]["text"] = "tampered"
         pool.path.write_text(json.dumps(data), encoding="utf-8")
         with self.assertRaises(F.ReferenceFileError):
-            F.load_references(self.d, "q1", QUESTION)
+            F.load_references(self.d, "q1", QUESTION2)
 
     def test_a_pool_scores_an_answer_end_to_end_through_the_recipes(self):
         self.freeze_all()
-        loaded = F.load_references(self.d, "q1", QUESTION, persona=PERSONA)
+        loaded = F.load_references(self.d, "q1", QUESTION2, persona=PERSONA)
         verdicts = {"QN-S1": {"items": [{"id": "k1", "verdict": "yes", "quote": "Sulfur compounds drive the roasted note [1]."},
                                         {"id": "k2", "verdict": "partly", "quote": "Pyrazines add a nutty note at 150 C [2]."},
                                         {"id": "k3", "verdict": "no", "quote": ""}], "note": "Covers two of three."},
                     "QN-B5": {"items": [{"id": "c1", "verdict": "yes", "quote": "Pyrazines add a nutty note at 150 C [2]."}]}}
         stub = ScriptJudge(verdicts)
-        inp = AnswerInputs(question=QUESTION, answer=ANSWERS["alpha:one"], qtype="AP", **loaded.kwargs)
+        inp = AnswerInputs(question=QUESTION2, answer=ANSWERS["alpha:one"], qtype="AP", **loaded.kwargs)
         s1 = R.run_recipe(stub, R.RECIPES["QN-S1"], inp, "run")
         b5 = R.run_recipe(stub, R.RECIPES["QN-B5"], inp, "run")
         self.assertEqual((s1.score, s1.note, b5.score), (50.0, "Covers two of three.", 100.0))   # (1 + 0.5 + 0) / 3

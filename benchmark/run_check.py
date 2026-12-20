@@ -70,9 +70,10 @@ def load_manifest(path: Optional[Path]) -> Optional[dict[str, Any]]:
     if path is None:
         return None
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    held = {normalise_doi(p.get("doi")) for p in data.get("papers", []) if isinstance(p, dict) and p.get("excluded") is True and p.get("doi")}
-    return {"manifest_sha256": str(data.get("manifest_sha256") or ""), "held_back": held, "included_n": len(data.get("included") or []),
-            "excluded_n": len(data.get("excluded") or [])}
+    papers = [p for p in data.get("papers", []) if isinstance(p, dict)]
+    held = {normalise_doi(p.get("doi")) for p in papers if p.get("excluded") is True and p.get("doi")}
+    return {"manifest_sha256": str(data.get("manifest_sha256") or ""), "held_back": held,
+            "included_n": sum(1 for p in papers if p.get("excluded") is False), "excluded_n": sum(1 for p in papers if p.get("excluded") is True)}
 
 
 def check(name: str, level: str, detail: str, data: Optional[dict[str, Any]] = None) -> Check:

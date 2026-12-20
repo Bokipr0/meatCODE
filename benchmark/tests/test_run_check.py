@@ -43,9 +43,9 @@ class Case(unittest.TestCase):
 
     def write_manifest(self, sha=None):
         sha = sha or "6c4e3f21d6cafc18".ljust(64, "0")
-        self.manifest.write_text(json.dumps({"corpus_id": "classic-partial", "manifest_sha256": sha, "included": ["a"] * 172, "excluded": ["b"] * 61,
-                                             "papers": [{"doi": "10.1234/synthetic.a", "source_id": 1, "excluded": False},
-                                                        {"doi": HELD_DOI, "source_id": None, "excluded": True}]}), encoding="utf-8")
+        papers = [{"doi": "10.1234/synthetic.a", "source_id": 1, "excluded": False}] + [{"doi": "10.7777/listed.%d" % i, "source_id": i + 2, "excluded": False} for i in range(171)]
+        papers += [{"doi": HELD_DOI, "source_id": None, "excluded": True}] + [{"doi": "10.8888/held.%d" % i, "source_id": None, "excluded": True} for i in range(60)]
+        self.manifest.write_text(json.dumps({"corpus_id": "classic-partial", "manifest_sha256": sha, "included": 172, "excluded": 61, "papers": papers}), encoding="utf-8")   # the real shape
 
     def rows(self):
         return [json.loads(l) for l in (self.run_dir / "answers.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -303,7 +303,8 @@ class HeldBackTests(Case):
 
     def test_load_manifest_reads_only_the_hash_and_the_held_back_dois(self):
         m = run_check.load_manifest(self.manifest)
-        self.assertEqual(m["held_back"], {HELD_DOI})
+        self.assertIn(HELD_DOI, m["held_back"])
+        self.assertEqual((len(m["held_back"]), m["included_n"], m["excluded_n"]), (61, 172, 61))
         self.assertEqual(m["manifest_sha256"][:16], "6c4e3f21d6cafc18")
         self.assertIsNone(run_check.load_manifest(None))
 
