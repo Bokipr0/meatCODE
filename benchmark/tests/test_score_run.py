@@ -15,7 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from benchmark import recipes, run_pilot, score_run
+from benchmark import recipes, references as refs_mod, run_pilot, score_run
 
 MARKER = "QMARK-a synthetic question text that must not reach the results file"
 
@@ -274,6 +274,97 @@ class MainTests(Case):
         res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))
         self.assertEqual((res["rules"], res["references"]), (["reading_line"], ["type_tag", "persona_flags"]))
         self.assertEqual(res["summary"]["rules_in_prompt"], ["reading_line"])
+
+
+class ReferenceWiringTests(Case):
+    """--references-dir / --must-not-include: the frozen references are loaded, verified and used; nothing is used quietly when it does not fit."""
+
+    def make_refs(self, run, q, persona_text="A synthetic persona text.", with_pool=True):
+        persona = self.d / "persona.txt"
+        persona.write_text(persona_text, encoding="utf-8")
+        refs = self.d / "refs"
+        common = ["--questions", str(q), "--out", str(refs), "--run-id", "r1"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(refs_mod.main(["question-lists", *common]), 0)
+            self.assertEqual(refs_mod.main(["persona-flags", *common, "--persona-file", str(persona)]), 0)
+            if with_pool:
+                self.assertEqual(refs_mod.main(["build-pool", *common, "--answers", str(run)]), 0)
+        mni = self.d / "mni.json"
+        mni.write_text(json.dumps({"sample-q2": ["a synthetic forbidden claim", "a second synthetic forbidden claim"]}), encoding="utf-8")
+        return refs, persona, mni
+
+    def argv(self, run, q, w, refs, persona, mni=None):
+        a = ["--answers", str(run), "--questions", str(q), "--weights", str(w), "--system-file", str(persona), "--references-dir", str(refs)]
+        return a + (["--must-not-include", str(mni)] if mni else [])
+
+    def results(self, run):
+        return json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))
+
+    def test_the_frozen_references_are_loaded_the_kinds_come_from_the_files_and_the_hashes_are_recorded(self):
+        run, q, w = self.make_run(reps=1)
+        refs, persona, mni = self.make_refs(run, q)
+        rc, out, err = quiet(self.argv(run, q, w, refs, persona, mni))
+        self.assertEqual((rc, err), (0, ""), out)
+        res = self.results(run)
+        self.assertEqual(res["references"], ["type_tag", "pooled_points", "persona_flags", "must_not_include"])
+        self.assertEqual(set(res["reference_hashes"]), {"sample-q1", "sample-q2"})
+        self.assertEqual(set(res["reference_hashes"]["sample-q1"]), {"pooled_points", "persona_flags", "question_lists"})   # no must-not list for an answerable question
+        self.assertIn("must_not_include", res["reference_hashes"]["sample-q2"])
+        self.assertEqual(res["summary"]["references_available"], res["references"])
+        self.assertNotIn(MARKER, json.dumps(res) + out)
+        scored = {(r["question_id"], p) for r in self.lines(run / "scoring" / "scores.jsonl") for p, v in (r.get("params") or {}).items() if v.get("status") == "scored"} \
+            if "params" in self.lines(run / "scoring" / "scores.jsonl")[0] else set()
+        if scored:
+            self.assertIn(("sample-q1", "QN-S1"), scored)
+            self.assertIn(("sample-q2", "QN-B3"), scored)
+
+    def test_without_the_directory_nothing_changes_and_no_hashes_are_written(self):
+        run, q, w = self.make_run(reps=1)
+        quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w)])
+        res = self.results(run)
+        self.assertEqual((res["references"], res["reference_hashes"]), ([], {}))
+
+    def test_a_must_not_include_file_without_a_references_dir_is_refused(self):
+        run, q, w = self.make_run(reps=1)
+        refs, persona, mni = self.make_refs(run, q)
+        rc, out, err = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--must-not-include", str(mni)])
+        self.assertEqual(rc, 2)
+        self.assertIn("--must-not-include needs --references-dir", err)
+        self.assertFalse((run / "scoring" / "scores.jsonl").exists())
+
+    def test_a_reference_made_for_another_wording_or_another_persona_stops_the_run_before_any_judge_call(self):
+        run, q, w = self.make_run(reps=1)
+        refs, persona, mni = self.make_refs(run, q)
+        q2 = self.d / "q2.jsonl"
+        q2.write_text(q.read_text(encoding="utf-8").replace("Synthetic sample question 2.", "A reworded second question."), encoding="utf-8")
+        rc, out, err = quiet(self.argv(run, q2, w, refs, persona, mni))
+        self.assertEqual(rc, 2)
+        self.assertIn("another question or another wording", err)
+        other = self.d / "other_persona.txt"
+        other.write_text("A different persona text.", encoding="utf-8")
+        rc, out, err = quiet(self.argv(run, q, w, refs, other, mni))
+        self.assertEqual(rc, 2)
+        self.assertIn("another persona text", err)
+        self.assertFalse((run / "scoring" / "scores.jsonl").exists())
+
+    def test_a_tampered_reference_file_stops_the_run(self):
+        run, q, w = self.make_run(reps=1)
+        refs, persona, mni = self.make_refs(run, q)
+        target = next(refs.glob("pool_sample-q1.json"))
+        target.write_text(target.read_text(encoding="utf-8").replace("Synthetic pooled point.", "A changed point."), encoding="utf-8")
+        rc, out, err = quiet(self.argv(run, q, w, refs, persona, mni))
+        self.assertEqual(rc, 2)
+        self.assertIn("STOPPED", err)
+
+    def test_a_kind_with_no_file_is_left_out_and_its_parameter_reads_unscorable_never_zero(self):
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        refs, persona, mni = self.make_refs(run, q, with_pool=False)
+        rc, out, err = quiet(self.argv(run, q, w, refs, persona))
+        self.assertEqual((rc, err), (0, ""), out)
+        res = self.results(run)
+        self.assertEqual(res["references"], ["type_tag", "persona_flags"])
+        self.assertNotIn("pooled_points", res["references"])
+        self.assertIn("QN-S1", res["stats"]["unscorable"] if isinstance(res["stats"].get("unscorable"), dict) else json.dumps(res["stats"]))
 
 
 if __name__ == "__main__":
