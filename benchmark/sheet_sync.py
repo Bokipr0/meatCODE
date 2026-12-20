@@ -637,11 +637,11 @@ def _read_questions(path: Optional[str]) -> dict[str, str]:
 
 
 def _env_from_keys_file(path: str) -> dict[str, str]:
-    """Only the two sheet lines of a keys file (the vendor keys in it are never read into the result)."""
+    """Only the sheet lines of a keys file (the vendor keys in it are never read into the result)."""
     env = dict(os.environ)
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         name, _, value = line.partition("=")
-        if name.strip() in (ENV_ID, ENV_KEY_FILE) and value.strip():
+        if name.strip() in (ENV_ID, ENV_KEY_FILE, ENV_API_BASE, ENV_TOKEN_URL) and value.strip():
             env[name.strip()] = value.strip().strip("'\"")
     return env
 
