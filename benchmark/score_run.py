@@ -186,8 +186,8 @@ def flag_counts(score_rows: list[dict[str, Any]], consistency_rows: Optional[lis
     """D51: per cell, how many recipe scores carry each mark (and, for `quote_not_found`, the mean share). Marks only: nothing here changes a score."""
     latest = {r["trace_id"]: r for r in score_rows if r.get("trace_id") and "error" not in r}
     out: dict[str, dict[str, Any]] = {}
-    units = [(r["cell"], r.get("flags") or {}, len(r.get("recipe_status") or {})) for r in latest.values()]
-    units += [(r["cell"], r.get("flags") or {}, 1) for r in (consistency_rows or []) if r.get("status") == "scored"]
+    units = [(r.get("cell") or "?", r.get("flags") or {}, len(r.get("recipe_status") or {})) for r in latest.values()]
+    units += [(r.get("cell") or "?", r.get("flags") or {}, 1) for r in (consistency_rows or []) if r.get("status") == "scored"]
     for cell, flags, n_recipes in units:
         c = out.setdefault(str(cell), {"recipe_scores": 0, "marked": 0, **{k: 0 for k in FLAG_NAMES}, "quote_not_found_mean_share": None, "_shares": []})
         c["recipe_scores"] += n_recipes
