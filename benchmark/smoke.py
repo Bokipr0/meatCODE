@@ -386,9 +386,9 @@ def shared_prefix_check(inp: recipes.AnswerInputs) -> tuple[str, str]:
         system, user = r.build(inp, "forward", "smoke")
         systems.add(system)
         users.add(user[:len(block)])
-        n += 1 if user.startswith(block) else 0
         if not user.startswith(block):
             return FAIL, "%s does not start with the shared question-and-answer block" % param
+        n += 1
     if not n:
         return WARN, "no judged recipe could run on this answer"
     return (PASS, "%d recipes start with the same %d characters (preamble + question + answer)" % (n, len(block))) if len(systems) == 1 and len(users) == 1 else \

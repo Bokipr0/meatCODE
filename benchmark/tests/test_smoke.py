@@ -343,6 +343,61 @@ class MainTests(Case):
         self.assertEqual(len((out / "answers.jsonl").read_text(encoding="utf-8").splitlines()), 13)
         self.assertTrue(all((out / ("smoke_%s.log" % f)).exists() for f in smoke.FAMILIES))
 
+    def test_the_judge_host_check_and_the_three_pass_marks_are_in_the_report(self):                       # D51 items 3, 4 and 7
+        out = self.d / "out_host"
+        rc, stdout, stderr = quiet(["--out", str(out), "--run-id", "bm-smoke-h", "--questions", self.questions(), "--question-id", "inv-x", "--score", "--only", "judge,anthropic"])
+        self.assertEqual((rc, stderr), (0, ""), stdout)
+        report = json.loads((out / "smoke_report.json").read_text(encoding="utf-8"))
+        host = report["stages"]["judge"]["data"]["host_check"]
+        self.assertEqual((host["model_returned_is_pinned"], host["strict_json_ok"], host["http_429"], host["fallback_host"]), (True, True, 0, "none"))
+        self.assertEqual((host["pinned"], host["calls"], len(host["latency_s"])), (smoke.judge_mod.DEFAULT_MODEL, 2, 2))
+        self.assertIsNone(host["cached_prompt_tokens"])                                          # the fake's usage block carries no cached count: "not reported"
+        checks = {c["name"]: c for c in report["stages"]["recipes"]["checks"]}
+        self.assertEqual(checks["shared prefix"]["level"], smoke.PASS)
+        self.assertEqual(checks["three passes"]["level"], smoke.PASS)
+        self.assertIn("not reported", checks["cached tokens"]["detail"])
+        self.assertIn("marks", checks)
+        data = report["stages"]["recipes"]["data"]
+        self.assertGreater(data["judge_host"]["requests_made"], 30)                              # three readings of each recipe that runs
+        self.assertIsNone(data["judge_host"]["cached_prompt_tokens"])
+        self.assertIn("host: seconds a call / HTTP 429", {c["name"] for c in report["stages"]["judge"]["checks"]})
+        self.assertIn("not reported", stdout)
+
+    def test_cached_tokens_are_read_from_the_usage_block_when_the_host_sends_them(self):
+        res = {"with_effort": {"model_returned": "m/x", "latency_s": 4.0, "status": "ok", "schema_problems": [], "errors": ["HTTP 429: slow down"],
+                               "usage": {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 60}}},
+               "with_none": {"model_returned": "m/x", "latency_s": 2.0, "status": "ok", "schema_problems": [], "errors": [], "usage": {"prompt_tokens": 100}},
+               "honoured": True}
+        cfg = smoke.judge_mod.JudgeConfig(model="m/x")
+        h = smoke.host_check(res, cfg)
+        self.assertEqual((h["cached_prompt_tokens"], h["http_429"], h["latency_s_mean"], h["model_returned_is_pinned"]), (60, 1, 3.0, True))
+        res["with_effort"]["model_returned"] = "m/other"
+        self.assertFalse(smoke.host_check(res, cfg)["model_returned_is_pinned"])
+        res["with_none"]["status"] = "invalid"
+        self.assertFalse(smoke.host_check(res, cfg)["strict_json_ok"])
+
+    def test_the_shared_prefix_check_fails_when_one_recipe_does_not_start_with_the_shared_block(self):
+        inp = smoke.recipes.AnswerInputs(question="A question?", answer="An answer with a claim [1].", qtype="AP",
+                                         sources=(smoke.recipes.SourceView("1", "https://example.org/a", "T"),), trace_id="t")
+        level, detail = smoke.shared_prefix_check(inp)
+        self.assertEqual(level, smoke.PASS, detail)
+        real = smoke.recipes.Recipe.build
+
+        def broken(self, inp, order, seed=""):
+            system, user = real(self, inp, order, seed)
+            return (system, "NOTE FIRST\n" + user) if self.param == "ST-S4" else (system, user)
+        with mock.patch.object(smoke.recipes.Recipe, "build", broken):
+            level, detail = smoke.shared_prefix_check(inp)
+        self.assertEqual(level, smoke.FAIL)
+        self.assertIn("ST-S4", detail)
+        real_sys = real
+
+        def other_system(self, inp, order, seed=""):
+            system, user = real_sys(self, inp, order, seed)
+            return (system + " extra", user) if self.param == "QL-S1" else (system, user)
+        with mock.patch.object(smoke.recipes.Recipe, "build", other_system):
+            self.assertEqual(smoke.shared_prefix_check(inp)[0], smoke.FAIL)
+
     def test_a_family_that_crashes_does_not_hide_the_others(self):
         real = run_pilot.main
 
