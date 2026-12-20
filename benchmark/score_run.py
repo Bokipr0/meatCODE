@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · references wired: --references-dir and --must-not-include load and verify the frozen files, kinds derived, reference_hashes in results.json · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40: no source text goes to the judge by default (--source-texts switches the stored classic excerpts on) · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · source_views uses the stored passages of the classic MeatCODE cells as source text · earlier 2026-12-20 10:50 UTC · Claude (Sonnet 5.5, advisory) · NEW: the score-run, one command from a run's answers.jsonl through the recipes (judge worker pool, judge.jsonl, scores.jsonl, ST-S6 per question and cell) to the Test 1 / Test 2 report of scoring.summarise
+# Last updated: 2026-12-20 16:36 UTC · Claude (Sonnet 5.5, advisory 2) · inputs_for reads the answer with the [n] citation markers (cite_view.marked_text, built by advisory, asked for in D50 hand-off) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · references wired: --references-dir and --must-not-include load and verify the frozen files, kinds derived, reference_hashes in results.json · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40: no source text goes to the judge by default (--source-texts switches the stored classic excerpts on) · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · source_views uses the stored passages of the classic MeatCODE cells as source text · earlier 2026-12-20 10:50 UTC · Claude (Sonnet 5.5, advisory) · NEW: the score-run, one command from a run's answers.jsonl through the recipes (judge worker pool, judge.jsonl, scores.jsonl, ST-S6 per question and cell) to the Test 1 / Test 2 report of scoring.summarise
 """Score a whole run: every answer through the recipes, every (question, cell) through ST-S6, then the index of every cell.
 
     python3 -m benchmark.score_run --answers data/benchmark/runs/<run> --questions <private questions file> --weights <private weights json> \\
@@ -31,7 +31,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
-from . import answer_store, judge as judge_mod, model_note, recipes, references as refs_mod, scoring
+from . import answer_store, cite_view, judge as judge_mod, model_note, recipes, references as refs_mod, scoring
 from .answer_store import latest_rows, read_jsonl      # the one reader of the answers (D44)
 from .fakes import FakeDeepInfraServer, schema_reply
 
@@ -76,7 +76,7 @@ def passage_text(source: dict[str, Any]) -> str:
 def inputs_for(rec: dict[str, Any], question: dict[str, Any], qtype: str, persona: str, banned: tuple[str, ...], source_texts: bool = False,
                reference_kwargs: Optional[dict[str, Any]] = None) -> recipes.AnswerInputs:
     """`reference_kwargs`: the frozen references of this question (references.load_references(...).kwargs: pool, persona_flags, parts, must_not_include)."""
-    return recipes.AnswerInputs(question=str(question["text"]), answer=model_note.body(str(rec.get("answer_text") or "")), qtype=qtype, sources=source_views(rec, source_texts),
+    return recipes.AnswerInputs(question=str(question["text"]), answer=model_note.body(cite_view.marked_text(rec)), qtype=qtype, sources=source_views(rec, source_texts),
                                 persona=persona, banned_labels=banned, trace_id=str(rec.get("trace_id") or ""), **(reference_kwargs or {}))
 
 
