@@ -13,7 +13,9 @@ reaches --max-cost (in-flight answers finish). Files in the output folder (defau
   results.json       the report: per cell Test 1 and Test 2 index with a seeded interval, the per-parameter table, ranks, the checks, the cost
   raw/               the judge's request and reply of every call
 A re-run in the same folder scores only what is not done (an answer with a failed recipe is tried again). Only answers with status ok are
-scored; truncated and failed answers are listed, not scored (6C.7: an infrastructure failure is not a quality result). There is NO gate
+scored; failed answers, and truncated ones that have not had their re-ask yet, are listed, not scored (6C.7: an infrastructure failure is not a quality
+result). D56 (Lior, 20 Dec): a cut-off answer is asked once more at the same cap; if it is cut off again it COUNTS: scored on its partial text, its row carries
+`answer_cut_off`, and the summary counts them per cell with a caveat. There is NO gate
 (D35): the judge's checks are numbers beside the scores and never change them.
 
 Question types come from the questions file (a `types` list [primary, secondary] per row, else its `class`: answerable -> AP, trap -> TRAP), or
@@ -107,7 +109,7 @@ def score_one(judge: judge_mod.Judge, rec: dict[str, Any], inp: recipes.AnswerIn
               include_references: bool = False) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """-> (the scores.jsonl row, the judge.jsonl rows). An exception inside a recipe becomes an `error` row, never a crash of the pool."""
     base = {"run_id": run_id, "trace_id": rec.get("trace_id"), "cell": rec.get("cell_id"), "question_id": rec.get("question_id"),
-            "repetition": rec.get("repetition", 1), "qtype": qtype}
+            "repetition": rec.get("repetition", 1), "qtype": qtype, **({"answer_cut_off": True} if rec.get("status") == "truncated" else {})}
     try:
         res = recipes.score_answer(judge, inp, run_id=run_id, include_references=include_references)
     except Exception as exc:
@@ -206,6 +208,17 @@ def flag_counts(score_rows: list[dict[str, Any]], consistency_rows: Optional[lis
     return dict(sorted(out.items()))
 
 
+def cut_off_counts(score_rows: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """D56: per cell, how many scored answers were cut off at the output cap even after their one re-ask (scored on the partial text) of how many scored."""
+    latest = {r["trace_id"]: r for r in score_rows if r.get("trace_id") and "error" not in r}
+    out: dict[str, dict[str, int]] = {}
+    for r in latest.values():
+        c = out.setdefault(str(r.get("cell") or "?"), {"answers_scored": 0, "cut_off": 0})
+        c["answers_scored"] += 1
+        c["cut_off"] += 1 if r.get("answer_cut_off") else 0
+    return {k: v for k, v in sorted(out.items()) if v["cut_off"]}
+
+
 def host_stats(judge_rows: list[dict[str, Any]]) -> dict[str, Any]:
     """D51 item 7: how the judge host behaved in this run: seconds a call took, how often it answered 429, which model name it sent back, and
     how much of the prompt it read from its cache (None where the usage block did not say)."""
@@ -249,7 +262,8 @@ def run_stats(score_rows: list[dict[str, Any]], consistency_rows: list[dict[str,
             "judge_calls_not_ok": sum(1 for j in judge_rows if j.get("status") != "ok"),
             "quote_problems": sum(len(j.get("quote_problems") or []) for j in judge_rows),
             "schema_problems": sum(len(j.get("schema_problems") or []) for j in judge_rows), "flipped_verdicts_between_passes": flips,
-            "flags_by_cell": flag_counts(score_rows, consistency_rows), "judge_host": host_stats(judge_rows), "judge_cost_usd": round(cost, 4)}
+            "flags_by_cell": flag_counts(score_rows, consistency_rows), "judge_host": host_stats(judge_rows), "judge_cost_usd": round(cost, 4),
+            "answers_cut_off_by_cell": cut_off_counts(score_rows)}
 
 
 def _fmt_index(block: Optional[dict[str, Any]]) -> str:
@@ -290,6 +304,16 @@ def print_flags(flags_by_cell: dict[str, dict[str, Any]]) -> None:
                                               " · quote-not-found share %.1f%%" % (100 * share) if share is not None else ""))
 
 
+def print_cut_off(by_cell: dict[str, dict[str, int]]) -> None:
+    """D56: the answers that were cut off even after their re-ask, per cell, with the caveat that goes with them."""
+    if not by_cell:
+        return
+    print("\nanswers cut off at the output cap even after their one re-ask (scored on the partial text, marked truncated):")
+    for cell, c in by_cell.items():
+        print("  %-40s %3d of %d scored answers" % (cell, c["cut_off"], c["answers_scored"]))
+    print("  caveat: a cut-off answer is scored on the text it has, so that cell's scores may be lower than complete answers would earn.")
+
+
 def print_summary(result: dict[str, Any], stats: dict[str, Any], skipped: dict[str, int], *, dry: bool) -> None:
     print("\n%-40s %7s %-26s %-26s %5s %5s %8s" % ("cell", "answers", "Test 1 (equal weights)", "Test 2 (Daniel's weights)", "rank1", "rank2", "missing"))
     fmt = lambda t: ("%.1f [%.1f, %.1f]" % (t["index"], *t["interval_95"]) if t.get("interval_95") else "%.1f" % t["index"]) if t.get("index") is not None else "-"   # noqa: E731
@@ -300,6 +324,7 @@ def print_summary(result: dict[str, Any], stats: dict[str, Any], skipped: dict[s
         print("rank changes Test 1 -> Test 2: %s" % json.dumps(result["rank_changes_test1_to_test2"]))
     print_views(result)
     print_flags(stats.get("flags_by_cell") or {})
+    print_cut_off(stats.get("answers_cut_off_by_cell") or {})
     print("\njudge: %d calls (%d asks, %d re-asked), %d not ok, %d quote problem(s), %d schema problem(s), %d flipped verdict(s) between passes, $%.2f%s" % (
         stats["judge_calls"], stats.get("judge_asks", stats["judge_calls"]), stats.get("judge_calls_re_asked", 0), stats["judge_calls_not_ok"],
         stats["quote_problems"], stats["schema_problems"], stats["flipped_verdicts_between_passes"], stats["judge_cost_usd"], " (DRY RUN: synthetic)" if dry else ""))
@@ -374,10 +399,11 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     keep = {c.strip() for c in args.only_cells.split(",")} if args.only_cells else None
     latest = {rec["trace_id"]: rec for rec in latest_rows(answers, keep)}      # a re-run of an answer: the last line wins
+    cut_for_good = answer_store.cut_off_for_good(answers)                      # D56: cut off even after the one re-ask: counts as the answer
     skipped: dict[str, int] = {}
     todo_all = []
     for rec in latest.values():
-        if rec.get("status") != "ok" or not str(rec.get("answer_text") or "").strip():
+        if (rec.get("status") != "ok" and not (rec.get("status") == "truncated" and rec.get("trace_id") in cut_for_good)) or not str(rec.get("answer_text") or "").strip():
             skipped[str(rec.get("status"))] = skipped.get(str(rec.get("status")), 0) + 1
         elif str(rec.get("question_id")) not in questions:
             sys.stderr.write("STOPPED: an answer is for question %r, which the questions file does not have.\n" % rec.get("question_id"))

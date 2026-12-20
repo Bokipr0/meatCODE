@@ -347,6 +347,8 @@ def answer_row(rec: dict[str, Any], *, lane: str = "", question: str = "", at: s
     usage, cost = rec.get("usage") or {}, rec.get("cost_usd") or {}
     flags = ["LEAK %s" % (f if isinstance(f, str) else json.dumps(f, sort_keys=True)) for f in (rec.get("leak_flags") or [])]
     flags += [str(n) for n in (rec.get("notes") or [])] + ["ERROR %s" % e for e in (rec.get("errors") or [])]
+    if rec.get("status") == "truncated":                 # D56: a cut-off answer is asked once more; if it is cut off again it counts, scored on its partial text
+        flags.append("CUT OFF at the output cap (asked %s time(s))" % (rec.get("asks") or 1))
     billed = rec.get("search_count_billed")
     row = [at, lane, rec.get("cell_id", ""), rec.get("question_id", ""), rec.get("repetition", ""), rec.get("status", ""), question,
            model_note.body(text), model_note.note_of(text) or "", len(sources), listing, queries,
@@ -434,7 +436,7 @@ class LaneBoard:
         d = self.lanes.setdefault(lane, {"planned": 0, "ok": 0, "failed": 0, "secs": 0.0, "cost": 0.0, "last": "", "state": "waiting"})
         if pass_no > 1:
             d["failed"] = max(0, d["failed"] - 1)                  # the second try replaces the first failure
-        d["ok" if status in ("ok", "refusal") else "failed"] += 1
+        d["ok" if status in ("ok", "refusal") or (status == "truncated" and pass_no > 1) else "failed"] += 1      # D56: cut off after its re-ask counts as the answer
         d["secs"] += float(wall_s or 0.0)
         d["cost"] += float(cost or 0.0)
         d["last"], d["state"], self.dirty = at, "running", True
