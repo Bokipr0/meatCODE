@@ -37,6 +37,7 @@ import re
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -625,6 +626,39 @@ def smoke(client: DeepInfraClient, config: JudgeConfig, out_dir: Path, *, sleep:
             "attempts": rec.attempts, "latency_s": rec.latency_s, "usage": rec.usage, "cost_usd_estimate": rec.cost_usd,
             "cost_usd_reported": rec.reported_cost_usd, "schema_problems": rec.schema_problems, "quote_problems": rec.quote_problems,
             "errors": rec.errors, "config_sha256": rec.config_sha256[:16]}
+
+
+PARALLEL_WORKERS = 32          # D56 (Lior, 20 Dec): the host check tries this many judge calls at the same time; the run's default stays at 16 workers
+
+
+def parallel_check(client: DeepInfraClient, config: JudgeConfig, out_dir: Path, *, workers: int = PARALLEL_WORKERS,
+                   sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
+    """D56: `workers` copies of the tiny smoke request at the same moment (each a few hundred tokens, so the whole test costs a few cents at most). Does the host
+    answer them all in the pinned form, how many HTTP 429 does it send, how long does a call take under that load? Numbers only. `clean` is True when every
+    call came back ok in the requested JSON form with no 429; only then does the plan say that the worker maximum could be raised."""
+    judge = Judge(client, config, out_dir / "raw", sleep=sleep)
+    system, user = keypoint_prompt(SMOKE_ANSWER, SMOKE_POINTS)
+
+    def one(i: int) -> "JudgeRecord":
+        return judge.call(run_id="smoke-parallel", answer_trace_id="parallel-%02d" % i, recipe="example-keypoints", pass_no=1,
+                          system=system, user=user, schema=KEYPOINT_SCHEMA, answer_text=SMOKE_ANSWER)
+
+    t0 = time.monotonic()
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        recs = list(pool.map(one, range(workers)))
+    wall = round(time.monotonic() - t0, 2)
+    lat = sorted(float(r.latency_s or 0.0) for r in recs)
+    ok = sum(1 for r in recs if r.status == "ok")
+    n429 = sum(1 for r in recs for e in (r.errors or []) if "429" in str(e))
+    models: dict[str, int] = {}
+    for r in recs:
+        models[r.model_returned or ""] = models.get(r.model_returned or "", 0) + 1
+    strict = not any(r.schema_problems for r in recs)
+    return {"workers": workers, "calls": len(recs), "ok": ok, "not_ok": len(recs) - ok, "http_429": n429, "calls_that_needed_a_retry": sum(1 for r in recs if (r.attempts or 1) > 1),
+            "strict_json_ok": strict, "wall_s": wall, "latency_s_mean": round(sum(lat) / len(lat), 2) if lat else None,
+            "latency_s_median": round(lat[len(lat) // 2], 2) if lat else None, "latency_s_max": round(lat[-1], 2) if lat else None,
+            "cost_usd": round(sum(r.spent_usd() for r in recs), 6),
+            "model_returned": dict(sorted(models.items())), "clean": ok == len(recs) and n429 == 0 and strict}
 
 
 def main(argv: Optional[list[str]] = None) -> int:

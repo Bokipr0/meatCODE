@@ -342,6 +342,16 @@ def judge_stage(live: bool, out_dir: Path, stack: contextlib.ExitStack) -> tuple
     checks.append(("effort honoured", PASS if res["honoured"] else WARN, res["verdict"]))
     cost = sum(float(res[k]["cost_usd_reported"] or res[k]["cost_usd_estimate"] or 0) for k in ("with_effort", "with_none"))
     host = host_check(res, cfg)
+    try:                                                              # D56 (Lior): 32 tiny calls at once; the run's default stays at 16 workers
+        par = judge_mod.parallel_check(client, cfg, out_dir / "judge" / "parallel", workers=judge_mod.PARALLEL_WORKERS, sleep=sleep)
+        host["parallel"] = par
+        checks.append(("host: %d calls at once" % par["workers"], PASS if par["clean"] else WARN,
+                       "%d of %d ok in the requested JSON form · %d HTTP 429 · %s s a call (median %s, longest %s) · %s s for all · %s calls needed a retry · cost %.4f USD" % (
+                           par["ok"], par["calls"], par["http_429"], par["latency_s_mean"], par["latency_s_median"], par["latency_s_max"], par["wall_s"],
+                           par["calls_that_needed_a_retry"], par["cost_usd"])))
+        cost += par["cost_usd"]
+    except Exception as exc:
+        checks.append(("host: %d calls at once" % judge_mod.PARALLEL_WORKERS, WARN, short("not run: %s: %s" % (type(exc).__name__, exc), 200)))
     checks.append(("host: seconds a call / HTTP 429", PASS if not host["http_429"] else WARN,
                    "%s s a call (%s) · %d HTTP 429 in %d calls · cached prompt tokens %s · no fallback host" % (
                        host["latency_s_mean"], " / ".join("%.1f" % x for x in host["latency_s"]), host["http_429"], host["calls"],
