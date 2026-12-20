@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:54 UTC · Claude (Sonnet 5.5, advisory) · reference tests · earlier 2026-12-19 23:45 UTC: NEW: tests for benchmark/scoring.py (weights table, per-answer index, Test 1 and Test 2, summaries, bootstrap, no gate, check command); synthetic weights only
+# Last updated: 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · a per-question parameter (ST-S6) is counted once per (question, cell) · earlier 2026-12-19 23:54 UTC · Claude (Sonnet 5.5, advisory) · reference tests · earlier 2026-12-19 23:45 UTC: NEW: tests for benchmark/scoring.py (weights table, per-answer index, Test 1 and Test 2, summaries, bootstrap, no gate, check command); synthetic weights only
 """Run:  /usr/local/bin/python3 benchmark/tests/test_scoring.py   (from anywhere)"""
 import contextlib
 import io
@@ -235,6 +235,23 @@ class SummaryTests(unittest.TestCase):
         self.assertTrue(lo < a["index"] < hi, (lo, a["index"], hi))
         same = [row("k", "q1", r, P1=70, P2=70, P3=70, P4=70) for r in (1, 2, 3)]
         self.assertEqual(summarise(same, TABLE, QTYPES, rules=["rule_x"], bootstrap=200)["cells"]["k"]["test2"]["interval_95"], [70.0, 70.0])
+
+
+class PerQuestionParameterTests(unittest.TestCase):
+    def test_a_per_question_parameter_is_in_the_index_of_every_repetition_but_counted_once_in_the_table(self):
+        data = {"version": "t", "types": ["AA"], "params": [{"id": "P1", "tab": "x", "weights": {"AA": 1}}, {"id": "ST-S6", "tab": "x", "weights": {"AA": 1}}]}
+        rows = [row("c", "q1", r, P1=float(r * 10), **{"ST-S6": 90.0}) for r in (1, 2, 3)]
+        res = summarise(rows, table_from_dict(data), {"q1": ("AA", None)}, bootstrap=10)
+        params = res["cells"]["c"]["parameters"]
+        self.assertEqual((params["P1"]["scored"], params["ST-S6"]["scored"]), (3, 1))
+        self.assertEqual(params["ST-S6"]["mean"], 90.0)
+        self.assertAlmostEqual(res["cells"]["c"]["test2"]["index"], (20.0 + 90.0) / 2)                     # every answer's index still has it
+
+    def test_two_questions_count_twice(self):
+        data = {"version": "t", "types": ["AA"], "params": [{"id": "ST-S6", "tab": "x", "weights": {"AA": 1}}]}
+        rows = [row("c", q, r, **{"ST-S6": 50.0}) for q in ("q1", "q2") for r in (1, 2)]
+        res = summarise(rows, table_from_dict(data), {"q1": ("AA", None), "q2": ("AA", None)}, bootstrap=10)
+        self.assertEqual(res["cells"]["c"]["parameters"]["ST-S6"]["scored"], 2)
 
 
 class CheckCommandTests(unittest.TestCase):

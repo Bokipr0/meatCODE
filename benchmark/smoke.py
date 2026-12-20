@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: the smoke test Lior asked for before the full run: ONE question on EVERY adapter (Anthropic, OpenAI, Google, the three MeatCODE Oracle cells), then the judge (DeepInfra, effort comparison) and, with --score, the recipes on one real answer
+# Last updated: 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · new check `citation form`: are the citations also IN the text the judge and the code recipes read? · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: the smoke test Lior asked for before the full run: ONE question on EVERY adapter (Anthropic, OpenAI, Google, the three MeatCODE Oracle cells), then the judge (DeepInfra, effort comparison) and, with --score, the recipes on one real answer
 """Smoke test before the full run (Lior, 20 Dec 2026): ONE question on EVERY adapter.
 
     python3 -m benchmark.smoke                                    # dry run: fake servers, no key, no network, no cost
@@ -131,6 +131,12 @@ def check_record(rec: dict[str, Any], cell: Any) -> list[Check]:
     add("sources", PASS if n_src else WARN, "%d source(s)" % n_src)
     if not mine:
         add("citations", PASS if n_cit else WARN, "%d citation(s)" % n_cit)
+    inline = len(recipes.citations_in(rec.get("answer_text") or ""))
+    if n_cit and not inline:
+        add("citation form", WARN, "%d structured citation(s) but no marker or link in the text: the judge and the code recipes (ST-B4, QL-S1) read only the text, "
+                                   "so decide how citations are shown to them before scoring" % n_cit)
+    else:
+        add("citation form", PASS, "%d in the text, %d structured" % (inline, n_cit))
     if mine and cell.kind != "graph":
         corpus = (rec.get("settings") or {}).get("corpus")
         if not isinstance(corpus, dict):

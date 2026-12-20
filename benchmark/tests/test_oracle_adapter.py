@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · M3 tests: corpus report stored and checked (pool, counts, manifest pin, drift, missing), no_list answers 503 · earlier 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · effort/cap verification tests · earlier 2026-12-19 22:53 UTC: repetition tests (D33) · earlier 22:34 UTC: tests for the runner-side adapter of the MeatCODE Oracle cells (benchmark/oracle_adapter.py); a fake local Oracle (benchmark/fakes.py), no network, no cost
+# Last updated: 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · source_ids_in_order is kept for the scorer · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · M3 tests: corpus report stored and checked (pool, counts, manifest pin, drift, missing), no_list answers 503 · earlier 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · effort/cap verification tests · earlier 2026-12-19 22:53 UTC: repetition tests (D33) · earlier 22:34 UTC: tests for the runner-side adapter of the MeatCODE Oracle cells (benchmark/oracle_adapter.py); a fake local Oracle (benchmark/fakes.py), no network, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_oracle_adapter.py   (from anywhere)"""
 import contextlib
 import io
@@ -202,6 +202,13 @@ class FailureTests(Case):
         pin = json.loads(ad.pin_path.read_text(encoding="utf-8"))
         self.assertEqual((pin["manifest_sha256"], pin["papers"], pin["excluded_papers"]), (rec.settings["corpus"]["manifest_sha256"], 172, 61))
         self.assertEqual(set(pin), {"cell", "manifest_sha256", "papers", "excluded_papers", "first_trace_id"})   # hashes and counts only
+
+    def test_the_source_ids_are_kept_in_the_order_of_the_sources(self):
+        rec = self.ask(self.adapter(self.serve(), "classic-full"))
+        self.assertEqual(rec.settings["source_ids_in_order"], [101, 102])
+        self.assertEqual(len(rec.sources), len(rec.settings["source_ids_in_order"]))
+        graph = self.ask(self.adapter(self.serve(), "graph"))
+        self.assertEqual(len(graph.settings["source_ids_in_order"]), len(graph.sources))
 
     def test_the_full_cell_records_its_pool_and_the_graph_has_none_to_check(self):
         rec = self.ask(self.adapter(self.serve(), "classic-full"))

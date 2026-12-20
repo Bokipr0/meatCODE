@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
+# Last updated: 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · tests for the citation-form check · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_smoke.py   (from anywhere)"""
 import contextlib
 import io
@@ -39,7 +39,7 @@ class Case(unittest.TestCase):
 
     def rec(self, **kw):
         path, digest = self.raw()
-        base = {"status": "ok", "answer_text": "x" * 300, "model_requested": "claude-sonnet-5-5", "model_returned": "claude-sonnet-5-5",
+        base = {"status": "ok", "answer_text": "x" * 300 + " [1]", "model_requested": "claude-sonnet-5-5", "model_returned": "claude-sonnet-5-5",
                 "usage": {"input_tokens": 10}, "cost_usd": {"total": 0.1}, "raw_paths": [path], "raw_sha256": [digest], "leak_flags": [],
                 "search_count_logged": 3, "search_count_billed": 3, "sources": [{"url": "u"}], "citations": [{"url": "u"}], "errors": [], "notes": [],
                 "settings": {}, "stop_reason": "end_turn"}
@@ -92,6 +92,13 @@ class CheckRecordTests(Case):
         lv = self.levels(self.rec(search_count_billed=5))
         self.assertEqual(lv["search count"][0], smoke.WARN)
         self.assertIn("logged 3, billed 5", lv["search count"][1])
+
+    def test_citations_that_are_only_structured_are_not_in_the_text_the_judge_reads(self):
+        lv = self.levels(self.rec(answer_text="x" * 300))
+        self.assertEqual(lv["citation form"][0], smoke.WARN)
+        self.assertIn("1 structured citation(s) but no marker or link", lv["citation form"][1])
+        self.assertEqual(self.levels(self.rec(answer_text="x" * 300 + " see [example](https://example.org/a)"))["citation form"][0], smoke.PASS)
+        self.assertEqual(self.levels(self.rec(answer_text="x" * 300, citations=[]))["citation form"][0], smoke.PASS)    # nothing structured to lose
 
     def test_sources_and_citations(self):
         lv = self.levels(self.rec(sources=[], citations=[]))
