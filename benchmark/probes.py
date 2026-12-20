@@ -557,7 +557,7 @@ def _compact_agreement(a: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
     """The agreement of the ok readings of one recipe run (recipes.pass_agreement), cut to the numbers the report adds up."""
     if not a:
         return None
-    return {"passes": int(a.get("passes") or 0), "units_all": int(a.get("units_in_all") or 0), "flipped": len(a.get("flipped") or []),
+    return {"readings": int(a.get("passes") or 0), "units_all": int(a.get("units_in_all") or 0), "flipped": len(a.get("flipped") or []),
             "all_agree": int(a.get("all_agree") or 0), "majority": int(a.get("majority") or 0), "no_majority": int(a.get("no_majority") or 0),
             "one_only": len(a.get("missing") or []), "score_difference": a.get("score_spread")}
 
@@ -908,7 +908,7 @@ def compare_reports(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
         raise ProbeError("the two reports were not made with the same plan (defect types and padding).")
     sa, sb = judge_summary(a), judge_summary(b)
     return {"same_sample": True, "answers": len(ids(a)), "numbers_are_meaningful": a.get("mode") == "live" and b.get("mode") == "live", "judges": [sa, sb],
-            "how_to_read": "Side by side numbers on the same answers. They are not a verdict: nothing here picks a judge (D35: no gate)."}
+            "how_to_read": "Side by side numbers on the same answers. They are not a verdict: nothing here picks a judge."}
 
 
 COMPARE_ROWS = (("judge checkpoint", "model", None), ("answers done", "answers_done", None),

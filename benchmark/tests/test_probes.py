@@ -732,7 +732,7 @@ class ArithmeticTests(unittest.TestCase):
         self.assertIsNone(self.rep(rows, P.Plan(defects=(), padding=False))["bias_probes"]["order"]["paragraph_swap"])
 
     def test_reading_numbers_are_gathered_from_every_run_of_the_probes(self):
-        ag = lambda units, flipped, one, diff, maj=0, none=0: {"passes": 3, "units_all": units, "flipped": flipped, "one_only": one, "score_difference": diff,
+        ag = lambda units, flipped, one, diff, maj=0, none=0: {"readings": 3, "units_all": units, "flipped": flipped, "one_only": one, "score_difference": diff,
                                                               "all_agree": units - flipped, "majority": maj, "no_majority": none}
         rows = [{"trace_id": "a", "baseline": {"QL-S1": E(50.0, agreement=ag(4, 1, 0, 25.0, 1)), "ST-S1": E(60.0, agreement=ag(3, 0, 1, 0.0)), "ST-B4": E(100.0)},
                  "variants": {"padding": {"applied": True, "change": change(), "scores": {"QL-S1": E(50.0, agreement=ag(4, 2, 0, 50.0, 1, 1))}}}}]
@@ -763,7 +763,8 @@ class ArithmeticTests(unittest.TestCase):
                                 "schema_problems": 2, "judge_cost_usd": 0.5}
         b = dict(r(10, 0), trace_id="b")
         rep = self.rep([r(4, 4), r(10, 1), b], P.Plan(defects=(), padding=False))             # the last line of "a" wins
-        self.assertEqual(rep["judge"], {"calls": 20, "calls_not_ok": 1, "recipe_runs_without_a_reply": 0, "quote_problems": 2, "schema_problems": 4, "cost_usd": 1.0})
+        self.assertEqual(rep["judge"], {"model": None, "calls": 20, "asks": 20, "calls_not_ok": 1, "seconds_total": 0.0, "mean_seconds_per_call": None,
+                                        "recipe_runs_without_a_reply": 0, "quote_problems": 2, "schema_problems": 4, "cost_usd": 1.0})
         self.assertEqual(rep["sample"]["n_done"], 2)
 
     def test_the_estimate_counts_three_calls_per_recipe_that_can_run(self):
