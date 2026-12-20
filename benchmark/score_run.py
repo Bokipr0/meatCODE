@@ -31,7 +31,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
-from . import judge as judge_mod, recipes, scoring
+from . import judge as judge_mod, recipes, references as refs_mod, scoring
 from .fakes import FakeDeepInfraServer, schema_reply
 
 DEFAULT_RULES = ("reading_line", "paraphrase_only")      # D38: the shared prompt states both
@@ -84,22 +84,40 @@ def passage_text(source: dict[str, Any]) -> str:
     return "\n\n".join(p.strip() for p in passages if isinstance(p, str) and p.strip())
 
 
-def inputs_for(rec: dict[str, Any], question: dict[str, Any], qtype: str, persona: str, banned: tuple[str, ...], source_texts: bool = False) -> recipes.AnswerInputs:
+def inputs_for(rec: dict[str, Any], question: dict[str, Any], qtype: str, persona: str, banned: tuple[str, ...], source_texts: bool = False,
+               reference_kwargs: Optional[dict[str, Any]] = None) -> recipes.AnswerInputs:
+    """`reference_kwargs`: the frozen references of this question (references.load_references(...).kwargs: pool, persona_flags, parts, must_not_include)."""
     return recipes.AnswerInputs(question=str(question["text"]), answer=str(rec.get("answer_text") or ""), qtype=qtype, sources=source_views(rec, source_texts),
-                                persona=persona, banned_labels=banned, trace_id=str(rec.get("trace_id") or ""))
+                                persona=persona, banned_labels=banned, trace_id=str(rec.get("trace_id") or ""), **(reference_kwargs or {}))
 
 
 def judge_cost(records: Iterable[Any]) -> float:
     return round(sum(float(r.reported_cost_usd or r.cost_usd or 0.0) for r in records), 6)
 
 
+def load_all_references(ref_dir: Path, questions: dict[str, dict[str, Any]], persona: str, must_not_path: Optional[Path]
+                        ) -> tuple[dict[str, refs_mod.Loaded], list[str], dict[str, Any]]:
+    """The frozen references of every question (verified: hash, the question and the persona they were made for) -> ({question id: Loaded}, the kinds
+    of reference that exist for the run, {question id: hashes} for the results file). `type_tag` needs no file and always exists. Raises
+    ReferenceFileError (the caller stops: a reference made for another question or text must never be used quietly)."""
+    must_not, mni_sha = refs_mod.load_must_not_include(must_not_path) if must_not_path else (None, "")
+    loaded = {qid: refs_mod.load_references(ref_dir, qid, str(q["text"]), persona=persona, must_not_include=must_not, must_not_include_sha256=mni_sha)
+              for qid, q in questions.items()}
+    kinds = ["type_tag"]
+    for kind in (refs_mod.KIND_POOL, refs_mod.KIND_PERSONA, "must_not_include"):
+        if any(kind not in l.missing for l in loaded.values()):
+            kinds.append(kind)
+    return loaded, kinds, {qid: l.hashes for qid, l in loaded.items()}
+
+
 # ------------------------------------------------------------------------------------------------------------------------ one unit
-def score_one(judge: judge_mod.Judge, rec: dict[str, Any], inp: recipes.AnswerInputs, qtype: str, run_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def score_one(judge: judge_mod.Judge, rec: dict[str, Any], inp: recipes.AnswerInputs, qtype: str, run_id: str,
+              include_references: bool = False) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """-> (the scores.jsonl row, the judge.jsonl rows). An exception inside a recipe becomes an `error` row, never a crash of the pool."""
     base = {"run_id": run_id, "trace_id": rec.get("trace_id"), "cell": rec.get("cell_id"), "question_id": rec.get("question_id"),
             "repetition": rec.get("repetition", 1), "qtype": qtype}
     try:
-        res = recipes.score_answer(judge, inp, run_id=run_id)
+        res = recipes.score_answer(judge, inp, run_id=run_id, include_references=include_references)
     except Exception as exc:
         return {**base, "error": "%s: %s" % (type(exc).__name__, str(exc)[:200])}, []
     records = [j for r in res.results for j in r.judge_records]
@@ -208,7 +226,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--system-file", help="persona prompt text file (private); some recipes grade the answer against it")
     ap.add_argument("--banned-labels", help="private text file, one banned label per line")
     ap.add_argument("--rules", default=",".join(DEFAULT_RULES), help="prompt rules that were really in the prompt (default: the two of the shared prompt, D38)")
-    ap.add_argument("--references", default="none", help="kinds of reference that exist: none | a comma list (default none: a keyless run)")
+    ap.add_argument("--references", default="none", help="kinds of reference that exist: none | a comma list (default none: a keyless run; with --references-dir the kinds are read from the frozen files)")
+    ap.add_argument("--references-dir", help="folder of frozen references (python3 -m benchmark.references ...): pooled key points, persona flags, question lists")
+    ap.add_argument("--must-not-include", help="private JSON {question id: [entries]} for QN-B3")
     ap.add_argument("--source-texts", action="store_true", help="OFF by default (D40): give the judge the stored excerpts of the classic MeatCODE cells as source text")
     ap.add_argument("--out", help="output folder (default <run>/scoring)")
     ap.add_argument("--run-id", help="default: the run id found in the answers")
@@ -242,7 +262,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         run_id = args.run_id or str(answers[0].get("run_id") or "run")
         rules = [s for s in args.rules.split(",") if s.strip()]
         references = [] if args.references.strip().lower() == "none" else [s.strip() for s in args.references.split(",") if s.strip()]
-    except (OSError, ValueError, KeyError, scoring.ScoringError) as exc:
+        ref_loaded: dict[str, refs_mod.Loaded] = {}
+        ref_hashes: dict[str, Any] = {}
+        if args.references_dir:
+            ref_loaded, references, ref_hashes = load_all_references(Path(args.references_dir), questions, persona,
+                                                                     Path(args.must_not_include) if args.must_not_include else None)
+        elif args.must_not_include:
+            raise ValueError("--must-not-include needs --references-dir")
+    except (OSError, ValueError, KeyError, scoring.ScoringError, refs_mod.ReferenceFileError) as exc:
         sys.stderr.write("STOPPED: %s\n" % exc)
         return 2
 
@@ -305,8 +332,11 @@ def main(argv: Optional[list[str]] = None) -> int:
                 return float(row.get("judge_cost_usd") or 0.0)
             return handle
 
-        tasks = [(lambda rec=rec: score_one(judge, rec, inputs_for(rec, questions[str(rec["question_id"])], types[str(rec["question_id"])][0], persona, banned, args.source_texts),
-                                            types[str(rec["question_id"])][0], run_id)) for rec in todo]
+        with_refs = bool(references)
+        kw_of = lambda qid: ref_loaded[qid].kwargs if qid in ref_loaded else None   # noqa: E731
+        tasks = [(lambda rec=rec: score_one(judge, rec, inputs_for(rec, questions[str(rec["question_id"])], types[str(rec["question_id"])][0], persona, banned,
+                                                                   args.source_texts, kw_of(str(rec["question_id"]))),
+                                            types[str(rec["question_id"])][0], run_id, with_refs)) for rec in todo]
         spent, stopped = pool_run(tasks, args.workers, max_cost, writer(scores_path))
         if not stopped and group_todo:
             gtasks = [(lambda k=k, v=v: score_group(judge, k[1], k[0], str(questions[k[1]]["text"]),
@@ -332,7 +362,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print("scored %d answer(s)%s; no index computed (give --weights)" % (stats["answers_scored"], "" if table is None else " (no scored answers)"))
     (out_dir / "results.json").write_text(json.dumps({"run_id": run_id, "mode": "live" if args.live else "dry", "summary": result, "stats": stats,
                                                       "skipped_by_status": skipped, "stopped_by_cap": stopped, "judge_spend_usd_this_call": spent,
-                                                      "rules": rules, "references": references}, indent=1, default=str), encoding="utf-8")
+                                                      "rules": rules, "references": references, "reference_hashes": ref_hashes}, indent=1, default=str), encoding="utf-8")
     return 1 if stopped else 0
 
 
