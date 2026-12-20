@@ -549,6 +549,37 @@ class MeasuredCostTests(Case):
         self.assertIn("answers spend cap if live: $9.50 (set by --answers-max-cost)", out)
         self.assertIn("0 of 2 cells at a real cost, 2 on assumed sizes", out)
 
+    GEMINI = "models:google:gemini-4-carbon:high"
+
+    def test_a_cut_off_smoke_answer_still_counts_for_cost_time_and_queries_and_the_plan_says_lower_bound(self):         # D55 (advisory): the plan priced it as assumed and left its queries out
+        path = self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok", "latency_s": 9.0, "searches": 0}),
+                            (self.GEMINI, {"cost_usd": 1.4, "status": "truncated", "latency_s": 360.0, "searches": 66})])
+        m = full_run.load_measured(str(path))
+        self.assertEqual((m.cells[self.GEMINI], m.truncated_cells, m.google_searches[self.GEMINI]), (1.4, [self.GEMINI], 66))
+        rc, out, _ = run(self.args("plan", "--cells", "sonnet-5-5:low,gemini-4-carbon:high", "--latency-from", str(path)))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("the smoke test's real cost, but its answer was CUT OFF: a lower bound", out)
+        self.assertIn("2 of 2 cells at a real cost, 0 on assumed sizes", out)
+        self.assertIn("LOWER BOUNDS): gemini-4-carbon:high", out)
+        self.assertNotIn("not measured", out)
+        est = full_run.estimates(full_run.Setup(full_run.build_parser().parse_args(self.args("plan", "--cells", "sonnet-5-5:low,gemini-4-carbon:high", "--latency-from", str(path)))).cells,
+                                 1, 15, "deepseek-ai/DeepSeek-V4.1-Flash-1214", measured=m)
+        self.assertAlmostEqual(est["by_cell_usd"][self.GEMINI], 1.4 * 15)
+        self.assertEqual(est["google"]["queries"], 66 * 15)
+
+    def test_a_failed_smoke_answer_is_still_not_counted(self):
+        path = self.report([(self.GEMINI, {"cost_usd": 1.4, "status": "failed", "searches": 66})])
+        m = full_run.load_measured(str(path))
+        self.assertEqual((m.cells, m.truncated_cells, m.google_searches), ({}, [], {}))
+
+    def test_the_smoke_runs_folder_is_accepted_and_a_missing_file_is_explained(self):                                  # D55 (advisory): IsADirectoryError
+        self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok", "latency_s": 9.0})])
+        self.assertIn(self.SONNET, full_run.load_measured(str(self.d)).cells)
+        self.assertEqual(full_run.load_latencies(str(self.d))[0], {self.SONNET: 9.0})
+        gone = full_run.load_measured(str(self.d / "nowhere"))
+        self.assertIn("give the smoke_report.json file or the smoke run's folder", gone.source)
+        self.assertNotIn("IsADirectoryError", full_run.load_measured(str(self.d / "empty_folder")).source)
+
     def test_nothing_measured_is_said_in_words(self):
         self.assertEqual(full_run.load_measured("none").source, "assumed (no measurement)")
         bad = self.d / "bad.json"

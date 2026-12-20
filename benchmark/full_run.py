@@ -583,7 +583,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--answers-max-cost", type=float, default=None, help="USD cap of the answers stage (default live: 1.5 x the plan's estimate): no lane starts "
                     "a new answer once it is reached")
     ap.add_argument("--latency-from", "--measured-from", dest="latency_from", default="auto",
-                    help="where the plan takes each cell's latency AND real cost from (D50): auto (the newest live smoke report), none, or a smoke_report.json")
+                    help="where the plan takes each cell's latency, real cost and Google queries from (D50): auto (the newest live smoke report), none, a smoke_report.json, or the smoke run's folder")
     ap.add_argument("--time-limit-min", type=int, default=120, help="the plan says whether the answers stage fits this many minutes (Lior's limit: 120)")
     ap.add_argument("--rules", default=",".join(score_run.DEFAULT_RULES))
     ap.add_argument("--no-references", action="store_true", help="skip the references (pooled key points, persona flags, question lists): the keyless core only")
