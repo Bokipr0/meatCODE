@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:41 UTC · Claude (Sonnet 5.5, advisory) · default judge model is DeepSeek V4.1 Flash 1214 (decided 20 Dec) · earlier 2026-12-19 23:18 UTC: smoke --compare-effort (reasoning tokens at the chosen effort vs none), temperature-may-be-ignored note · earlier 2026-12-19 22:56 UTC: NEW: the DeepSeek judge through DeepInfra (client, verdict record, schema and quote checks, two passes with the item order swapped, smoke test); no scoring recipes yet; stdlib only
+# Last updated: 2026-12-20 16:50 UTC · Claude (Sonnet 5.5, advisory 2) · D50 (Lior): max_tokens 12,000 -> 24,000 (QL-S1 pass 2 spent all 12,000 on reasoning and gave no verdict) · earlier 2026-12-19 23:41 UTC · Claude (Sonnet 5.5, advisory) · default judge model is DeepSeek V4.1 Flash 1214 (decided 20 Dec) · earlier 2026-12-19 23:18 UTC: smoke --compare-effort (reasoning tokens at the chosen effort vs none), temperature-may-be-ignored note · earlier 2026-12-19 22:56 UTC: NEW: the DeepSeek judge through DeepInfra (client, verdict record, schema and quote checks, two passes with the item order swapped, smoke test); no scoring recipes yet; stdlib only
 """The judge: DeepSeek (open weights) called through DeepInfra's OpenAI-compatible API.
 
 Decisions: D18 (one judge outside the Claude family, no human, two passes per answer), D20 (DeepSeek), 19 Dec 2026 (Lior: "deepseek
@@ -70,7 +70,7 @@ class JudgeConfig:
     model: str = DEFAULT_MODEL
     reasoning_effort: str = "high"          # "none" switches the reasoning trace off
     temperature: float = 0.0                # a reasoning model may ignore it; the sent value is still recorded
-    max_tokens: int = 12000                 # reasoning and the JSON together
+    max_tokens: int = 24000                 # reasoning and the JSON together (D50: was 12,000; one QL-S1 call used all of them on reasoning and returned no verdict)
     structured: str = "json_schema"         # "json_schema" (strict) or "json_object"; the smoke test shows which one the model accepts
     seed: Optional[int] = None
     timeout_s: float = 420.0
