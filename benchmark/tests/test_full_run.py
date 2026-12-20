@@ -146,9 +146,15 @@ class PlanTests(Case):
         s = full_run.Setup(ns)
         est = full_run.estimates(s.cells, 2, 2, s.judge_model)
         self.assertEqual(est["answers"], 8)
-        self.assertAlmostEqual(est["total_usd"], est["answers_usd"] + est["judge_usd"] + est["references_usd"], delta=0.02)
-        self.assertAlmostEqual(est["references_usd"], full_run.REFERENCES_ASSUMED_CALLS * (4000 * 0.20 + 1500 * 0.60) / 1e6, delta=0.01)
-        self.assertGreater(est["references_usd"], 0.1)
+        self.assertAlmostEqual(est["total_usd"], est["answers_usd"] + est["judge_usd"], delta=0.02)
+        self.assertEqual(est["references_usd"], 0.0)                                       # the keyless core builds no references
+        per_call = (4000 * 0.20 + 1500 * 0.60) / 1e6
+        with_refs = full_run.estimates(s.cells, 2, 2, s.judge_model, references=True)
+        self.assertEqual(full_run.judge_calls_per_answer(True), 30)
+        self.assertAlmostEqual(with_refs["judge_usd_per_answer_assumed"], 30 * per_call, places=3)
+        self.assertAlmostEqual(with_refs["references_usd"], full_run.REFERENCES_ASSUMED_CALLS * per_call, delta=0.01)
+        self.assertGreater(with_refs["references_usd"], 0.1)
+        self.assertAlmostEqual(with_refs["total_usd"], with_refs["answers_usd"] + with_refs["judge_usd"] + with_refs["references_usd"], delta=0.02)
         self.assertAlmostEqual(est["judge_usd"], est["judge_usd_per_answer_assumed"] * 8, delta=0.01)
         per = 23 * (4000 * 0.20 + 1500 * 0.60) / 1e6                                       # 23 calls at the judge's price per million tokens
         self.assertAlmostEqual(est["judge_usd_per_answer_assumed"], per, places=3)

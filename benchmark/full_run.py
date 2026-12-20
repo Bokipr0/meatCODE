@@ -46,7 +46,8 @@ DEFAULT_MUST_NOT = PRIVATE / "questions" / "trap_must_not_include_DRAFT.json"
 STAGES = ("plan", "preflight", "references", "answers", "check", "pool", "score", "probes", "report", "all")
 REFERENCES_ASSUMED_CALLS = 110       # question lists, persona flags and the pooled key points of 5 questions (the traps are skipped): an assumption
 # What the judge costs per answer is only an assumption until `smoke --score` has run on a real answer (it prints the real projection).
-JUDGE_ASSUMED = {"calls": 23, "tokens_in": 4000, "tokens_out": 1500}
+JUDGE_ASSUMED = {"calls": 23, "tokens_in": 4000, "tokens_out": 1500}      # per answer, the keyless core; the dry run on the real files made 22.7 calls per answer
+JUDGE_REFERENCE_CALLS_EXTRA = 7           # per answer, when the reference recipes run too (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3): the dry run made 30.0 in total
 
 
 def load_keys_file(path: Path, environ: Optional[dict[str, str]] = None) -> list[str]:
@@ -71,14 +72,19 @@ def read_questions(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def estimates(cells: list[Any], n_questions: int, repetitions: int, judge_model: str) -> dict[str, Any]:
-    """The plan's cost in dollars: answers by cell (run_pilot's assumed sizes) and the judge (assumed calls and tokens)."""
+def judge_calls_per_answer(references: bool) -> int:
+    return JUDGE_ASSUMED["calls"] + (JUDGE_REFERENCE_CALLS_EXTRA if references else 0)
+
+
+def estimates(cells: list[Any], n_questions: int, repetitions: int, judge_model: str, references: bool = False) -> dict[str, Any]:
+    """The plan's cost in dollars: answers by cell (run_pilot's assumed sizes) and the judge (assumed calls and tokens). `references`: the reference recipes
+    and the building of the references are part of the run (more calls per answer, plus the references' own calls)."""
     per_cell = {c.cell: run_pilot.estimate(c) * n_questions * repetitions for c in cells}
     answers = n_questions * repetitions * len(cells)
     pin, pout, _ = judge_mod.PRICES.get(judge_model, (0.0, 0.0, 0.0))
-    per_answer = JUDGE_ASSUMED["calls"] * (JUDGE_ASSUMED["tokens_in"] * pin + JUDGE_ASSUMED["tokens_out"] * pout) / 1e6
     per_call = (JUDGE_ASSUMED["tokens_in"] * pin + JUDGE_ASSUMED["tokens_out"] * pout) / 1e6
-    refs = per_call * REFERENCES_ASSUMED_CALLS
+    per_answer = judge_calls_per_answer(references) * per_call
+    refs = per_call * REFERENCES_ASSUMED_CALLS if references else 0.0
     return {"answers": answers, "by_cell_usd": {k: round(v, 2) for k, v in per_cell.items()}, "answers_usd": round(sum(per_cell.values()), 2),
             "judge_usd_per_answer_assumed": round(per_answer, 4), "judge_usd": round(per_answer * answers, 2), "references_usd": round(refs, 2),
             "total_usd": round(sum(per_cell.values()) + per_answer * answers + refs, 2)}
@@ -118,7 +124,7 @@ class Setup:
 
 # ------------------------------------------------------------------------------------------------------------------------- stages
 def stage_plan(s: Setup) -> int:
-    est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model)
+    est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model, s.use_references)
     print("PLAN · run %s · %s · out %s" % (s.run_id, "LIVE" if s.live else "DRY (fakes, nothing is spent)", s.out))
     print("  %d cells x %d questions x %d repetitions = %d answers" % (len(s.cells), len(s.questions), s.repetitions, s.grid))
     print("  questions: %s" % ", ".join(str(q["id"]) for q in s.questions))
@@ -127,9 +133,9 @@ def stage_plan(s: Setup) -> int:
         print("    %-40s about $%.2f" % (c.cell, est["by_cell_usd"][c.cell]))
     print("  answers about $%.2f · judge about $%.2f (assumed %d calls and %d tokens in / %d out per answer at the judge's price; "
           "python3 -m benchmark.smoke --score prints the real projection)%s · total about $%.2f" % (
-              est["answers_usd"], est["judge_usd"], JUDGE_ASSUMED["calls"], JUDGE_ASSUMED["tokens_in"], JUDGE_ASSUMED["tokens_out"],
-              (" · references (key-point pool, persona flags, question lists) about $%.2f" % est["references_usd"]) if s.use_references else " · no references (--no-references: the keyless core only)",
-              est["total_usd"] if s.use_references else est["total_usd"] - est["references_usd"]))
+              est["answers_usd"], est["judge_usd"], judge_calls_per_answer(s.use_references), JUDGE_ASSUMED["tokens_in"], JUDGE_ASSUMED["tokens_out"],
+              (" · building the references (key-point pool, persona flags, question lists) about $%.2f" % est["references_usd"]) if s.use_references
+              else " · no references (--no-references: the keyless core only)", est["total_usd"]))
     print("  judge model %s · judge spend cap for the score stage: $%.2f" % (s.judge_model, s.args.max_cost))
     return 0
 
@@ -194,10 +200,9 @@ def stage_preflight(s: Setup) -> int:
             notes.append("no must-not-include file: QN-B3 reads unscorable on the trap questions (a missing reference is never a zero)")
     for n in notes:
         print("  note    " + n)
-    est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model)
+    est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model, s.use_references)
     print("  cost projection: answers about $%.2f + judge about $%.2f%s = about $%.2f for %d answers" % (
-        est["answers_usd"], est["judge_usd"], (" + references about $%.2f" % est["references_usd"]) if s.use_references else "",
-        est["total_usd"] if s.use_references else est["total_usd"] - est["references_usd"], s.grid))
+        est["answers_usd"], est["judge_usd"], (" + references about $%.2f" % est["references_usd"]) if s.use_references else "", est["total_usd"], s.grid))
     if problems:
         print("PREFLIGHT: %d problem(s)%s" % (len(problems), "" if s.live else " (not blocking in a dry run)"))
         for p in problems:
