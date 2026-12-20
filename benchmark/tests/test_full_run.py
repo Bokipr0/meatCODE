@@ -111,6 +111,22 @@ class SafetyTests(Case):
         self.assertEqual(len(names(run(self.args("preflight"), env={})[1])), 3)
         self.assertEqual(names(run(self.args("preflight", "--no-langfuse"), env={})[1]), [])
 
+    def test_the_sheet_choice_reaches_run_pilot(self):
+        for extra, want in (((), "auto"), (("--sheet", "off"), "off"), (("--sheet", "on"), "on")):
+            with mock.patch.object(run_pilot, "main", return_value=0) as pilot:
+                run(self.args("answers", *extra))
+            argv = pilot.call_args[0][0]
+            self.assertEqual(argv[argv.index("--sheet") + 1], want, extra)
+
+    def test_the_plan_says_whether_the_live_sheet_is_on(self):
+        said = lambda extra, env: [l.strip() for l in run(self.args("plan", *extra), env=dict(env, PATH=os.environ.get("PATH", "")))[1].splitlines()      # noqa: E731
+                                   if l.strip().startswith("live sheet")][0]
+        self.assertIn("not configured", said((), {}))
+        self.assertIn("a dry run does not write to it", said((), {"BENCHMARK_SHEET_ID": "x" * 30}))
+        self.assertIn("on: a row per answer", said(("--sheet", "on"), {"BENCHMARK_SHEET_ID": "x" * 30}))
+        self.assertIn("off (--sheet off)", said(("--sheet", "off"), {"BENCHMARK_SHEET_ID": "x" * 30}))
+        self.assertNotIn("x" * 30, said((), {"BENCHMARK_SHEET_ID": "x" * 30}))                                    # the id is never printed
+
     def test_bad_inputs_stop_with_exit_2(self):
         self.assertEqual(run(self.args("plan", "--repetitions", "0"))[0], 2)
         bad = self.d / "bad.jsonl"
