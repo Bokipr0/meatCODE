@@ -1,11 +1,12 @@
-# Last updated: 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
+# Last updated: 2026-12-20 15:30 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): a third tab `<run id>-scores`, filled once the score stage has finished (score_rows, sync_scores, push_scores; sync rebuilds it) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
 """The live Google Sheet (D46): every answer appears as a row within seconds of being delivered, a second tab shows each lane's progress.
+D47(b): a third tab shows the scores once the score stage has finished.
 
 The answers file of the run (`answers.jsonl`, see answer_store.py) stays the ONE record. The sheet is a view of it: it can be thrown away and
 rebuilt at any time with `python3 -m benchmark.sheet_sync sync <run folder>`. Whatever happens to the sheet (no network, a revoked key, a full
 quota) is reported once and never touches an answer: the lanes only put a row on a queue; one background thread sends it.
 
-What goes where (two tabs per run, named `<run id>-answers` and `<run id>-lanes`):
+What goes where (three tabs per run, named `<run id>-answers`, `<run id>-lanes` and `<run id>-scores`):
     answers   one row per delivered answer line: time, lane, cell, question id, repetition, status, the question text, the answer (without the
               model's own note), the model's note, the sources (title and address, cited ones marked *), the search queries, searches logged /
               billed, seconds, cost, tokens, flags, trace id. Cells are cut at 49,000 characters (the sheet's limit is 50,000); the full text
