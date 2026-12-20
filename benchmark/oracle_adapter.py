@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · OracleCell.max_tokens 16000; the report's effort and max_tokens are checked against the cell (mismatch fails the answer) · earlier 2026-12-19 22:34 UTC: NEW: runner-side adapter for the three MeatCODE Oracle cells (classic-full, classic-partial, graph) over the token-gated benchmark path (decisions D28 to D31); stdlib only
+# Last updated: 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · M3: the partial cell is live: report.corpus is stored in settings and checked (pool, 172 papers, 61 excluded, one manifest hash for the whole run, pinned in oracle_corpus_pin.json); the 501 note is gone · earlier 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · OracleCell.max_tokens 16000; the report's effort and max_tokens are checked against the cell (mismatch fails the answer) · earlier 2026-12-19 22:34 UTC: NEW: runner-side adapter for the three MeatCODE Oracle cells (classic-full, classic-partial, graph) over the token-gated benchmark path (decisions D28 to D31); stdlib only
 """Calls the MeatCODE Oracle running on the runner's own Mac and returns one AnswerRecord per answer.
 
 The server side is `server/oracle_benchmark.py` (patch `oracle-benchmark-path.patch`, started by
@@ -33,6 +33,10 @@ from .anthropic_adapter import PRICES_USD_PER_MTOK, cost_usd
 
 ARM = "meatcode"
 VENDOR = "meatcode"
+# D36 (20 Dec): the frozen list of run 1. The graph holds 233 papers; 172 are listed in the partial cell, 61 are held back until the rights check.
+# Change these two numbers only together with that decision.
+PARTIAL_PAPERS, PARTIAL_EXCLUDED = 172, 61
+CORPUS_PIN_FILE = "oracle_corpus_pin.json"
 KINDS = {"classic-full": "/api/ask", "classic-partial": "/api/ask", "graph": "/api/graph-oracle/ask"}
 DEFAULT_ENV_FILE = Path(__file__).resolve().parent / "private" / "run.env"
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -194,6 +198,7 @@ class OracleAdapter:
         cell.validate()
         self.client, self.cell, self.raw_dir = client, cell, Path(raw_dir)
         self._sleep, self._clock = sleep, clock
+        self.pin_path = self.raw_dir.parent / CORPUS_PIN_FILE    # beside the run's answers: a resumed run is checked against its own start
 
     def trace_id(self, run_id: str, question_id: str, repetition: int = 1) -> str:
         return trace_id_for(trace_seed(run_id, self.cell.cell, question_id, repetition))
@@ -376,6 +381,7 @@ class OracleAdapter:
             rec.errors.append(f"The server's calls used max_tokens {sorted(capped)}, but this cell needs {self.cell.max_tokens}.")
         if report.get("cell") != self.cell.kind:
             rec.errors.append("The report names a different cell than the one asked.")
+        self._check_corpus(rec, report)
         echo = report.get("echo") or {}
         if (echo.get("history_turns"), echo.get("memory"), echo.get("files"), echo.get("guided")) != (0, False, 0, False):
             rec.errors.append("The server's echo shows history, memory, files or a guided turn: this is not a blank session.")
@@ -391,6 +397,44 @@ class OracleAdapter:
         if in_event is not None and in_event != in_report:
             rec.notes.append("The sources event and the benchmark report list different source ids.")
 
+    def _check_corpus(self, rec: AnswerRecord, report: dict[str, Any]) -> None:
+        """M3: the classic cells say which pool they answered from. A wrong pool, other counts, or a manifest that changed during the run fails
+        the answer: the comparison between the two classic cells is only worth something if each one used exactly its own list."""
+        kind = self.cell.kind
+        if kind == "graph":
+            return
+        corpus = report.get("corpus")
+        if not isinstance(corpus, dict):
+            (rec.errors if kind == "classic-partial" else rec.notes).append(
+                "The server report does not show its corpus: the pool of this answer is unverified.")
+            return
+        rec.settings["corpus"] = corpus
+        if corpus.get("corpus_id") != kind:
+            rec.errors.append(f"The server answered from the pool {corpus.get('corpus_id')!r}, but this cell is {kind!r}.")
+            return
+        if kind != "classic-partial":
+            return
+        if (corpus.get("papers"), corpus.get("excluded_papers")) != (PARTIAL_PAPERS, PARTIAL_EXCLUDED):
+            rec.errors.append(f"The partial list has {corpus.get('papers')} papers and {corpus.get('excluded_papers')} excluded, "
+                              f"not {PARTIAL_PAPERS} and {PARTIAL_EXCLUDED}.")
+            return                                                 # a wrong list never becomes the pinned one
+        sha = str(corpus.get("manifest_sha256") or "")
+        if not re.fullmatch(r"[0-9a-f]{64}", sha):
+            rec.errors.append("The partial list's manifest hash is missing or not a sha256.")
+            return
+        try:
+            pinned = json.loads(self.pin_path.read_text(encoding="utf-8")) if self.pin_path.exists() else None
+        except (OSError, ValueError):
+            pinned = None
+        if pinned is None:
+            self.pin_path.parent.mkdir(parents=True, exist_ok=True)
+            self.pin_path.write_text(json.dumps({"cell": kind, "manifest_sha256": sha, "papers": corpus.get("papers"),
+                                                 "excluded_papers": corpus.get("excluded_papers"), "first_trace_id": rec.trace_id}, indent=1),
+                                     encoding="utf-8")
+        elif pinned.get("manifest_sha256") != sha:
+            rec.errors.append(f"The partial list's manifest hash ({sha[:16]}) differs from the one this run started with "
+                              f"({str(pinned.get('manifest_sha256'))[:16]}): the list changed during the run.")
+
     def _finish(self, rec: AnswerRecord, persona: str) -> None:
         if rec.errors:
             rec.status = "failed"
@@ -403,5 +447,3 @@ class OracleAdapter:
             rec.notes.append("Stopped at max_tokens: an infrastructure failure, not a quality result (6C.7).")
         rec.zero_search = False
         rec.search_count_logged = 0
-        if self.cell.kind == "classic-partial":
-            rec.notes.append("Partial-corpus cell: its corpus manifest is not applied yet (the server answers 501).")
