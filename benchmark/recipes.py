@@ -820,7 +820,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     print("\nRecipes that read a frozen reference (benchmark/references.py); not in the 22 above, run with include_references=True:")
     for r in refs:
         print("%-7s %-9s reference: %-17s AnswerInputs.%-17s %s" % (
-            r["param"], r["shape"], r["reference"], r["field"], "unscorable without it" if r["required"] else "optional: the judge finds the parts without it"))
+            r["param"], r["shape"], r["reference"], r["field"],
+            ("unscorable without it" if r["param"] != "QN-B3" else "unscorable on a trap without it (an answerable question is checked against its own sources)")
+            if r["required"] else "optional: the judge finds the parts without it"))
     print("%d need a reference (%s); a missing one is reported unscorable, never 0." % (
         sum(1 for r in refs if r["required"]), ", ".join(sorted({str(r["reference"]) for r in refs if r["required"]}))))
     return 0
