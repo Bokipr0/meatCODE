@@ -75,6 +75,7 @@ ANSWER_HEADER = ["delivered (UTC)", "lane", "cell", "question id", "rep", "statu
                  "flags", "trace id"]
 LANE_HEADER = ["lane", "planned", "answered", "failed", "left", "avg seconds", "cost USD", "last answer (UTC)", "state"]
 SCORE_HEADER = ["cell", "question id", "rep", "parameter", "score", "verdict", "why there is no score", "judge's note", "trace id"]
+JUDGE_COMPARISON_HEADER = ["measure", "judge A", "judge B"]      # D53: the Flash-versus-Pro table of smoke test 2 (numbers only), a display copy
 VERDICT_WORDS = {"scored": "scored", "na": "N/A (nothing to score)", "unscorable": "not scorable", "failed": "judge failed", "error": "error"}
 GROUP_REP = "all reps"                                   # the ST-S6 row of a question and cell covers every repetition
 
@@ -713,6 +714,51 @@ def sync_scores(client: SheetClient, run_dir: Path, scoring_dir: Optional[Path] 
     for chunk in chunks_by_size(items):
         client.append(tab, [row for _, row in chunk])
     return {"rows": len(items), "tab": tab}
+
+
+def sync_judge_comparison(client: SheetClient, run_dir: Path, rows: list[list[Any]]) -> dict[str, Any]:
+    """D53: (re)fill the `<run id>-judge-comparison` tab with the table of two judge models (rows of [measure, judge A, judge B]: numbers and model names
+    only). A display copy: the comparison is read from the stored answers and the probes files, never from here. Created if needed, cleared below its
+    header and refilled, so a second call never doubles a row. No rows: no tab."""
+    run_dir = Path(run_dir)
+    if not rows:
+        return {"rows": 0, "tab": ""}
+    tab = tab_name(_run_id(answer_store.latest_rows(answer_store.read_jsonl(answer_store.answers_path(run_dir))), run_dir), "judge-comparison")
+    client.ensure_tab(tab, JUDGE_COMPARISON_HEADER)
+    client.clear_below_header(tab)
+    items = [(str(i), [redact(str(_cell(v))) if isinstance(v, str) else _cell(v) for v in row]) for i, row in enumerate(rows)]
+    for chunk in chunks_by_size(items):
+        client.append(tab, [row for _, row in chunk])
+    return {"rows": len(rows), "tab": tab}
+
+
+def push_judge_comparison(mode: str, *, live: bool, run_dir: Path, rows: list[list[Any]], say: Callable[[str], None] = print,
+                          env: Optional[dict[str, str]] = None, sleep: Callable[[float], None] = time.sleep) -> Optional[dict[str, Any]]:
+    """D53: the last step of the judge comparison. The same rules as push_scores: `off` -> None; `auto` -> only for a live run with a sheet configured;
+    `on` -> also for a dry run and a missing sheet id is reported. Never raises and never changes the comparison (a sheet failure costs nothing, as in
+    D46): the table is already printed and in probes_compare.json. The run record gets the counts and a reason code, never the id or a number."""
+    if mode == "off" or (mode == "auto" and not live):
+        return None
+    run_dir = Path(run_dir)
+    info: dict[str, Any] = {"comparison_tab": "", "rows_sent": 0, "stopped": ""}
+    try:
+        cfg = config_from_env(env)
+        if cfg is None:
+            if mode == "on":
+                raise SheetError("config", "--sheet on needs %s (the sheet's id or address) in the environment." % ENV_ID)
+            return None
+        done = sync_judge_comparison(SheetClient(cfg, ServiceAccountAuth(cfg), sleep=sleep), run_dir, rows)
+        info.update(comparison_tab=done["tab"], rows_sent=done["rows"])
+        say("  judge comparison tab: %d row(s) sent to the live sheet" % done["rows"] if done["rows"] else "  judge comparison tab: nothing to send")
+    except SheetError as exc:
+        info["stopped"] = exc.kind
+        say("  JUDGE COMPARISON TAB NOT FILLED (%s): %s The table is printed above and saved in probes_compare.json; nothing else is affected." % (exc.kind, exc.message))
+    info["at"] = answer_store.now_iso()
+    try:
+        answer_store.AnswerStore(run_dir).update_run_record(sheet_judge_comparison=info)
+    except Exception:
+        pass
+    return info
 
 
 def push_scores(mode: str, *, live: bool, run_dir: Path, complete: bool = True, say: Callable[[str], None] = print,

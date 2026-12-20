@@ -1045,6 +1045,79 @@ class ScoresTab(Base):
         self.assertIn("no scores found", out)
 
 
+class JudgeComparisonTab(Base):
+    ROWS = [["judge checkpoint", "m/a", "m/b"], ["planted defects: catch rate", 0.8, 0.9], ["mean seconds a call", 41.2, 63.5]]
+
+    def run_dir(self, answers=True):
+        run = self.d / "run"
+        if answers:
+            answer_store.AnswerStore(run).append(rec(1))
+        run.mkdir(parents=True, exist_ok=True)
+        return run
+
+    def push(self, mode, live, run, srv, **kw):
+        return sheet_sync.push_judge_comparison(mode, live=live, run_dir=run, rows=kw.pop("rows", self.ROWS), say=self.said.append,
+                                                env=kw.pop("env", self.env(srv)), sleep=lambda s: None, **kw)
+
+    def test_the_tab_is_created_with_a_header_and_refilled_not_doubled(self):
+        srv = self.server()
+        run = self.run_dir()
+        c = self.client(srv)
+        self.assertEqual(sheet_sync.sync_judge_comparison(c, run, self.ROWS), {"rows": 3, "tab": "r1-judge-comparison"})
+        sheet_sync.sync_judge_comparison(c, run, self.ROWS)
+        tab = srv.tabs["r1-judge-comparison"]
+        self.assertEqual(tab[0], sheet_sync.JUDGE_COMPARISON_HEADER)
+        self.assertEqual(len(tab) - 1, 3)
+        sheet_sync.sync_judge_comparison(c, run, self.ROWS[:1])                 # fewer rows later: the old ones do not stay behind
+        self.assertEqual(len(srv.tabs["r1-judge-comparison"]) - 1, 1)
+
+    def test_no_rows_means_no_tab(self):
+        srv = self.server()
+        self.assertEqual(sheet_sync.sync_judge_comparison(self.client(srv), self.run_dir(), []), {"rows": 0, "tab": ""})
+        self.assertEqual(srv.tabs, {})
+
+    def test_off_and_a_dry_auto_run_never_touch_the_sheet_and_auto_without_a_sheet_is_quiet(self):
+        srv = self.server()
+        run = self.run_dir()
+        self.assertIsNone(self.push("off", True, run, srv))
+        self.assertIsNone(self.push("auto", False, run, srv))
+        self.assertIsNone(self.push("auto", True, run, srv, env={}))
+        self.assertEqual((srv.requests, self.said), ([], []))
+        info = self.push("on", False, run, srv, env={})
+        self.assertEqual(info["stopped"], "config")
+        self.assertIn(sheet_sync.ENV_ID, self.said[-1])
+
+    def test_auto_live_fills_the_tab_and_the_run_record_holds_counts_only(self):
+        srv = self.server()
+        run = self.run_dir()
+        info = self.push("auto", True, run, srv)
+        self.assertEqual((info["rows_sent"], info["comparison_tab"], info["stopped"]), (3, "r1-judge-comparison", ""))
+        self.assertEqual(self.said, ["  judge comparison tab: 3 row(s) sent to the live sheet"])
+        raw = (run / "run.json").read_text(encoding="utf-8")
+        self.assertEqual(json.loads(raw)["sheet_judge_comparison"]["rows_sent"], 3)
+        for bad in (srv.sheet_id, str(self.key), "41.2", "m/b"):
+            self.assertNotIn(bad, raw)
+
+    def test_a_sheet_that_refuses_is_said_once_in_words_and_never_raises(self):
+        run = self.run_dir()
+        for mode in ("forbidden", "not_found", "bad_key", "server_error"):
+            srv = self.server(mode=mode)
+            self.said.clear()
+            info = self.push("auto", True, run, srv)
+            self.assertEqual(info["rows_sent"], 0, mode)
+            self.assertEqual(len(self.said), 1, mode)
+            self.assertIn("JUDGE COMPARISON TAB NOT FILLED", self.said[0])
+            self.assertIn("nothing else is affected", self.said[0])
+            for bad in (srv.sheet_id, str(self.key)):
+                self.assertNotIn(bad, self.said[0])
+
+    def test_key_like_text_in_a_cell_is_hidden(self):
+        srv = self.server()
+        key = "sk-" + "A1b2C3d4" * 5
+        sheet_sync.sync_judge_comparison(self.client(srv), self.run_dir(), [["judge checkpoint", "echo " + key, "m/b"]])
+        self.assertNotIn(key, json.dumps(srv.tabs))
+
+
 class WithFullRun(Base):
     """`full_run score` on the loopback fakes (a fake judge, the fake Google): the scores tab is filled once, when scoring ends."""
 
