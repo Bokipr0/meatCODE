@@ -2,7 +2,8 @@
 # Last updated: 2026-12-20 14:47 UTC · Claude (Sonnet 5.5, advisory) · NEW: double-click launcher of the live smoke test (D39: Lior starts it himself); contains no secret
 # ============================================================================
 # run_smoke.command: the live smoke test, ONE question on EVERY adapter, then the judge, then the scoring recipes on one real answer.
-# Costs about 2 USD. Loads the keys from benchmark/private/benchmark_keys.env (names and values are never printed).
+# Costs about 2 USD and takes about 15 minutes (all six lanes at once, exactly like the full run, then the judge stage; `--mode together`: one lane that fails
+# never stops the others). Loads the keys from benchmark/private/benchmark_keys.env (names and values are never printed).
 #
 # Before: start the local Oracle in another Terminal window (benchmark/tools/run_oracle_local.command) and leave it open. Without it the
 # three MeatCODE cells fail (the other families still run and are reported).
@@ -23,7 +24,7 @@ read -r -p "Press Enter to start, or Ctrl+C to stop. " _
 set -a; source "$KEYS"; set +a
 "$PY" -m benchmark.smoke --live --confirm-spend \
   --questions benchmark/private/questions/oracle_run1_questions_DRAFT.jsonl --question-id inv-02 \
-  --system-file benchmark/private/prompts/shared_prompt_DRAFT.txt --score
+  --system-file benchmark/private/prompts/shared_prompt_DRAFT.txt --score --mode together
 rc=$?
 echo; echo "Smoke test finished with exit code $rc."
 read -r -p "Press Enter to close this window. " _

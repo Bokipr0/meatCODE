@@ -13,7 +13,7 @@
 # Nothing is set on Render, nothing is written to any database, production is never touched.
 # Needs: /usr/local/bin/python3 (3.14, the one with anthropic and psycopg2; NOT the miniconda python3), git,
 #        the Render CLI signed in (render login), .env.dev in the meatCODE folder.
-# Optional: BENCHMARK_COMMIT=<sha> pins the dev commit; BENCHMARK_PORT=<n>; BENCHMARK_ANTHROPIC_API_KEY=<a dedicated key>.
+# Optional: BENCHMARK_COMMIT=<sha> pins the dev commit; BENCHMARK_PORT=<n>; BENCHMARK_ANTHROPIC_API_KEY=<a dedicated key> (default: the ANTHROPIC_API_KEY line of benchmark/private/benchmark_keys.env, so the benchmark has one bill).
 # ============================================================================
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -59,6 +59,15 @@ echo "   commit $(git -C "$CHECKOUT" rev-parse --short=12 HEAD): $(git -C "$CHEC
 
 step "2/5  Can this network reach the dev database?"
 "$PY" "$HELPER" check-neon --dev-env "$REPO/.env.dev" || exit 1
+
+# The Oracle's own answers (Sonnet 5.5) are billed to the DEDICATED benchmark Anthropic key (Lior's choice, 20 Dec 2026), not to the dev key in .env.dev:
+# the key is read from benchmark/private/benchmark_keys.env (only that one line, never printed) unless BENCHMARK_ANTHROPIC_API_KEY is already set.
+if [ -z "${BENCHMARK_ANTHROPIC_API_KEY:-}" ] && [ -f "$BENCH/private/benchmark_keys.env" ]; then
+  _bk="$(grep -E '^[[:space:]]*(export[[:space:]]+)?ANTHROPIC_API_KEY=' "$BENCH/private/benchmark_keys.env" | tail -1 | sed -E 's/^[^=]*=//; s/^["'"'"']//; s/["'"'"']$//')"
+  if [ -n "$_bk" ]; then export BENCHMARK_ANTHROPIC_API_KEY="$_bk"; fi
+  unset _bk
+fi
+if [ -n "${BENCHMARK_ANTHROPIC_API_KEY:-}" ]; then echo "   the Oracle's answers use the dedicated benchmark Anthropic key"; else echo "   the Oracle's answers use the dev Anthropic key from .env.dev (no benchmark key found)"; fi
 
 step "3/5  Private run file"
 "$PY" "$HELPER" env --repo "$REPO" --out "$ENVF" --port "$PORT" --commit "$COMMIT" || exit 1
