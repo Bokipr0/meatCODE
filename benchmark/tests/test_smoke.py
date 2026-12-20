@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · live-sheet check test (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage tests (D44) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · tests of the judge-cost projection · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · tests for the citation-form check · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
+# Last updated: 2026-12-20 16:33 UTC · Claude (Sonnet 5.5, advisory) · D50: citation-form tests follow benchmark/cite_view · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · live-sheet check test (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage tests (D44) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · tests of the judge-cost projection · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · tests for the citation-form check · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_smoke.py   (from anywhere)"""
 import contextlib
 import io
@@ -41,7 +41,8 @@ class Case(unittest.TestCase):
         path, digest = self.raw()
         base = {"status": "ok", "answer_text": "x" * 300 + " [1]", "model_requested": "claude-sonnet-5-5", "model_returned": "claude-sonnet-5-5",
                 "usage": {"input_tokens": 10}, "cost_usd": {"total": 0.1}, "raw_paths": [path], "raw_sha256": [digest], "leak_flags": [],
-                "search_count_logged": 3, "search_count_billed": 3, "sources": [{"url": "u"}], "citations": [{"url": "u"}], "errors": [], "notes": [],
+                "search_count_logged": 3, "search_count_billed": 3, "sources": [{"url": "u"}], "errors": [], "notes": [],
+                "citations": [{"url": "u", "block_index": 1, "claim_text": "x" * 300, "start_index": 0, "end_index": 300}],
                 "settings": {}, "stop_reason": "end_turn"}
         base.update(kw)
         return base
@@ -93,12 +94,19 @@ class CheckRecordTests(Case):
         self.assertEqual(lv["search count"][0], smoke.WARN)
         self.assertIn("logged 3, billed 5", lv["search count"][1])
 
-    def test_citations_that_are_only_structured_are_not_in_the_text_the_judge_reads(self):
-        lv = self.levels(self.rec(answer_text="x" * 300))
-        self.assertEqual(lv["citation form"][0], smoke.WARN)
-        self.assertIn("1 structured citation(s) but no marker or link", lv["citation form"][1])
-        self.assertEqual(self.levels(self.rec(answer_text="x" * 300 + " see [example](https://example.org/a)"))["citation form"][0], smoke.PASS)
-        self.assertEqual(self.levels(self.rec(answer_text="x" * 300, citations=[]))["citation form"][0], smoke.PASS)    # nothing structured to lose
+    def test_structured_citations_reach_the_judge_as_markers_and_the_cases_without_any_warn(self):    # D50: benchmark/cite_view
+        placed = self.levels(self.rec(answer_text="x" * 300))
+        self.assertEqual(placed["citation form"][0], smoke.PASS)
+        self.assertIn("1 structured citation(s) shown to the judge as 1 [n] marker(s)", placed["citation form"][1])
+        no_span = self.levels(self.rec(answer_text="x" * 300, citations=[{"url": "u"}]))                # a citation that says nothing about where it belongs
+        self.assertEqual(no_span["citation form"][0], smoke.WARN)
+        self.assertIn("none could be placed", no_span["citation form"][1])
+        linked = self.levels(self.rec(answer_text="x" * 300 + " see [example](https://example.org/a)", citations=[]))
+        self.assertEqual(linked["citation form"][0], smoke.PASS)
+        self.assertIn("the API sent no structured citation", linked["citation form"][1])
+        none = self.levels(self.rec(answer_text="x" * 300, citations=[]))                               # nothing from the API, nothing in the text
+        self.assertEqual(none["citation form"][0], smoke.WARN)
+        self.assertIn("no citation at all", none["citation form"][1])
 
     def test_sources_and_citations(self):
         lv = self.levels(self.rec(sources=[], citations=[]))

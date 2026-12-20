@@ -28,6 +28,7 @@ import json
 import os
 import re
 import sys
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -206,12 +207,20 @@ def stage_plan(s: Setup) -> int:
     print("  questions: %s" % ", ".join(str(q["id"]) for q in s.questions))
     print("  cells:")
     for c in s.cells:
-        print("    %-40s about $%.2f" % (c.cell, est["by_cell_usd"][c.cell]))
-    print("  answers about $%.2f · judge about $%.2f (assumed %d calls and %d tokens in / %d out per answer at the judge's price; "
-          "python3 -m benchmark.smoke --score prints the real projection)%s · total about $%.2f" % (
-              est["answers_usd"], est["judge_usd"], judge_calls_per_answer(s.use_references), JUDGE_ASSUMED["tokens_in"], JUDGE_ASSUMED["tokens_out"],
-              (" · building the references (key-point pool, persona flags, question lists) about $%.2f" % est["references_usd"]) if s.use_references
-              else " · no references (--no-references: the keyless core only)", est["total_usd"]))
+        print("    %-40s about $%.2f (%s)" % (c.cell, est["by_cell_usd"][c.cell], "the smoke test's real cost" if c.cell in est["measured_cells"] else "assumed sizes"))
+    judge_how = ("the smoke test's real cost per judge call x %d calls an answer" % judge_calls_per_answer(s.use_references) if est["judge_cost_source"] == "measured"
+                 else "assumed %d calls and %d tokens in / %d out per answer at the judge's price; python3 -m benchmark.smoke --score prints the real projection" % (
+                     judge_calls_per_answer(s.use_references), JUDGE_ASSUMED["tokens_in"], JUDGE_ASSUMED["tokens_out"]))
+    print("  answers about $%.2f · judge about $%.2f (%s)%s · total about $%.2f" % (
+        est["answers_usd"], est["judge_usd"], judge_how,
+        (" · building the references (key-point pool, persona flags, question lists) about $%.2f" % est["references_usd"]) if s.use_references
+        else " · no references (--no-references: the keyless core only)", est["total_usd"]))
+    print("  cost source: %s · %d of %d cells at a real cost, %d on assumed sizes%s" % (
+        est["cost_source"], len(est["measured_cells"]), len(s.cells), len(est["assumed_cells"]),
+        (" (%s)" % ", ".join(c.split(":", 2)[-1] for c in est["assumed_cells"])) if est["assumed_cells"] else ""))
+    set_cap = s.args.answers_max_cost
+    print("  answers spend cap %s$%.2f (%s)" % ("" if s.live else "if live: ", set_cap if set_cap is not None else round(1.5 * est["answers_usd"], 2),
+                                              "set by --answers-max-cost" if set_cap is not None else "1.5 x the answers estimate; --answers-max-cost sets another"))
     print("  judge model %s · judge spend cap for the score stage: $%.2f" % (s.judge_model, s.args.max_cost))
     serial, max_parallel = run_pilot.parse_lanes(s.args.lanes)
     lat, lat_from = load_latencies(s.args.latency_from)
@@ -233,7 +242,7 @@ def stage_plan(s: Setup) -> int:
                                 "on: a row per answer while the lanes answer (tabs %s-answers and %s-lanes), the scores when scoring ends (tab %s-scores)" % (
                                     s.run_id, s.run_id, s.run_id) if (s.live or mode == "on")
                                 else "configured, but a dry run does not write to it (--sheet on does)"))
-    print("  judge stage about %d calls · %d workers · about %s (assumed %d s a call; the smoke test measures it)" % (
+    print("  judge stage about %d calls · %d workers · about %s (%d s a call: the mean of 22 real calls in the models smoke run, range 5 to 115 s)" % (
         judge_calls, s.args.workers, lanes_mod.fmt_duration(judge_calls * JUDGE_ASSUMED_CALL_S / max(1, s.args.workers)), int(JUDGE_ASSUMED_CALL_S)))
     return 0
 
@@ -479,7 +488,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--split-oracle", action="store_true", help="answers stage: the graph cell on its own lane (only if the smoke test shows one Oracle lane is too slow)")
     ap.add_argument("--answers-max-cost", type=float, default=None, help="USD cap of the answers stage (default live: 1.5 x the plan's estimate): no lane starts "
                     "a new answer once it is reached")
-    ap.add_argument("--latency-from", default="auto", help="where the plan takes each cell's latency from: auto (the newest live smoke report), none, or a smoke_report.json")
+    ap.add_argument("--latency-from", "--measured-from", dest="latency_from", default="auto",
+                    help="where the plan takes each cell's latency AND real cost from (D50): auto (the newest live smoke report), none, or a smoke_report.json")
     ap.add_argument("--time-limit-min", type=int, default=120, help="the plan says whether the answers stage fits this many minutes (Lior's limit: 120)")
     ap.add_argument("--rules", default=",".join(score_run.DEFAULT_RULES))
     ap.add_argument("--no-references", action="store_true", help="skip the references (pooled key points, persona flags, question lists): the keyless core only")

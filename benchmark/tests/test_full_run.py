@@ -47,7 +47,8 @@ class Case(unittest.TestCase):
 
     def args(self, stage, *extra, cells=CELLS, reps="2"):
         return [stage, "--questions", str(self.q), "--system-file", str(self.sys), "--weights", str(self.w), "--out", str(self.out), "--cells", cells,
-                "--repetitions", reps, "--keys-file", str(self.keys), "--manifest", "", "--must-not-include", "", *extra]
+                "--repetitions", reps, "--keys-file", str(self.keys), "--manifest", "", "--must-not-include", "",
+                "--latency-from", "none", *extra]            # D50: the plan reads real costs from the newest smoke report; a test must not read the real data folder
 
     def answers(self):
         p = self.out / "answers.jsonl"
