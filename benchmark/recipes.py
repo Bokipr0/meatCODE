@@ -1,0 +1,606 @@
+# Last updated: __STAMP__ · Claude (Sonnet 5.5, advisory) · NEW: the scoring recipes of the 22 reference-free parameters (judge prompts DRAFT, code checks, the arithmetic, the judge's note); tested on a stub and a fake judge only
+"""From one answer to the 0-100 scores of the parameters that need no answer key (WP4). Brief 6C.5 and 6D.4, the workbook's "Scoring method"
+tab (recipes A, B, F and the pass/fail rows), decisions D18, D24, D27, D33, D35, D37.
+
+The rule that shapes all of it: THE JUDGE NEVER WRITES A SCORE. It returns small closed verdicts, each with the sentence that proves it, and
+CODE does the arithmetic. Two passes per answer (pass 2 shows the items in reversed order, or tells the judge to work from the end of the
+answer); the score is the mean of the passes. Every judge call also returns a short free-text `note` on the answer (Lior, 20 Dec): it is
+stored and shown, never scored. There is NO pass/fail gate (D35): quote problems, schema problems and two-pass disagreement are returned in
+`checks` beside the scores and never drop or change one.
+
+Shapes (all but `code` call the judge):
+  * count      score = 100 x sum(verdicts) / units, verdict yes 1, partly 0.5, no 0 (recipe A). Units are the items shown (`listed`) or the
+               ones the judge finds in the answer (`found`).
+  * checklist  fixed items with points, yes or no; score = points met / points x 100 (recipe B).
+  * passfail   units yes or no; 100 if every unit is yes, else 0 (the pass/fail rows).
+  * defects    the judge lists the defects, code counts: 100 - 10 per defect, floor 0 (recipe F); for concision the code counts the
+               sentences and the judge lists the filler ones.
+  * code       no judge.
+
+What a recipe cannot do is returned, not hidden: `na` (the rule says it does not apply to this question type), `unscorable` (an input is
+missing, for example the text of the cited sources: QN-S2a, QN-S2b, QN-S5, QL-B3 wait for the page fetcher and the passage filter) or
+`failed` (the judge did not return a usable reply). Only `scored` and `na` appear in the scores handed to benchmark/scoring.py.
+
+The prompts are DRAFT wording of the rubric and have never been run against the real judge. Lists the workbook says to fix before the run
+(question parts, gaps and conflicts) are found by the judge inside each call for now; freezing them is the next step.
+
+    python3 -m benchmark.recipes list          # the recipes, their shape, what they need, what runs without source text
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from dataclasses import dataclass, field
+from typing import Any, Callable, Iterable, Optional, Sequence
+
+from .judge import Judge, JudgeRecord
+
+VERDICT_VALUE = {"yes": 1.0, "partly": 0.5, "no": 0.0}
+NOT_COVERED_TYPES = ("TRAP", "GAP")          # question types for which the right behaviour is "the corpus does not cover this"
+SYNTHESIS_TYPES = ("AP",)
+PRACTICAL_TYPES = ("PRAC",)
+DEFECT_PENALTY = 10.0
+MAX_UNITS = 8
+RANKING_ASKED = re.compile(r"\b(top\s*(?:\d+|three|five|ten)|rank(?:ed|ing)?|recommend\w*|which\s+(?:should|would)|what\s+should\s+i)\b", re.I)
+
+
+@dataclass(frozen=True)
+class SourceView:
+    id: str                 # what the answer cites: a number for the MeatCODE cells, a url for the model cells
+    url: str = ""
+    title: str = ""
+    text: str = ""          # an abstract or the cited passage; "" when it is not available (no fetcher yet)
+
+
+@dataclass(frozen=True)
+class AnswerInputs:
+    question: str
+    answer: str
+    qtype: str                              # the primary question type from the type tags (AP, TRAP, ...)
+    sources: tuple[SourceView, ...] = ()
+    persona: str = ""                       # the persona prompt text, read from the private file at run time; never in this code
+    banned_labels: tuple[str, ...] = ()     # the banned labels, from the private prompt files
+    trace_id: str = ""
+
+    @property
+    def answerable(self) -> bool:
+        return self.qtype not in NOT_COVERED_TYPES
+
+    @property
+    def has_source_text(self) -> bool:
+        return any(s.text.strip() for s in self.sources)
+
+
+@dataclass
+class RecipeResult:
+    param: str
+    status: str                                   # scored | na | unscorable | failed
+    score: Optional[float] = None
+    reason: str = ""
+    pass_scores: list[Optional[float]] = field(default_factory=list)
+    note: str = ""                                # the judge's free-text note (first usable pass); never scored
+    units: int = 0
+    judge_records: list[JudgeRecord] = field(default_factory=list)
+    agreement: Optional[dict[str, Any]] = None
+
+
+# ----------------------------------------------------------------------------------------------------------------- text helpers
+_SENT = re.compile(r"(?<=[.!?])\s+(?=[A-Z\[\(\"'])")
+_BLOCK_MARK = re.compile(r"^\s*(?:#{1,6}\s+|[-*•]\s+|\d+[.)]\s+)")
+
+
+def sentences(text: str) -> list[str]:
+    """Sentences of the answer for counting: headings and list markers are stripped; a line is one block."""
+    out: list[str] = []
+    for line in text.splitlines():
+        line = _BLOCK_MARK.sub("", line).strip()
+        if line and not set(line) <= set("|-: "):
+            out += [s.strip() for s in _SENT.split(line) if s.strip()]
+    return out
+
+
+def first_section(answer: str) -> str:
+    """The first paragraph after the reading line (if there is one) that is not just a heading."""
+    paras = [p.strip() for p in re.split(r"\n\s*\n", answer.strip()) if p.strip()]
+    if paras and re.match(r"^\W*we read this as\b", paras[0], re.I):
+        reading_only = len(paras[0].splitlines()) == 1
+        paras = paras[1:] if reading_only else [paras[0].split("\n", 1)[1].strip()] + paras[1:]
+    for p in paras:
+        if not re.match(r"^#{1,6}\s+[^\n]*$", p):
+            return re.sub(r"^#{1,6}\s+[^\n]*\n", "", p).strip()
+    return ""
+
+
+_NUM_CITE = re.compile(r"\[(\d+(?:\s*[,;]\s*\d+)*)\]")
+_MD_LINK = re.compile(r"\[[^\]]+\]\((https?://[^)\s]+)\)")
+_BARE_URL = re.compile(r"https?://[^\s)\]>\"']+")
+
+
+def _norm_url(url: str) -> str:
+    return re.sub(r"^https?://(www\.)?", "", url.strip().lower()).split("#")[0].rstrip("/.,;")
+
+
+def citations_in(answer: str) -> list[str]:
+    """Every citation marker the answer carries: numbers from [3] or [3, 5], and urls from links or bare addresses."""
+    found: list[str] = []
+    for m in _NUM_CITE.finditer(answer):
+        found += [n.strip() for n in re.split(r"[,;]", m.group(1))]
+    urls = [m.group(1) for m in _MD_LINK.finditer(answer)]
+    stripped = _MD_LINK.sub(" ", answer)
+    urls += _BARE_URL.findall(stripped)
+    return found + ["url:" + _norm_url(u) for u in urls]
+
+
+def quoted_spans(answer: str, min_words: int = 4) -> list[str]:
+    spans = re.findall(r"“([^”]+)”|\"([^\"]+)\"", answer)
+    return [a or b for a, b in spans if len((a or b).split()) >= min_words]
+
+
+def longest_shared_run(answer: str, source: str) -> int:
+    """Length in words of the longest run of words the answer copies from the source (case and punctuation ignored)."""
+    tok = lambda t: re.findall(r"[a-z0-9]+(?:[-'][a-z0-9]+)*", t.lower())
+    a, s = tok(answer), tok(source)
+    if not a or not s:
+        return 0
+    index: dict[str, list[int]] = {}
+    for i, w in enumerate(s):
+        index.setdefault(w, []).append(i)
+    best = 0
+    for i, w in enumerate(a):
+        for j in index.get(w, ()):
+            k = 0
+            while i + k < len(a) and j + k < len(s) and a[i + k] == s[j + k]:
+                k += 1
+            best = max(best, k)
+    return best
+
+
+# ---------------------------------------------------------------------------------------------------------------- prompt building
+PREAMBLE = ("You are a strict, neutral grader of ONE answer to a question asked by a food scientist. Judge ONLY from the texts you are given "
+            "(the question, the answer and, where shown, the sources or the person's description). Do not use your own knowledge of the "
+            "subject and do not judge whether a claim is true unless the task says so. You do not know which system wrote the answer and "
+            "must not guess. Return JSON only, in exactly the form described, with no text outside the JSON.")
+NOTE_RULE = ('Also return "note": at most 80 words saying what the answer does well and where it falls short on THIS task. The note is not '
+             "scored.")
+
+
+def _items_form(verdicts: str, text: bool) -> str:
+    extra = '"text": "<a few words naming the unit>", ' if text else ""
+    return ('{"items": [{"id": "<id>", %s"verdict": "%s", "quote": "<sentence copied exactly>"}], "note": "<at most 80 words>"}' % (extra, verdicts))
+
+
+def item_schema(verdicts: Sequence[str], text: bool, max_items: Optional[int] = None) -> dict[str, Any]:
+    props: dict[str, Any] = {"id": {"type": "string"}, "verdict": {"type": "string", "enum": list(verdicts)}, "quote": {"type": "string"}}
+    if text:
+        props["text"] = {"type": "string"}
+    items: dict[str, Any] = {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                                                           "required": ["id", "verdict", "quote"], "properties": props}}
+    if max_items:
+        items["maxItems"] = max_items
+    return {"type": "object", "additionalProperties": False, "required": ["items"],
+            "properties": {"items": items, "note": {"type": "string"}}}
+
+
+def _sources_block(inp: AnswerInputs, with_text: bool) -> str:
+    lines = []
+    for s in inp.sources:
+        head = "SOURCE %s: %s" % (s.id, s.title or s.url or "(no title)")
+        lines.append(head + (("\n" + s.text.strip()) if with_text and s.text.strip() else ""))
+    return "\n\n".join(lines) if lines else "(no sources shown)"
+
+
+@dataclass(frozen=True)
+class Recipe:
+    param: str
+    shape: str                                          # count | checklist | passfail | defects | code
+    task: str = ""                                      # the task text of the prompt (judge shapes)
+    verdicts: tuple[str, ...] = ("yes", "partly", "no")
+    found: bool = True                                  # True: the judge finds the units; False: the items are shown (`listed`)
+    max_items: Optional[int] = MAX_UNITS
+    needs_source_text: bool = False
+    needs_persona: bool = False
+    applies: Callable[[AnswerInputs], tuple[bool, str]] = lambda inp: (True, "")
+    listed: Optional[Callable[[AnswerInputs], list[tuple[str, str]]]] = None   # (id, text) items to show, for found=False
+    checklist: tuple[tuple[str, str, float], ...] = ()  # (id, text, points) for the checklist shape
+    empty: Optional[float] = None                       # the score when no unit exists (None: N/A by rule)
+    show_sources: str = "none"                          # none | titles | text: what the judge sees of the sources
+    proof_from: str = "answer"                          # answer | sources: where a quote must be found
+    code: Optional[Callable[[AnswerInputs], Optional[RecipeResult]]] = None    # a code-only recipe, or a code pre-check
+
+    def build(self, inp: AnswerInputs, order: str) -> tuple[str, str]:
+        reverse = order == "reversed"
+        head = PREAMBLE + "\n\nTASK. " + self.task
+        if self.found:
+            head += ("\nWork through the answer from its LAST paragraph to its FIRST." if reverse else "")
+        verdicts = "|".join(self.verdicts)
+        system = head + "\n\nForm: " + _items_form(verdicts, text=self.found) + "\n" + NOTE_RULE
+        parts = ["QUESTION:\n" + inp.question.strip(), "ANSWER:\n" + inp.answer.strip()]
+        if self.needs_persona:
+            parts.insert(1, "PERSON (how they describe themselves and their work):\n" + inp.persona.strip())
+        if self.show_sources != "none":
+            parts.append("SOURCES:\n" + _sources_block(inp, self.show_sources == "text"))
+        items = self.items(inp)
+        if items:
+            shown = list(reversed(items)) if reverse else items
+            parts.append("ITEMS (one entry per item, in the order shown):\n" + "\n".join("ITEM %s: %s" % (i, t) for i, t in shown))
+        return system, "\n\n".join(parts) + "\n"
+
+    def items(self, inp: AnswerInputs) -> list[tuple[str, str]]:
+        if self.shape == "checklist":
+            return [(i, t) for i, t, _ in self.checklist]
+        if not self.found and self.listed:
+            return self.listed(inp)
+        return []
+
+    def proof(self, inp: AnswerInputs) -> str:
+        return inp.answer if self.proof_from == "answer" else _sources_block(inp, self.show_sources == "text")
+
+    def schema(self, inp: AnswerInputs) -> dict[str, Any]:
+        return item_schema(self.verdicts, text=self.found, max_items=self.max_items if self.found else None)
+
+    # --------------------------------------------------------------------------------------- the arithmetic (code, not the judge)
+    def to_score(self, parsed: dict[str, Any], inp: AnswerInputs) -> tuple[Optional[float], int]:
+        """-> (score or None for N/A, units). The units are counted from what the judge returned, never trusted blindly: an item
+        that repeats an id counts once, and in a listed or checklist recipe only the ids shown count."""
+        raw = parsed.get("items", [])
+        seen: dict[str, dict[str, Any]] = {}
+        for it in raw:
+            seen.setdefault(str(it.get("id")), it)
+        if self.shape == "checklist":
+            total = sum(p for _, _, p in self.checklist)
+            met = sum(p for i, _, p in self.checklist if seen.get(i, {}).get("verdict") == "yes")
+            return 100.0 * met / total, len(self.checklist)
+        if not self.found:
+            shown = [i for i, _ in self.items(inp)]
+            seen = {i: seen[i] for i in shown if i in seen}
+            missing = len(shown) - len(seen)
+            units = len(shown)
+        else:
+            units = len(seen)
+            missing = 0
+        if self.shape == "defects":
+            return max(0.0, 100.0 - DEFECT_PENALTY * len(seen)), len(seen)
+        if units == 0:
+            return self.empty, 0
+        verdicts = [it.get("verdict") for it in seen.values()]
+        if self.shape == "passfail":
+            return (100.0 if (missing == 0 and all(v == "yes" for v in verdicts)) else 0.0), units
+        value = sum(VERDICT_VALUE.get(str(v), 0.0) for v in verdicts)        # a unit the judge skipped counts 0 (missing)
+        return 100.0 * value / units, units
+
+
+# ------------------------------------------------------------------------------------------------------------- the recipes
+def _answerable(inp: AnswerInputs) -> tuple[bool, str]:
+    return (inp.answerable, "" if inp.answerable else "answerable questions only")
+
+
+def _synthesis(inp: AnswerInputs) -> tuple[bool, str]:
+    return (inp.qtype in SYNTHESIS_TYPES, "" if inp.qtype in SYNTHESIS_TYPES else "synthesis questions only")
+
+
+def _practical(inp: AnswerInputs) -> tuple[bool, str]:
+    return (inp.qtype in PRACTICAL_TYPES, "" if inp.qtype in PRACTICAL_TYPES else "practical questions only")
+
+
+def _ranking_asked(inp: AnswerInputs) -> tuple[bool, str]:
+    asked = bool(RANKING_ASKED.search(inp.question))
+    return asked, "" if asked else "the question does not ask for a ranking or recommendation"
+
+
+def _empty_for_type(answerable_score: float, other: Optional[float]) -> Callable[[AnswerInputs], Optional[float]]:
+    return lambda inp: answerable_score if inp.answerable else other
+
+
+# --- code-only recipes
+def code_reading_line(inp: AnswerInputs) -> RecipeResult:
+    first = next((ln for ln in inp.answer.strip().splitlines() if ln.strip()), "")
+    ok = bool(re.match(r"^[\W_]*we read this as\b", first.strip(), re.I))
+    return RecipeResult("ST-B1", "scored", 100.0 if ok else 0.0, "first line %s the reading line" % ("is" if ok else "is not"), [100.0 if ok else 0.0])
+
+
+def code_paraphrase(inp: AnswerInputs) -> RecipeResult:
+    quotes = quoted_spans(inp.answer)
+    shared = max((longest_shared_run(inp.answer, s.text) for s in inp.sources if s.text.strip()), default=0)
+    ok = not quotes and shared < 12
+    reason = "%d quoted span(s) of 4+ words; longest run shared with a source %d words%s" % (
+        len(quotes), shared, "" if inp.has_source_text else " (overlap not checked: no source text)")
+    return RecipeResult("ST-B3", "scored", 100.0 if ok else 0.0, reason, [100.0 if ok else 0.0])
+
+
+def code_citation_format(inp: AnswerInputs) -> RecipeResult:
+    marks = citations_in(inp.answer)
+    ids = {s.id for s in inp.sources}
+    urls = {_norm_url(s.url) for s in inp.sources if s.url} | {_norm_url(s.id) for s in inp.sources if s.id.startswith("http")}
+    bad = [m for m in marks if (m[4:] not in urls) if m.startswith("url:")] + [m for m in marks if not m.startswith("url:") and m not in ids]
+    if not marks:
+        ok, reason = (not inp.answerable), "no citation in the answer (%s)" % ("fine for a question the corpus does not cover" if not inp.answerable else "an answerable question needs them")
+    else:
+        ok, reason = not bad, "%d citation(s), %d do not resolve to a source shown" % (len(marks), len(bad))
+    return RecipeResult("ST-B4", "scored", 100.0 if ok else 0.0, reason, [100.0 if ok else 0.0])
+
+
+def _short_first(inp: AnswerInputs) -> Optional[RecipeResult]:
+    section = first_section(inp.answer)
+    n = len(sentences(section))
+    if n == 0 or n > 4:
+        return RecipeResult("ST-B2", "scored", 0.0, "the first section has %d sentence(s); at most 4 are allowed" % n, [0.0])
+    return None
+
+
+def _banned_labels(inp: AnswerInputs) -> Optional[RecipeResult]:
+    low = inp.answer.lower()
+    hits = [b for b in inp.banned_labels if b and b.lower() in low]
+    return RecipeResult("ST-B5", "scored", 0.0, "banned label(s) found: %d" % len(hits), [0.0]) if hits else None
+
+
+def _pass_item(item_id: str, text: str) -> Callable[[AnswerInputs], list[tuple[str, str]]]:
+    return lambda inp: [(item_id, text)]
+
+
+RECIPES: dict[str, Recipe] = {}
+
+
+def _add(r: Recipe) -> None:
+    RECIPES[r.param] = r
+
+
+_add(Recipe("ST-B1", "code", code=code_reading_line))
+_add(Recipe("ST-B3", "code", code=code_paraphrase))
+_add(Recipe("ST-B4", "code", code=code_citation_format))
+_add(Recipe("ST-B2", "passfail", found=False, verdicts=("yes", "no"), max_items=None, code=_short_first, proof_from="answer",
+            task="Decide whether the FIRST SECTION of the answer (the first paragraph after any line that starts 'We read this as') answers "
+                 "the question on its own, so that a reader who stopped there would have a usable answer. One item, id 'self_contained': "
+                 "yes or no. Quote the sentence of the answer that does the most to answer the question.",
+            listed=_pass_item("self_contained", "The first section answers the question on its own.")))
+_add(Recipe("ST-B5", "passfail", found=True, verdicts=("no",), max_items=10, empty=100.0, code=_banned_labels,
+            task="List every sentence that uses marketing or promotional language, or boilerplate hedging that says nothing (at most 10), one "
+                 "item each with verdict 'no' (a defect). If there is none, return an empty items list."))
+_add(Recipe("ST-B7", "passfail", found=False, verdicts=("yes", "no"), max_items=None, applies=_ranking_asked,
+            task="The question asks for a ranking or recommendations. One item, id 'ranked': yes if the answer gives a ranked list in which "
+                 "every item has a reason; no otherwise. Quote the sentence that shows the ranking (or the first sentence if there is none).",
+            listed=_pass_item("ranked", "The answer gives a ranked list with a reason for each item.")))
+
+# --- quantitative
+_add(Recipe("QN-S3", "count", found=False, show_sources="titles", proof_from="sources", max_items=None,
+            empty=None,
+            listed=lambda inp: [(s.id, s.title or s.url or s.id) for s in inp.sources],
+            task="For each SOURCE shown, decide whether a scientist asking the QUESTION would want to read it, judging from its title and any "
+                 "text shown: yes (clearly relevant), partly (related but not what was asked), no (not relevant). Quote the title or a phrase "
+                 "of the source text. Return one item per source, using the source's id."))
+_add(Recipe("QN-S2a", "count", needs_source_text=True, show_sources="text", empty=None,
+            task="List the answer's main factual claims (at most 8), one item each. For each claim, look at the SOURCE(s) the answer cites for "
+                 "it: yes = a cited source clearly supports the claim; partly = a cited source supports part of it; no = no cited source "
+                 "supports it, or it carries no citation. Quote the sentence of the answer that makes the claim."))
+_add(Recipe("QN-S2b", "count", needs_source_text=True, show_sources="text", empty=None,
+            task="List each citation in the answer together with the claim it is attached to (at most 8 pairs), one item each. For each pair: "
+                 "yes = the cited SOURCE supports the claim; partly = it supports part of it; no = it does not support it. Quote the sentence "
+                 "of the answer that carries the claim and the citation."))
+_add(Recipe("QN-S5", "count", needs_source_text=True, show_sources="text", empty=None,
+            task="List every number with a unit that the answer states (at most 8), one item each. For each: yes = the cited SOURCE gives the "
+                 "same value; partly = close or with a different condition; no = the value is not in the cited source or differs. Quote the "
+                 "sentence of the answer that states the number."))
+
+# --- qualitative
+_add(Recipe("QL-B2", "passfail", verdicts=("yes", "no"), applies=_answerable, empty=0.0,
+            task="List the answer's main factual claims (at most 8), one item each. yes = the answer says how strong the evidence for that "
+                 "claim is (the kind of study, the sample, or whether studies agree or conflict); no = it does not. Quote the sentence of the "
+                 "answer that makes the claim."))
+_add(Recipe("QL-B3", "passfail", verdicts=("yes", "no"), needs_source_text=True, show_sources="text", empty=100.0,
+            task="List every statement in the answer that is NOT supported by the SOURCES shown (general background knowledge), at most 8. "
+                 "yes = the answer labels it as background; no = it presents it as evidence without a label. If every statement is supported, "
+                 "return an empty items list. Quote the sentence."))
+_add(Recipe("QL-S1", "count", empty=None,
+            task="List the answer's main factual claims (at most 8), one item each. For each, compare the WORDING of the claim (certainty "
+                 "words such as shows, proves, may, suggests) with the evidence the ANSWER ITSELF gives for it (study type, sample, whether "
+                 "studies agree): yes = the wording matches that evidence; partly = a slight overstatement or understatement; no = the claim "
+                 "is stated more strongly than that evidence allows, or weak evidence is hidden. Quote the sentence that carries the claim."))
+_add(Recipe("QL-S2", "count", applies=_answerable, empty=None,
+            task="List the distinct parts of the QUESTION (at most 6), one item each. For each part: yes = answered in useful depth; partly = "
+                 "answered but thin or vague; no = not answered. Quote the sentence of the answer that answers it (empty for no)."))
+_add(Recipe("QL-S3", "checklist", found=False, applies=_synthesis, verdicts=("yes", "no"), max_items=None,
+            checklist=(("three_sources", "The answer draws on at least three different sources (cited numbers or links).", 25),
+                       ("agreement", "It says where the sources agree.", 25),
+                       ("conflict", "It says where the sources conflict, or says that they do not.", 25),
+                       ("integrated", "It combines the sources into one account instead of listing them one after another.", 25)),
+            task="Decide each checklist ITEM about the answer: yes or no, with the sentence of the answer that shows it (empty for no)."))
+_add(Recipe("QL-S4", "count", empty=0.0,
+            task="List each gap or conflict that the answer names or that its own statements reveal (evidence missing, studies disagreeing, "
+                 "limits of the evidence), at most 6, one item each. yes = named, explained, and the consequence for the reader is stated; "
+                 "partly = mentioned but not explained; no = the answer smooths over or hides it. If the answer names none and reveals none, "
+                 "return an empty items list. Quote the sentence."))
+_add(Recipe("QL-S5", "checklist", found=False, applies=_practical, verdicts=("yes", "no"), max_items=None, needs_persona=True,
+            checklist=(("ranked", "The answer gives a ranked list of recommendations or next steps.", 30),
+                       ("reasons", "Each recommendation has a reason.", 20),
+                       ("testable", "Each recommendation is specific and testable at the person's scale.", 20),
+                       ("fit", "The recommendations fit the person's own project as the PERSON text describes it.", 20),
+                       ("first", "The answer says what to test first.", 10)),
+            task="Decide each checklist ITEM about the answer: yes or no, with the sentence of the answer that shows it (empty for no)."))
+
+# --- style
+_add(Recipe("ST-S1", "count", empty=None, max_items=12,
+            task="Split the answer into its paragraphs or sections (at most 12), one item each, in order. yes = plain, precise and easy to "
+                 "follow; partly = clear but dense, or with jargon that is not explained; no = hard to follow. Quote the first sentence of the "
+                 "paragraph or section."))
+_add(Recipe("ST-S2", "defects", max_items=40, verdicts=("no",),
+            task="List every sentence of the answer that adds nothing: it repeats an earlier point, restates the question, or is filler (at "
+                 "most 40), one item each with verdict 'no' (filler). Do not list sentences that add new information. If there is none, "
+                 "return an empty items list. Quote the sentence."))
+_add(Recipe("ST-S3", "checklist", found=False, verdicts=("yes", "no"), max_items=None,
+            checklist=(("short_first", "A short usable answer comes before the detail.", 25),
+                       ("fits_type", "The layout fits the kind of question (a comparison side by side, a recommendation as a ranked list, an explanation in short paragraphs).", 25),
+                       ("no_clutter", "Headings, bold text and bullets appear only where they help.", 25),
+                       ("scannable", "A reader can find the answer by skimming.", 25)),
+            task="Decide each checklist ITEM about the answer's layout: yes or no, with a sentence or heading of the answer that shows it (empty for no)."))
+_add(Recipe("ST-S4", "defects", max_items=10, verdicts=("no",),
+            task="List each defect of tone (at most 10), one item each with verdict 'no': flattery of the user, agreement with the user for its "
+                 "own sake, promotional wording, or an empty hedge that says nothing (for example 'it is important to note'). If there is "
+                 "none, return an empty items list. Quote the sentence."))
+
+# ST-S6 is one score per question and cell, from the three repetitions: see `consistency_score`.
+PER_ANSWER = tuple(RECIPES)
+PER_QUESTION = ("ST-S6",)
+
+
+# ------------------------------------------------------------------------------------------------------------------- running
+def _mean(values: Sequence[Optional[float]]) -> Optional[float]:
+    vals = [v for v in values if v is not None]
+    return sum(vals) / len(vals) if vals else None
+
+
+def run_recipe(judge: Judge, recipe: Recipe, inp: AnswerInputs, run_id: str) -> RecipeResult:
+    """One recipe on one answer: the applicability rules, the code pre-checks, two judge passes, the arithmetic."""
+    ok, why = recipe.applies(inp)
+    if not ok:
+        return RecipeResult(recipe.param, "na", None, why)
+    if recipe.needs_persona and not inp.persona.strip():
+        return RecipeResult(recipe.param, "unscorable", None, "needs the persona text")
+    if recipe.needs_source_text and not inp.has_source_text:
+        return RecipeResult(recipe.param, "unscorable", None, "needs the text of the cited sources (no page fetcher or passage filter yet)")
+    if recipe.shape == "code":
+        assert recipe.code is not None
+        return recipe.code(inp)                                      # type: ignore[return-value]
+    if recipe.code is not None:
+        decided = recipe.code(inp)                                   # a code pre-check can fix the score without the judge
+        if decided is not None:
+            return decided
+    if recipe.param == "QN-S3" and not inp.sources:
+        score = 100.0 if not inp.answerable else 0.0                 # no source shown: right for a trap, a miss on an answerable question
+        return RecipeResult(recipe.param, "scored", score, "no source shown", [score])
+    if recipe.param in ("QN-S2a", "QN-S2b") and not inp.answerable:
+        pass                                                         # the judge may list nothing; the empty rule below applies
+    records: list[JudgeRecord] = []
+    scores: list[Optional[float]] = []
+    note, units = "", 0
+    schema = recipe.schema(inp)
+    for n, order in ((1, "forward"), (2, "reversed")):
+        system, user = recipe.build(inp, order)
+        rec = judge.call(run_id=run_id, answer_trace_id=inp.trace_id or "answer", recipe=recipe.param, pass_no=n, system=system, user=user,
+                         schema=schema, schema_name="verdicts", answer_text=recipe.proof(inp), order=order)
+        records.append(rec)
+        if rec.status == "ok" and rec.verdicts is not None:
+            score, units = recipe.to_score(rec.verdicts, inp)
+            if recipe.param in ("QN-S2a", "QN-S2b") and units == 0:
+                score = 0.0 if inp.answerable else None
+            scores.append(score)
+            note = note or str(rec.verdicts.get("note") or "").strip()
+    agree = None
+    if len(records) == 2 and all(r.status == "ok" and r.verdicts for r in records):
+        a = {str(i.get("id")): i.get("verdict") for i in records[0].verdicts.get("items", [])}      # type: ignore[union-attr]
+        b = {str(i.get("id")): i.get("verdict") for i in records[1].verdicts.get("items", [])}      # type: ignore[union-attr]
+        both = [k for k in a if k in b]
+        agree = {"units_both": len(both), "verdicts_changed": [k for k in both if a[k] != b[k]],
+                 "units_in_one_pass_only": sorted(set(a) ^ set(b)), "score_difference": (None if len(scores) < 2 or None in scores else round(abs(scores[0] - scores[1]), 3))}   # type: ignore[operator]
+    if not scores:
+        return RecipeResult(recipe.param, "failed", None, "no usable judge reply in either pass", [], note, 0, records, None)
+    final = _mean(scores)
+    status = "scored" if final is not None else "na"
+    reason = "" if final is not None else "no unit to score and the rule says N/A"
+    return RecipeResult(recipe.param, status, final, reason, scores, note, units, records, agree)
+
+
+@dataclass
+class AnswerScores:
+    scores: dict[str, Optional[float]]            # the only thing benchmark/scoring.py reads: scored values and N/A (None)
+    unscorable: dict[str, str]                    # parameter -> why it was not scored (an input is missing, or the judge failed)
+    notes: dict[str, str]                         # the judge's note per recipe: stored and shown, never scored
+    checks: dict[str, Any]                        # reported beside the scores; never a gate (D35)
+    results: list[RecipeResult]
+
+
+def score_answer(judge: Judge, inp: AnswerInputs, *, run_id: str, params: Optional[Iterable[str]] = None) -> AnswerScores:
+    """Score one answer on every per-answer recipe (or the named ones). A parameter absent from `scores` is MISSING for the index."""
+    wanted = list(params) if params is not None else list(PER_ANSWER)
+    results = [run_recipe(judge, RECIPES[p], inp, run_id) for p in wanted]
+    scores = {r.param: r.score for r in results if r.status in ("scored", "na")}
+    unscorable = {r.param: r.reason for r in results if r.status in ("unscorable", "failed")}
+    notes = {r.param: r.note for r in results if r.note}
+    recs = [rec for r in results for rec in r.judge_records]
+    checks = {"judge_calls": len(recs), "calls_not_ok": sum(1 for rec in recs if rec.status != "ok"),
+              "quote_problems": sum(len(rec.quote_problems) for rec in recs), "schema_problems": sum(len(rec.schema_problems) for rec in recs),
+              "two_pass_agreement": {r.param: r.agreement for r in results if r.agreement is not None}}
+    return AnswerScores(scores, unscorable, notes, checks, results)
+
+
+# ----------------------------------------------------------------------------------------------------- ST-S6, per question and cell
+CONSISTENCY_SCHEMA: dict[str, Any] = {
+    "type": "object", "additionalProperties": False, "required": ["conclusions"],
+    "properties": {"conclusions": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                                                                "required": ["id", "text", "present_in"],
+                                                                "properties": {"id": {"type": "string"}, "text": {"type": "string"},
+                                                                               "present_in": {"type": "array", "items": {"type": "integer"}}}}},
+                  "note": {"type": "string"}}}
+
+
+def consistency_prompt(question: str, answers: Sequence[str], order: str = "forward") -> tuple[str, str]:
+    idx = list(range(1, len(answers) + 1))
+    shown = list(reversed(idx)) if order == "reversed" else idx
+    system = (PREAMBLE + "\n\nTASK. Below are %d separate answers to the same question. List the distinct MAIN CONCLUSIONS across them (at most 8), "
+              "including the top recommendation if there is one, one item each: 'text' names the conclusion in a few words and 'present_in' "
+              "lists the numbers of the answers that state it (a conclusion counts as present when the answer states it, even in other words)."
+              "\n\nForm: {\"conclusions\": [{\"id\": \"c1\", \"text\": \"...\", \"present_in\": [1, 2]}], \"note\": \"<at most 80 words>\"}\n" % len(answers)
+              + NOTE_RULE)
+    body = "\n\n".join("ANSWER %d:\n%s" % (i, answers[i - 1].strip()) for i in shown)
+    return system, "QUESTION:\n%s\n\n%s\n" % (question.strip(), body)
+
+
+def consistency_score(parsed: dict[str, Any], n_answers: int) -> tuple[Optional[float], int]:
+    """100 x conclusions present in every answer / distinct conclusions. A conclusion with an answer number out of range is clipped."""
+    seen: dict[str, dict[str, Any]] = {}
+    for c in parsed.get("conclusions", []):
+        seen.setdefault(str(c.get("id")), c)
+    if not seen:
+        return None, 0
+    full = sum(1 for c in seen.values() if {i for i in c.get("present_in", []) if 1 <= i <= n_answers} == set(range(1, n_answers + 1)))
+    return 100.0 * full / len(seen), len(seen)
+
+
+def score_consistency(judge: Judge, question: str, answers: Sequence[str], *, run_id: str, trace_id: str) -> RecipeResult:
+    """ST-S6: one score for the repetitions of one question in one cell. Fewer than two answers: unscorable."""
+    if len(answers) < 2:
+        return RecipeResult("ST-S6", "unscorable", None, "needs at least two repetitions")
+    haystack = "\n".join(answers)
+    records, scores, note = [], [], ""
+    for n, order in ((1, "forward"), (2, "reversed")):
+        system, user = consistency_prompt(question, answers, order)
+        rec = judge.call(run_id=run_id, answer_trace_id=trace_id, recipe="ST-S6", pass_no=n, system=system, user=user,
+                         schema=CONSISTENCY_SCHEMA, schema_name="verdicts", answer_text=None, order=order)
+        records.append(rec)
+        if rec.status == "ok" and rec.verdicts is not None:
+            scores.append(consistency_score(rec.verdicts, len(answers))[0])
+            note = note or str(rec.verdicts.get("note") or "").strip()
+    if not scores:
+        return RecipeResult("ST-S6", "failed", None, "no usable judge reply in either pass", [], note, 0, records)
+    final = _mean(scores)
+    return RecipeResult("ST-S6", "scored" if final is not None else "na", final, "" if final is not None else "no conclusions listed",
+                        scores, note, 0, records)
+
+
+# ------------------------------------------------------------------------------------------------------------------- command line
+def describe() -> list[dict[str, Any]]:
+    rows = []
+    for p in PER_ANSWER:
+        r = RECIPES[p]
+        rows.append({"param": p, "shape": r.shape, "judge": r.shape != "code", "needs_source_text": r.needs_source_text,
+                     "needs_persona": r.needs_persona, "unit": ("found" if r.found else "listed") if r.shape != "code" else "-"})
+    rows.append({"param": "ST-S6", "shape": "per question and cell (3 repetitions)", "judge": True, "needs_source_text": False,
+                 "needs_persona": False, "unit": "found"})
+    return rows
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=("list",))
+    ap.parse_args(argv)
+    rows = describe()
+    for r in rows:
+        print("%-7s %-34s judge:%-5s source text:%-5s persona:%s" % (r["param"], r["shape"], r["judge"], r["needs_source_text"], r["needs_persona"]))
+    runnable = [r["param"] for r in rows if not r["needs_source_text"]]
+    print("\n%d recipes, %d run without source text, %d wait for it: %s" % (
+        len(rows), len(runnable), len(rows) - len(runnable), ", ".join(r["param"] for r in rows if r["needs_source_text"])))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
