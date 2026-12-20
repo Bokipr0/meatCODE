@@ -360,6 +360,17 @@ class ComparisonViewTests(unittest.TestCase):
         self.assertEqual(vo["passfail_params"], ["P1"])
         self.assertNotIn("winner", json.dumps(s).lower())                                   # open item 22: no win rule, nothing declares a winner
 
+    def test_each_views_rank_is_read_from_its_own_test_two_block_not_test_one(self):
+        # Test 1 (equal weights) ranks B first, Test 2 (the table) ranks A first; with graded values equal to the scores the graded view must follow Test 2
+        a, b = row("A", "q1", 1, P1=100, P2=20), row("B", "q1", 1, P1=40, P2=90)
+        a["graded_scores"], b["graded_scores"] = {"P1": 100}, {"P1": 40}
+        s = self.run_it([a, b])
+        self.assertEqual(s["ranks"]["test1"], {"B": 1, "A": 2})
+        self.assertEqual(s["ranks"]["test2"], {"A": 1, "B": 2})
+        self.assertEqual(s["ranks"]["graded"], {"A": 1, "B": 2})
+        self.assertEqual(s["cells"]["A"]["views"]["graded"]["test1"]["index"], 60.0)
+        self.assertEqual(s["cells"]["B"]["views"]["graded"]["test1"]["index"], 65.0)
+
     def test_when_the_order_does_not_change_the_line_says_so(self):
         rows = [row("A", "q1", 1, P1=100, P2=90), row("B", "q1", 1, P1=100, P2=50)]
         for r in rows:
