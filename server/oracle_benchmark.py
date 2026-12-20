@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 00:20 UTC · Claude (Sonnet 5.5, advisory 2 fork) · the cell classic-partial now answers: it retrieves from the frozen paper list (benchmark.corpus_manifest) and the report names the list's hash; no list = 503, never another pool · Prev: 2026-12-19 22:17 UTC · Claude (Sonnet 5.5, advisory) · NEW: token-gated benchmark access path for the two Oracle answer routes (benchmark decisions D28 to D30)
+# Last updated: 2026-12-20 11:16 UTC · Claude (Sonnet 5.5, advisory 2) · the benchmark report now carries each source's passage text (sources[].passages) and pdf_access/pdf_license next to the hashes, so the judge can check a claim against what the model saw · Prev: 2026-12-20 00:20 UTC · Claude (Sonnet 5.5, advisory 2 fork) · the cell classic-partial now answers: it retrieves from the frozen paper list (benchmark.corpus_manifest) and the report names the list's hash; no list = 503, never another pool · Prev: 2026-12-19 22:17 UTC · Claude (Sonnet 5.5, advisory) · NEW: token-gated benchmark access path for the two Oracle answer routes (benchmark decisions D28 to D30)
 """Benchmark access path for the Oracle answer routes.
 
 LIVE ONLY when the environment variable BENCHMARK_TOKEN is set (24 characters or more) on the service AND APP_ENV is not
@@ -205,7 +205,9 @@ class Report:
     def as_dict(self, sources=(), used_fallback=None, grounded=None, extra=None):
         out = dict(schema=1, run_id=self.env["run_id"], cell=self.env["cell"], commit=self.commit, settings=self.settings,
                    calls=self.calls, timings=dict(self.marks, total_s=self._now()),
-                   sources=[dict(id=r.get("id"), passage_sha256=[sha256_text(p) for p in (r.get("fulltext_passages") or [])])
+                   sources=[dict(id=r.get("id"), passage_sha256=[sha256_text(p) for p in (r.get("fulltext_passages") or [])],
+                                 passages=list(r.get("fulltext_passages") or []),     # the exact excerpts the model was given, same order as the hashes
+                                 pdf_access=r.get("pdf_access"), pdf_license=r.get("pdf_license"))
                             for r in (sources or [])],
                    used_fallback=used_fallback, grounded=grounded, consensus=self.env["consensus"],
                    echo=dict(history_turns=0, memory=False, files=0, guided=False,

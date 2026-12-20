@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 00:25 UTC · Claude (Sonnet 5.5, advisory 2 fork) · the partial-corpus cell is built: tests for the frozen paper list, the pool retrieval and the report (replaces the 501 test) · Prev: 2026-12-19 22:17 UTC · Claude (Sonnet 5.5, advisory) · new: tests for the token-gated benchmark path of the two Oracle answer routes (benchmark decisions D28 to D30); fake model client, no network
+# Last updated: 2026-12-20 11:16 UTC · Claude (Sonnet 5.5, advisory 2) · report tests: sources[].passages, pdf_access and pdf_license · Prev: 2026-12-20 00:25 UTC · Claude (Sonnet 5.5, advisory 2 fork) · the partial-corpus cell is built: tests for the frozen paper list, the pool retrieval and the report (replaces the 501 test) · Prev: 2026-12-19 22:17 UTC · Claude (Sonnet 5.5, advisory) · new: tests for the token-gated benchmark path of the two Oracle answer routes (benchmark decisions D28 to D30); fake model client, no network
 """Run:  python3 tests/test_oracle_benchmark.py
 
 The benchmark path (server/oracle_benchmark.py) lets ONE machine that holds BENCHMARK_TOKEN ask the Oracles without a
@@ -122,7 +122,7 @@ class EnvelopeAndModuleTests(unittest.TestCase):
             bmk._COUNT.update(day=None, n=0)
             self.assertTrue(bmk.allow())                                             # unreadable value -> the default cap
 
-    def test_the_report_never_breaks_an_answer_and_holds_no_text(self):
+    def test_the_report_never_breaks_an_answer_and_holds_no_secret(self):
         env = bmk.envelope(bm_body(), "classic")
         report = bmk.Report(env, "abcdef123456", "claude-sonnet-5-5", {"output_config": {"effort": "high"}}, 12000)
         report.chunk()
@@ -130,19 +130,30 @@ class EnvelopeAndModuleTests(unittest.TestCase):
                                               usage=SimpleNamespace(input_tokens=11, output_tokens=22)))
         report.call("odd", object())                                                 # a message with no usage at all
         report.call_from_stream("answer", SimpleNamespace(get_final_message=lambda: 1 / 0))   # a stream that fails
-        out = report.as_dict(sources=[{"id": 5, "fulltext_passages": [PASSAGE], "abstract": "ABSTRACT-MARKER"}],
+        out = report.as_dict(sources=[{"id": 5, "fulltext_passages": [PASSAGE], "abstract": "ABSTRACT-MARKER",
+                                       "pdf_access": "open_access", "pdf_license": "cc-by"}],
                              used_fallback=False, grounded=True)
         self.assertEqual((out["schema"], out["run_id"], out["cell"], out["commit"]), (1, "run-1", "classic-full", "abcdef123456"))
         self.assertEqual(out["settings"], dict(model="claude-sonnet-5-5", max_tokens=12000, effort="high"))
         self.assertEqual([c["input_tokens"] for c in out["calls"]], [11, None, None])
         self.assertEqual(out["calls"][0]["output_tokens"], 22)
-        self.assertEqual(out["sources"], [{"id": 5, "passage_sha256": [bmk.sha256_text(PASSAGE)]}])
+        self.assertEqual(out["sources"], [{"id": 5, "passage_sha256": [bmk.sha256_text(PASSAGE)], "passages": [PASSAGE],
+                                           "pdf_access": "open_access", "pdf_license": "cc-by"}])   # the excerpts the model saw, next to their hashes
         self.assertEqual(out["echo"], dict(history_turns=0, memory=False, files=0, guided=False,
                                            system_extra_chars=len(PERSONA), system_extra_sha256=bmk.sha256_text(PERSONA)))
         self.assertIn("first_chunk_s", out["timings"])
         blob = json.dumps(out)
-        for secret in (PASSAGE, "ABSTRACT-MARKER", PERSONA, QUESTION, TOKEN):
+        for secret in ("ABSTRACT-MARKER", PERSONA, QUESTION, TOKEN):     # no abstract, persona, question or token; passages only under sources
             self.assertNotIn(secret, blob)
+        self.assertEqual(blob.count(PASSAGE), 1)
+        for sha_hash in (bmk.sha256_text(p) for p in out["sources"][0]["passages"]):
+            self.assertIn(sha_hash, out["sources"][0]["passage_sha256"])      # the stored text matches its hash
+
+    def test_a_source_with_no_stored_text_has_empty_lists(self):
+        env = bmk.envelope(bm_body(), "classic")
+        out = bmk.Report(env, "abcdef123456", "m", {}, 100).as_dict(sources=[{"id": 9}, {"id": 10, "fulltext_passages": None}])
+        self.assertEqual(out["sources"], [dict(id=9, passage_sha256=[], passages=[], pdf_access=None, pdf_license=None),
+                                          dict(id=10, passage_sha256=[], passages=[], pdf_access=None, pdf_license=None)])
 
 
 class PartialCorpusModuleTests(unittest.TestCase):
@@ -506,13 +517,14 @@ class ClassicRouteTests(ServerCase):
         self.assertEqual((report["calls"][0]["input_tokens"], report["calls"][0]["output_tokens"]), (11, 22))
         self.assertEqual(report["calls"][0]["requested_model"], call["model"])
         self.assertEqual(report["calls"][0]["max_tokens"], call["max_tokens"])
-        self.assertEqual(report["sources"], [{"id": 101, "passage_sha256": [bmk.sha256_text(PASSAGE)]}])
+        self.assertEqual(report["sources"], [{"id": 101, "passage_sha256": [bmk.sha256_text(PASSAGE)], "passages": [PASSAGE],
+                                               "pdf_access": None, "pdf_license": None}])
         self.assertEqual((report["grounded"], report["used_fallback"], report["consensus"]), (True, False, False))
         self.assertEqual(report["echo"]["history_turns"], 0)
         self.assertEqual(report["echo"]["system_extra_sha256"], bmk.sha256_text(PERSONA))
         self.assertIn("first_chunk_s", report["timings"])
         self.assertNotIn(PERSONA, json.dumps(report))                                # a report holds hashes, not the persona
-        self.assertNotIn(PASSAGE, json.dumps(report))
+        self.assertEqual(json.dumps(report).count(PASSAGE), 1)                       # the excerpt appears once: under sources[].passages
 
     def test_no_persona_means_the_normal_prompt(self):
         body = bm_body()
@@ -570,7 +582,8 @@ class ClassicRouteTests(ServerCase):
         self.assertEqual(report["cell"], "classic-partial")
         self.assertEqual(report["corpus"], dict(corpus_id="classic-partial", papers=3, excluded_papers=2, manifest_sha256="ab" * 32,
                                                 rule="listed papers only; term-coverage gate over the list; no relevance_llm cut"))
-        self.assertEqual(report["sources"], [{"id": 11, "passage_sha256": [bmk.sha256_text(PASSAGE)]}])
+        self.assertEqual(report["sources"], [{"id": 11, "passage_sha256": [bmk.sha256_text(PASSAGE)], "passages": [PASSAGE],
+                                               "pdf_access": None, "pdf_license": None}])
         self.assertTrue(report["used_fallback"])
         self.assertNotIn(PERSONA, json.dumps(pooled))                                # the persona never reaches retrieval here either
         self.assertNotIn("13", json.dumps(report["corpus"]).replace("manifest_sha256", ""))   # a report names counts and a hash, not ids
