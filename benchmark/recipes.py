@@ -238,19 +238,38 @@ class Recipe:
     show_sources: str = "none"                          # none | titles | text: what the judge sees of the sources
     proof_from: str = "answer"                          # answer | sources: where a quote must be found
     code: Optional[Callable[[AnswerInputs], Optional[RecipeResult]]] = None    # a code-only recipe, or a code pre-check
+    # --- recipes that consume a frozen reference (benchmark/references.py). Every field is off by default, so the recipes above run as before.
+    reference: Optional[str] = None                     # the kind of reference it needs: pooled_points | persona_flags | type_tag | must_not_include | question_parts
+    ref_missing: Optional[Callable[[AnswerInputs], str]] = None     # "" when the reference is there, else the reason it is missing (-> unscorable, never 0)
+    context: Optional[Callable[[AnswerInputs], str]] = None         # an extra block shown to the judge after the answer (a frozen list the items refer to)
+    weights_of: Optional[Callable[[AnswerInputs], dict[str, float]]] = None   # weight per listed item id (default 1): QN-S1's must-have 2
+    values: Optional[dict[str, float]] = None           # verdict -> value, instead of yes 1 / partly 0.5 / no 0 (ST-S5: yes 1, no 0, evidence -1)
+    floor: Optional[float] = None                       # the lowest score (ST-S5: 0, because a -1 verdict can pull the sum below it)
+    total_units: Optional[Callable[[AnswerInputs], int]] = None     # the denominator when code decided some units (ST-S5: terms the code did not find count 0)
+    frozen: Optional[Callable[[AnswerInputs], Optional[tuple[RefItem, ...]]]] = None   # a frozen list that replaces "the judge finds the units" (QL-S2)
+    task_given: str = ""                                # the task text used when the frozen list is given
+
+    def found_for(self, inp: AnswerInputs) -> bool:
+        """True when the judge finds the units inside the call; False when they are shown to it (a listed recipe, or a frozen list was given)."""
+        return self.found and not (self.frozen is not None and self.frozen(inp) is not None)
 
     def build(self, inp: AnswerInputs, order: str) -> tuple[str, str]:
         reverse = order == "reversed"
-        head = PREAMBLE + "\n\nTASK. " + self.task
-        if self.found:
+        found = self.found_for(inp)
+        head = PREAMBLE + "\n\nTASK. " + (self.task_given if (self.found and not found and self.task_given) else self.task)
+        if found:
             head += ("\nWork through the answer from its LAST paragraph to its FIRST." if reverse else "")
         verdicts = "|".join(self.verdicts)
-        system = head + "\n\nForm: " + _items_form(verdicts, text=self.found) + "\n" + NOTE_RULE
+        system = head + "\n\nForm: " + _items_form(verdicts, text=found) + "\n" + NOTE_RULE
         parts = ["QUESTION:\n" + inp.question.strip(), "ANSWER:\n" + inp.answer.strip()]
         if self.needs_persona:
             parts.insert(1, "PERSON (how they describe themselves and their work):\n" + inp.persona.strip())
         if self.show_sources != "none":
             parts.append("SOURCES:\n" + _sources_block(inp, self.show_sources == "text"))
+        if self.context is not None:
+            block = self.context(inp)
+            if block:
+                parts.append(block)
         items = self.items(inp)
         if items:
             shown = list(reversed(items)) if reverse else items
@@ -260,7 +279,7 @@ class Recipe:
     def items(self, inp: AnswerInputs) -> list[tuple[str, str]]:
         if self.shape == "checklist":
             return [(i, t) for i, t, _ in self.checklist]
-        if not self.found and self.listed:
+        if not self.found_for(inp) and self.listed:
             return self.listed(inp)
         return []
 
@@ -273,7 +292,8 @@ class Recipe:
         return inp.answer if self.proof_from == "answer" else _sources_block(inp, self.show_sources == "text")
 
     def schema(self, inp: AnswerInputs) -> dict[str, Any]:
-        return item_schema(self.verdicts, text=self.found, max_items=self.max_items if self.found else None)
+        found = self.found_for(inp)
+        return item_schema(self.verdicts, text=found, max_items=self.max_items if found else None)
 
     # --------------------------------------------------------------------------------------- the arithmetic (code, not the judge)
     def to_score(self, parsed: dict[str, Any], inp: AnswerInputs) -> tuple[Optional[float], int]:
@@ -287,7 +307,8 @@ class Recipe:
             total = sum(p for _, _, p in self.checklist)
             met = sum(p for i, _, p in self.checklist if seen.get(i, {}).get("verdict") == "yes")
             return 100.0 * met / total, len(self.checklist)
-        if not self.found:
+        found = self.found_for(inp)
+        if not found:
             shown = [i for i, _ in self.items(inp)]
             seen = {i: seen[i] for i in shown if i in seen}
             missing = len(shown) - len(seen)
@@ -305,8 +326,17 @@ class Recipe:
         verdicts = [it.get("verdict") for it in seen.values()]
         if self.shape == "passfail":
             return (100.0 if (missing == 0 and all(v == "yes" for v in verdicts)) else 0.0), units
-        value = sum(VERDICT_VALUE.get(str(v), 0.0) for v in verdicts)        # a unit the judge skipped counts 0 (missing)
-        return 100.0 * value / units, units
+        table = self.values or VERDICT_VALUE
+        if self.weights_of is not None and not found:                         # weighted count: 100 x sum(w x verdict) / sum(w) over the items shown
+            w = self.weights_of(inp)
+            weight_total = sum(w.get(i, 1.0) for i in shown)
+            if weight_total <= 0:
+                return self.empty_score(inp), 0
+            return 100.0 * sum(w.get(i, 1.0) * table.get(str(seen[i].get("verdict")), 0.0) for i in shown if i in seen) / weight_total, units
+        value = sum(table.get(str(v), 0.0) for v in verdicts)                # a unit the judge skipped counts 0 (missing)
+        denominator = self.total_units(inp) if (self.total_units is not None and not found) else units
+        score = 100.0 * value / max(denominator, 1)
+        return (max(self.floor, score) if self.floor is not None else score), units
 
 
 # ------------------------------------------------------------------------------------------------------------- the recipes
@@ -436,7 +466,12 @@ _add(Recipe("QL-S1", "count", empty=None,
                  "is stated more strongly than that evidence allows, or weak evidence is hidden. Quote the sentence that carries the claim."))
 _add(Recipe("QL-S2", "count", applies=_answerable, empty=None,
             task="List the distinct parts of the QUESTION (at most 6), one item each. For each part: yes = answered in useful depth; partly = "
-                 "answered but thin or vague; no = not answered. Quote the sentence of the answer that answers it (empty for no)."))
+                 "answered but thin or vague; no = not answered. Quote the sentence of the answer that answers it (empty for no).",
+            # With a frozen list of parts (references.py `freeze_question_lists`) the parts are shown, the same for every system (workbook rule 4).
+            reference="question_parts", frozen=lambda inp: inp.parts, listed=lambda inp: [(p.id, p.text) for p in (inp.parts or ())],
+            task_given="Each ITEM is a part of the QUESTION, fixed before any answer was seen. For each part: yes = answered in useful depth; "
+                       "partly = answered but thin or vague; no = not answered. Quote the sentence of the answer that answers it (empty for no). "
+                       "Return one item per part, using the part's id."))
 _add(Recipe("QL-S3", "checklist", found=False, applies=_synthesis, verdicts=("yes", "no"), max_items=None,
             checklist=(("three_sources", "The answer draws on at least three different sources (cited numbers or links).", 25),
                        ("agreement", "It says where the sources agree.", 25),
@@ -494,6 +529,10 @@ def run_recipe(judge: Judge, recipe: Recipe, inp: AnswerInputs, run_id: str) -> 
         return RecipeResult(recipe.param, "na", None, why)
     if recipe.needs_persona and not inp.persona.strip():
         return RecipeResult(recipe.param, "unscorable", None, "needs the persona text")
+    if recipe.ref_missing is not None:
+        missing_reason = recipe.ref_missing(inp)
+        if missing_reason:                                           # a missing reference is never a score of 0
+            return RecipeResult(recipe.param, "unscorable", None, missing_reason)
     if recipe.needs_source_text and not inp.has_source_text:
         return RecipeResult(recipe.param, "unscorable", None, "needs the text of the cited sources (no page fetcher or passage filter yet)")
     if recipe.shape == "code":
@@ -503,7 +542,7 @@ def run_recipe(judge: Judge, recipe: Recipe, inp: AnswerInputs, run_id: str) -> 
         decided = recipe.code(inp)                                   # a code pre-check can fix the score without the judge
         if decided is not None:
             return decided
-    if not recipe.found and recipe.listed is not None and not recipe.items(inp):
+    if not recipe.found_for(inp) and recipe.listed is not None and not recipe.items(inp):
         score = recipe.empty_score(inp)                              # nothing to list (for example no source shown): no judge call
         return RecipeResult(recipe.param, "scored" if score is not None else "na", score, "nothing to judge", [score])
     records: list[JudgeRecord] = []
