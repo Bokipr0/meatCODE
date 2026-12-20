@@ -294,5 +294,79 @@ class CommandTests(unittest.TestCase):
         self.assertIn("UNMEASURED", (self.d / "report.md").read_text(encoding="utf-8"))
 
 
+def run_record(concurrency="lanes", **extra):
+    session = {"started_at": "2026-12-20T14:39:27+00:00", "answers_planned": 195, "concurrency": concurrency, "oracle_lanes": "one lane for all three MeatCODE cells",
+               "lanes": {"oracle": 45, "openai:gpt-6.2-sol": 30}, "wall_s": 4500.0, "spent_usd": 27.4321,
+               "lane_results": {"oracle": {"planned": 45, "delivered": 40, "failed": 3, "skipped": 2, "tripped": True, "retried": 5, "wall_s": 4400.0},
+                                "openai:gpt-6.2-sol": {"planned": 30, "delivered": 30, "failed": 0, "skipped": 0, "tripped": False, "retried": 1, "wall_s": 80.0}},
+               "interrupted": False, "budget_stopped": False, "crashes": []}
+    session.update(extra)
+    return {"run_id": "r", "sessions": [session]}
+
+
+class LaneLayoutTests(unittest.TestCase):
+    def test_wall_time_reads_in_seconds_minutes_or_hours(self):
+        self.assertEqual([report.fmt_wall(x) for x in (0.4, 59, 89.9, 90, 3600, 5399, 5400, 7200)], ["0 s", "59 s", "90 s", "2 min", "60 min", "90 min", "1.5 h", "2.0 h"])
+        self.assertEqual((report.fmt_wall(None), report.fmt_wall("x")), ("–", "–"))
+
+    def test_the_lane_table_shows_each_lane_and_the_session_line(self):
+        text = report.lanes_section(run_record())
+        for want in ("Session 1 of 1 (2026-12-20 14:39): lanes · 195 answers planned · wall time 75 min · recorded spend $27.43", "MeatCODE cells: one lane for all three MeatCODE cells.",
+                     "| oracle | 45 | 40 | 3 | 2 | yes | 5 | 73 min |", "| openai:gpt-6.2-sol | 30 | 30 | 0 | 0 | no | 1 | 80 s |"):
+            self.assertIn(want, text)
+        self.assertLess(text.index("| openai:gpt-6.2-sol |"), text.index("| oracle |"))                 # sorted by lane name
+        self.assertNotIn("This session was", text)
+
+    def test_an_interrupted_stopped_or_crashed_session_says_so(self):
+        self.assertIn("**This session was interrupted.**", report.lanes_section(run_record(interrupted=True)))
+        self.assertIn("**This session was stopped by the spend cap.**", report.lanes_section(run_record(budget_stopped=True)))
+        both = report.lanes_section(run_record(interrupted=True, crashes=[{"lane": "oracle"}, {"lane": "x"}]))
+        self.assertIn("**This session was interrupted and 2 lane crash(es).**", both)
+
+    def test_several_sessions_of_a_resumed_run_are_all_listed(self):
+        rec = run_record()
+        rec["sessions"].append(dict(rec["sessions"][0], started_at="2026-12-21T08:00:00+00:00"))
+        text = report.lanes_section(rec)
+        self.assertIn("Session 1 of 2 (2026-12-20 14:39)", text)
+        self.assertIn("Session 2 of 2 (2026-12-21 08:00)", text)
+
+    def test_no_run_record_is_said_plainly_and_does_not_break(self):
+        for rec in (None, {}, {"sessions": []}, {"sessions": "x"}, {"sessions": [None, 5]}):
+            self.assertIn("No run record (run.json)", report.lanes_section(rec))
+            self.assertFalse(report.ran_in_lanes(rec))
+
+    def test_the_speed_caption_follows_how_the_answers_were_scheduled(self):
+        lanes = report.readings_table(check_doc(), run_record("lanes"))
+        self.assertIn("latencies were measured with the provider lanes running at the same time", lanes)
+        self.assertNotIn("interleaved", lanes)
+        one = report.readings_table(check_doc(), run_record("sequential"))
+        self.assertNotIn("same time", one)
+        self.assertIn("asked one after another", one)
+        none = report.readings_table(check_doc(), None)
+        self.assertIn("no run record", none)
+        self.assertNotIn("same time", none)
+        self.assertNotIn("interleaved", none)
+
+    def test_the_report_has_the_run_layout_section_and_a_facts_line_when_lanes_ran(self):
+        text = report.build_report(results(), check_doc(), None, None, None, None, run_record=run_record())
+        self.assertIn("### Run layout", text)
+        self.assertIn("### Readings", text)
+        self.assertLess(text.index("### Run layout"), text.index("### Readings"))
+        self.assertIn("- Answers were asked in 2 provider lanes at the same time", text)
+        plain = report.build_report(results(), check_doc(), None, None, None, None)
+        self.assertNotIn("provider lanes at the same time (see", plain)
+        self.assertIn("No run record (run.json)", plain)
+
+    def test_main_reads_run_json_from_the_run_folder(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(d, ignore_errors=True))
+        (d / "scoring").mkdir()
+        (d / "scoring" / "results.json").write_text(json.dumps(results()), encoding="utf-8")
+        (d / "run.json").write_text(json.dumps(run_record()), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(report.main(["--run", str(d)]), 0)
+        self.assertIn("| oracle | 45 | 40 | 3 | 2 | yes | 5 | 73 min |", (d / "report.md").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
