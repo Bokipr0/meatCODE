@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): tests of the scores tab (rows, sync, push step, command line, full_run score wiring) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46): tests of the live Google Sheet (sign-in, client, rows, pusher, sync, connect check, run_pilot wiring) against the loopback fake
+# Last updated: 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · test: an OAuth-client file is named as the wrong credential · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): tests of the scores tab (rows, sync, push step, command line, full_run score wiring) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46): tests of the live Google Sheet (sign-in, client, rows, pusher, sync, connect check, run_pilot wiring) against the loopback fake
 """Run:  /usr/local/bin/python3 benchmark/tests/test_sheet_sync.py   (from anywhere). Needs the system's `openssl` (it signs the sign-in request)."""
 import contextlib
 import io
@@ -104,6 +104,19 @@ class Config(Base):
             with self.assertRaises(sheet_sync.SheetError) as cm:
                 sheet_sync.ServiceAccountAuth(cfg)
             self.assertEqual(cm.exception.kind, "config")
+            self.assertNotIn("OAuth", cm.exception.message)                       # only the OAuth-client file gets the special explanation
+
+    def test_an_oauth_client_file_is_named_as_the_wrong_credential_and_never_echoed(self):
+        for top in ("web", "installed"):
+            f = self.d / "client_secret_x.json"
+            f.write_text(json.dumps({top: {"client_id": "dummy-id.apps.googleusercontent.com", "project_id": "dummy-project", "client_secret": "dummy-secret-value"}}))
+            with self.assertRaises(sheet_sync.SheetError) as cm:
+                sheet_sync.ServiceAccountAuth(sheet_sync.SheetConfig("x" * 30, f))
+            self.assertEqual(cm.exception.kind, "config")
+            self.assertIn("OAuth client", cm.exception.message)
+            self.assertIn("SERVICE ACCOUNT", cm.exception.message)
+            for bad in ("dummy-secret-value", "dummy-id", "dummy-project", str(f)):
+                self.assertNotIn(bad, cm.exception.message)
 
     def test_credentials_go_only_to_googles_hosts_or_loopback(self):
         srv = self.server()

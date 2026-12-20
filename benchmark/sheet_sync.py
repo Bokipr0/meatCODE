@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): a third tab `<run id>-scores`, filled once the score stage has finished (score_rows, sync_scores, push_scores; sync rebuilds it) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
+# Last updated: 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · an OAuth-client file given as the key is named as the wrong credential (D47b follow-up) · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): a third tab `<run id>-scores`, filled once the score stage has finished (score_rows, sync_scores, push_scores; sync rebuilds it) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
 """The live Google Sheet (D46): every answer appears as a row within seconds of being delivered, a second tab shows each lane's progress.
 D47(b): a third tab shows the scores once the score stage has finished.
 
@@ -158,15 +158,20 @@ class ServiceAccountAuth:
         self._now = now
         self._token_url = cfg.token_url
         _check_url(self._token_url, TOKEN_HOST)
+        oauth_client = False
         try:
             if cfg.key_file.stat().st_size > 20_000:
                 raise ValueError
             data = json.loads(cfg.key_file.read_text(encoding="utf-8"))
+            oauth_client = isinstance(data, dict) and ("web" in data or "installed" in data)   # the file of an OAuth client ID, a different credential
             self.email = str(data["client_email"])
             self._pem = str(data["private_key"])
             if data.get("type", "service_account") != "service_account" or "@" not in self.email or not self._pem.strip():
                 raise ValueError
         except (OSError, ValueError, KeyError, TypeError):
+            if oauth_client:
+                raise SheetError("config", "the key file is an OAuth client file (it starts with \"web\" or \"installed\"), which is a different credential. "
+                                           "Create a SERVICE ACCOUNT and download its JSON key instead (README, \"The live sheet\", step 3).") from None
             raise SheetError("config", "the key file is not a Google service-account key (a JSON file with client_email and private_key).") from None
         self._token: Optional[str] = None
         self._expires = 0.0
