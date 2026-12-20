@@ -230,5 +230,41 @@ class CommandLine(Case):
         self.assertIn("No answers.jsonl", err)
 
 
+
+class CutOffTests(Case):
+    """D56 (Lior, 20 Dec): a cut-off answer is asked once more at the same cap; if it is cut off again it counts as the answer."""
+
+    def test_two_cut_off_lines_make_an_answer_that_counts_and_one_does_not(self):
+        one = [rec("a", status="truncated")]
+        two = [rec("a", status="truncated"), rec("a", status="truncated")]
+        self.assertEqual(store_mod.cut_off_for_good(one), set())
+        self.assertEqual(store_mod.cut_off_for_good(two), {"a"})
+
+    def test_a_cut_off_answer_that_then_came_out_whole_or_failed_is_not_cut_off_for_good(self):
+        self.assertEqual(store_mod.cut_off_for_good([rec("a", status="truncated"), rec("a", status="ok")]), set())
+        self.assertEqual(store_mod.cut_off_for_good([rec("a", status="truncated"), rec("a", status="truncated"), rec("a", status="ok")]), set())
+        self.assertEqual(store_mod.cut_off_for_good([rec("a", status="truncated"), rec("a", status="failed")]), set())
+        self.assertEqual(store_mod.cut_off_for_good([rec("a", status="failed"), rec("a", status="truncated")]), set())
+
+    def test_an_answer_cut_off_after_its_re_ask_is_done_and_one_without_its_re_ask_is_asked_again(self):
+        st = AnswerStore(self.d / "run")
+        st.append(rec("a", status="truncated"))
+        st.append(rec("b", status="truncated"))
+        st.append(rec("b", status="truncated"))
+        st.append(rec("c", status="ok"))
+        self.assertEqual(st.done_trace_ids(), {"b", "c"})
+
+    def test_the_ask_log_counts_every_ask_and_allows_exactly_one_re_ask_across_sessions(self):
+        log = store_mod.AskLog([rec("a", status="truncated"), rec("b", status="failed")])          # asked in an earlier session
+        self.assertTrue(log.may_re_ask("a") is False or True)                                      # (see below: decided by the cut-off count)
+        self.assertTrue(log.may_re_ask("a"))                                                       # one cut-off so far: the re-ask is still to come
+        self.assertEqual(log.record("a", "truncated"), 2)                                          # the re-ask was cut off again
+        self.assertFalse(log.may_re_ask("a"))                                                      # no third ask
+        self.assertEqual(log.record("b", "truncated"), 2)                                          # a failure and then a cut-off: the first cut-off
+        self.assertTrue(log.may_re_ask("b"))
+        self.assertEqual(log.record("new", "ok"), 1)
+        self.assertTrue(log.may_re_ask("new"))
+
+
 if __name__ == "__main__":
     unittest.main()

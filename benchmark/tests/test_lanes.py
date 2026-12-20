@@ -526,5 +526,99 @@ class Projection(unittest.TestCase):
         self.assertEqual(lanes.fmt_duration(72 * 60), "1 h 12 min")
 
 
+
+def cut_off():
+    return SimpleNamespace(status="truncated", cost_usd={"total": 0.2})
+
+
+class ReAskOfCutOffAnswers(unittest.TestCase):
+    """D56: a cut-off answer is asked once more in its lane; a second cut-off counts as the answer. A cut-off is no outage, so it never trips the breaker."""
+
+    def run_it(self, results, tasks=None, breaker=3, reask=None):
+        tasks = tasks or [({"id": "q1", "text": "t"}, CELLS[0], 1)]
+        asked: list = []
+        got: list = []
+        replies = iter(results)
+
+        def execute(task):
+            asked.append(task)
+            return next(replies)
+        summary = lanes.run_lanes(lanes.split(tasks), execute=execute, deliver=got.append, breaker=breaker, cooldown_s=0, sleep=lambda s: None,
+                                  reask=reask if reask is not None else (lambda rec: rec.status == "truncated" and len([o for o in got if o.record.status == "truncated"]) + 0 <= 1))
+        return asked, got, summary
+
+    def test_a_cut_off_answer_is_asked_once_more_and_the_second_try_replaces_it(self):
+        asked, got, summary = self.run_it([cut_off(), ok()])
+        self.assertEqual([o.pass_no for o in got], [1, 2])
+        self.assertEqual([o.record.status for o in got], ["truncated", "ok"])
+        self.assertEqual((len(asked), summary["failed"], summary["lanes"]["anthropic:claude-sonnet-5-5"]["retried"]), (2, 0, 1))
+
+    def test_a_second_cut_off_counts_and_there_is_no_third_ask(self):
+        asked, got, summary = self.run_it([cut_off(), cut_off(), ok()])
+        self.assertEqual(len(asked), 2)
+        self.assertEqual(summary["failed"], 0)                      # a still-cut-off answer is not "failed": a re-run does not ask it again
+
+    def test_without_the_hook_a_cut_off_answer_is_not_asked_again(self):
+        asked, got, _ = self.run_it([cut_off(), ok()], reask=lambda rec: False)
+        self.assertEqual(len(asked), 1)
+
+    def test_cut_off_answers_never_trip_the_breaker(self):
+        tasks = [({"id": "q%d" % i, "text": "t"}, CELLS[0], 1) for i in range(1, 6)]
+        asked, got, summary = self.run_it([cut_off()] * 5 + [cut_off()] * 5, tasks=tasks, breaker=2, reask=lambda rec: rec.status == "truncated" and len(asked_so_far) < 5)
+        self.assertFalse(summary["lanes"]["anthropic:claude-sonnet-5-5"]["tripped"])
+        self.assertEqual(summary["lanes"]["anthropic:claude-sonnet-5-5"]["skipped"], 0)
+
+    def test_the_failed_answer_is_still_asked_again_and_a_cut_off_one_is_asked_in_the_same_pass(self):
+        tasks = [({"id": "q1", "text": "t"}, CELLS[0], 1), ({"id": "q2", "text": "t"}, CELLS[0], 1)]
+        asked, got, summary = self.run_it([failed(), cut_off(), ok(), ok()], tasks=tasks, reask=lambda rec: rec.status == "truncated")
+        self.assertEqual(len(asked), 4)
+        self.assertEqual(sorted(o.pass_no for o in got), [1, 1, 2, 2])
+        self.assertEqual(summary["failed"], 0)
+
+
+class PilotCutOffReAsk(unittest.TestCase):
+    """run_pilot on the loopback fakes with a vendor that always cuts the answer off: one re-ask, then the answer counts and a re-run asks nothing."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.d, ignore_errors=True))
+
+    def pilot(self, out):
+        from benchmark.fakes import FakeOpenAIServer
+        buf = io.StringIO()
+        with mock.patch.object(run_pilot, "FakeOpenAIServer", lambda: FakeOpenAIServer(mode="truncated")), contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            rc = run_pilot.main(["--out", str(out), "--run-id", "r1", "--cells", "gpt-6.2-sol:low", "--repetitions", "1", "--max-answers", "50",
+                                 "--no-langfuse", "--retry-cooldown", "0", "--lanes", "auto"])
+        return rc, buf.getvalue()
+
+    def test_a_cut_off_answer_is_asked_exactly_twice_and_the_second_try_is_recorded(self):
+        rc, out = self.pilot(self.d / "r")
+        self.assertEqual(rc, 0, out)
+        rows = answer_store.AnswerStore(self.d / "r").rows()
+        self.assertEqual(len(rows), 4)                                                 # 2 sample questions x (the ask and its one re-ask)
+        self.assertEqual(sorted(r["asks"] for r in rows), [1, 1, 2, 2])
+        self.assertEqual({r["status"] for r in rows}, {"truncated"})
+        self.assertIn("CUT OFF, asked once more", out)
+        self.assertIn("CUT OFF again: it counts as the answer", out)
+        self.assertEqual(answer_store.cut_off_for_good(rows), {r["trace_id"] for r in rows})
+
+    def test_a_second_start_does_not_ask_a_cut_off_answer_a_third_time(self):
+        self.pilot(self.d / "r")
+        rc, out = self.pilot(self.d / "r")
+        self.assertEqual(rc, 0)
+        self.assertIn("0 answers to run", out)
+        self.assertEqual(len(answer_store.AnswerStore(self.d / "r").rows()), 4)
+
+    def test_a_start_that_stopped_after_the_first_cut_off_asks_the_re_ask_and_no_more(self):
+        self.pilot(self.d / "r")
+        store = answer_store.AnswerStore(self.d / "r")
+        rows = store.rows()
+        keep = [r for r in rows if r["asks"] == 1]                                      # as if the session ended before any re-ask
+        (self.d / "r" / "answers.jsonl").write_text("".join(json.dumps(r) + "\n" for r in keep), encoding="utf-8")
+        self.pilot(self.d / "r")
+        rows2 = answer_store.AnswerStore(self.d / "r").rows()
+        self.assertEqual(len(rows2), 4)                                                 # each answer got exactly one more ask, not two
+
+
 if __name__ == "__main__":
     unittest.main()
