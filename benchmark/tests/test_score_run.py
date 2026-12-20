@@ -169,6 +169,11 @@ class SummaryTests(Case):
         self.assertEqual((got["c2"]["marked"], got["c2"]["quote_not_found_mean_share"]), (0, None))
         self.assertEqual(got["c1"]["marked"], 3)
 
+    def test_an_st_s6_group_adds_one_score_and_its_own_marks_to_the_cell(self):
+        cons = [{"cell": "c1", "status": "scored", "flags": {"two_pass": True}}, {"cell": "c1", "status": "failed", "flags": {"two_pass": True}}]
+        got = score_run.flag_counts([], cons)
+        self.assertEqual((got["c1"]["recipe_scores"], got["c1"]["two_pass"], got["c1"]["marked"]), (1, 1, 1))     # only the group that scored counts
+
     def test_the_judge_host_stats_say_not_reported_when_the_usage_block_has_no_cached_count(self):
         j = [{"latency_s": 10.0, "model_returned": "m-1", "usage": {"prompt_tokens": 100}, "errors": []},
              {"latency_s": 30.0, "model_returned": "m-1", "usage": {"prompt_tokens": 100}, "errors": ["HTTP 429"], "first_attempt": {"cost_usd": 0.0}}]
