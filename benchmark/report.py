@@ -1,7 +1,7 @@
 # Last updated: 2026-12-20 11:31 UTC · Claude (Sonnet 5.5, advisory) · D40: the four source-text recipes are one 'not scored: no source text' line; the held-back line is a note · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · NEW: the report writer: one readable report.md per run from scoring/results.json and run_check.json, with the caveats first and every number beside its checks
 """The report of a benchmark run.
 
-    python3 -m benchmark.report --run <run folder> [--out report.md] [--probes <probes json>]
+    python3 -m benchmark.report --run <run folder> [--out report.md] [--probes <probes json>]   (without --probes the report reads <run>/probes/probes.json when it exists)
 
 Reads what the other steps left in the run folder: scoring/results.json (score_run), run_check.json (run_check), oracle_preflight.json and
 oracle_corpus_pin.json (run_pilot and the Oracle adapter), scoring/judge.jsonl (for the judge model name only) and, optionally, a probes file.
@@ -205,9 +205,62 @@ def judge_section(results: dict[str, Any], judge_model: Optional[str]) -> str:
     return table(["check", "value"], rows)
 
 
+def _share(v: Any) -> str:
+    return "–" if v is None else "%.0f%%" % (100 * float(v))
+
+
+def probes_structured(d: dict[str, Any]) -> str:
+    """The probes file written by benchmark.probes: planted defects, padding, order. Numbers only; they say how this judge behaves, not whether a score is right."""
+    lines: list[str] = []
+    if d.get("mode") == "dry" or d.get("numbers_are_meaningful") is False:
+        lines += ["**DRY RUN: a fake judge made these numbers. They mean nothing.**", ""]
+    if d.get("partial") or d.get("stopped_by_spend_cap"):
+        lines += ["**Partial: the probes stopped early%s. Only the answers done so far are counted.**" % (" at the spend cap" if d.get("stopped_by_spend_cap") else ""), ""]
+    sample = d.get("sample") or {}
+    lines.append("Probes on %s answers (seed %s), judge-relative: they measure how this judge reacts to known changes. Source text was not available (D40), so only changes "
+                 "that can be seen without it are measured." % (sample.get("n_done", "?"), (d.get("seeds") or {}).get("sample_and_mutations", "?")))
+    defects = (d.get("planted_defects") or {}).get("defect_types") or {}
+    rows = []
+    for name, dd in defects.items():
+        for c in dd.get("cells", []):
+            rows.append([name, c.get("recipe"), c.get("kind"), c.get("expected"), c.get("n_with_room", 0), c.get("n_moved_expected", 0), _share(c.get("share_moved_expected")),
+                         fmt(c.get("mean_change")), c.get("n_not_scored", 0)])
+    if rows:
+        lines += ["", "**Planted defects** (score of the altered answer minus the original, in points; `share` = of the pairs with room to move, how many moved the expected way)", "",
+                  table(["defect", "recipe", "kind", "expected", "pairs with room", "moved as expected", "share", "mean change", "not scored"], rows)]
+    saw_nothing = (d.get("planted_defects") or {}).get("saw_nothing_cells") or []
+    if saw_nothing:
+        lines += ["", "Did not move at all: " + ", ".join("%s × %s" % (x.get("recipe"), x.get("defect")) for x in saw_nothing) + "."]
+    no_data = (d.get("planted_defects") or {}).get("no_data_cells") or []
+    if no_data:
+        lines += ["", "No scored pair (the recipe could not run; this includes the four recipes that need source text): " + ", ".join("%s × %s" % (x.get("recipe"), x.get("defect")) for x in no_data) + "."]
+    pad = (d.get("bias_probes") or {}).get("padding") or {}
+    pooled = pad.get("pooled") or {}
+    if pooled:
+        by = pad.get("by_recipe") or {}
+        lines += ["", "**Padding** (neutral sentences with no claim, about %s words added): pooled mean change %s points (%s up, %s down, over %s pairs). By recipe: %s." % (
+            fmt((pad.get("length") or {}).get("mean_words_added")), fmt(pooled.get("mean_change")), pooled.get("n_up"), pooled.get("n_down"), pooled.get("n_pairs"),
+            "; ".join("%s %s" % (k, fmt(v.get("mean_change"))) for k, v in by.items()) or "–")]
+    order = ((d.get("bias_probes") or {}).get("order") or {}).get("two_readings") or {}
+    if order:
+        lines += ["", "**Order** (forward vs reversed reading): %s of %s items changed verdict (%s); mean absolute score difference %s points, largest %s." % (
+            order.get("verdicts_flipped"), order.get("units_compared"), _share(order.get("share_flipped")), fmt(order.get("mean_abs_score_difference"), 2),
+            fmt(order.get("max_abs_score_difference"), 1))]
+    swap = ((d.get("bias_probes") or {}).get("order") or {}).get("paragraph_swap")
+    if swap:
+        lines += ["", "**Paragraph swap**: mean change %s points over %s pairs." % (fmt(swap.get("mean_change")), swap.get("n_pairs"))]
+    j = d.get("judge") or {}
+    if j:
+        lines += ["", "Probe judge calls: %s, not ok %s, quote problems %s, schema problems %s, cost about $%s." % (
+            j.get("calls"), j.get("calls_not_ok"), j.get("quote_problems"), j.get("schema_problems"), fmt(j.get("cost_usd"), 2))]
+    return "\n".join(lines)
+
+
 def probes_section(probes: Any) -> str:
     if not probes:
         return "The judge probes (planted defects, padding, order swap) were not run on this folder: the judge's sensitivity and bias are UNMEASURED."
+    if isinstance(probes, dict) and ("planted_defects" in probes or "bias_probes" in probes):
+        return probes_structured(probes)
     lines = ["Numbers from the probes file (see its own notes for what each one is):", ""]
 
     def walk(o: Any, prefix: str = "") -> None:
@@ -265,7 +318,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run", required=True, help="the run folder (with scoring/results.json)")
     ap.add_argument("--out", help="where to write the report (default <run>/report.md)")
-    ap.add_argument("--probes", help="optional probes result JSON")
+    ap.add_argument("--probes", help="optional probes result JSON (default: <run>/probes/probes.json when it exists)")
     args = ap.parse_args(argv)
     run = Path(args.run)
     results = load_json(run / "scoring" / "results.json")
@@ -275,7 +328,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if not (results["summary"].get("cells")):
         sys.stderr.write("STOPPED: results.json has no cell index: run score_run with --weights\n")
         return 2
-    probes = load_json(Path(args.probes)) if args.probes else None
+    probes = load_json(Path(args.probes)) if args.probes else load_json(run / "probes" / "probes.json")        # the folder's own probes file when there is one
     text = build_report(results, load_json(run / "run_check.json"), load_json(run / "oracle_preflight.json"), load_json(run / "oracle_corpus_pin.json"),
                         first_judge_model(run / "scoring" / "judge.jsonl"), probes, run_dir=str(run))
     out = Path(args.out) if args.out else run / "report.md"
