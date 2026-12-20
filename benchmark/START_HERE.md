@@ -1,4 +1,4 @@
-_Last updated: 2026-12-20 11:38 UTC · Claude (Sonnet 5.5, advisory) · reading order points at the one-command run (full_run.py) · earlier 2026-12-19 19:00 UTC · Claude (Fable 5.2) for Lior · NEW: map of the benchmark folder, what is committed and how_
+_Last updated: 2026-12-20 15:38 UTC · Claude (Sonnet 5.5, advisory) · private/history removed at Lior's request · earlier 2026-12-20 11:38 UTC · Claude (Sonnet 5.5, advisory) · reading order points at the one-command run (full_run.py) · earlier 2026-12-19 19:00 UTC · Claude (Fable 5.2) for Lior · NEW: map of the benchmark folder, what is committed and how_
 
 # Benchmark folder: start here
 
@@ -23,7 +23,6 @@ This folder holds **the original files** of the offline benchmark (MeatCODE Orac
 | `private/parameters/` | The parameter workbook (repo copy, working copy, older copies) | **never** |
 | `private/questions/` | The question inventory; later the final questions, answer keys and persona text | **never** |
 | `private/scheme/` | The two scheme PDFs and their sources | **never** |
-| `private/history/` | Older, superseded material (October pilot questions, the MCP pilot note) | **never** |
 | `private/package/` | A zip snapshot of this folder, built by `python3 -m benchmark.build_package` | **never** |
 | `linked/` | Links to files that must stay where they are: the Oracle answer switches in `server/`, the A/B docs, the log, the state, the publish queue, the Claude memory file | **never** (the targets follow their own rules) |
 
