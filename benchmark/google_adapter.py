@@ -115,6 +115,16 @@ def settings_for(cell: GoogleCell) -> dict[str, Any]:
     }
 
 
+def _char_span(text: str, start: int, end: int) -> tuple[int, int]:
+    """Google counts the indices of a url_citation in UTF-8 BYTES of the text block, not in characters (found in the 20 Dec smoke test: read as
+    characters, 71 of the 92 spans of one answer began or ended inside a word; read as bytes, none did). -> the same span in characters, which is
+    what Citation.start_index and end_index mean for every vendor; (-1, -1) when the span does not fit the text. The raw response keeps the original."""
+    raw = text.encode("utf-8")
+    if not 0 <= start <= end <= len(raw):
+        return -1, -1
+    return len(raw[:start].decode("utf-8", "ignore")), len(raw[:end].decode("utf-8", "ignore"))
+
+
 def parse_interaction(resp: dict[str, Any]) -> dict[str, Any]:
     """Turn the raw interaction of one answer into queries, sources, citations, answer text and usage."""
     steps = [s for s in (resp.get("steps") or []) if isinstance(s, dict)]
@@ -144,8 +154,8 @@ def parse_interaction(resp: dict[str, Any]) -> dict[str, Any]:
                 texts.append((pos, text))
                 for a in block.get("annotations") or []:
                     if isinstance(a, dict) and a.get("type") == "url_citation":
-                        s, e = int(a.get("start_index", -1)), int(a.get("end_index", -1))
-                        claim = text[s:e][:600] if 0 <= s <= e <= len(text) else ""
+                        s, e = _char_span(text, int(a.get("start_index", -1)), int(a.get("end_index", -1)))
+                        claim = text[s:e][:600] if s >= 0 else ""
                         citations.append(Citation(url=str(a.get("url", "")), title=str(a.get("title", "")), block_index=pos * 100 + j,
                                                   claim_text=claim, start_index=s, end_index=e))
     for c in citations:                                    # Google lists only the cited pages, so the sources are the cited URLs
