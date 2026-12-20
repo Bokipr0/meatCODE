@@ -143,8 +143,14 @@ class GridTests(Case):
 
 class SettingsTests(Case):
     def test_settings_that_change_inside_a_cell_fail_but_per_answer_values_do_not(self):
+        rows = self.rows()
+        for i, r in enumerate(r for r in rows if r["cell_id"] == GRAPH):
+            r["settings"]["timings"] = {"total_s": float(i)}                            # these differ per answer by nature
+            r["settings"]["source_ids_in_order"] = [100 + i]
+            r["settings"]["source_ids_in_report"] = [100 + i]
+        self.save(rows)
         rc, _, _, res = self.check()
-        self.assertEqual(self.level(res, "settings (within a cell)"), "pass")          # timings and source ids differ per answer by nature
+        self.assertEqual(self.level(res, "settings (within a cell)"), "pass")
         rows = self.rows()
         hit = [r for r in rows if r["cell_id"] == SONNET][0]
         hit["settings"]["effort"] = "high"
@@ -168,6 +174,13 @@ class SettingsTests(Case):
         rc, _, _, res = self.check()
         self.assertEqual(self.level(res, "settings (across model cells)"), "warn")
         self.assertIn("search cap", self.detail(res, "settings (across model cells)"))
+
+
+    def test_different_countries_across_vendors_are_a_warning(self):
+        self.edit(lambda r: r["settings"].__setitem__("user_location_country", "DE"), where=lambda r: r["cell_id"] == SONNET)
+        res = self.check()[3]
+        self.assertEqual(self.level(res, "settings (across model cells)"), "warn")
+        self.assertIn("country", self.detail(res, "settings (across model cells)"))
 
 
 class OracleTests(Case):
@@ -317,14 +330,14 @@ class ContentAndReadingsTests(Case):
     def test_the_readings_per_cell_are_numbers_from_the_ok_answers(self):
         rows = self.rows()
         for i, r in enumerate([r for r in rows if r["cell_id"] == SONNET]):
-            r["latency_s"] = float(i + 1)             # 1..6
+            r["latency_s"] = [1.0, 2.0, 3.0, 4.0, 5.0, 12.0][i]       # median 3.5, mean 4.5
             r["cost_usd"] = {"total": 0.5}
         [r for r in rows if r["cell_id"] == SONNET][0]["attempts"] = 2
         self.save(rows)
         rd = self.check()[3]["readings"][SONNET]
         self.assertEqual(rd["answers_ok"], 6)
         self.assertEqual(rd["latency_median_s"], 3.5)
-        self.assertEqual(rd["latency_p90_s"], 5.0 + 0.0)           # nearest rank on 6 values: index round(0.9*5)=4 -> 5.0
+        self.assertEqual(rd["latency_p90_s"], 5.0)                 # nearest rank on 6 values: index round(0.9*5)=4 -> 5.0
         self.assertEqual(rd["cost_total_usd"], 3.0)
         self.assertEqual(rd["cost_per_answer_usd"], 0.5)
         self.assertEqual(rd["answers_with_retries"], 1)
@@ -337,6 +350,14 @@ class ContentAndReadingsTests(Case):
         self.save(rows)
         rd = self.check()[3]["readings"][SONNET]
         self.assertEqual((rd["answers_ok"], rd["answers_all"]), (5, 6))
+
+    def test_the_verdict_is_pass_warn_or_fail(self):
+        self.edit(lambda r: r.__setitem__("answer_text", "x" * 400))
+        self.assertEqual(self.check()[3]["verdict"], "pass")
+        self.edit(lambda r: r.__setitem__("leak_flags", ["own-site"]), where=lambda r: r["cell_id"] == SONNET)
+        self.assertEqual(self.check()[3]["verdict"], "warn")
+        self.edit(lambda r: r.__setitem__("status", "failed"), where=lambda r: r["cell_id"] == SONNET)
+        self.assertEqual(self.check()[3]["verdict"], "FAIL")
 
     def test_the_output_has_ids_and_numbers_but_no_question_or_answer_text(self):
         rows = self.rows()
