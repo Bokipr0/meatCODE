@@ -844,7 +844,7 @@ def _kind_of(content_type: str, body: bytes) -> Optional[str]:
     return None
 
 
-def pdf_to_text(data: bytes, workdir: Any, timeout: float = PDFTOTEXT_TIMEOUT_S) -> tuple[Optional[str], str]:
+def pdf_to_text(data: bytes, workdir: Any, timeout: Optional[float] = None) -> tuple[Optional[str], str]:
     """-> (text, "") or (None, reason). Uses `pdftotext` (poppler) when it is installed: an argument list, no shell, stdout only. The PDF is
     written to a scratch folder inside the cache and removed again."""
     exe = shutil.which("pdftotext")
@@ -859,7 +859,8 @@ def pdf_to_text(data: bytes, workdir: Any, timeout: float = PDFTOTEXT_TIMEOUT_S)
         src.write_bytes(data)
         try:
             proc = subprocess.run([exe, "-q", "-enc", "UTF-8", "-nopgbrk", str(src), "-"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, timeout=timeout, shell=False, check=False, env={"LC_ALL": "C"})
+                                  stderr=subprocess.DEVNULL, timeout=timeout if timeout is not None else PDFTOTEXT_TIMEOUT_S, shell=False, check=False,
+                                  env={"LC_ALL": "C"})
         except subprocess.TimeoutExpired:
             return None, "pdftotext timed out"
         except OSError:
