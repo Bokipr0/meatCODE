@@ -1,10 +1,10 @@
 #!/bin/bash
-# Last updated: 2026-12-20 20:15 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50/D54, Lior: compare both Anthropic search tools at the high cells in smoke test 2): double-click launcher; contains no secret
+# Last updated: 2026-12-20 20:35 UTC · earlier 2026-12-20 20:15 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50/D54, Lior: compare both Anthropic search tools at the high cells in smoke test 2): double-click launcher; contains no secret
 # ============================================================================
 # run_oldtool_high.command: Sonnet 5.5 high and Opus 5.5 high with the OLDER Anthropic search tool (web_search_20250305), the same question and the
 # same shared prompt as the smoke test, in a run folder of their own (so the lanes and the answer store of smoke test 2 are untouched). Run it next
 # to smoke test 2. About 1.50 USD, about 4 minutes. Afterwards it prints, per answer (counts only, no text): time, cost, searches, structured citations
-# and the [n] markers the citation view makes of them; under it the default-tool answers of the first smoke test for the same two cells, so the
+# and the [n] markers the citation view makes of them; under it the default-tool answers of every smoke test so far for the same two cells, so the
 # two tools can be read side by side. Loads the keys from benchmark/private/benchmark_keys.env (names and values never printed). Langfuse is off.
 # The answers go to data/benchmark/runs/bm-oldtool-<time>/ (git-ignored).
 # ============================================================================
@@ -15,7 +15,7 @@ PY=/usr/local/bin/python3
 KEYS="$REPO/benchmark/private/benchmark_keys.env"
 QUESTIONS="$REPO/benchmark/private/questions/oracle_run1_questions_DRAFT.jsonl"
 PROMPT="$REPO/benchmark/private/prompts/shared_prompt_DRAFT.txt"
-BASELINE="$REPO/data/benchmark/runs/bm-smoke-20261220-1549/answers.jsonl"
+BASELINES="$REPO/data/benchmark/runs"
 cd "$REPO" || exit 1
 [ -x "$PY" ] || { echo "STOPPED: $PY not found."; exit 1; }
 [ -f "$KEYS" ] || { echo "STOPPED: $KEYS is missing."; exit 1; }
@@ -39,8 +39,8 @@ PYEOF
   --questions "$OUT/question.jsonl" --system-file "$PROMPT" --max-answers 2 --max-cost 4 2>&1 | grep -v "ydantic\|__pydantic_serializer"
 rc=${PIPESTATUS[0]}
 echo
-echo "---- older tool (web_search_20250305), then the default tool of the first smoke test (counts only, no text) ----"
-"$PY" - "$OUT/answers.jsonl" "$BASELINE" "$REPO" <<'PYEOF'
+echo "---- older tool (web_search_20250305), then the default tool of every smoke test so far (counts only, no text) ----"
+"$PY" - "$OUT/answers.jsonl" "$BASELINES" "$REPO" <<'PYEOF'
 import json, sys
 sys.path.insert(0, sys.argv[3])
 from benchmark import cite_view
@@ -61,9 +61,13 @@ for r in new:
     show("older", r)
 if not new:
     print("no answers were written")
-for r in rows(sys.argv[2]):
-    if r.get("vendor") == "anthropic" and str(r.get("cell_id", "")).endswith(":high") and r.get("status") == "ok":
-        show("default", r)
+import glob, os
+for f in sorted(glob.glob(os.path.join(sys.argv[2], "bm-smoke-*", "answers.jsonl"))):
+    if "dry" in os.path.basename(os.path.dirname(f)):
+        continue
+    for r in rows(f):
+        if r.get("vendor") == "anthropic" and str(r.get("cell_id", "")).endswith(":high") and r.get("status") == "ok":
+            show("default", r)
 PYEOF
 echo
 echo "Done (exit code $rc). Tell Claude: the lines above are all that is needed."
