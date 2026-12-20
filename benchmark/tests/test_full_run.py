@@ -67,7 +67,8 @@ class SafetyTests(Case):
         self.assertIn("dry run", err)
 
     def test_a_live_preflight_with_missing_keys_blocks_and_prints_names_not_values(self):
-        rc, out, err = run(self.args("preflight", "--live", "--confirm-spend", cells="sonnet-5-5:low,gpt-6.2-sol:low"), env={"PATH": os.environ.get("PATH", "")})
+        with mock.patch.object(full_run.connect_mod, "check_lanes", return_value=[]):         # a live check would reach the network
+            rc, out, err = run(self.args("preflight", "--live", "--confirm-spend", cells="sonnet-5-5:low,gpt-6.2-sol:low"), env={"PATH": os.environ.get("PATH", "")})
         self.assertEqual(rc, 2)
         self.assertIn("MISSING ANTHROPIC_API_KEY", out)
         self.assertIn("BENCHMARK_DEEPINFRA_API_KEY", out)
@@ -126,7 +127,8 @@ class KeysFileTests(Case):
 
     def test_a_live_preflight_loads_the_file_and_prints_the_count_but_never_a_value(self):
         self.keys.write_text("ANTHROPIC_API_KEY=SECRETVALUE-aaaa1111\nBENCHMARK_DEEPINFRA_API_KEY=SECRETVALUE-bbbb2222\n", encoding="utf-8")
-        rc, out, err = run(self.args("preflight", "--live", "--confirm-spend", cells="sonnet-5-5:low"), env={"PATH": os.environ.get("PATH", "")})
+        with mock.patch.object(full_run.connect_mod, "check_lanes", return_value=[]):         # a live check would reach the network
+            rc, out, err = run(self.args("preflight", "--live", "--confirm-spend", cells="sonnet-5-5:low"), env={"PATH": os.environ.get("PATH", "")})
         self.assertEqual(rc, 0, out)
         self.assertIn("2 name(s) loaded", out)
         self.assertIn("set     ANTHROPIC_API_KEY", out)

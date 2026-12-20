@@ -16,11 +16,14 @@ DRY by default: every stage runs on the fakes (a fake Oracle, fake vendors, a fa
 `--live --confirm-spend`. Live, the keys come from the environment, or from benchmark/private/benchmark_keys.env (read here, names and values
 never printed). The defaults point at the private files of this repo (questions, the shared prompt, the weights, the manifest of the partial list).
 Questions run in ONE interleaved round per repetition across all cells (D33): never family by family, so a slow hour or a model change hits every
-cell alike. Nothing here writes to a server, a database or git.
+cell alike. The answers stage runs in LANES (D43, `--lanes auto`, the default): one sequential lane per provider and model, all lanes at the same time, so
+the 195 answers fit the 2-hour limit (`plan` projects the time); `--lanes 1` asks them one after another. Nothing here writes to a server, a database or git.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
+import glob
 import json
 import os
 import re
@@ -31,7 +34,7 @@ from typing import Any, Optional
 
 from . import judge as judge_mod
 from . import report as report_mod
-from . import model_note, probes as probes_mod, references as refs_mod, run_check, run_pilot, score_run
+from . import connect as connect_mod, lanes as lanes_mod, model_note, probes as probes_mod, references as refs_mod, run_check, run_pilot, score_run
 from .oracle_adapter import (OracleClient, OracleError, OracleCell, load_run_env, parse_env_text, preflight as oracle_preflight)
 from .fakes import FakeOracleServer
 
@@ -47,6 +50,8 @@ STAGES = ("plan", "preflight", "references", "answers", "check", "pool", "score"
 REFERENCES_ASSUMED_CALLS = 110       # question lists, persona flags and the pooled key points of 5 questions (the traps are skipped): an assumption
 # What the judge costs per answer is only an assumption until `smoke --score` has run on a real answer (it prints the real projection).
 JUDGE_ASSUMED = {"calls": 23, "tokens_in": 4000, "tokens_out": 1500}      # per answer, the keyless core; the dry run on the real files made 22.7 calls per answer
+JUDGE_ASSUMED_CALL_S = 20.0               # seconds one judge call takes (reasoning on): a GUESS until the smoke test measures it; used for the plan's judge-time line only
+DEFAULT_JUDGE_WORKERS = 12                # score_run takes 1 to 16; 4 would need hours for about 4,400 calls
 JUDGE_REFERENCE_CALLS_EXTRA = 7           # per answer, when the reference recipes run too (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3): the dry run made 30.0 in total
 
 
@@ -122,6 +127,33 @@ class Setup:
         return len(self.questions) * len(self.cells) * self.repetitions
 
 
+def load_latencies(spec: str) -> tuple[dict[str, float], str]:
+    """-> ({cell id: seconds}, where they come from). `spec`: `none` (use the guesses), `auto` (the newest LIVE smoke report under data/benchmark/runs),
+    or the path of a smoke_report.json. The smoke test asks every cell once, family by family, so each figure is one sample without contention."""
+    path: Optional[Path] = None
+    if spec == "none":
+        return {}, "assumed (no measurement)"
+    if spec == "auto":
+        found = []
+        for f in glob.glob(str(REPO / "data" / "benchmark" / "runs" / "*" / "smoke_report.json")):
+            try:
+                if json.loads(Path(f).read_text(encoding="utf-8")).get("mode") == "live":
+                    found.append((Path(f).stat().st_mtime, Path(f)))
+            except (OSError, ValueError):
+                continue
+        path = max(found)[1] if found else None
+        if path is None:
+            return {}, "assumed (no live smoke test yet)"
+    else:
+        path = Path(spec)
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {}, "assumed (smoke report unreadable: %s)" % type(exc).__name__
+    out = {str(c.get("cell")): float((c.get("facts") or {}).get("latency_s") or 0.0) for c in data.get("cells", []) if (c.get("facts") or {}).get("latency_s")}
+    return out, ("measured by the smoke test %s" % Path(path).parent.name) if out else "assumed (the smoke report has no latencies)"
+
+
 # ------------------------------------------------------------------------------------------------------------------------- stages
 def stage_plan(s: Setup) -> int:
     est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model, s.use_references)
@@ -137,6 +169,21 @@ def stage_plan(s: Setup) -> int:
               (" · building the references (key-point pool, persona flags, question lists) about $%.2f" % est["references_usd"]) if s.use_references
               else " · no references (--no-references: the keyless core only)", est["total_usd"]))
     print("  judge model %s · judge spend cap for the score stage: $%.2f" % (s.judge_model, s.args.max_cost))
+    serial, max_parallel = run_pilot.parse_lanes(s.args.lanes)
+    lat, lat_from = load_latencies(s.args.latency_from)
+    proj = lanes_mod.project(s.cells, len(s.questions), s.repetitions, max_parallel=max_parallel, latency_by_cell=lat)
+    print("  answers stage, %s:" % ("one answer after another (--lanes 1)" if serial else "one sequential lane per provider and model, lanes at the same time" +
+                                    (" (at most %d at once)" % max_parallel if max_parallel else "")))
+    for r in proj["lanes"]:
+        print("    %-30s %3d answers · about %s" % (r["lane"], r["answers"], lanes_mod.fmt_duration(r["est_s"])))
+    wall = proj["serial_s"] if serial else proj["wall_s"]
+    limit_s = float(s.args.time_limit_min) * 60.0
+    print("  answers wall time about %s%s · latencies: %s · limit %d min: %s" % (
+        lanes_mod.fmt_duration(wall), "" if serial else " (one answer after another: about %s)" % lanes_mod.fmt_duration(proj["serial_s"]), lat_from,
+        s.args.time_limit_min, "within" if wall <= limit_s else "OVER (use more lanes, or read the smoke test's real latencies first)"))
+    judge_calls = est["answers"] * judge_calls_per_answer(s.use_references)
+    print("  judge stage about %d calls · %d workers · about %s (assumed %d s a call; the smoke test measures it)" % (
+        judge_calls, s.args.workers, lanes_mod.fmt_duration(judge_calls * JUDGE_ASSUMED_CALL_S / max(1, s.args.workers)), int(JUDGE_ASSUMED_CALL_S)))
     return 0
 
 
@@ -158,6 +205,15 @@ def stage_preflight(s: Setup) -> int:
         print("  %-7s %s file" % ("found" if ok else "MISSING", label))
         if not ok:
             problems.append("%s file not found: %s" % (label, path))
+    with contextlib.ExitStack() as stack:                       # D43: every lane proves its connection with free listing calls, before any answer
+        lane_checks = connect_mod.check_lanes(s.cells, live=s.live, stack=stack, judge=True)
+    for lc in lane_checks:
+        for name, level, detail in lc.checks:
+            print("  %-7s lane %s · %s: %s" % ("ok" if level == connect_mod.PASS else level, lc.lane, name, detail))
+            if level == connect_mod.FAIL:
+                problems.append("lane %s: %s" % (lc.lane, detail))
+        if lc.limits:
+            print("          limits the vendor reports: " + ", ".join("%s=%s" % kv for kv in lc.limits.items()))
     oracle_cells = [c for c in s.cells if isinstance(c, OracleCell)]
     if oracle_cells:
         try:
@@ -255,16 +311,29 @@ def pilot_argv(s: Setup) -> list[str]:
             "--repetitions", str(s.repetitions), "--max-answers", str(a.max_answers if a.max_answers else s.grid), "--oracle-env", a.oracle_env]
     if not a.langfuse:
         argv.append("--no-langfuse")
+    argv += ["--lanes", str(a.lanes)]
+    cap = answers_cap(s)
+    if cap is not None:
+        argv += ["--max-cost", str(cap)]
     if s.live:
         argv += ["--live", "--confirm-spend"]
     return argv
+
+
+def answers_cap(s: Setup) -> Optional[float]:
+    """The USD cap of the answers stage: --answers-max-cost, else 1.5 x the plan's answers estimate when live (a dry run costs nothing real), else none."""
+    if s.args.answers_max_cost is not None:
+        return s.args.answers_max_cost
+    return round(1.5 * estimates(s.cells, len(s.questions), s.repetitions, s.judge_model)["answers_usd"], 2) if s.live else None
 
 
 def stage_answers(s: Setup) -> int:
     if s.live:
         load_keys_file(Path(s.args.keys_file))
     est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model)
-    print("ANSWERS · %s · up to %d answers, about $%.2f (already recorded ones are skipped; failed or truncated ones are asked again)" % ("LIVE" if s.live else "DRY", s.grid, est["answers_usd"]))
+    cap = answers_cap(s)
+    print("ANSWERS · %s · up to %d answers, about $%.2f%s (already recorded ones are skipped; failed or truncated ones are asked again)" % (
+        "LIVE" if s.live else "DRY", s.grid, est["answers_usd"], (" · spend cap $%.2f" % cap) if cap is not None else ""))
     return run_pilot.main(pilot_argv(s))
 
 
@@ -338,7 +407,13 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--repetitions", type=int, default=3)
     ap.add_argument("--max-answers", type=int, default=None, help="a trial: stop the answers stage after this many (default: the whole grid)")
     ap.add_argument("--max-cost", type=float, default=score_run.DEFAULT_MAX_COST, help="USD cap on the judge spend of the score stage")
-    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--workers", type=int, default=DEFAULT_JUDGE_WORKERS, help="parallel judge calls in the score stage and the probes (1 to 16)")
+    ap.add_argument("--lanes", default="auto", help="answers stage (D43): auto = one sequential lane per provider and model, all at the same time (default); "
+                    "1 = one answer after another; N = the lanes, at most N at once")
+    ap.add_argument("--answers-max-cost", type=float, default=None, help="USD cap of the answers stage (default live: 1.5 x the plan's estimate): no lane starts "
+                    "a new answer once it is reached")
+    ap.add_argument("--latency-from", default="auto", help="where the plan takes each cell's latency from: auto (the newest live smoke report), none, or a smoke_report.json")
+    ap.add_argument("--time-limit-min", type=int, default=120, help="the plan says whether the answers stage fits this many minutes (Lior's limit: 120)")
     ap.add_argument("--rules", default=",".join(score_run.DEFAULT_RULES))
     ap.add_argument("--no-references", action="store_true", help="skip the references (pooled key points, persona flags, question lists): the keyless core only")
     ap.add_argument("--must-not-include", default=str(DEFAULT_MUST_NOT) if DEFAULT_MUST_NOT.is_file() else None, help="private JSON {question id: [entries]} for QN-B3")
@@ -361,6 +436,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         sys.stderr.write("--confirm-spend means nothing without --live (this is a dry run, nothing is spent).\n")
     if not 1 <= args.repetitions <= run_pilot.MAX_REPETITIONS:
         sys.stderr.write("--repetitions must be 1 to %d.\n" % run_pilot.MAX_REPETITIONS)
+        return 2
+    try:
+        run_pilot.parse_lanes(args.lanes)
+    except ValueError:
+        sys.stderr.write("--lanes takes auto, 1 or a number of lanes (2 or more).\n")
         return 2
     try:
         setup = Setup(args)
