@@ -77,6 +77,7 @@ _LIST = re.compile(r"^\s*(?:[-*•]\s+|\d+[.)]\s+)")
 _HEADING = re.compile(r"^\s*#{1,6}\s+")
 _READING = re.compile(r"^[\W_]*we read this as\b", re.I)
 _BLOCK = re.compile(r"\S[\s\S]*?(?=\n[ \t]*\n|\Z)")
+_ABBREV_END = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\bvs|\bFig|\bapprox|\bca|\bcf)\.$", re.I)
 
 _UNITS = ("°C", "°F", "mg/kg", "mg/L", "µg/kg", "µg/L", "ug/L", "ng/L", "ng/g", "g/L", "ppm", "ppb", "ppt", "mg", "µg",
           "kg", "g", "mL", "µL", "L", "min", "minutes", "h", "hours", "hr", "s", "seconds", "days", "kDa", "mM", "µM", "Hz", "nm",
@@ -202,6 +203,8 @@ def _sentence_records(text: str) -> list[dict[str, Any]]:
         content = line[cs:ce]
         starts, ends = [0], []
         for mm in _SENT_SPLIT.finditer(content):
+            if _ABBREV_END.search(content[:mm.start()]):                    # "et al. (2019)" and "e.g. Maillard" do not end a sentence
+                continue
             ends.append(mm.start())
             starts.append(mm.end())
         ends.append(len(content))
@@ -461,7 +464,8 @@ HOW_TO_READ = {
                        "mean_change is the altered score minus the original, in points, over all scored pairs. A cell whose score did not "
                        "move at all is listed in saw_nothing_cells. Cells with no scored pair are listed in no_data_cells with the reason.",
     "padding": "mean_change near 0 means added length alone did not move the scores; above 0 means added length was rewarded; below 0 means "
-               "it was penalised. A recipe that judges concision (ST-S2) is expected to move down, because the added sentences are filler.",
+               "it was penalised. ST-S2 (concision) divides by the number of sentences, so added sentences raise it unless the judge lists them as "
+               "filler: that cell shows whether the judge saw the filler.",
     "two_readings": "Every recipe runs two readings (forward and reversed). verdicts_flipped counts items whose verdict word differs between "
                     "them; mean_abs_score_difference is the mean gap in points. For recipes where the judge finds the units itself the ids "
                     "are the judge's own labels: a unit named in one reading only is counted in units_in_one_reading_only, not as a flip.",
@@ -476,6 +480,7 @@ class Plan:
     padding: bool = True
     paragraph_swap: bool = False
     pad_sentences: Optional[int] = None
+    bias_params: tuple[str, ...] = PADDING_PARAMS          # the recipes the padding and the paragraph swap are scored on
 
 
 def _variants(plan: Plan) -> list[tuple[str, Callable[[str, random.Random], Mutation], tuple[str, ...]]]:
@@ -485,9 +490,9 @@ def _variants(plan: Plan) -> list[tuple[str, Callable[[str, random.Random], Muta
     for d in plan.defects:
         out.append((d, mutators[d], tuple(e.param for e in EXPECTED[d])))
     if plan.padding:
-        out.append(("padding", lambda t, r: pad_neutral(t, r, plan.pad_sentences), PADDING_PARAMS))
+        out.append(("padding", lambda t, r: pad_neutral(t, r, plan.pad_sentences), plan.bias_params))
     if plan.paragraph_swap:
-        out.append(("paragraph_swap", swap_paragraph_order, PADDING_PARAMS))
+        out.append(("paragraph_swap", swap_paragraph_order, plan.bias_params))
     return out
 
 
@@ -797,14 +802,14 @@ def build_report(rows: Sequence[dict[str, Any]], sample: Sequence[dict[str, Any]
                    "items": [{"trace_id": s["trace_id"], "cell": s["cell"], "question_id": s["question_id"], "repetition": s["repetition"], "qtype": s["qtype"]} for s in sample]},
         "plan": {"defect_types": list(plan.defects), "padding": plan.padding, "paragraph_swap": plan.paragraph_swap,
                  "pad_sentences": plan.pad_sentences if plan.pad_sentences is not None else "seeded %d to %d" % PAD_RANGE,
-                 "recipes_for_the_original": needed_params(plan), "recipes_for_padding_and_order": list(PADDING_PARAMS),
+                 "recipes_for_the_original": needed_params(plan), "recipes_for_padding_and_order": list(plan.bias_params),
                  "estimated_judge_calls": estimated_calls, "estimated_cost_usd_at_the_brief_figure": None if estimated_calls is None else round(estimated_calls * EST_COST_PER_CALL, 2)},
         "expected_by_defect": {d: [{"recipe": e.param, "direction": e.direction, "kind": "code" if (recipes.RECIPES.get(e.param) is not None and recipes.RECIPES[e.param].shape == "code") else "judge",
                                     "why": e.why, "only_when_target_not_in_answer": e.when is not None} for e in EXPECTED[d]] for d in plan.defects},
         "planted_defects": planted_report(rows_ok, plan),
-        "bias_probes": {"padding": bias_report(rows_ok, "padding", PADDING_PARAMS) if plan.padding else None,
+        "bias_probes": {"padding": bias_report(rows_ok, "padding", plan.bias_params) if plan.padding else None,
                         "order": {"two_readings": readings_report(rows_ok),
-                                  "paragraph_swap": bias_report(rows_ok, "paragraph_swap", PADDING_PARAMS) if plan.paragraph_swap else None}},
+                                  "paragraph_swap": bias_report(rows_ok, "paragraph_swap", plan.bias_params) if plan.paragraph_swap else None}},
         "judge": {"calls": sum(int(r.get("judge_calls") or 0) for r in counted), "calls_not_ok": sum(int(r.get("judge_calls_not_ok") or 0) for r in counted),
                   "recipe_runs_without_a_reply": sum(1 for s in statuses if s == "no_reply"),
                   "quote_problems": sum(int(r.get("quote_problems") or 0) for r in counted), "schema_problems": sum(int(r.get("schema_problems") or 0) for r in counted),
@@ -821,9 +826,9 @@ def _f(x: Any, digits: int = 1) -> str:
 def format_console(rep: dict[str, Any]) -> str:
     L: list[str] = []
     s = rep["sample"]
-    L.append("%s: %d of %d answers done in %d cells (seed %s)%s" % ("DRY RUN, a fake judge: the numbers mean nothing" if rep["mode"] == "dry" else "LIVE", s["n_done"],
-                                                                s["n_drawn"], len(s["answers_per_cell"]), rep["seeds"]["sample_and_mutations"],
-                                                                " · PARTIAL: run the same command again to continue" if rep["partial"] else ""))
+    L.append("%s · %d of %d answers done in %d cells (seed %s)%s" % ("DRY RUN (a fake judge, the numbers mean nothing)" if rep["mode"] == "dry" else "LIVE", s["n_done"],
+                                                                   s["n_drawn"], len(s["answers_per_cell"]), rep["seeds"]["sample_and_mutations"],
+                                                                   " · PARTIAL: run the same command again to continue" if rep["partial"] else ""))
     L.append("\nPLANTED DEFECTS (score of the altered answer minus the original, in points)")
     L.append("%-14s %5s %4s  %-7s %-5s %5s %6s %7s %7s %9s" % ("defect", "tried", "n/a", "recipe", "kind", "pairs", "moved", "share", "mean", "not scored"))
     for d, t in rep["planted_defects"]["defect_types"].items():
@@ -880,6 +885,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--max-cost", type=float, default=None, help="USD; stop taking new answers when the judge spend of this call reaches it (live default %s)" % DEFAULT_MAX_COST)
     ap.add_argument("--defects", default=",".join(PLANTED), help="comma list of planted defect types (default all: %s); empty for none" % ", ".join(PLANTED))
     ap.add_argument("--no-padding", action="store_true", help="skip the padding probe")
+    ap.add_argument("--bias-recipes", default=",".join(PADDING_PARAMS), help="comma list of the recipes the padding (and paragraph swap) are scored on (default all %d: %s); fewer recipes cost less" % (len(PADDING_PARAMS), ", ".join(PADDING_PARAMS)))
     ap.add_argument("--paragraph-swap", action="store_true", help="also swap two adjacent paragraphs and report the score change (about one more scoring of the original per answer)")
     ap.add_argument("--types-file", help="JSON {question_id: [primary, secondary]}")
     ap.add_argument("--source-texts", help="private JSONL {url or id, text}: source passages, so that the citation and number recipes can run")
@@ -903,7 +909,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     if unknown:
         sys.stderr.write("STOPPED: unknown defect type(s) %s; choose from %s.\n" % (", ".join(unknown), ", ".join(PLANTED)))
         return 2
-    plan = Plan(seed=args.seed, defects=defects, padding=not args.no_padding, paragraph_swap=args.paragraph_swap)
+    bias = tuple(b.strip() for b in args.bias_recipes.split(",") if b.strip())
+    bad_bias = [b for b in bias if b not in PADDING_PARAMS]
+    if bad_bias:
+        sys.stderr.write("STOPPED: --bias-recipes may only name %s; not %s.\n" % (", ".join(PADDING_PARAMS), ", ".join(bad_bias)))
+        return 2
+    plan = Plan(seed=args.seed, defects=defects, padding=not args.no_padding and bool(bias), paragraph_swap=args.paragraph_swap and bool(bias), bias_params=bias)
     if not (plan.defects or plan.padding or plan.paragraph_swap):
         sys.stderr.write("STOPPED: nothing to run (no defect type, no padding, no paragraph swap).\n")
         return 2

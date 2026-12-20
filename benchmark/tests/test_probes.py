@@ -273,6 +273,13 @@ class DeleteClaimTests(unittest.TestCase):
         final_line = "Plain opening line here.\nPlain second line follows here.\nA claim of 5 mg in the final line [1]."
         self.assertEqual(P.delete_claim(final_line, random.Random(0))[0], "Plain opening line here.\nPlain second line follows here.")
 
+    def test_an_abbreviation_does_not_end_a_sentence(self):
+        text = ("Plain opening sentence stands here. Smith et al. (2019) showed that thiols form at 140 \u00b0C [1]. "
+                "Plain closing sentence stands here, e.g. Maillard systems under heat.")
+        for seed in range(10):
+            new, ch = P.delete_claim(text, random.Random(seed))
+            self.assertEqual(new, "Plain opening sentence stands here. Plain closing sentence stands here, e.g. Maillard systems under heat.")
+
     def test_not_applicable_cases_are_none(self):
         self.assertIsNone(P.delete_claim("Only one claim of 5 mg stands here [1]. And a second plain sentence.", random.Random(0)))     # fewer than three
         self.assertIsNone(P.delete_claim("One plain sentence here. Another plain sentence here. A third plain sentence here.", random.Random(0)))   # no claim
@@ -888,6 +895,22 @@ class CliTests(CliCase):
         self.assertEqual(code, 2)
         self.assertIn("no longer in the answers file", err)
 
+    def test_fewer_bias_recipes_make_a_smaller_run_and_only_known_ones_are_allowed(self):
+        run, qf = self.make()
+        full = quiet(self.args(run, qf, "--n", "3", "--defects", "", "--seed", "1"))[1]
+        shutil.rmtree(run / "probes")
+        quiet(self.args(run, qf, "--n", "3", "--defects", "", "--seed", "1", "--bias-recipes", "QL-S1,ST-S2"))
+        rep = json.loads((run / "probes" / "probes.json").read_text(encoding="utf-8"))
+        self.assertEqual(rep["plan"]["recipes_for_padding_and_order"], ["QL-S1", "ST-S2"])
+        self.assertEqual({p for p, c in rep["bias_probes"]["padding"]["by_recipe"].items() if c["n_pairs"]}, {"QL-S1", "ST-S2"})
+        calls = lambda text: int(re.search(r"about (\d+) judge calls", text).group(1))
+        self.assertLess(rep["plan"]["estimated_judge_calls"], calls(full))
+        code, _, err = quiet(self.args(run, qf, "--bias-recipes", "QL-S1,QN-S5"))
+        self.assertEqual(code, 2)
+        self.assertIn("--bias-recipes", err)
+        code, _, err = quiet(self.args(run, qf, "--defects", "", "--bias-recipes", ""))
+        self.assertEqual((code, "nothing to run" in err), (2, True))
+
     def test_the_paragraph_swap_is_off_unless_asked_for(self):
         run, qf = self.make()
         quiet(self.args(run, qf, "--n", "3", "--defects", ""))
@@ -982,6 +1005,7 @@ class HygieneTests(unittest.TestCase):
         self.assertIn("ORDER", text)
         self.assertNotIn("DRY RUN", P.format_console(rep))
         self.assertIn("DRY RUN", P.format_console(dict(rep, mode="dry")))
+        self.assertTrue(P.format_console(rep).startswith("LIVE · 1 of 1 answers done in 1 cells (seed 2026)"))
         self.assertIn("PARTIAL", P.format_console(dict(rep, partial=True)))
 
     def test_the_module_never_decides_anything_from_a_number(self):
