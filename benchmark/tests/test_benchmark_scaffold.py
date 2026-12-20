@@ -55,7 +55,9 @@ class RequestTests(unittest.TestCase):
     def test_the_older_tool_is_the_default_and_takes_no_allowed_callers(self):
         # D56: web_search_20250305 for every Anthropic cell; allowed_callers is a dynamic-filtering setting
         self.assertEqual(AnthropicCell(model="claude-opus-5-5", level="low").tool_version, "web_search_20250305")
-        self.assertEqual(parse_cells("sonnet-5-5:high,opus-5-5:low", "web_search_20250305", False, 5, "US")[0].tool_version, "web_search_20250305")
+        # the full run and the smoke test build their cells with no keywords: they get the older tool
+        self.assertEqual([c.tool_version for c in parse_cells("sonnet-5-5:high,opus-5-5:low")], ["web_search_20250305"] * 2)
+        self.assertEqual(parse_cells("sonnet-5-5:high", tool_version="web_search_20260318")[0].tool_version, "web_search_20260318")
         with self.assertRaises(ValueError):
             build_request(AnthropicCell(model="claude-opus-5-5", level="low", allowed_callers=("direct",)), "Q?")
 
