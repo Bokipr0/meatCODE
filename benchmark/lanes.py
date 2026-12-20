@@ -155,7 +155,7 @@ def _cost(rec: Any) -> float:
 def run_lanes(lanes: dict[str, list[Task]], *, execute: Callable[[Task], Any], deliver: Callable[[Outcome], None],
               max_parallel: Optional[int] = None, budget: Optional[Budget] = None, breaker: int = DEFAULT_BREAKER,
               retry_passes: int = 1, retry_lane: Callable[[str], bool] = lambda lane: not is_oracle_lane(lane),
-              is_failed: Callable[[Any], bool] = _failed, cost_of: Callable[[Any], float] = _cost, cooldown_s: float = DEFAULT_COOLDOWN_S,
+              is_failed: Callable[[Any], bool] = _failed, reask: Callable[[Any], bool] = lambda rec: False, cost_of: Callable[[Any], float] = _cost, cooldown_s: float = DEFAULT_COOLDOWN_S,
               sleep: Callable[[float], None] = time.sleep, scrub: Callable[[str], str] = lambda s: s,
               notice: Callable[[str], None] = lambda s: sys.stderr.write(s + "\n")) -> dict[str, Any]:
     """Run every lane on its own thread. `execute(task)` runs on a lane thread; `deliver(outcome)` runs on THIS thread only.
@@ -199,6 +199,8 @@ def run_lanes(lanes: dict[str, list[Task]], *, execute: Callable[[Task], Any], d
                             again.append(task)
                     else:
                         consecutive = 0
+                        if reask(out.record):                      # D56: a cut-off answer is asked once more; it is no outage, so it never trips the breaker
+                            again.append(task)
                     if consecutive >= breaker:
                         tripped, skipped = True, skipped + len(tasks) - i - 1
                         break

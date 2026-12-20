@@ -358,9 +358,16 @@ def main(argv: Optional[list[str]] = None) -> int:
         print("  %s: %s" % ("one lane, one answer after another" if serial else "lanes at the same time" + (f" (at most {max_parallel})" if max_parallel else ""),
                             " · ".join(f"{lane} {len(tasks)}" for lane, tasks in lane_plan.items())))
 
+    ask_log = store.ask_log()                                # D56: how often each answer was asked before this session (a cut-off answer is asked once more, no more)
+
     def execute(task: lanes_mod.Task) -> Any:                 # runs on a lane thread: only the adapter call, nothing is written here
         q, c, rep = task
-        return adapters[c.cell].answer(run_id=args.run_id, question_id=q["id"], question_text=q["text"], system_text=system_text, repetition=rep)
+        rec = adapters[c.cell].answer(run_id=args.run_id, question_id=q["id"], question_text=q["text"], system_text=system_text, repetition=rep)
+        rec.asks = ask_log.record(rec.trace_id, rec.status)   # the number of asks is recorded in the answer line itself
+        return rec
+
+    def cut_off_again(rec: Any) -> bool:                      # D56: asked once more at the same cap; after that it counts as the answer
+        return getattr(rec, "status", None) == "truncated" and ask_log.may_re_ask(rec.trace_id)
 
     def deliver(out: lanes_mod.Outcome) -> None:              # runs on this thread only: the one writer of answers.jsonl, lanes.jsonl and the screen
         q, c, rep = out.task
@@ -390,6 +397,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                  f"searches {rec.search_count_logged}/{rec.search_count_billed if rec.search_count_billed is not None else '?'}")
         print(f"  {c.cell:<38} {q['id']:<12} r{rep} {rec.status:<9} {found} · "
               f"${rec.cost_usd.get('total', 0.0):.3f} · {rec.latency_s:.1f}s"
+              f"{(' · CUT OFF, asked once more' if rec.asks < 2 else ' · CUT OFF again: it counts as the answer, marked truncated') if rec.status == 'truncated' else ''}"
               f"{' · LEAK ' + str(len(rec.leak_flags)) if rec.leak_flags else ''}"
               f"{' · ' + '; '.join(rec.notes) if rec.notes else ''}"
               f"{' · ERRORS: ' + '; '.join(rec.errors) if rec.errors else ''}{again}")
@@ -407,7 +415,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             print("  live sheet: on · tabs %s and %s" % (sheet.answers_tab, sheet.lanes_tab))
         if sheet_error is None:
             summary = lanes_mod.run_lanes(lane_plan, execute=execute, deliver=deliver, max_parallel=max_parallel, budget=budget,
-                                          breaker=args.breaker, cooldown_s=args.retry_cooldown, scrub=redact)
+                                          breaker=args.breaker, cooldown_s=args.retry_cooldown, scrub=redact, reask=cut_off_again)
     finally:
         sheet_info = sheet.close(summary) if sheet else None
         tracer.close()

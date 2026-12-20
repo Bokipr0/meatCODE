@@ -112,6 +112,7 @@ class AnswerRecord:
     stop_reason: str = ""
     segments: int = 0           # API calls for this answer (more than 1 after pause_turn)
     attempts: int = 0           # HTTP attempts incl. retries
+    asks: int = 1               # D56: how many times this answer has been asked so far, this ask included (a cut-off answer is asked once more); set by the runner
     latency_s: float = 0.0
     answer_text: str = ""
     pre_search_text: str = ""   # text the model wrote before its last search result (narration)

@@ -37,6 +37,7 @@ LANES_FILE = "lanes.jsonl"
 RUN_FILE = "run.json"
 INDEX_FILE = "answers.sqlite"
 DONE_STATUSES = ("ok", "refusal")        # failed / truncated / paused answers may be asked again (run_pilot, tracing)
+TRUNCATED_RE_ASKS = 1                    # D56 (Lior, 20 Dec): a cut-off answer is asked ONCE more at the same cap; if it is cut off again it counts as the answer
 
 PathLike = Union[str, Path]
 
@@ -87,6 +88,48 @@ def latest_rows(rows: Iterable[dict[str, Any]], keep_cells: Optional[Iterable[st
             continue
         seen[k] = r
     return list(seen.values())
+
+
+def cut_off_for_good(rows: Iterable[dict[str, Any]]) -> set[str]:
+    """D56: trace ids whose LAST line is status `truncated` and which had their re-ask (so 1 + TRUNCATED_RE_ASKS lines with that status). Such an answer is
+    not a hole and not asked again: it counts as the answer, is scored on its partial text and is reported as cut off. A cut-off answer that has not had
+    its re-ask yet is not in this set (it is still to be asked)."""
+    cut: dict[str, int] = defaultdict(int)
+    last: dict[str, str] = {}
+    for r in rows:
+        tid = r.get("trace_id")
+        if not tid:
+            continue
+        last[str(tid)] = str(r.get("status"))
+        if r.get("status") == "truncated":
+            cut[str(tid)] += 1
+    return {t for t, n in cut.items() if n >= 1 + TRUNCATED_RE_ASKS and last.get(t) == "truncated"}
+
+
+class AskLog:
+    """D56: how many times each answer has been asked (every line of answers.jsonl is one ask) and how many of those were cut off, read once when the stage
+    starts and kept up to date by the lane threads, so that a cut-off answer gets exactly one re-ask even across a stopped and resumed stage."""
+
+    def __init__(self, rows: Iterable[dict[str, Any]] = ()):
+        self._lock = threading.Lock()
+        self.asks: dict[str, int] = defaultdict(int)
+        self.cut: dict[str, int] = defaultdict(int)
+        for r in rows:
+            if r.get("trace_id"):
+                self.asks[str(r["trace_id"])] += 1
+                self.cut[str(r["trace_id"])] += 1 if r.get("status") == "truncated" else 0
+
+    def record(self, trace_id: str, status: str) -> int:
+        """Count one finished ask -> the number of asks of this answer so far, this one included."""
+        with self._lock:
+            self.asks[trace_id] += 1
+            if status == "truncated":
+                self.cut[trace_id] += 1
+            return self.asks[trace_id]
+
+    def may_re_ask(self, trace_id: str) -> bool:
+        with self._lock:
+            return self.cut[trace_id] < 1 + TRUNCATED_RE_ASKS
 
 
 class AnswerStore:
@@ -146,8 +189,13 @@ class AnswerStore:
         return latest_rows(self.rows(), keep_cells)
 
     def done_trace_ids(self) -> set[str]:
-        """Trace ids with a finished line (ok, refusal) ANYWHERE in the file: such an answer is never asked, or paid for, again."""
-        return {str(r.get("trace_id")) for r in self.rows() if r.get("status") in DONE_STATUSES and r.get("trace_id")}
+        """Trace ids with a finished line (ok, refusal) ANYWHERE in the file: such an answer is never asked, or paid for, again. D56: also an answer
+        that was cut off and had its one re-ask (it counts as the answer)."""
+        rows = self.rows()
+        return {str(r.get("trace_id")) for r in rows if r.get("status") in DONE_STATUSES and r.get("trace_id")} | cut_off_for_good(rows)
+
+    def ask_log(self) -> "AskLog":
+        return AskLog(self.rows())
 
     def get(self, trace_id: str) -> Optional[dict[str, Any]]:
         for r in reversed(self.rows()):
