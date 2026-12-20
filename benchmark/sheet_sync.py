@@ -755,6 +755,7 @@ def push_scores(mode: str, *, live: bool, run_dir: Path, complete: bool = True, 
 # =============================================================================================================== guided setup (one double-click)
 CONSOLE_CREATE_SA = "https://console.cloud.google.com/iam-admin/serviceaccounts/create"
 NEW_SHEET_URL = "https://sheets.new"
+RECENT_KEY_S = 1800                                       # a key downloaded up to 30 minutes before the window was opened is still found
 
 
 def read_service_account_key(path: Path) -> Optional[str]:
@@ -874,8 +875,11 @@ def setup(*, downloads: Path, keys_file: Path, key_dest: Path, ask: Callable[[st
         say("Step 1 of 2: the service account. A Google page opens: choose your project, give the account a name (for example meatcode-benchmark), "
             "Create and continue, Done. Then click the account, tab Keys, Add key, Create new key, JSON, Create. The file downloads by itself; "
             "this window finds it and moves it into place. (An OAuth client file is not what is needed: it is ignored.)")
-        opener(CONSOLE_CREATE_SA)
-        found = None
+        found = find_new_key(downloads, started - RECENT_KEY_S)
+        if found is not None:
+            say("Found the service-account key you downloaded a few minutes ago.")
+        else:
+            opener(CONSOLE_CREATE_SA)
         while found is None:
             found = find_new_key(downloads, started - 5)
             if found is None:

@@ -1300,6 +1300,22 @@ class GuidedSetup(Base):
         self.assertEqual(self.opened, [sheet_sync.NEW_SHEET_URL])
         self.assertIn("already in place", "\n".join(self.said))
 
+    def test_a_key_downloaded_a_few_minutes_before_the_window_opened_is_still_found_and_no_page_is_opened_for_it(self):
+        srv = self.server()
+        self.write_keys(srv)
+        early = self.dl / "project-276aa315-key.json"
+        early.write_text(self.key.read_text())
+        os.utime(early, (time.time() - 600, time.time() - 600))
+        self.clips = [SHEET_URL]
+        self.assertEqual(self.run_setup(srv, drop_key=False), 0, "\n".join(self.said))
+        self.assertEqual(self.opened, [sheet_sync.NEW_SHEET_URL])
+        self.assertIn("downloaded a few minutes ago", "\n".join(self.said))
+        self.assertFalse(early.exists())
+        stale = self.dl / "stale.json"                                          # but a download from two hours ago is not taken
+        stale.write_text(self.key.read_text().replace("bench@", "stale@"))
+        os.utime(stale, (time.time() - 7200, time.time() - 7200))
+        self.assertIsNone(sheet_sync.find_new_key(self.dl, time.time() - sheet_sync.RECENT_KEY_S))
+
     def test_no_key_downloaded_in_time_stops_in_words_and_changes_nothing(self):
         srv = self.server()
         self.write_keys(srv)
