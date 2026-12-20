@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:31 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D43, Lior: the answer run must finish in under 2 hours): one sequential lane per provider, lanes in parallel, one writer
+# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D43, Lior: the answer run must finish in under 2 hours): one sequential lane per provider, lanes in parallel, one writer
 """Lanes: how the answers of a run are spread over time (D42, D43).
 
 The work of the answer step is waiting for APIs, not computing, so the answers of different providers can run at the same time. A LANE is

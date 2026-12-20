@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:17 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D43, Lior's request): the one place every stage reads and writes the answers of a run
+# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D43, Lior's request): the one place every stage reads and writes the answers of a run
 """The answer store: the one place every stage reads and writes the answers of a run.
 
     data/benchmark/runs/<run_id>/            (git-ignored; never leaves the Mac)

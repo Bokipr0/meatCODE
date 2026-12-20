@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:15 UTC · Claude (Sonnet 5.5, advisory) · NEW: small stdlib HTTPS client shared by the OpenAI and Google adapters (key goes to one host only; JSON or server-sent events)
+# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · VendorHTTP.get for the free connect checks (D43) · earlier 2026-12-19 23:15 UTC · Claude (Sonnet 5.5, advisory) · NEW: small stdlib HTTPS client shared by the OpenAI and Google adapters (key goes to one host only; JSON or server-sent events)
 """One tiny HTTP client for the vendors that are called over plain REST (OpenAI Responses, Google Interactions).
 
 Rules it enforces (the same as the judge's client):

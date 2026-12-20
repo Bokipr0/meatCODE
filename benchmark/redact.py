@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:52 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D43): the key scrubber, moved out of smoke.py so the lanes and the connect check use the same one
+# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D43): the key scrubber, moved out of smoke.py so the lanes and the connect check use the same one
 """Nothing key-like is ever printed or written to a log: a vendor's error message may echo (part of) a key."""
 from __future__ import annotations
 
