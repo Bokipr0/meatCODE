@@ -1,0 +1,324 @@
+# Last updated: 2026-12-20 11:45 UTC · Claude (Sonnet 5.5, advisory) · NEW: the post-run check: is the run complete and comparable before it is scored (grid, settings, models, corpus pin and manifest, Oracle commit and persona, leaks, answers citing a held-back paper), plus the raw readings per cell
+"""Post-run check: is this run a valid, complete, comparable set of answers BEFORE any judge money is spent on it?
+
+    python3 -m benchmark.run_check --answers data/benchmark/runs/<run> --questions <private questions file> [--cells <list>] [--repetitions 3]
+                                   [--manifest <private manifest json>] [--out DIR]
+
+What it answers (each line is pass, warn or FAIL; exit 1 if any FAIL; nothing here ever touches a score, D35 is about scores):
+  grid        every (question x cell x repetition) of the plan has exactly one answer with status ok (the last line of a re-run wins);
+              a missing, failed or truncated answer is a hole (6C.7: a truncated answer is an infrastructure failure, not a quality result)
+  extras      answers for a cell, question or repetition that is not in the plan
+  settings    the answers of one cell were all made with the same settings (effort, caps, tool version ...), and the cells agree where
+              D23 says they must (search cap, country)
+  model       one cell was answered by one model name (an alias that moved during the run shows up here)
+  oracle      the three MeatCODE cells: one server commit, one persona hash, the same one in every cell; the partial cell shows one manifest
+              hash, 172 listed and 61 excluded, equal to the pin written at the start of the run and (with --manifest) to the manifest file
+  held back   answers (any cell) that cite one of the held-back papers, found by NORMALISED DOI against the manifest. This is the offline,
+              DOI-only version of the post-run flag; pipeline/benchmark_corpus.py flag-excluded (graph database) stays the authoritative one
+  leaks       answers whose web search reached our own material (leak_flags): listed, not dropped
+  searches    model answers with no web search, and very short answers: listed
+Plus the RAW READINGS per cell (no verdict): answers, median and 90th percentile latency, cost per answer and in total, searches, answer length,
+retries. The report writer takes the speed and cost parameters from them.
+The output holds ids and numbers only: no question text, no answer text.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Any, Iterable, Optional
+
+from . import run_pilot
+from .answer_record import doi_from_url
+from .oracle_adapter import CORPUS_PIN_FILE, PARTIAL_EXCLUDED, PARTIAL_PAPERS
+
+PASS, WARN, FAIL = "pass", "warn", "FAIL"
+DEFAULT_CELLS = ("sonnet-5-5:low,sonnet-5-5:high,opus-5-5:low,opus-5-5:high,gpt-6.2-sol:low,gpt-6.2-sol:high,"
+                 "gemini-4-carbon:low,gemini-4-carbon:high,gemini-4-hydrogen:low,gemini-4-hydrogen:high,"
+                 "oracle:classic-full,oracle:classic-partial,oracle:graph")
+VOLATILE_SETTINGS = frozenset({"timings", "source_ids_in_event", "source_ids_in_report", "source_ids_in_order"})   # differ per answer by nature
+MIN_ANSWER_CHARS = 200
+Check = dict[str, Any]
+
+
+def normalise_doi(value: Any) -> str:
+    """Lower-case DOI without a resolver prefix or trailing punctuation (the rule of pipeline/benchmark_corpus.py normalise_doi)."""
+    s = str(value or "").strip().lower()
+    for prefix in ("https://doi.org/", "http://doi.org/", "https://dx.doi.org/", "http://dx.doi.org/", "doi.org/", "doi:"):
+        if s.startswith(prefix):
+            s = s[len(prefix):]
+    return s.strip().rstrip(".,;)]}>\"'")
+
+
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+    return rows
+
+
+def load_manifest(path: Optional[Path]) -> Optional[dict[str, Any]]:
+    """The private manifest of the partial cell: its hash and the held-back DOIs. Nothing else is read out of it."""
+    if path is None:
+        return None
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    held = {normalise_doi(p.get("doi")) for p in data.get("papers", []) if isinstance(p, dict) and p.get("excluded") is True and p.get("doi")}
+    return {"manifest_sha256": str(data.get("manifest_sha256") or ""), "held_back": held, "included_n": len(data.get("included") or []),
+            "excluded_n": len(data.get("excluded") or [])}
+
+
+def check(name: str, level: str, detail: str, data: Optional[dict[str, Any]] = None) -> Check:
+    return {"name": name, "level": level, "detail": detail, **({"data": data} if data else {})}
+
+
+def plan_keys(cell_ids: Iterable[str], question_ids: Iterable[str], repetitions: int) -> list[tuple[str, str, int]]:
+    return [(c, q, r) for c in cell_ids for q in question_ids for r in range(1, repetitions + 1)]
+
+
+def latest_by_key(rows: list[dict[str, Any]]) -> dict[tuple[str, str, int], dict[str, Any]]:
+    out: dict[tuple[str, str, int], dict[str, Any]] = {}
+    for rec in rows:
+        out[(str(rec.get("cell_id")), str(rec.get("question_id")), int(rec.get("repetition") or 1))] = rec     # a re-run: the last line wins
+    return out
+
+
+def _fmt_keys(keys: list[tuple[str, str, int]], limit: int = 6) -> str:
+    shown = ["%s/%s/r%d" % (c.split(":", 2)[-1], q, r) for c, q, r in keys[:limit]]
+    return ", ".join(shown) + (" ... (+%d)" % (len(keys) - limit) if len(keys) > limit else "")
+
+
+# ------------------------------------------------------------------------------------------------------------------------- checks
+def check_grid(by_key: dict, plan: list[tuple[str, str, int]]) -> list[Check]:
+    status: dict[tuple[str, str, int], str] = {k: str(by_key[k].get("status")) if k in by_key else "missing" for k in plan}
+    bad = [k for k, s in status.items() if s != "ok"]
+    counts = Counter(status.values())
+    out = [check("grid", FAIL if bad else PASS,
+                 ("%d of %d planned answers are not ok (%s): %s" % (len(bad), len(plan), ", ".join("%d %s" % (n, s) for s, n in sorted(counts.items()) if s != "ok"), _fmt_keys(bad)))
+                 if bad else "all %d planned answers are there with status ok" % len(plan),
+                 {"planned": len(plan), "ok": counts.get("ok", 0), "by_status": dict(counts), "not_ok": [list(k) for k in bad]})]
+    planned = set(plan)
+    extra = [k for k in by_key if k not in planned]
+    out.append(check("extras", WARN if extra else PASS, ("%d answer(s) outside the plan: %s" % (len(extra), _fmt_keys(extra))) if extra else "none",
+                     {"extra": [list(k) for k in extra]} if extra else None))
+    return out
+
+
+def check_settings(by_cell: dict[str, list[dict[str, Any]]]) -> list[Check]:
+    out: list[Check] = []
+    drift: dict[str, list[str]] = {}
+    for cell, recs in sorted(by_cell.items()):
+        seen: dict[str, set[str]] = defaultdict(set)
+        for rec in recs:
+            for k, v in (rec.get("settings") or {}).items():
+                if k not in VOLATILE_SETTINGS:
+                    seen[k].add(json.dumps(v, sort_keys=True, default=str))
+        keys = sorted(k for k, vals in seen.items() if len(vals) > 1)
+        if keys:
+            drift[cell] = keys
+    out.append(check("settings (within a cell)", FAIL if drift else PASS,
+                     ("settings differ between answers of the same cell: %s" % "; ".join("%s: %s" % (c.split(":", 2)[-1], ", ".join(k)) for c, k in drift.items()))
+                     if drift else "every cell was run with one set of settings", {"drift": drift} if drift else None))
+    models = {cell: sorted({str(r.get("model_returned") or "") for r in recs}) for cell, recs in by_cell.items()}
+    moved = {c: m for c, m in models.items() if len(m) > 1}
+    out.append(check("model (within a cell)", WARN if moved else PASS,
+                     ("more than one model name came back for: %s" % "; ".join("%s: %s" % (c.split(":", 2)[-1], " | ".join(m)) for c, m in sorted(moved.items())))
+                     if moved else "one model name per cell", {"moved": moved} if moved else None))
+    across: dict[str, set[str]] = defaultdict(set)
+    for cell, recs in by_cell.items():
+        if cell.startswith("models:"):
+            for rec in recs:
+                s = rec.get("settings") or {}
+                for label, keys in (("search cap", ("max_uses", "max_tool_calls")), ("country", ("user_location_country",))):
+                    for k in keys:
+                        if k in s:
+                            across[label].add(json.dumps(s[k], default=str))
+    differ = sorted(label for label, vals in across.items() if len(vals) > 1)
+    out.append(check("settings (across model cells)", WARN if differ else PASS,
+                     ("D23 says the same %s for every vendor; found several values" % " and ".join(differ)) if differ else "search cap and country are the same in every model cell"))
+    return out
+
+
+def check_oracle(by_cell: dict[str, list[dict[str, Any]]], run_dir: Path, manifest: Optional[dict[str, Any]]) -> list[Check]:
+    mine = {c: r for c, r in by_cell.items() if c.startswith("meatcode:")}
+    if not mine:
+        return []
+    recs = [r for rs in mine.values() for r in rs]
+    out: list[Check] = []
+    commits = sorted({str((r.get("settings") or {}).get("server_commit")) for r in recs})
+    pre = run_dir / "oracle_preflight.json"
+    pre_commit = ""
+    if pre.exists():
+        try:
+            pre_commit = str(json.loads(pre.read_text(encoding="utf-8")).get("commit") or "")
+        except ValueError:
+            pre_commit = ""
+    level = FAIL if len(commits) > 1 else PASS
+    detail = "one server commit in every MeatCODE answer: %s" % commits[0][:12] if len(commits) == 1 else "answers came from several server commits: %s" % ", ".join(c[:12] for c in commits)
+    if len(commits) == 1 and pre_commit and not (pre_commit.startswith(commits[0]) or commits[0].startswith(pre_commit)):
+        level, detail = FAIL, "the preflight saw commit %s but the answers report %s" % (pre_commit[:12], commits[0][:12])
+    out.append(check("oracle: server commit", level, detail))
+    personas = sorted({str((r.get("settings") or {}).get("persona_sha256")) for r in recs})
+    out.append(check("oracle: persona", PASS if len(personas) == 1 else FAIL,
+                     "the same persona text (hash %s) in every MeatCODE answer" % personas[0][:12] if len(personas) == 1 else "%d different persona hashes across the MeatCODE answers" % len(personas)))
+    partial = [r for c, rs in mine.items() if c.endswith(":classic-partial:high") or ":classic-partial:" in c for r in rs]
+    if partial:
+        corp = [(r.get("settings") or {}).get("corpus") or {} for r in partial]
+        hashes = sorted({str(c.get("manifest_sha256")) for c in corp})
+        counts = sorted({(c.get("corpus_id"), c.get("papers"), c.get("excluded_papers")) for c in corp}, key=str)
+        problems: list[str] = []
+        if len(hashes) != 1 or not hashes[0] or hashes[0] == "None":
+            problems.append("%d manifest hash value(s) among the partial answers" % len(hashes))
+        if counts != [("classic-partial", PARTIAL_PAPERS, PARTIAL_EXCLUDED)]:
+            problems.append("corpus counts %s, expected one of classic-partial/%d/%d" % (counts, PARTIAL_PAPERS, PARTIAL_EXCLUDED))
+        pin = run_dir / CORPUS_PIN_FILE
+        if pin.exists():
+            try:
+                pinned = str(json.loads(pin.read_text(encoding="utf-8")).get("manifest_sha256"))
+                if hashes and pinned not in hashes:
+                    problems.append("the pin written at the start of the run (%s) differs from the answers (%s)" % (pinned[:16], ", ".join(h[:16] for h in hashes)))
+                elif len(hashes) > 1:
+                    problems.append("several hashes")
+            except ValueError:
+                problems.append("the pin file is not readable")
+        else:
+            problems.append("no %s in the run folder (the adapter writes it at the first partial answer)" % CORPUS_PIN_FILE)
+        if manifest and manifest["manifest_sha256"] and hashes and manifest["manifest_sha256"] not in hashes:
+            problems.append("the manifest file's hash (%s) is not the one the server used (%s)" % (manifest["manifest_sha256"][:16], ", ".join(h[:16] for h in hashes)))
+        out.append(check("oracle: partial corpus", FAIL if problems else PASS,
+                         "; ".join(problems) if problems else "one manifest hash (%s), %d listed, %d excluded, equal to the pin%s" % (
+                             hashes[0][:16], PARTIAL_PAPERS, PARTIAL_EXCLUDED, " and to the manifest file" if manifest else "")))
+    full = [(r.get("settings") or {}).get("corpus") or {} for c, rs in mine.items() if ":classic-full:" in c for r in rs]
+    if full:
+        wrong = [c for c in full if c.get("corpus_id") != "classic-full"]
+        out.append(check("oracle: full corpus", FAIL if wrong else PASS, ("%d answer(s) did not report the full pool" % len(wrong)) if wrong else "every classic-full answer reports its own pool"))
+    return out
+
+
+def held_back_hits(rows: Iterable[dict[str, Any]], held: set[str]) -> dict[str, list[str]]:
+    """cell -> trace ids of the answers that cite a held-back paper (normalised DOI of the source, or a DOI inside its url)."""
+    hits: dict[str, list[str]] = defaultdict(list)
+    for rec in rows:
+        for s in rec.get("sources") or []:
+            doi = normalise_doi(s.get("doi") or doi_from_url(str(s.get("url") or "")) or "")
+            if doi and doi in held:
+                hits[str(rec.get("cell_id"))].append(str(rec.get("trace_id")))
+                break
+    return dict(hits)
+
+
+def check_held_back(by_key: dict, manifest: Optional[dict[str, Any]]) -> list[Check]:
+    if manifest is None:
+        return [check("held back", WARN, "no --manifest given: answers citing one of the held-back papers were NOT looked for "
+                                        "(run pipeline/benchmark_corpus.py flag-excluded, or pass the private manifest)")]
+    hits = held_back_hits(by_key.values(), manifest["held_back"])
+    n = sum(len(v) for v in hits.values())
+    return [check("held back", WARN if n else PASS,
+                  ("%d answer(s) cite one of the %d held-back papers: %s. The results must say so (the classic partial cell cannot see them by design)" % (
+                      n, len(manifest["held_back"]), "; ".join("%s: %d" % (c.split(":", 2)[-1], len(v)) for c, v in sorted(hits.items()))))
+                  if n else "no answer cites one of the %d held-back papers (DOI match)" % len(manifest["held_back"]),
+                  {"by_cell": hits} if hits else None)]
+
+
+def check_content(by_key: dict) -> list[Check]:
+    leaks = sorted((str(r.get("cell_id")), str(r.get("trace_id"))) for r in by_key.values() if r.get("leak_flags"))
+    no_search = [str(r.get("cell_id")) for r in by_key.values() if str(r.get("cell_id")).startswith("models:") and r.get("status") == "ok" and not r.get("search_count_logged")]
+    short = [str(r.get("cell_id")) for r in by_key.values() if r.get("status") == "ok" and len(str(r.get("answer_text") or "").strip()) < MIN_ANSWER_CHARS]
+    per = lambda cells: "; ".join("%s: %d" % (c.split(":", 2)[-1], n) for c, n in sorted(Counter(cells).items()))   # noqa: E731
+    return [check("leaks", WARN if leaks else PASS, ("%d answer(s) whose web search reached our own material (%s); listed, not dropped" % (len(leaks), per([c for c, _ in leaks]))) if leaks else "none",
+                  {"trace_ids": [t for _, t in leaks]} if leaks else None),
+            check("searches", WARN if no_search else PASS, ("%d model answer(s) ran no web search (%s)" % (len(no_search), per(no_search))) if no_search else "every model answer ran at least one search"),
+            check("short answers", WARN if short else PASS, ("%d answer(s) under %d characters (%s)" % (len(short), MIN_ANSWER_CHARS, per(short))) if short else "none")]
+
+
+def readings(by_cell: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, Any]]:
+    """The raw speed and cost readings per cell (no verdict)."""
+    def q(values: list[float], p: float) -> Optional[float]:
+        if not values:
+            return None
+        v = sorted(values)
+        return round(v[min(len(v) - 1, int(round(p * (len(v) - 1))))], 3)
+    out: dict[str, dict[str, Any]] = {}
+    for cell, recs in sorted(by_cell.items()):
+        ok = [r for r in recs if r.get("status") == "ok"]
+        lat = [float(r["latency_s"]) for r in ok if isinstance(r.get("latency_s"), (int, float))]
+        cost = [float((r.get("cost_usd") or {}).get("total")) for r in ok if isinstance((r.get("cost_usd") or {}).get("total"), (int, float))]
+        out[cell] = {"answers_ok": len(ok), "answers_all": len(recs), "latency_median_s": round(statistics.median(lat), 3) if lat else None,
+                     "latency_p90_s": q(lat, 0.9), "cost_per_answer_usd": round(statistics.mean(cost), 5) if cost else None,
+                     "cost_total_usd": round(sum(cost), 4) if cost else 0.0,
+                     "searches_median": statistics.median([r.get("search_count_logged") or 0 for r in ok]) if ok and cell.startswith("models:") else None,
+                     "answer_chars_median": statistics.median([len(str(r.get("answer_text") or "")) for r in ok]) if ok else None,
+                     "answers_with_retries": sum(1 for r in ok if int(r.get("attempts") or 1) > 1)}
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------------------------- main
+def run_checks(rows: list[dict[str, Any]], plan: list[tuple[str, str, int]], run_dir: Path, manifest: Optional[dict[str, Any]]) -> dict[str, Any]:
+    by_key = latest_by_key(rows)
+    by_cell: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for rec in by_key.values():
+        by_cell[str(rec.get("cell_id"))].append(rec)
+    checks = (check_grid(by_key, plan) + check_settings(by_cell) + check_oracle(by_cell, run_dir, manifest) + check_held_back(by_key, manifest) + check_content(by_key))
+    levels = {c["level"] for c in checks}
+    return {"verdict": FAIL if FAIL in levels else WARN if WARN in levels else PASS, "checks": checks, "readings": readings(by_cell),
+            "answers_in_file": len(rows), "superseded_lines": len(rows) - len(by_key)}
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--answers", required=True, help="a run folder (with answers.jsonl) or an answers.jsonl file")
+    ap.add_argument("--questions", required=True, help="private JSONL of {id, ...}: the questions of the plan")
+    ap.add_argument("--question-ids", help="comma list: only these questions are in the plan (default: every question in the file)")
+    ap.add_argument("--cells", default=DEFAULT_CELLS, help="the cells of the plan, as for run_pilot (default: the 13 cells of run 1)")
+    ap.add_argument("--repetitions", type=int, default=3)
+    ap.add_argument("--manifest", help="private manifest JSON of the partial corpus (for its hash and the held-back DOIs)")
+    ap.add_argument("--out", help="where to write run_check.json (default: next to the answers)")
+    args = ap.parse_args(argv)
+    src = Path(args.answers)
+    answers_path = src / "answers.jsonl" if src.is_dir() else src
+    run_dir = answers_path.parent
+    try:
+        qids = [str(r["id"]) for r in read_jsonl(Path(args.questions))]
+        if args.question_ids:
+            wanted = [s.strip() for s in args.question_ids.split(",") if s.strip()]
+            missing = [q for q in wanted if q not in qids]
+            if missing:
+                raise ValueError("question id(s) not in the file: %s" % ", ".join(missing))
+            qids = wanted
+        if not qids:
+            raise ValueError("the questions file has no questions")
+        cell_ids = [c.cell for c in run_pilot.parse_cells(args.cells)]
+        manifest = load_manifest(Path(args.manifest)) if args.manifest else None
+        rows = read_jsonl(answers_path)
+        if not rows:
+            raise ValueError("no answers found in %s" % answers_path)
+        if not 1 <= args.repetitions <= run_pilot.MAX_REPETITIONS:
+            raise ValueError("--repetitions must be 1 to %d" % run_pilot.MAX_REPETITIONS)
+    except (OSError, ValueError, KeyError) as exc:
+        sys.stderr.write("STOPPED: %s\n" % exc)
+        return 2
+    result = run_checks(rows, plan_keys(cell_ids, qids, args.repetitions), run_dir, manifest)
+    out = Path(args.out) if args.out else run_dir / "run_check.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"plan": {"cells": cell_ids, "questions": qids, "repetitions": args.repetitions}, **result}, indent=1, default=str), encoding="utf-8")
+    print("RUN CHECK: %d cell(s) x %d question(s) x %d repetition(s) = %d planned answers" % (len(cell_ids), len(qids), args.repetitions, len(cell_ids) * len(qids) * args.repetitions))
+    for c in result["checks"]:
+        print("  %-5s %-34s %s" % (c["level"], c["name"], c["detail"]))
+    print("\n%-40s %6s %9s %8s %11s %9s %6s" % ("raw readings per cell", "ok", "median s", "p90 s", "$/answer", "$ total", "retry"))
+    for cell, r in result["readings"].items():
+        f = lambda v, fmt: (fmt % v) if v is not None else "-"   # noqa: E731
+        print("%-40s %6d %9s %8s %11s %9s %6d" % (cell, r["answers_ok"], f(r["latency_median_s"], "%.1f"), f(r["latency_p90_s"], "%.1f"), f(r["cost_per_answer_usd"], "%.4f"),
+                                                   f(r["cost_total_usd"], "%.2f"), r["answers_with_retries"]))
+    print("\nRUN CHECK RESULT: %s · %s" % (result["verdict"], out))
+    return 1 if result["verdict"] == FAIL else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
