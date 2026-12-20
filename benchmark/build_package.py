@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:22 UTC · Claude (Sonnet 5.5) · lists model_note.py, its tests, the judge-route PDF and the 640-word prompt (D43) · earlier 2026-12-20 11:17 UTC · Claude (Sonnet 5.5, advisory 2) · lists oracle-benchmark-passages.patch · earlier: 2026-12-20 10:34 UTC · Claude (Sonnet 5.5, advisory 2) · package also lists oracle-benchmark-path.patch (partial-corpus cell) · earlier: 2026-12-19 23:58 UTC · Claude (Sonnet 5.5, advisory 2) · package lists the 20 Dec scheme PDFs, the judge/adapter/scoring code, the private audit and design notes, both prompt drafts and the run-1 questions (no keys file) · earlier: 2026-12-19 19:00 UTC · package lists the 19 Dec scheme PDFs and the type-tags workbook v0.1 · earlier: 2026-12-19 19:00 UTC · Claude (Fable 5.2) for Lior · paths follow the move of the originals into benchmark/; the package is now a snapshot of the folder
+# Last updated: 2026-12-20 14:35 UTC · Claude (Sonnet 5.5, advisory 2) · lists the lanes, answer store, connect and redact modules and the run modules the list was missing (smoke, full_run, run_check, score_run, recipes, references, probes, report, pages) with their tests (D43) · earlier 2026-12-20 14:22 UTC · Claude (Sonnet 5.5) · lists model_note.py, its tests, the judge-route PDF and the 640-word prompt (D43) · earlier 2026-12-20 11:17 UTC · Claude (Sonnet 5.5, advisory 2) · lists oracle-benchmark-passages.patch · earlier: 2026-12-20 10:34 UTC · Claude (Sonnet 5.5, advisory 2) · package also lists oracle-benchmark-path.patch (partial-corpus cell) · earlier: 2026-12-19 23:58 UTC · Claude (Sonnet 5.5, advisory 2) · package lists the 20 Dec scheme PDFs, the judge/adapter/scoring code, the private audit and design notes, both prompt drafts and the run-1 questions (no keys file) · earlier: 2026-12-19 19:00 UTC · package lists the 19 Dec scheme PDFs and the type-tags workbook v0.1 · earlier: 2026-12-19 19:00 UTC · Claude (Fable 5.2) for Lior · paths follow the move of the originals into benchmark/; the package is now a snapshot of the folder
 """Build the benchmark package: one zip holding every file of the Oracle benchmark, with 00_START_HERE.md on top.
 
     python3 -m benchmark.build_package            # from the meatCODE folder
@@ -72,6 +72,31 @@ FILES = [
     ("04_runner_scaffold", "benchmark/tests/test_benchmark_scaffold.py", "Tests of the scaffold, no network", False),
     ("04_runner_scaffold", "benchmark/model_note.py", "The answering model's own note (D43): cut off the answer before scoring; notes.md beside the judge's notes", False),
     ("04_runner_scaffold", "benchmark/tests/test_model_note.py", "Tests of the model note", False),
+    ("04_runner_scaffold", "benchmark/answer_store.py", "The shared answer store (D43): answers.jsonl canonical, lanes.jsonl, run.json, derived answers.sqlite index; one read_jsonl and one last-line-wins for every stage", False),
+    ("04_runner_scaffold", "benchmark/lanes.py", "The answer lanes (D42/D43): one sequential lane per provider and model, one Oracle lane, circuit breaker, spend cap, one writer, time projection", False),
+    ("04_runner_scaffold", "benchmark/connect.py", "The free connect check per lane (model listing calls, rate-limit facts)", False),
+    ("04_runner_scaffold", "benchmark/redact.py", "Key scrubber shared by the smoke test, the lanes and the connect step", False),
+    ("04_runner_scaffold", "benchmark/smoke.py", "The smoke test: one question on every cell and the judge, now with the store stage and the time projection", False),
+    ("04_runner_scaffold", "benchmark/full_run.py", "The one-command run: plan, preflight, references, answers (lanes), check, pool, score, probes, report", False),
+    ("04_runner_scaffold", "benchmark/run_check.py", "The post-run check before any judge money is spent", False),
+    ("04_runner_scaffold", "benchmark/score_run.py", "The score-run: answers through the recipes to the report numbers", False),
+    ("04_runner_scaffold", "benchmark/recipes.py", "The 22 scoring recipes that need no answer key", False),
+    ("04_runner_scaffold", "benchmark/references.py", "The frozen references (question lists, persona flags, key-point pool) built with no human and no answer key", False),
+    ("04_runner_scaffold", "benchmark/probes.py", "The judge probes (planted defects, padding, order), numbers only", False),
+    ("04_runner_scaffold", "benchmark/report.py", "One report.md per run, caveats first", False),
+    ("04_runner_scaffold", "benchmark/pages.py", "PARKED (D40): page fetcher and passage filter, not used by the run, not tested", False),
+    ("04_runner_scaffold", "benchmark/tests/test_answer_store.py", "Tests of the answer store", False),
+    ("04_runner_scaffold", "benchmark/tests/test_lanes.py", "Tests of the lanes (dry runs through run_pilot included)", False),
+    ("04_runner_scaffold", "benchmark/tests/test_connect.py", "Tests of the connect check, the plan's lane lines and the answers cap", False),
+    ("04_runner_scaffold", "benchmark/tests/test_smoke.py", "Tests of the smoke test (store stage included)", False),
+    ("04_runner_scaffold", "benchmark/tests/test_full_run.py", "Tests of the one-command run", False),
+    ("04_runner_scaffold", "benchmark/tests/test_run_check.py", "Tests of the post-run check", False),
+    ("04_runner_scaffold", "benchmark/tests/test_score_run.py", "Tests of the score-run", False),
+    ("04_runner_scaffold", "benchmark/tests/test_recipes.py", "Tests of the recipes", False),
+    ("04_runner_scaffold", "benchmark/tests/test_references.py", "Tests of the references", False),
+    ("04_runner_scaffold", "benchmark/tests/test_probes.py", "Tests of the judge probes", False),
+    ("04_runner_scaffold", "benchmark/tests/test_report.py", "Tests of the report", False),
+    ("04_runner_scaffold", "tests/test_benchmark_scaffold.py", "Tests of the scaffold, no network", False),
     ("04_runner_scaffold", "benchmark/tests/test_judge.py", "Tests of the judge", False),
     ("04_runner_scaffold", "benchmark/tests/test_scoring.py", "Tests of the scorer", False),
     ("04_runner_scaffold", "benchmark/tests/test_oracle_adapter.py", "Tests of the Oracle-cell adapter", False),
