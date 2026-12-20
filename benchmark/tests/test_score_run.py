@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40 tests: source text only with --source-texts · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · test: stored passages become source text · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/score_run.py (the whole-run scorer: worker pool, resume, spend cap, ST-S6 groups, the summary)
+# Last updated: 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 6 tests of the references wiring (load, hashes, no dir, wrong question or persona, tampered file, missing kind) · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40 tests: source text only with --source-texts · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · test: stored passages become source text · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/score_run.py (the whole-run scorer: worker pool, resume, spend cap, ST-S6 groups, the summary)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_score_run.py   (from anywhere)"""
 import contextlib
 import io

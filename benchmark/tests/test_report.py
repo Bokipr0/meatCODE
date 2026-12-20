@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 11:31 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/report.py (sections, caveats built from facts, D40 four-recipe line, no gate words, no question or answer text)
+# Last updated: 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · tests of the structured probes section and the automatic probes file · earlier 2026-12-20 11:31 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/report.py (sections, caveats built from facts, D40 four-recipe line, no gate words, no question or answer text)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_report.py   (from anywhere)"""
 import contextlib
 import io
