@@ -31,7 +31,7 @@ from typing import Any, Optional
 
 from . import judge as judge_mod
 from . import report as report_mod
-from . import probes as probes_mod, references as refs_mod, run_check, run_pilot, score_run
+from . import model_note, probes as probes_mod, references as refs_mod, run_check, run_pilot, score_run
 from .oracle_adapter import (OracleClient, OracleError, OracleCell, load_run_env, parse_env_text, preflight as oracle_preflight)
 from .fakes import FakeOracleServer
 
@@ -295,7 +295,10 @@ def stage_score(s: Setup) -> int:
 
 
 def stage_report(s: Setup) -> int:
-    return report_mod.main(["--run", str(s.out)])
+    rc = report_mod.main(["--run", str(s.out)])
+    if rc == 0:
+        rc = model_note.main(["--run", str(s.out)])         # D43: notes.md / notes.jsonl, the model's note beside the judge's notes
+    return rc
 
 
 def stage_all(s: Setup) -> int:

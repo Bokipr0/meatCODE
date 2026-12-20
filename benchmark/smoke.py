@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from . import judge as judge_mod, recipes, run_pilot
+from . import judge as judge_mod, model_note, recipes, run_pilot
 from .answer_record import sha256_text
 from .anthropic_adapter import AnthropicCell
 from .fakes import FakeDeepInfraServer, schema_reply
@@ -298,7 +298,7 @@ def score_stage(live: bool, out_dir: Path, stack: contextlib.ExitStack, rec: Opt
             client, sleep = judge_mod.DeepInfraClient(fake.key, fake.url), (lambda s: None)
         judge = judge_mod.Judge(client, cfg, out_dir / "score" / "raw", sleep=sleep)
         sources = tuple(recipes.SourceView(str(i + 1), s.get("url", ""), s.get("title", "")) for i, s in enumerate(rec.get("sources") or []))
-        inp = recipes.AnswerInputs(question=question, answer=rec["answer_text"], qtype=qtype, sources=sources, persona=persona,
+        inp = recipes.AnswerInputs(question=question, answer=model_note.body(rec["answer_text"]), qtype=qtype, sources=sources, persona=persona,
                                    trace_id=str(rec.get("trace_id") or ""))
         res = recipes.score_answer(judge, inp, run_id=run_id)
     except Exception as exc:

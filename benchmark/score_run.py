@@ -31,7 +31,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
-from . import judge as judge_mod, recipes, references as refs_mod, scoring
+from . import judge as judge_mod, model_note, recipes, references as refs_mod, scoring
 from .fakes import FakeDeepInfraServer, schema_reply
 
 DEFAULT_RULES = ("reading_line", "paraphrase_only")      # D38: the shared prompt states both
@@ -87,7 +87,7 @@ def passage_text(source: dict[str, Any]) -> str:
 def inputs_for(rec: dict[str, Any], question: dict[str, Any], qtype: str, persona: str, banned: tuple[str, ...], source_texts: bool = False,
                reference_kwargs: Optional[dict[str, Any]] = None) -> recipes.AnswerInputs:
     """`reference_kwargs`: the frozen references of this question (references.load_references(...).kwargs: pool, persona_flags, parts, must_not_include)."""
-    return recipes.AnswerInputs(question=str(question["text"]), answer=str(rec.get("answer_text") or ""), qtype=qtype, sources=source_views(rec, source_texts),
+    return recipes.AnswerInputs(question=str(question["text"]), answer=model_note.body(str(rec.get("answer_text") or "")), qtype=qtype, sources=source_views(rec, source_texts),
                                 persona=persona, banned_labels=banned, trace_id=str(rec.get("trace_id") or ""), **(reference_kwargs or {}))
 
 
@@ -340,7 +340,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         spent, stopped = pool_run(tasks, args.workers, max_cost, writer(scores_path))
         if not stopped and group_todo:
             gtasks = [(lambda k=k, v=v: score_group(judge, k[1], k[0], str(questions[k[1]]["text"]),
-                                                    [str(r["answer_text"]) for r in sorted(v, key=lambda r: int(r.get("repetition") or 1))], run_id))
+                                                    [model_note.body(str(r["answer_text"])) for r in sorted(v, key=lambda r: int(r.get("repetition") or 1))], run_id))
                       for k, v in group_todo]
             more, stopped = pool_run(gtasks, args.workers, None if max_cost is None else max(0.0, max_cost - spent), writer(cons_path))
             spent += more

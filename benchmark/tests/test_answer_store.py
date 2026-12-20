@@ -97,10 +97,13 @@ class Reading(Case):
         self.assertEqual(self.store.done_trace_ids(), {"a", "b"})
 
     def test_a_failed_line_after_an_ok_line_does_not_undo_it(self):
-        # the runner never asks a done answer again; if a stray failed line follows, the ok answer must stay done only if it is the LATEST.
-        self.store.append(rec("a", status="ok"))
+        # the runner never asks a finished answer again; if a stray failed line follows, the finished answer stays final
+        self.store.append(rec("a", status="ok", text="paid for"))
         self.store.append(rec("a", status="failed", text=""))
-        self.assertEqual(self.store.done_trace_ids(), set())          # latest wins: the file is the record, the last line is the state
+        self.assertEqual(self.store.done_trace_ids(), {"a"})
+        self.assertEqual(self.store.latest()[0]["answer_text"], "paid for")
+        self.store.append(rec("a", status="ok", text="a second finished line"))   # two finished lines: the later one is the state
+        self.assertEqual(self.store.latest()[0]["answer_text"], "a second finished line")
 
     def test_groups_are_ordered_by_repetition(self):
         for rep in (3, 1, 2):
@@ -143,7 +146,7 @@ class Index(Case):
         self.fill()
         self.store.build_index()
         self.store.append(rec("c", q="q2", cell="meatcode:meatcode:graph:high", status="ok", text="fixed"))
-        self.assertTrue(self.store.check_index() or True)                # stale index: may differ, the rebuild must not
+        self.assertNotEqual(self.store.check_index(), [])                # the index is stale until it is rebuilt
         self.store.build_index()
         self.assertEqual(self.store.check_index(), [])
         con = sqlite3.connect(str(self.run_dir / "answers.sqlite"))

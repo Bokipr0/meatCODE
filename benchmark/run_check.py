@@ -31,7 +31,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from . import run_pilot
+from . import model_note, run_pilot
 from .answer_record import doi_from_url
 from .oracle_adapter import CORPUS_PIN_FILE, PARTIAL_EXCLUDED, PARTIAL_PAPERS
 
@@ -237,7 +237,20 @@ def check_content(by_key: dict) -> list[Check]:
     return [check("leaks", WARN if leaks else PASS, ("%d answer(s) whose web search reached our own material (%s); listed, not dropped" % (len(leaks), per([c for c, _ in leaks]))) if leaks else "none",
                   {"trace_ids": [t for _, t in leaks]} if leaks else None),
             check("searches", WARN if no_search else PASS, ("%d model answer(s) ran no web search (%s)" % (len(no_search), per(no_search))) if no_search else "every model answer ran at least one search"),
-            check("short answers", WARN if short else PASS, ("%d answer(s) under %d characters (%s)" % (len(short), MIN_ANSWER_CHARS, per(short))) if short else "none")]
+            check("short answers", WARN if short else PASS, ("%d answer(s) under %d characters (%s)" % (len(short), MIN_ANSWER_CHARS, per(short))) if short else "none"),
+            check_model_notes(by_key)]
+
+
+def check_model_notes(by_key: dict) -> Check:
+    """D43: how many answers carry the model's own note (the `MODEL NOTE` section the shared prompt asks for). A note, never a warning or a FAIL:
+    a missing note is listed by cell and the answer is scored as usual."""
+    ok = [r for r in by_key.values() if r.get("status") == "ok"]
+    have = [r for r in ok if model_note.note_of(str(r.get("answer_text") or ""))]
+    missing = Counter(str(r.get("cell_id")).split(":", 2)[-1] for r in ok if r not in have)
+    detail = "%d of %d answers carry a model note" % (len(have), len(ok))
+    if missing:
+        detail += "; none in: " + "; ".join("%s %d" % (c, n) for c, n in sorted(missing.items()))
+    return check("model notes", PASS, detail + " (a note, not a gate; the judge never sees it)", {"with_note": len(have), "answers_ok": len(ok)})
 
 
 def readings(by_cell: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, Any]]:

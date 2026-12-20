@@ -102,7 +102,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
-from . import judge as judge_mod
+from . import judge as judge_mod, model_note
 from .answer_record import sha256_text
 from .judge import Judge, JudgeRecord, check_quotes
 from .recipes import NOT_COVERED_TYPES, NOTE_RULE, RefItem
@@ -961,7 +961,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             for r in latest.values():
                 if r.get("status") == "ok" and str(r.get("answer_text") or "").strip():
                     answers_by_q.setdefault(str(r.get("question_id")), []).append(
-                        PoolAnswer(str(r.get("cell_id")), str(r["answer_text"]), int(r.get("repetition") or 1)))
+                        PoolAnswer(str(r.get("cell_id")), model_note.body(str(r["answer_text"])), int(r.get("repetition") or 1)))
             if not answers_by_q:
                 raise ValueError("no answer with status ok in %s" % src)
         out_dir.mkdir(parents=True, exist_ok=True)

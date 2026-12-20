@@ -125,10 +125,16 @@ class AnswerStore:
         return read_jsonl(self.path)
 
     def latest(self) -> list[dict[str, Any]]:
-        """One row per trace id: the LAST line written for it (a re-asked answer replaces the failed one). Order of first appearance."""
+        """One row per trace id: the LAST line written for it (a re-asked answer replaces the failed one), except that a finished answer
+        (ok, refusal) is final: a stray later failed line never undoes it, so nothing that was paid for is asked or paid for twice.
+        Order of first appearance."""
         seen: dict[str, dict[str, Any]] = {}
-        for r in self.rows():
-            seen[str(r.get("trace_id") or id(r))] = r        # a row without a trace id (never written by the runner) stays as it is
+        for i, r in enumerate(self.rows()):
+            key = str(r.get("trace_id") or "no-trace-id-%d" % i)      # a row without a trace id (never written by the runner) stays as it is
+            old = seen.get(key)
+            if old is not None and old.get("status") in DONE_STATUSES and r.get("status") not in DONE_STATUSES:
+                continue
+            seen[key] = r
         return list(seen.values())
 
     def done_trace_ids(self) -> set[str]:
