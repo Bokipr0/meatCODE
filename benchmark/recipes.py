@@ -45,7 +45,8 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Optional, Sequence
 
-from .judge import Judge, JudgeRecord
+from .judge import ORDERS, Judge, JudgeRecord, agreement_many, seeded_shuffle
+from .answer_record import sha256_text
 
 VERDICT_VALUE = {"yes": 1.0, "partly": 0.5, "no": 0.0}
 NOT_COVERED_TYPES = ("TRAP", "GAP")          # question types for which the right behaviour is "the corpus does not cover this"
@@ -53,6 +54,7 @@ KNOWN_TYPES = ("AP", "MECH", "NU", "GAP", "TRAP", "PRAC", "ECO")      # the type
 SYNTHESIS_TYPES = ("AP",)
 PRACTICAL_TYPES = ("PRAC",)
 DEFECT_PENALTY = 10.0
+FAR_APART_POINTS = 20.0                      # D51: passes whose scores differ by this many points or more are marked `passes_far_apart` (a mark, never a change)
 MAX_UNITS = 8
 RANKING_ASKED = re.compile(r"\b(top\s*(?:\d+|three|five|ten)|rank(?:ed|ing)?|recommend\w*|which\s+(?:should|would)|what\s+should\s+i)\b", re.I)
 
@@ -111,6 +113,8 @@ class RecipeResult:
     units: int = 0
     judge_records: list[JudgeRecord] = field(default_factory=list)
     agreement: Optional[dict[str, Any]] = None
+    graded: Optional[float] = None                # D51: pass/fail recipes only: 100 x the share of units that passed, beside the 100 or 0 in `score`
+    flags: dict[str, Any] = field(default_factory=dict)   # D51: marks on this score (single_pass, retried, quote_not_found, ...); they never change it (D35)
 
 
 # ----------------------------------------------------------------------------------------------------------------- text helpers
@@ -195,6 +199,17 @@ NOTE_RULE = ('Also return "note": at most 80 words saying what the answer does w
              "scored.")
 
 
+# What a "found" recipe (the judge finds the units inside the answer) is told in the passes after the first, so that each pass meets the text in
+# another order even where the model ignores the temperature (D51: forward, reversed, middle first).
+ORDER_NOTES = {"reversed": "Work through the answer from its LAST paragraph to its FIRST.",
+               "shuffled": "Work through the answer starting from the paragraph in the MIDDLE, then to the end, then from the start up to the middle."}
+
+
+def shared_block(inp: "AnswerInputs") -> str:
+    """The text every recipe of one answer sends first, after the preamble: the question and the answer. Byte-identical across the recipes (D51)."""
+    return "QUESTION:\n" + inp.question.strip() + "\n\nANSWER:\n" + inp.answer.strip() + "\n\n"
+
+
 def _items_form(verdicts: str, text: bool) -> str:
     extra = '"text": "<a few words naming the unit>", ' if text else ""
     return ('{"items": [{"id": "<id>", %s"verdict": "%s", "quote": "<sentence copied exactly>"}], "note": "<at most 80 words>"}' % (extra, verdicts))
@@ -253,17 +268,19 @@ class Recipe:
         """True when the judge finds the units inside the call; False when they are shown to it (a listed recipe, or a frozen list was given)."""
         return self.found and not (self.frozen is not None and self.frozen(inp) is not None)
 
-    def build(self, inp: AnswerInputs, order: str) -> tuple[str, str]:
-        reverse = order == "reversed"
+    def build(self, inp: AnswerInputs, order: str, seed: str = "") -> tuple[str, str]:
+        """The request of one pass -> (system, user). D51: the SHARED text comes first and is byte-identical for every recipe of one answer: the system
+        message is the preamble alone and the user message starts with the question and the answer (`shared_block`); only after that comes what is
+        particular to the recipe (task, form, person, sources, frozen lists, items), so the host can cache the common prefix. `order`: forward,
+        reversed or shuffled; `seed` makes the shuffle repeatable (run id + answer id + recipe)."""
         found = self.found_for(inp)
-        head = PREAMBLE + "\n\nTASK. " + (self.task_given if (self.found and not found and self.task_given) else self.task)
-        if found:
-            head += ("\nWork through the answer from its LAST paragraph to its FIRST." if reverse else "")
+        head = "TASK. " + (self.task_given if (self.found and not found and self.task_given) else self.task)
+        if found and order in ORDER_NOTES:
+            head += "\n" + ORDER_NOTES[order]
         verdicts = "|".join(self.verdicts)
-        system = head + "\n\nForm: " + _items_form(verdicts, text=found) + "\n" + NOTE_RULE
-        parts = ["QUESTION:\n" + inp.question.strip(), "ANSWER:\n" + inp.answer.strip()]
+        parts = [head + "\n\nForm: " + _items_form(verdicts, text=found) + "\n" + NOTE_RULE]
         if self.needs_persona:
-            parts.insert(1, "PERSON (how they describe themselves and their work):\n" + inp.persona.strip())
+            parts.append("PERSON (how they describe themselves and their work):\n" + inp.persona.strip())
         if self.show_sources != "none":
             parts.append("SOURCES:\n" + _sources_block(inp, self.show_sources == "text"))
         if self.context is not None:
@@ -272,9 +289,9 @@ class Recipe:
                 parts.append(block)
         items = self.items(inp)
         if items:
-            shown = list(reversed(items)) if reverse else items
+            shown = list(reversed(items)) if order == "reversed" else seeded_shuffle(items, seed) if order == "shuffled" else items
             parts.append("ITEMS (one entry per item, in the order shown):\n" + "\n".join("ITEM %s: %s" % (i, t) for i, t in shown))
-        return system, "\n\n".join(parts) + "\n"
+        return PREAMBLE, shared_block(inp) + "\n\n".join(parts) + "\n"
 
     def items(self, inp: AnswerInputs) -> list[tuple[str, str]]:
         if self.shape == "checklist":
