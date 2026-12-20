@@ -3,7 +3,8 @@
 
     python3 -m benchmark.probes --answers <run folder or answers.jsonl> --questions <private questions file> \\
         [--n 30] [--seed S] [--workers 4] [--out DIR] [--max-cost USD] [--defects a,b] [--no-padding] [--bias-recipes a,b] \\
-        [--paragraph-swap] [--source-texts FILE] [--types-file FILE] [--only-cells a,b] [--run-id ID] [--live --confirm-spend]
+        [--paragraph-swap] [--source-texts FILE] [--types-file FILE] [--only-cells a,b] [--run-id ID] [--judge-model OWNER/NAME] [--live --confirm-spend]
+    python3 -m benchmark.probes --compare <probes folder A> <probes folder B>
 
 With no human in the loop these probes are the only evidence that a model judge notices errors and is not moved by length or flattery.
 D35 (decided in the dialog of 20 Dec 2026): "no gate; report as numbers". So there is NO line anywhere in this module that decides anything:
@@ -879,6 +880,81 @@ def format_console(rep: dict[str, Any]) -> str:
     return "\n".join(L)
 
 
+# ================================================================================================================== two judges side by side
+def judge_summary(rep: dict[str, Any]) -> dict[str, Any]:
+    """The numbers of one probes.json that the comparison table puts side by side (D51 item 8)."""
+    defects = rep["planted_defects"]["defect_types"]
+    room = sum(t["judge_cells_pooled"]["n_with_room"] for t in defects.values())
+    moved = sum(t["judge_cells_pooled"]["n_moved_expected"] for t in defects.values())
+    pad = (rep["bias_probes"].get("padding") or {}).get("pooled") or {}
+    order = rep["bias_probes"]["order"]["readings"]
+    j = rep["judge"]
+    return {"model": j.get("model"), "mode": rep.get("mode"), "answers_done": rep["sample"]["n_done"],
+            "defect_pairs_with_room": room, "defects_caught": moved, "catch_rate": round(moved / room, 3) if room else None,
+            "cells_that_saw_nothing": len(rep["planted_defects"]["saw_nothing_cells"]),
+            "padding_pairs": pad.get("n_pairs"), "padding_mean_change": pad.get("mean_change"), "padding_mean_abs_change": pad.get("mean_abs_change"),
+            "order_items_compared": order["units_compared"], "order_share_flipped": order["share_flipped"],
+            "order_all_three_agree": order["all_three_agree"], "order_two_of_three": order["two_of_three"], "order_no_majority": order["no_majority"],
+            "order_mean_abs_score_difference": order["mean_abs_score_difference"],
+            "calls": j["calls"], "calls_not_ok": j["calls_not_ok"], "cost_usd": j["cost_usd"], "mean_seconds_per_call": j.get("mean_seconds_per_call")}
+
+
+def compare_reports(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    """Two probes.json side by side. Refuses reports of different samples (the comparison is only fair on the same answers). Prints numbers, decides nothing."""
+    ids = lambda r: sorted(str(i["trace_id"]) for i in r["sample"]["items"])      # noqa: E731
+    if ids(a) != ids(b):
+        raise ProbeError("the two reports were not made on the same sample of answers (same --seed, --n and --only-cells give the same draw).")
+    if a["plan"]["defect_types"] != b["plan"]["defect_types"] or a["plan"]["padding"] != b["plan"]["padding"]:
+        raise ProbeError("the two reports were not made with the same plan (defect types and padding).")
+    sa, sb = judge_summary(a), judge_summary(b)
+    return {"same_sample": True, "answers": len(ids(a)), "numbers_are_meaningful": a.get("mode") == "live" and b.get("mode") == "live", "judges": [sa, sb],
+            "how_to_read": "Side by side numbers on the same answers. They are not a verdict: nothing here picks a judge (D35: no gate)."}
+
+
+COMPARE_ROWS = (("judge checkpoint", "model", None), ("answers done", "answers_done", None),
+                ("planted defects: pairs with room to move", "defect_pairs_with_room", None), ("planted defects: caught (score moved the expected way)", "defects_caught", None),
+                ("planted defects: catch rate", "catch_rate", 3), ("planted defects: cells whose score did not move at all", "cells_that_saw_nothing", None),
+                ("padding: pairs", "padding_pairs", None), ("padding: mean change in points", "padding_mean_change", 2), ("padding: mean absolute change", "padding_mean_abs_change", 2),
+                ("order: items compared in all readings", "order_items_compared", None), ("order: share flipped", "order_share_flipped", 3),
+                ("order: all three agree / two of three / no majority", None, None), ("order: mean absolute score difference", "order_mean_abs_score_difference", 2),
+                ("judge calls (not ok)", None, None), ("cost, USD", "cost_usd", 2), ("mean seconds a call", "mean_seconds_per_call", 1))
+
+
+def format_comparison(cmp: dict[str, Any]) -> str:
+    a, b = cmp["judges"]
+    L = ["%s · %d answers, the same in both runs%s" % ("LIVE" if cmp["numbers_are_meaningful"] else "DRY RUN (a fake judge, the numbers mean nothing)", cmp["answers"], "")]
+    L.append("\n%-58s %-38s %-38s" % ("", "A", "B"))
+    for label, key, digits in COMPARE_ROWS:
+        if key:
+            cells = [_f(s[key], digits) if digits is not None else _f(s[key]) for s in (a, b)]
+        elif label.startswith("order: all"):
+            cells = ["%d / %d / %d" % (s["order_all_three_agree"], s["order_two_of_three"], s["order_no_majority"]) for s in (a, b)]
+        else:
+            cells = ["%d (%d)" % (s["calls"], s["calls_not_ok"]) for s in (a, b)]
+        L.append("%-58s %-38s %-38s" % (label, cells[0][:38], cells[1][:38]))
+    L.append("\n" + cmp["how_to_read"])
+    return "\n".join(L)
+
+
+def compare_main(folder_a: str, folder_b: str) -> int:
+    try:
+        reps = [json.loads((Path(f) / "probes.json").read_text(encoding="utf-8")) for f in (folder_a, folder_b)]
+        cmp = compare_reports(*reps)
+    except (OSError, ValueError, KeyError, ProbeError) as exc:
+        sys.stderr.write("STOPPED: %s\n" % exc)
+        return 2
+    print(format_comparison(cmp))
+    out = Path(folder_a).parent / "probes_compare.json"
+    _refuse_public_out(out.parent)
+    out.write_text(json.dumps(cmp, indent=1, default=str), encoding="utf-8")
+    print("\nwritten to %s" % out)
+    return 0
+
+
+def model_slug(model: str) -> str:
+    return re.sub(r"[^A-Za-z0-9.]+", "-", model.split("/")[-1]).strip("-").lower()
+
+
 # ================================================================================================================== command line
 def _refuse_public_out(out: Path) -> None:
     try:
@@ -895,8 +971,10 @@ def resolve_cap(live: bool, max_cost: Optional[float]) -> Optional[float]:
 
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--answers", required=True, help="a run folder (with answers.jsonl) or an answers.jsonl file")
-    ap.add_argument("--questions", required=True, help="private JSONL of {id, text, class or types}")
+    ap.add_argument("--answers", help="a run folder (with answers.jsonl) or an answers.jsonl file")
+    ap.add_argument("--questions", help="private JSONL of {id, text, class or types}")
+    ap.add_argument("--judge-model", help="judge checkpoint, owner/Name (default: %s). The draw does not depend on it, so two models see the same answers; the default out folder becomes <run>/probes-<model>" % judge_mod.DEFAULT_MODEL)
+    ap.add_argument("--compare", nargs=2, metavar=("FOLDER_A", "FOLDER_B"), help="print the table of two finished probes folders side by side (planted-defect catch rate, padding, order, cost, seconds a call) and stop")
     ap.add_argument("--n", type=int, default=DEFAULT_N, help="about this many answers (default %d)" % DEFAULT_N)
     ap.add_argument("--seed", type=int, default=DEFAULT_SEED)
     ap.add_argument("--workers", type=int, default=4)
@@ -914,6 +992,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--confirm-spend", action="store_true", help="required together with --live")
     args = ap.parse_args(argv)
 
+    if args.compare:
+        return compare_main(*args.compare)
+    if not args.answers or not args.questions:
+        sys.stderr.write("--answers and --questions are required (unless --compare).\n")
+        return 2
     if args.live and not args.confirm_spend:
         sys.stderr.write("Refusing to call DeepInfra without --confirm-spend.\n")
         return 2
@@ -947,7 +1030,12 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     src = Path(args.answers)
     answers_path = answer_store.answers_path(src)
-    out_dir = Path(args.out) if args.out else answers_path.parent / "probes"
+    try:
+        cfg = judge_mod.JudgeConfig(model=args.judge_model or judge_mod.DEFAULT_MODEL).validate()
+    except judge_mod.JudgeError as exc:
+        sys.stderr.write("STOPPED: %s\n" % exc)
+        return 2
+    out_dir = Path(args.out) if args.out else answers_path.parent / ("probes" if cfg.model == judge_mod.DEFAULT_MODEL else "probes-" + model_slug(cfg.model))
     try:
         _refuse_public_out(out_dir)
         questions = {str(r["id"]): r for r in read_jsonl(Path(args.questions))}
@@ -1008,7 +1096,6 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     stopped, spent = False, 0.0
     with contextlib.ExitStack() as stack:
-        cfg = judge_mod.JudgeConfig().validate()
         try:
             if args.live:
                 client, sleep = judge_mod.DeepInfraClient(live_key or ""), time.sleep
@@ -1036,7 +1123,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if stopped:
         print("STOPPED at the spend cap ($%.2f): run the same command again to continue with what is left." % spent)
 
-    report = build_report(read_jsonl(units_path), sample_items, plan, mode="live" if args.live else "dry", n_requested=args.n, stopped_by_cap=stopped, estimated_calls=est)
+    report = build_report(read_jsonl(units_path), sample_items, plan, mode="live" if args.live else "dry", n_requested=args.n, stopped_by_cap=stopped, estimated_calls=est, judge_model=cfg.model)
     (out_dir / "probes.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
     print("\n" + format_console(report))
     return 1 if stopped else 0
