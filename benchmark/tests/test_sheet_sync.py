@@ -1218,6 +1218,10 @@ class GuidedSetup(Base):
         self.clips: list[str] = []
         self.on_ask = lambda prompt: None
 
+    def server(self, **kw):
+        kw.setdefault("sheet_id", SHEET_ID_OF_URL)                          # the fake Google then owns the very sheet the clipboard names
+        return super().server(**kw)
+
     def write_keys(self, srv):
         self.keys.write_text("ANTHROPIC_API_KEY=not-a-real-key-value\nBENCHMARK_SHEET_ID=\nBENCHMARK_SHEET_KEY_FILE=%s\nBENCHMARK_SHEET_API_BASE=%s\n"
                              "BENCHMARK_SHEET_TOKEN_URL=%s\n" % (self.dest, srv.url, srv.token_url))
