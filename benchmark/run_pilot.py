@@ -32,11 +32,12 @@ import json
 import os
 import random
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from . import answer_store, google_adapter, judge as judge_mod, lanes as lanes_mod, openai_adapter
+from . import answer_store, google_adapter, judge as judge_mod, lanes as lanes_mod, openai_adapter, sheet_sync
 from .anthropic_adapter import ARM, VENDOR, AnthropicCell, AnthropicSearchAdapter, cost_usd, settings_for
 from .fakes import FakeAnthropicClient, FakeGoogleServer, FakeOpenAIServer, FakeOracleServer, sample_message
 from .google_adapter import GoogleAdapter, GoogleCell
@@ -48,6 +49,16 @@ from .oracle_adapter import ARM as ORACLE_ARM, DEFAULT_ENV_FILE, KINDS as ORACLE
 from .oracle_adapter import OracleAdapter, OracleCell, OracleClient, OracleError, load_run_env
 from .oracle_adapter import preflight as oracle_preflight
 from .tracing import AnswerContext, build_tracer
+
+_SHEET_SLEEP = time.sleep          # the live sheet's wait between tries; the tests replace it with a no-op
+
+
+def _sheet_interval() -> float:
+    """Seconds between two sends to the live sheet (default 5: well inside Google's 60 writes a minute). BENCHMARK_SHEET_INTERVAL changes it."""
+    try:
+        return max(0.05, float(os.environ.get("BENCHMARK_SHEET_INTERVAL", "5")))
+    except ValueError:
+        return 5.0
 
 REPO = Path(__file__).resolve().parent.parent
 ALIASES = {"sonnet-5-5": "claude-sonnet-5-5", "opus-5-5": "claude-opus-5-5"}
@@ -236,6 +247,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--breaker", type=int, default=lanes_mod.DEFAULT_BREAKER, help="a lane stops after this many failed answers in a row")
     ap.add_argument("--retry-cooldown", type=float, default=lanes_mod.DEFAULT_COOLDOWN_S,
                     help="seconds a vendor lane waits before it asks its failed answers once more (never on the Oracle lane)")
+    ap.add_argument("--sheet", choices=("auto", "on", "off"), default="auto",
+                    help="the live Google Sheet (D45, benchmark/sheet_sync.py): auto = on for a live run when BENCHMARK_SHEET_ID is set (a dry run never "
+                    "writes to the real sheet); on = also for a dry run, and stop before the first answer if it cannot start; off = never")
     args = ap.parse_args(argv)
     try:
         serial, max_parallel = parse_lanes(args.lanes)
@@ -331,6 +345,7 @@ def main(argv: Optional[list[str]] = None) -> int:
           f"{args.repetitions} repetitions = {full}) · estimate about ${est:.2f} · out {out_dir}")
 
     deny = load_deny(args.deny_file)
+    sheet: Optional[sheet_sync.SheetPusher] = None          # set just before the lanes start (deliver reads it)
     store: answer_store.AnswerStore = tracer.sink.store
     lane_plan = lanes_mod.split(plan, serial=serial, split_oracle=args.split_oracle)
     budget = lanes_mod.Budget(args.max_cost)
@@ -354,6 +369,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         if rec is None:
             store.append_lane_event({"lane": out.lane, "cell_id": c.cell, "question_id": q["id"], "repetition": rep, "pass": out.pass_no,
                                      "started_at": out.started_at, "wall_s": out.wall_s, "status": "not run", "error": out.error})
+            if sheet:
+                sheet.add_failure(out.lane, out.wall_s, out.pass_no)
             print(f"  {c.cell:<38} {q['id']:<12} r{rep} NOT RUN · {out.error}{again}")
             return
         arm, vendor = arm_vendor(c)
@@ -367,6 +384,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             handle.finish(rec)
         store.append_lane_event({"trace_id": rec.trace_id, "lane": out.lane, "cell_id": c.cell, "question_id": q["id"], "repetition": rep,
                                  "pass": out.pass_no, "started_at": out.started_at, "wall_s": out.wall_s, "status": rec.status})
+        if sheet:                                           # a queue put: it cannot slow down or fail this answer
+            sheet.add_answer(rec.to_json(), lane=out.lane, wall_s=out.wall_s, pass_no=out.pass_no)
         found = (f"sources {len(rec.sources)}" if mine else
                  f"searches {rec.search_count_logged}/{rec.search_count_billed if rec.search_count_billed is not None else '?'}")
         print(f"  {c.cell:<38} {q['id']:<12} r{rep} {rec.status:<9} {found} · "
@@ -375,12 +394,33 @@ def main(argv: Optional[list[str]] = None) -> int:
               f"{' · ' + '; '.join(rec.notes) if rec.notes else ''}"
               f"{' · ERRORS: ' + '; '.join(rec.errors) if rec.errors else ''}{again}")
 
+    summary: Optional[dict[str, Any]] = None
+    sheet_error: Optional[sheet_sync.SheetError] = None
     try:
-        summary = lanes_mod.run_lanes(lane_plan, execute=execute, deliver=deliver, max_parallel=max_parallel, budget=budget, breaker=args.breaker,
-                                      cooldown_s=args.retry_cooldown, scrub=redact)
+        try:
+            sheet = sheet_sync.open_for_run(args.sheet, live=args.live, run_id=args.run_id, run_dir=out_dir,
+                                            questions={str(q["id"]): str(q["text"]) for q in questions}, lane_plan=lane_plan, say=print,
+                                            sleep=_SHEET_SLEEP, interval=_sheet_interval())
+        except sheet_sync.SheetError as exc:
+            sheet_error = exc
+        if sheet:
+            print("  live sheet: on · tabs %s and %s" % (sheet.answers_tab, sheet.lanes_tab))
+        if sheet_error is None:
+            summary = lanes_mod.run_lanes(lane_plan, execute=execute, deliver=deliver, max_parallel=max_parallel, budget=budget,
+                                          breaker=args.breaker, cooldown_s=args.retry_cooldown, scrub=redact)
     finally:
+        sheet_info = sheet.close(summary) if sheet else None
         tracer.close()
         stack.close()
+    if sheet_error is not None:
+        print("STOPPED before the first answer: --sheet on, but the live sheet does not work: %s" % sheet_error.message)
+        store.update_run_record(finish_session={"finished_at": answer_store.now_iso(), "wall_s": 0.0, "spent_usd": 0.0,
+                                                "note": "stopped before the first answer: the live sheet (--sheet on) did not start"})
+        return 2
+    assert summary is not None
+    if sheet_info:
+        print("  live sheet: %d row(s) sent, %d waiting%s" % (sheet_info["rows_pushed"], sheet_info["rows_pending"],
+                                                              " · STOPPED (%s)" % sheet_info["stopped"] if sheet_info["stopped"] else ""))
     stopped = [lane for lane, st in summary["lanes"].items() if st["tripped"]]
     if not serial or stopped or summary["budget_stopped"]:
         print("  lane summary (wall %s):" % lanes_mod.fmt_duration(summary["wall_s"]))
@@ -392,7 +432,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"  STOPPED by the spend cap of ${args.max_cost:.2f} (spent ${budget.spent:.2f}); run the answers stage again to ask the rest.")
     store.update_run_record(finish_session={"finished_at": answer_store.now_iso(), "wall_s": summary["wall_s"], "spent_usd": round(budget.spent, 4),
                                             "lane_results": summary["lanes"], "interrupted": summary["interrupted"],
-                                            "budget_stopped": summary["budget_stopped"], "crashes": summary["crashes"]})
+                                            "budget_stopped": summary["budget_stopped"], "crashes": summary["crashes"],
+                                            **({"sheet": sheet_info} if sheet_info else {})})
     print(f"done · recorded cost ${budget.spent:.2f} · {out_dir / 'answers.jsonl'}")
     if summary["interrupted"]:
         return 130
