@@ -199,6 +199,90 @@ class HelperTests(Case):
         self.assertNotIn("abcdef123456789", out)
 
 
+class StoreStageTests(Case):
+    """D43: the smoke test also debugs the answer module: the file, the lanes, the index and the way the judge route reads the answers."""
+
+    def questions(self):
+        f = self.d / "q.jsonl"
+        f.write_text(json.dumps({"id": "inv-x", "text": MARKER, "class": "answerable"}) + "\n", encoding="utf-8")
+        return str(f)
+
+    def dry(self, *extra):
+        out = self.d / "out"
+        rc, stdout, stderr = quiet(["--out", str(out), "--run-id", "bm-smoke-t", "--questions", self.questions(), "--question-id", "inv-x", *extra])
+        self.assertEqual((rc, stderr), (0, ""), stdout)
+        return out, json.loads((out / "smoke_report.json").read_text(encoding="utf-8")), stdout
+
+    def cells(self):
+        return [c for c in run_pilot.parse_cells(smoke.DEFAULT_CELLS)]
+
+    def test_the_dry_smoke_run_passes_every_store_check_and_projects_the_time(self):
+        out, report, stdout = self.dry()
+        st = report["stages"]["store"]
+        self.assertEqual({c["level"] for c in st["checks"]}, {"pass"}, st["checks"])
+        self.assertEqual(st["data"]["answers"], 13)
+        self.assertEqual(sorted(st["data"]["by_lane"]), sorted(smoke.lanes_mod.lane_layout(self.cells())))
+        self.assertTrue((out / "answers.sqlite").is_file())
+        t = report["projection"]["time"]
+        self.assertEqual((len(t["lanes"]), t["limit_min"]), (6, 120))
+        self.assertIn("Answers stage projected from this one question", stdout)
+
+    def test_together_mode_asks_every_cell_in_one_call_with_all_lanes(self):
+        out, report, stdout = self.dry("--mode", "together")
+        self.assertEqual({c["level"] for c in report["stages"]["store"]["checks"]}, {"pass"})
+        self.assertEqual(len(report["stages"]["store"]["data"]["by_lane"]), 6)
+        self.assertTrue((out / "smoke_all.log").is_file())
+        self.assertFalse((out / "smoke_anthropic.log").exists())
+        self.assertEqual(len(json.loads((out / "run.json").read_text(encoding="utf-8"))["sessions"]), 1)    # ONE call
+
+    def test_split_oracle_is_followed_through(self):
+        out, report, _ = self.dry("--mode", "together", "--split-oracle")
+        self.assertEqual({c["level"] for c in report["stages"]["store"]["checks"]}, {"pass"})
+        self.assertEqual(len(report["stages"]["store"]["data"]["by_lane"]), 7)
+
+    def run_store(self, out):
+        return smoke.store_stage(out, "bm-smoke-t", "inv-x", self.cells(), False)
+
+    def level(self, checks, name):
+        return {n: lv for n, lv, _ in checks}[name]
+
+    def test_a_torn_line_a_missing_answer_and_a_wrong_lane_are_each_found(self):
+        out, _, _ = self.dry()
+        path = out / "answers.jsonl"
+        good = path.read_text(encoding="utf-8")
+        path.write_text(good + '{"trace_id": "x", "torn', encoding="utf-8")
+        self.assertEqual(self.level(self.run_store(out)[0], "lines whole"), smoke.FAIL)
+        lines = good.splitlines()
+        path.write_text("\n".join(lines[1:]) + "\n", encoding="utf-8")                           # one cell's answer is gone
+        checks = self.run_store(out)[0]
+        self.assertEqual(self.level(checks, "one answer per cell"), smoke.FAIL)
+        path.write_text(good, encoding="utf-8")
+        lanes_path = out / "lanes.jsonl"
+        events = [json.loads(l) for l in lanes_path.read_text(encoding="utf-8").splitlines()]
+        events[0]["lane"] = "not-a-lane"
+        lanes_path.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+        self.assertEqual(self.level(self.run_store(out)[0], "lane of every answer"), smoke.FAIL)
+        lanes_path.write_text("", encoding="utf-8")                                              # no lane events at all
+        self.assertEqual(self.level(self.run_store(out)[0], "lane of every answer"), smoke.FAIL)
+
+    def test_an_unfinished_run_record_is_a_warning(self):
+        out, _, _ = self.dry()
+        rec = json.loads((out / "run.json").read_text(encoding="utf-8"))
+        del rec["sessions"][-1]["finished_at"]
+        (out / "run.json").write_text(json.dumps(rec), encoding="utf-8")
+        self.assertEqual(self.level(self.run_store(out)[0], "run record"), smoke.WARN)
+
+    def test_project_time_uses_the_measured_latencies_and_compares_with_the_limit(self):
+        cells = self.cells()
+        reports = [smoke.CellReport(c.cell, "x", [], {"latency_s": 30.0}) for c in cells]
+        t = smoke.project_time(reports, cells, 5, 3)
+        self.assertEqual((t["source"], t["cells_measured"], t["fits"]), ("measured", 13, True))
+        self.assertAlmostEqual(t["serial_s"], 195 * 30.0)
+        slow = smoke.project_time([smoke.CellReport(c.cell, "x", [], {"latency_s": 600.0}) for c in cells], cells, 5, 3)
+        self.assertFalse(slow["fits"])
+        self.assertEqual(smoke.project_time([], cells, 5, 3)["source"], "assumed")
+
+
 class MainTests(Case):
     def questions(self):
         f = self.d / "q.jsonl"
@@ -213,7 +297,7 @@ class MainTests(Case):
         self.assertEqual((report["mode"], report["question_id"], len(report["cells"])), ("dry", "inv-x", 13))
         self.assertNotEqual(report["verdict"], smoke.FAIL)
         self.assertEqual({c["family"] for c in report["cells"]}, set(smoke.FAMILIES))
-        self.assertEqual(set(report["stages"]), {"judge", "recipes"})
+        self.assertEqual(set(report["stages"]), {"judge", "recipes", "store"})        # the store stage is the answer module checked (D43)
         self.assertEqual(report["stages"]["recipes"]["data"]["cell_scored"].split(":")[0], "models")
         self.assertEqual(report["projection"]["full_run_answers"], 195)
         jp = report["projection"]["judge"]                                           # the judge cost of the full run, from the one scored answer
@@ -258,7 +342,7 @@ class MainTests(Case):
         out = self.d / "out"
         rc, _, _ = quiet(["--out", str(out), "--only", "google,judge"])
         report = json.loads((out / "smoke_report.json").read_text(encoding="utf-8"))
-        self.assertEqual((rc, {c["family"] for c in report["cells"]}, set(report["stages"])), (0, {"google"}, {"judge"}))
+        self.assertEqual((rc, {c["family"] for c in report["cells"]}, set(report["stages"])), (0, {"google"}, {"judge", "store"}))
 
     def test_a_live_run_without_confirm_spend_is_refused_before_anything_else(self):
         with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "k"}, clear=True), mock.patch.object(smoke.run_pilot, "main") as pilot:
