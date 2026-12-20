@@ -26,8 +26,8 @@ from typing import Any, Optional
 
 PARTIAL_NOTE = ("The classic MeatCODE cell on the 172 listed papers cannot see the 61 papers held back; the graph cell can (the graph holds all 233). "
                 "The 61 are about as relevant as the 172 at full-text level, so the two classic cells differ by corpus size, not by topic.")
-GRAPH_FLOW = ("The graph cell answers from the knowledge graph, and its report does not carry the excerpts the model saw; its source text comes from the "
-              "stored full texts only where the cited paper is among the 172 listed ones.")
+NO_SOURCE_TEXT = ("QN-S2a", "QN-S2b", "QN-S5", "QL-B3")      # the recipes that read the cited source's text (D40: the judge gets no source text in any cell)
+
 
 
 def cell_label(cell_id: str) -> str:
@@ -102,23 +102,24 @@ def caveats(results: dict[str, Any], check: Optional[dict[str, Any]], judge_mode
                    len(qs), "/".join(str(n) for n in n_answers if n is not None) or "?"))
     if any(":classic-partial:" in c for c in cells):
         out.append(PARTIAL_NOTE)
-        held = check_by_name(check, "held back")
-        if held is None:
-            out.append("The check for answers that cite one of the held-back papers was NOT run: graph answers may cite some.")
-        elif held.get("data", {}).get("by_cell"):
-            by = held["data"]["by_cell"]
-            out.append("Answers that cite one of the 61 held-back papers (by DOI): %s. Their scores are in the tables; read them knowing the classic partial "
-                       "cell could not have cited these papers." % ", ".join("%s: %d" % (cell_label(c), len(v)) for c, v in sorted(by.items())))
-    if any(c.endswith(":graph:high") or ":graph:" in c for c in cells):
-        out.append(GRAPH_FLOW)
+        held = check_by_name(check, "held back (note)")
+        by = ((held or {}).get("data") or {}).get("by_cell")
+        if by:
+            out.append("Answers that cite one of the 61 held-back papers (by DOI): %s. Read their scores knowing the classic partial cell could not have cited these papers." %
+                       ", ".join("%s: %d" % (cell_label(c), len(v)) for c, v in sorted(by.items())))
     if not summary.get("references_available"):
         out.append("No reference material (answer keys, pooled key points, persona flags) was used: the recipes that need one read `unscorable` and are missing from "
                    "the index of every cell alike. The index is the keyless core only.")
     rules = summary.get("rules_in_prompt") or []
     out.append("Prompt rules read by the judge: %s." % (", ".join(rules) if rules else "none"))
     uns = stats.get("unscorable_by_parameter") or {}
-    if uns:
-        out.append("Not scorable in this run (counts of answers): %s. A missing score is not a zero." % ", ".join("%s %s" % (p, n) for p, n in sorted(uns.items())))
+    no_text = [p for p in NO_SOURCE_TEXT if p in uns]
+    if no_text:
+        out.append("Not scored: no source text. %s are left out of every cell's index: the judge is given no source text in any cell (D40; the licence and "
+                   "full-PDF work is not part of run 1). The index is computed over the parameters that are scored." % ", ".join(no_text))
+    other = {p: n for p, n in uns.items() if p not in NO_SOURCE_TEXT}
+    if other:
+        out.append("Also not scorable in this run (counts of answers): %s. A missing score is not a zero." % ", ".join("%s %s" % (p, n) for p, n in sorted(other.items())))
     if stats.get("recipes_failed") or stats.get("answers_with_error"):
         out.append("%s answer(s) had a scoring error and %s recipe call(s) failed: those scores are missing, not low." % (stats.get("answers_with_error", 0), stats.get("recipes_failed", 0)))
     if results.get("skipped_by_status"):
@@ -136,10 +137,9 @@ def ranking(results: dict[str, Any], test: int) -> str:
     for c in order:
         t = cells[c].get(key) or {}
         same = "" if c == leader else ("not separated" if overlap(t.get("interval_95"), (cells[leader].get(key) or {}).get("interval_95")) else "below")
-        rows.append([ranks.get(c, "–"), cell_label(c), fmt(t.get("index")), interval(t.get("interval_95")), cells[c].get("answers"),
-                     cells[c].get("answers_with_missing_scores"), same])
+        rows.append([ranks.get(c, "–"), cell_label(c), fmt(t.get("index")), interval(t.get("interval_95")), cells[c].get("answers"), same])
     note = "'not separated' = the 95% interval overlaps the leader's; 'below' = it does not. Neither is a pass or a fail."
-    return table(["rank", "cell", "index", "95% interval", "answers", "answers with a missing score", "vs leader"], rows) + "\n\n" + note
+    return table(["rank", "cell", "index", "95% interval", "answers", "vs leader"], rows) + "\n\n" + note
 
 
 def rank_changes(results: dict[str, Any]) -> str:
@@ -172,7 +172,7 @@ def parameter_matrix(results: dict[str, Any]) -> str:
         row = [p]
         for c in order:
             e = cells[c].get("parameters", {}).get(p)
-            row.append("–" if not e or e.get("mean") is None else "%s (%s)" % (fmt(e["mean"]), e.get("scored")))
+            row.append(("not scored: no source text" if p in NO_SOURCE_TEXT else "–") if not e or e.get("mean") is None else "%s (%s)" % (fmt(e["mean"]), e.get("scored")))
         rows.append(row)
     return table(["parameter"] + [cell_label(c) for c in order], rows) + "\n\nEach entry: mean score 0–100 (number of answers scored). – = never scored in that cell (not scorable or not applicable)."
 
@@ -223,7 +223,7 @@ def probes_section(probes: Any) -> str:
 def not_measured(results: dict[str, Any], check: Optional[dict[str, Any]], probes: Any) -> list[str]:
     s = results.get("summary", {})
     out = ["Whether the answers are TRUE: no human and no answer key checked a claim.",
-           "Anything the judge cannot see: text of web pages the model cells cited (their source-text recipes read `unscorable` unless a fetcher was used).",
+           "Whether a cited source really says what the answer claims: the judge saw no source text (%s not scored)." % ", ".join(NO_SOURCE_TEXT),
            "Behaviour on other questions than the ones in this run."]
     if not s.get("references_available"):
         out.append("The recipes that need a reference (pooled key points, persona flags, question lists, type tags, must-not-include) were not scored.")
@@ -241,7 +241,8 @@ def build_report(results: dict[str, Any], check: Optional[dict[str, Any]] = None
     plan = (check or {}).get("plan") or {}
     out = ["# Benchmark report · run `%s`" % results.get("run_id"), "",
            "_Generated %s · mode **%s** · private: this report holds run results and stays in the run folder._" % (stamp, results.get("mode", "?")), ""]
-    facts = ["- Cells: %d · questions: %s · repetitions: %s" % (len(summary.get("cells", {})), ", ".join(plan.get("questions") or []) or "(see the tables)", plan.get("repetitions", "?"))]
+    seen_q = sorted({q for c in summary.get("cells", {}).values() for q in (c.get("test1") or {}).get("questions", {})})
+    facts = ["- Cells: %d · questions: %s · repetitions: %s" % (len(summary.get("cells", {})), ", ".join(plan.get("questions") or seen_q) or "?", plan.get("repetitions", "?"))]
     if preflight:
         facts.append("- MeatCODE server commit `%s`, answers by `%s`, graph `%s` (version %s, %s papers)" % (
             str(preflight.get("commit"))[:12], preflight.get("answer_model"), preflight.get("graph_source"), preflight.get("graph_version"), preflight.get("graph_papers")))
