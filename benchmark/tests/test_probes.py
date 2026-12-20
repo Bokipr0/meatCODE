@@ -180,6 +180,13 @@ class SwapCitationTests(unittest.TestCase):
                 self.assertTrue(e["new"].startswith("10.9999/"))
         self.assertEqual(kinds, {"number", "url", "doi"})
 
+    def test_trailing_punctuation_is_not_part_of_a_link_or_doi(self):
+        self.assertEqual(citations("Source is https://example.org/page. Next, 10.1234/abcd.5678, and [t](https://example.org/z)."),
+                         [("url", "https://example.org/page"), ("doi", "10.1234/abcd.5678"), ("url", "https://example.org/z")])
+
+    def test_a_markdown_link_is_one_citation_not_two(self):
+        self.assertEqual(citations("A claim [paper](https://example.org/a) and [1]."), [("url", "https://example.org/a"), ("number", "1")])
+
     def test_a_doi_inside_a_link_is_part_of_the_link(self):
         occ = citations("See https://doi.org/10.1234/abcd.5678 for it.")
         self.assertEqual(occ, [("url", "https://doi.org/10.1234/abcd.5678")])
@@ -210,6 +217,12 @@ class NumberAndUnitTests(unittest.TestCase):
         self.assertIsNone(P.change_number("In 2019 the index was 1200 and 3 samples were used [1]. Item 2 is next.", random.Random(0)))
         self.assertIsNone(P.change_number("The range is 30-40 °C and negative -5 °C.", random.Random(0)))      # ranges and signs are not touched
         self.assertIsNone(P.change_number("A link https://example.org/12 min and doi 10.1234/5 min and [12] min.", random.Random(0)))
+
+    def test_numbers_inside_a_link_or_a_doi_are_never_touched_even_when_a_unit_follows(self):
+        self.assertIsNone(P.change_number("See https://example.org/p?t=30 min of video here.", random.Random(0)))
+        self.assertIsNone(P.change_number("The record 10.1234/abc=5 mg is cited here.", random.Random(0)))
+        self.assertIsNone(P.change_unit("See https://example.org/p?t=30 min of video here.", random.Random(0)))
+        self.assertEqual(P.quantities("Heated 30 min [1], see https://example.org/p?t=30 min and 10.1234/abc=5 mg."), [dict(number="30", unit="min", ns=7, ne=9, us=10, ue=13)])
 
     def test_a_percentage_never_goes_over_100(self):
         for seed in range(60):
@@ -762,6 +775,7 @@ class SourceTextTests(unittest.TestCase):
         f.write_text(json.dumps({"url": "HTTPS://www.Example.org/a/", "text": "passage a"}) + "\n" + json.dumps({"id": 2, "text": "passage two"}) + "\n" +
                      json.dumps({"url": "https://example.org/none", "text": "  "}) + "\n", encoding="utf-8")
         texts = P.load_source_texts(f)
+        self.assertEqual(set(texts), {"url:example.org/a", "id:2"})                              # a row with an empty text is dropped
         inp = P.attach_texts(inputs(), texts)
         self.assertEqual([s.text for s in inp.sources], ["passage a", "passage two"])
         self.assertTrue(inp.has_source_text)

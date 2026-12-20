@@ -194,7 +194,10 @@ def stage_check(s: Setup) -> int:
     a = s.args
     argv = ["--answers", str(s.out), "--questions", str(s.questions_path), "--cells", a.cells, "--repetitions", str(s.repetitions)]
     if s.manifest_path and Path(s.manifest_path).is_file():
-        argv += ["--manifest", str(s.manifest_path)]
+        if s.live:
+            argv += ["--manifest", str(s.manifest_path)]
+        else:
+            print("  note: dry run: the manifest is not compared with the pin (the fake server has a hash of its own)")
     return run_check.main(argv)
 
 

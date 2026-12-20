@@ -360,17 +360,36 @@ class PoolBuildTests(Case):
         self.assertEqual(built.doc["per_cell"], 2)
 
     def test_the_pool_is_capped_and_the_best_supported_points_stay(self):
-        built, _ = self.pool(max_claims=1, max_conditions=1)
+        built, judge = self.pool(max_claims=1, max_conditions=1)
         self.assertEqual([p["text"] for p in built.doc["points"] if p["kind"] == "claim"], [SULFUR[1]])
         self.assertEqual(built.doc["checks"]["merge"]["claim"]["dropped_over_cap"], 2)
         self.assertEqual(built.doc["caps"], {"claim": 1, "condition": 1})
-        many = {("REF-pool-points"): lambda kw: {"items": [{"id": "p%d" % i, "kind": "claim", "text": "Point %d shared." % i, "quote": "Heat is needed for the note."}
-                                                            for i in range(30)]}}
-        judge = good_pool_judge(many)
-        built = F.build_pool(judge, question_id="q1", question=QUESTION, answers=[F.PoolAnswer("cell-a", "Heat is needed for the note.", 1),
-                                                                                  F.PoolAnswer("cell-b", "Heat is needed for the note.", 1)])
-        self.assertEqual(built.doc["checks"]["pooled"]["claim"], F.MAX_POOL["claim"])        # 30 distinct points merged, 20 stay
-        self.assertEqual(built.doc["checks"]["stage1"]["over_cap_per_answer"], 2 * 2 * (30 - F.MAX_POINTS_PER_ANSWER))
+        self.assertIn("at most 1 pooled points", judge.of("REF-pool-merge-claim")[0]["system"])
+        default, judge = self.pool()
+        self.assertEqual(default.doc["caps"], {"claim": 20, "condition": 8})
+        self.assertIn("at most 20 pooled points", judge.of("REF-pool-merge-claim")[0]["system"])
+        self.assertIn("at most 8 pooled points", judge.of("REF-pool-merge-condition")[0]["system"])
+
+        def stage1(kw):                                                                       # cells one and two list points 0-9, cell three lists 5-9
+            window = range(5, 10) if "Three." in kw["user"] else range(10)
+            return {"items": [{"id": "p%d" % i, "kind": "claim", "text": "Point %d shared." % i, "quote": "Heat is needed for the note."} for i in window]}
+        answers = [F.PoolAnswer("cell-%s" % n.lower(), "Heat is needed for the note. %s." % n, 1) for n in ("One", "Two", "Three")]
+        capped = F.build_pool(good_pool_judge({"REF-pool-points": stage1}), question_id="q1", question=QUESTION, answers=answers, max_claims=3)
+        claims = [p for p in capped.doc["points"] if p["kind"] == "claim"]
+        self.assertEqual([p["n_cells"] for p in claims], [3, 3, 3])                           # the three best supported of ten stay
+        self.assertEqual(capped.doc["checks"]["merge"]["claim"]["dropped_over_cap"], 7)
+        full = F.build_pool(good_pool_judge({"REF-pool-points": stage1}), question_id="q1", question=QUESTION, answers=answers)
+        self.assertEqual(sorted(p["n_cells"] for p in full.doc["points"]), [2] * 5 + [3] * 5)
+
+    def test_one_answer_cannot_list_more_than_the_per_answer_cap(self):
+        def stage1(kw):
+            return {"items": [{"id": "p%d" % i, "kind": "claim", "text": "Point %d shared." % i, "quote": "Heat is needed for the note."} for i in range(12)]}
+        answers = [F.PoolAnswer("cell-a", "Heat is needed for the note.", 1), F.PoolAnswer("cell-b", "Heat is needed for the note.", 1)]
+        built = F.build_pool(good_pool_judge({"REF-pool-points": stage1}), question_id="q1", question=QUESTION, answers=answers)
+        self.assertEqual(F.MAX_POINTS_PER_ANSWER, 10)
+        self.assertEqual(built.doc["checks"]["stage1"]["over_cap_per_answer"], 2 * 2 * 2)       # 2 answers x 2 passes x 2 points over the cap
+        self.assertEqual(len(built.doc["stage1"]), 2 * 2 * 10)
+        self.assertEqual(built.doc["checks"]["pooled"]["claim"], 10)
 
     def test_a_point_without_a_proving_quote_is_not_put_into_the_pool(self):
         def stage1(kw):
@@ -406,26 +425,42 @@ class PoolBuildTests(Case):
         self.assertTrue(all(s != "s999" for p in built.doc["points"] for s in p["from"]))
 
     def test_a_merged_point_is_stable_only_when_the_second_merge_made_it_too(self):
-        def second(kw):                                                                       # the reversed merge splits the sulfur point in two and drops heat
+        def second(kw):                                                                       # the reversed merge drops heat and splits sulfur in three
             out = merge_handler(kw)
-            pts = [p for p in out["points"] if p["text"] != HEAT[1]]
-            for p in pts:
+            pts = []
+            for p in out["points"]:
+                if p["text"] == HEAT[1]:
+                    continue
                 if p["text"] == SULFUR[1]:
-                    p["from"], extra = p["from"][:1], p["from"][1:]
-                    pts.append({"id": "g9", "text": "Sulfur again.", "from": extra})
-                    break
+                    pts += [{"id": "s%d" % n, "text": "Sulfur part %d." % n, "from": p["from"][2 * n:2 * n + 2]} for n in range(3)]
+                else:
+                    pts.append(p)
             out["points"] = pts
             return out
-        built, _ = self.pool(good_pool_judge({("REF-pool-merge-claim", 2): second}))
+        script = {("REF-pool-merge-claim", 2): second}
+        built, _ = self.pool(good_pool_judge(script))
         agree = built.doc["checks"]["merge"]["claim"]["agreement"]
-        self.assertEqual(agree["first_pass"], 3)
-        self.assertLess(agree["agreed"], 3)
-        self.assertGreater(agree["disagreement"], 0)
-        self.assertNotIn(HEAT[1], self.by_text(built.doc))                                    # not made by the second merge: dropped
-        self.assertEqual(built.doc["checks"]["merge"]["claim"]["dropped_unstable"], 3 - agree["agreed"])
-        kept, _ = self.pool(good_pool_judge({("REF-pool-merge-claim", 2): second}), keep_unstable=True)
-        self.assertIn(HEAT[1], self.by_text(kept.doc))
+        self.assertEqual((agree["first_pass"], agree["second_pass"], agree["agreed"]), (4, 5, 2))      # pyrazines and lipids only
+        self.assertEqual(agree["disagreement"], round(1 - 2 / 7, 3))
+        self.assertEqual(set(self.by_text(built.doc)), {PYRAZINE[1], PYRAZINE_COND[1]})               # sulfur (split: 2 of 6 sources) and heat are unstable
+        self.assertEqual(built.doc["checks"]["merge"]["claim"]["dropped_unstable"], 2)
+        kept, _ = self.pool(good_pool_judge(script), keep_unstable=True)
+        self.assertEqual(set(self.by_text(kept.doc)), {SULFUR[1], PYRAZINE[1], HEAT[1], PYRAZINE_COND[1]})
         self.assertIs(self.by_text(kept.doc)[HEAT[1]]["stable"], False)
+        self.assertIs(self.by_text(kept.doc)[SULFUR[1]]["stable"], False)
+        self.assertIs(self.by_text(kept.doc)[PYRAZINE[1]]["stable"], True)
+
+    def test_a_merge_that_only_reorders_or_regroups_slightly_is_still_stable(self):
+        def second(kw):                                                                       # sulfur split 5 + 1 sources: Jaccard 5/6 with the first pass
+            out = merge_handler(kw)
+            for p in list(out["points"]):
+                if p["text"] == SULFUR[1]:
+                    out["points"].append({"id": "x", "text": "Sulfur extra.", "from": p["from"][5:]})
+                    p["from"] = p["from"][:5]
+            return out
+        built, _ = self.pool(good_pool_judge({("REF-pool-merge-claim", 2): second}))
+        self.assertIn(SULFUR[1], self.by_text(built.doc))
+        self.assertEqual(built.doc["checks"]["merge"]["claim"]["agreement"]["agreed"], 4)
 
     def test_identical_merges_have_no_disagreement(self):
         built, _ = self.pool()
