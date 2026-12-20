@@ -1,4 +1,4 @@
-_Last updated: 2026-12-19 19:00 UTC · Claude (Fable 5.2) for Lior · NEW: map of the benchmark folder, what is committed and how_
+_Last updated: 2026-12-20 11:38 UTC · Claude (Sonnet 5.5, advisory) · reading order points at the one-command run (full_run.py) · earlier 2026-12-19 19:00 UTC · Claude (Fable 5.2) for Lior · NEW: map of the benchmark folder, what is committed and how_
 
 # Benchmark folder: start here
 
@@ -8,7 +8,7 @@ This folder holds **the original files** of the offline benchmark (MeatCODE Orac
 
 1. `private/briefs/BENCHMARK_DEV_BRIEF.md`: the instructions. Read section 6C first, then the decision table (section 2), 6D and the open items (section 13).
 2. `private/parameters/BENCHMARK_PARAMETERS_DRAFT.xlsx`: the parameters and recipes.
-3. `README.md`: the runner scaffold, the search settings and what the pilot must verify.
+3. `README.md`: the run order in five lines ("Run order", one command: `python3 -m benchmark.full_run plan`, then `all`), the runner scaffold, the search settings and what the pilot must verify.
 4. `linked/AGENT_UPDATE_LOG.md`, `linked/PROJECT_STATE.md`, `linked/claude-memory-benchmark.md`: what each session did and decided.
 
 ## Map
