@@ -40,6 +40,8 @@ from .fakes import FakeDeepInfraServer, schema_reply
 
 DEFAULT_RULES = ("reading_line", "paraphrase_only")      # D38: the shared prompt states both
 PASSFAIL_PARAMS = tuple(sorted(p for p, r in recipes.RECIPES.items() if r.shape == "passfail"))   # D51: the pass/fail recipes: the two comparison views read them
+MAX_WORKERS = 32                                         # D57 (Lior): the judge stage runs 32 answers at once (the maximum was 16)
+FALLBACK_WORKERS = 16                                    # D57: ... and drops to this for the rest of the stage at the first HTTP 429 from the judge host
 DEFAULT_MAX_COST = 18.0                                  # USD; D51: three passes on 195 answers is about 13.3 USD at the measured figures, so this is a stop for a runaway
 CLASS_TYPES = {"answerable": "AP", "trap": "TRAP"}
 
@@ -131,14 +133,29 @@ def score_group(judge: judge_mod.Judge, qid: str, cell: str, question: str, text
 
 
 # ------------------------------------------------------------------------------------------------------------------------ the pool
+def count_429(judge_rows: list[dict[str, Any]]) -> int:
+    """How often the judge host answered HTTP 429 in these judge records (every retried 429 is an entry in a record's errors)."""
+    return sum(1 for j in judge_rows for e in (j.get("errors") or []) if "HTTP 429" in str(e))
+
+
 def pool_run(tasks: Iterable[Callable[[], tuple[dict[str, Any], list[dict[str, Any]]]]], workers: int, max_cost: Optional[float],
-             handle: Callable[[dict[str, Any], list[dict[str, Any]]], float]) -> tuple[float, bool]:
+             handle: Callable[[dict[str, Any], list[dict[str, Any]]], float], *, pace: Optional[dict[str, Any]] = None,
+             notice: Callable[[str], None] = print) -> tuple[float, bool]:
     """Run the tasks on `workers` threads. `handle(row, judge_rows)` runs on the calling thread (the only writer) and returns the cost of
-    that unit. New work is taken only while the spend is under `max_cost`. -> (spend, stopped_by_the_cap)."""
+    that unit. New work is taken only while the spend is under `max_cost`. -> (spend, stopped_by_the_cap).
+    D57 (Lior): with more than FALLBACK_WORKERS workers, the first HTTP 429 in a unit's judge records drops the pool to FALLBACK_WORKERS answers at a time
+    for the rest of the stage (what is running finishes; the judge retries each 429 with a back-off, so no answer is lost). `pace` is a dict the caller
+    keeps: it carries the lowered level into the next pool_run of the same stage and says what happened (workers_asked, workers_now, units, http_429,
+    fell_back_after_units)."""
+    pace = pace if pace is not None else {}
+    pace.setdefault("workers_asked", workers)
+    pace.setdefault("workers_now", workers)
+    pace.setdefault("units", 0)
+    pace.setdefault("http_429", 0)
     spent, stopped, pending, it = 0.0, False, set(), iter(tasks)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         def fill() -> None:
-            while len(pending) < max(1, workers) * 2 and not stopped:
+            while len(pending) < max(1, min(workers, int(pace["workers_now"]))) and not stopped:
                 try:
                     pending.add(pool.submit(next(it)))
                 except StopIteration:
@@ -148,7 +165,16 @@ def pool_run(tasks: Iterable[Callable[[], tuple[dict[str, Any], list[dict[str, A
             done, _ = wait(pending, return_when=FIRST_COMPLETED)
             for fut in done:
                 pending.discard(fut)
-                spent += handle(*fut.result())
+                row, judge_rows = fut.result()
+                spent += handle(row, judge_rows)
+                pace["units"] += 1
+                n = count_429(judge_rows)
+                if n:
+                    pace["http_429"] += n
+                    if int(pace["workers_now"]) > FALLBACK_WORKERS and workers > FALLBACK_WORKERS:
+                        pace["workers_now"], pace["fell_back_after_units"] = FALLBACK_WORKERS, pace["units"]
+                        notice("HTTP 429 from the judge host with up to %d answers at once (after %d answers): from now on at most %d at a time; each 429 is retried "
+                               "with a back-off, so nothing is lost." % (workers, pace["units"], FALLBACK_WORKERS))
             if max_cost is not None and spent >= max_cost:
                 stopped = True
             fill()
@@ -230,7 +256,7 @@ def host_stats(judge_rows: list[dict[str, Any]]) -> dict[str, Any]:
     for j in judge_rows:
         models[str(j.get("model_returned") or "")] = models.get(str(j.get("model_returned") or ""), 0) + 1
     asked = sum(1 for _ in judge_rows) + sum(1 for j in judge_rows if j.get("first_attempt"))
-    n429 = sum(1 for j in judge_rows for e in (j.get("errors") or []) if "429" in str(e))
+    n429 = count_429(judge_rows)
     return {"requests_made": asked, "latency_s_mean": round(sum(lat) / len(lat), 2) if lat else None, "latency_s_median": _percentile(lat, 0.5),
             "latency_s_p95": _percentile(lat, 0.95), "latency_s_max": round(max(lat), 2) if lat else None, "http_429": n429,
             "share_429": round(n429 / asked, 4) if asked else None, "model_returned": dict(sorted(models.items())),
@@ -334,6 +360,12 @@ def print_summary(result: dict[str, Any], stats: dict[str, Any], skipped: dict[s
             host.get("latency_s_mean"), host.get("latency_s_median"), host.get("latency_s_p95"), host.get("http_429"),
             json.dumps(host.get("model_returned")), "not reported" if host.get("cached_prompt_tokens") is None else "%d (%s of the prompt)" % (
                 host["cached_prompt_tokens"], host.get("cached_share"))))
+    pace = stats.get("workers_this_call") or {}
+    if pace:
+        print("judge workers this call: %s" % (("asked %d, dropped to %d after the first HTTP 429 (%d answers done by then); %d HTTP 429 seen in all" % (
+            pace["asked"], pace["at_end"], pace["fell_back_after_units"], pace["http_429"])) if pace.get("fell_back_after_units") is not None else
+            ("%d, no HTTP 429 seen by the pool" % pace["asked"]) if not pace.get("http_429") else
+            ("%d, %d HTTP 429 seen (no lower level to drop to)" % (pace["asked"], pace["http_429"]))))
     print("answers scored %d (error %d, recipe calls failed %d) · skipped by status %s · unscorable now %s" % (
         stats["answers_scored"], stats["answers_with_error"], stats["recipes_failed"], json.dumps(skipped) if skipped else "none",
         json.dumps(stats["unscorable_by_parameter"]) or "none"))
@@ -358,7 +390,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--run-id", help="default: the run id found in the answers")
     ap.add_argument("--only-cells", help="comma list of cell ids to score")
     ap.add_argument("--limit", type=int, help="score at most this many answers (a trial)")
-    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--workers", type=int, default=4, help="answers judged at once, 1 to %d (D57: %d is the run's setting; above %d the pool drops to %d at the first HTTP 429)" % (
+        MAX_WORKERS, MAX_WORKERS, FALLBACK_WORKERS, FALLBACK_WORKERS))
     ap.add_argument("--max-cost", type=float, default=None, help="USD; stop taking new answers when the judge spend reaches it (live default %s)" % DEFAULT_MAX_COST)
     ap.add_argument("--bootstrap", type=int, default=scoring.BOOTSTRAP_DEFAULT)
     ap.add_argument("--live", action="store_true", help="call DeepInfra for real (costs money)")
@@ -368,8 +401,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.live and not args.confirm_spend:
         sys.stderr.write("Refusing to call DeepInfra without --confirm-spend.\n")
         return 2
-    if not 1 <= args.workers <= 16:
-        sys.stderr.write("--workers must be 1 to 16.\n")
+    if not 1 <= args.workers <= MAX_WORKERS:
+        sys.stderr.write("--workers must be 1 to %d.\n" % MAX_WORKERS)
         return 2
     src = Path(args.answers)
     answers_path = answer_store.answers_path(src)
@@ -459,18 +492,22 @@ def main(argv: Optional[list[str]] = None) -> int:
         tasks = [(lambda rec=rec: score_one(judge, rec, inputs_for(rec, questions[str(rec["question_id"])], types[str(rec["question_id"])][0], persona, banned,
                                                                    args.source_texts, kw_of(str(rec["question_id"]))),
                                             types[str(rec["question_id"])][0], run_id, with_refs)) for rec in todo]
-        spent, stopped = pool_run(tasks, args.workers, max_cost, writer(scores_path))
+        pace: dict[str, Any] = {}
+        spent, stopped = pool_run(tasks, args.workers, max_cost, writer(scores_path), pace=pace)
         if not stopped and group_todo:
             gtasks = [(lambda k=k, v=v: score_group(judge, k[1], k[0], str(questions[k[1]]["text"]),
                                                     [model_note.body(str(r["answer_text"])) for r in sorted(v, key=lambda r: int(r.get("repetition") or 1))], run_id))
                       for k, v in group_todo]
-            more, stopped = pool_run(gtasks, args.workers, None if max_cost is None else max(0.0, max_cost - spent), writer(cons_path))
+            more, stopped = pool_run(gtasks, args.workers, None if max_cost is None else max(0.0, max_cost - spent), writer(cons_path), pace=pace)
             spent += more
     if stopped:
         print("STOPPED at the spend cap ($%.2f): run the same command again to continue with what is left." % spent)
 
     score_rows, cons_rows, judge_rows = read_jsonl(scores_path), read_jsonl(cons_path), read_jsonl(judge_path)
     stats = run_stats(score_rows, cons_rows, judge_rows)
+    if pace.get("units") or pace.get("http_429"):                      # D57: what the pool did in THIS call (the host figures above cover every call of the run)
+        stats["workers_this_call"] = {"asked": pace["workers_asked"], "at_end": pace["workers_now"], "answers_judged_this_call": pace["units"],
+                                      "http_429": pace["http_429"], "fell_back_after_units": pace.get("fell_back_after_units")}
     result: dict[str, Any] = {}
     rows = build_rows(score_rows, cons_rows)
     if table is not None and rows:
