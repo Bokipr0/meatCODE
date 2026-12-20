@@ -177,14 +177,65 @@ def parameter_matrix(results: dict[str, Any]) -> str:
     return table(["parameter"] + [cell_label(c) for c in order], rows) + "\n\nEach entry: mean score 0–100 (number of answers scored). – = never scored in that cell (not scorable or not applicable)."
 
 
-def readings_table(check: Optional[dict[str, Any]]) -> str:
+def fmt_wall(seconds: Any) -> str:
+    if not isinstance(seconds, (int, float)):
+        return "–"
+    if seconds < 90:
+        return "%.0f s" % seconds
+    if seconds < 5400:
+        return "%.0f min" % (seconds / 60)
+    return "%.1f h" % (seconds / 3600)
+
+
+def run_sessions(run_record: Any) -> list[dict[str, Any]]:
+    sessions = run_record.get("sessions") if isinstance(run_record, dict) else None
+    return [x for x in sessions if isinstance(x, dict)] if isinstance(sessions, list) else []
+
+
+def ran_in_lanes(run_record: Any) -> bool:
+    return any(x.get("concurrency") == "lanes" for x in run_sessions(run_record))
+
+
+def lanes_section(run_record: Any) -> str:
+    """How the answer step was scheduled (run.json, written by run_pilot): the lanes, what each delivered and how long it took. Numbers and lane names only."""
+    sessions = run_sessions(run_record)
+    if not sessions:
+        return "No run record (run.json) in this folder: how the answers were scheduled is not recorded."
+    out: list[str] = []
+    for n, x in enumerate(sessions, 1):
+        lanes = x.get("lane_results") or {}
+        head = "Session %d of %d (%s): %s · %s answers planned · wall time %s · recorded spend %s" % (
+            n, len(sessions), str(x.get("started_at") or "?")[:16].replace("T", " "), x.get("concurrency") or "?", x.get("answers_planned", "?"), fmt_wall(x.get("wall_s")),
+            ("$" + fmt(x.get("spent_usd"), 2)) if x.get("spent_usd") is not None else "–")
+        out += [head, ""]
+        if x.get("oracle_lanes"):
+            out += ["MeatCODE cells: %s." % x["oracle_lanes"], ""]
+        if lanes:
+            rows = [[name, r.get("planned"), r.get("delivered"), r.get("failed"), r.get("skipped"), "yes" if r.get("tripped") else "no", r.get("retried"), fmt_wall(r.get("wall_s"))]
+                    for name, r in sorted(lanes.items())]
+            out += [table(["lane", "planned", "answered", "failed", "not started", "stopped by its breaker", "retried", "wall time"], rows), ""]
+        flags = [label for key, label in (("interrupted", "interrupted"), ("budget_stopped", "stopped by the spend cap")) if x.get(key)]
+        if x.get("crashes"):
+            flags.append("%d lane crash(es)" % len(x["crashes"]))
+        if flags:
+            out += ["**This session was " + " and ".join(flags) + ".**", ""]
+    return "\n".join(out).rstrip()
+
+
+def readings_table(check: Optional[dict[str, Any]], run_record: Any = None) -> str:
     rd = (check or {}).get("readings")
     if not rd:
         return "No raw readings: the run check was not run on this folder."
+    if ran_in_lanes(run_record):
+        how = ("Speed and cost are raw readings of this run. **The latencies were measured with the provider lanes running at the same time** (one answer after another inside a lane, "
+               "the three MeatCODE cells in one lane), so a cell's seconds include any slowdown from the other lanes and are not a stand-alone latency.")
+    elif run_sessions(run_record):
+        how = "Speed and cost are raw readings of this run (answers asked one after another, see the run layout above)."
+    else:
+        how = "Speed and cost are raw readings of this run. There is no run record in this folder, so how the answers were scheduled is not stated: read the seconds with care."
     rows = [[cell_label(c), r.get("answers_ok"), fmt(r.get("latency_median_s")), fmt(r.get("latency_p90_s")), fmt(r.get("cost_per_answer_usd"), 4),
              fmt(r.get("cost_total_usd"), 2), fmt(r.get("searches_median"), 0), fmt(r.get("answer_chars_median"), 0), r.get("answers_with_retries")] for c, r in sorted(rd.items())]
-    return table(["cell", "answers ok", "median s", "p90 s", "$ per answer", "$ total", "searches (median)", "answer chars (median)", "answers retried"], rows) + \
-        "\n\nSpeed and cost are raw readings of this run; the model cells were run in one interleaved round, so slow hours hit every cell alike."
+    return table(["cell", "answers ok", "median s", "p90 s", "$ per answer", "$ total", "searches (median)", "answer chars (median)", "answers retried"], rows) + "\n\n" + how
 
 
 def integrity(check: Optional[dict[str, Any]]) -> str:
@@ -288,7 +339,7 @@ def not_measured(results: dict[str, Any], check: Optional[dict[str, Any]], probe
 
 
 def build_report(results: dict[str, Any], check: Optional[dict[str, Any]] = None, preflight: Optional[dict[str, Any]] = None, pin: Optional[dict[str, Any]] = None,
-                 judge_model: Optional[str] = None, probes: Any = None, now: Optional[str] = None, run_dir: str = "") -> str:
+                 judge_model: Optional[str] = None, probes: Any = None, now: Optional[str] = None, run_dir: str = "", run_record: Any = None) -> str:
     summary = results.get("summary", {})
     stamp = now or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     plan = (check or {}).get("plan") or {}
@@ -299,6 +350,8 @@ def build_report(results: dict[str, Any], check: Optional[dict[str, Any]] = None
     if preflight:
         facts.append("- MeatCODE server commit `%s`, answers by `%s`, graph `%s` (version %s, %s papers)" % (
             str(preflight.get("commit"))[:12], preflight.get("answer_model"), preflight.get("graph_source"), preflight.get("graph_version"), preflight.get("graph_papers")))
+    if ran_in_lanes(run_record):
+        facts.append("- Answers were asked in %d provider lanes at the same time (see Speed and cost); latencies were measured that way." % len((run_sessions(run_record)[-1].get("lanes") or {})))
     if pin:
         facts.append("- Partial list pinned at the start of the run: manifest hash `%s…`, %s papers listed, %s held back" % (str(pin.get("manifest_sha256"))[:16], pin.get("papers"), pin.get("excluded_papers")))
     out += ["## Run", ""] + facts + ["", "## Read this first", ""] + ["- " + c for c in caveats(results, check, judge_model)] + [""]
@@ -307,7 +360,7 @@ def build_report(results: dict[str, Any], check: Optional[dict[str, Any]] = None
     eff = effort_table(results)
     if eff:
         out += ["### Low against high effort", "", eff, ""]
-    out += ["## Per parameter", "", parameter_matrix(results), "", "## Speed and cost", "", readings_table(check), "", "## Run integrity", "", integrity(check), "",
+    out += ["## Per parameter", "", parameter_matrix(results), "", "## Speed and cost", "", "### Run layout", "", lanes_section(run_record), "", "### Readings", "", readings_table(check, run_record), "", "## Run integrity", "", integrity(check), "",
             "## The judge", "", judge_section(results, judge_model), "", "## Judge probes", "", probes_section(probes), "", "## Not measured", ""]
     out += ["- " + n for n in not_measured(results, check, probes)] + [""]
     out += ["_No gate (D35): these checks are reported beside the scores and never change them._", ""]
@@ -330,7 +383,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
     probes = load_json(Path(args.probes)) if args.probes else load_json(run / "probes" / "probes.json")        # the folder's own probes file when there is one
     text = build_report(results, load_json(run / "run_check.json"), load_json(run / "oracle_preflight.json"), load_json(run / "oracle_corpus_pin.json"),
-                        first_judge_model(run / "scoring" / "judge.jsonl"), probes, run_dir=str(run))
+                        first_judge_model(run / "scoring" / "judge.jsonl"), probes, run_dir=str(run), run_record=load_json(run / "run.json"))
     out = Path(args.out) if args.out else run / "report.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8")
