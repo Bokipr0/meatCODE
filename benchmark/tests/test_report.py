@@ -95,6 +95,16 @@ class SectionTests(unittest.TestCase):
         self.assertNotIn("not scored: no source text", next(l for l in text.splitlines() if l.startswith("| ST-B1")))
         self.assertIn("never scored", text)
 
+    def test_cut_off_answers_after_the_re_ask_are_a_column_and_a_caveat_in_the_readings(self):          # D56
+        doc = check_doc()
+        cell = next(iter(doc["readings"]))
+        doc["readings"][cell]["answers_cut_off"] = 3
+        table = report.readings_table(doc)
+        self.assertIn("cut off after re-ask", table)
+        self.assertIn("3 answer(s) were cut off at the output cap even after their one re-ask", table)
+        self.assertIn("scored on their partial text", table)
+        self.assertNotIn("were cut off at the output cap", report.readings_table(check_doc()))
+
     def test_the_readings_integrity_judge_and_probes_sections(self):
         self.assertIn("12.3", report.readings_table(check_doc()))
         self.assertIn("0.0123", report.readings_table(check_doc()))

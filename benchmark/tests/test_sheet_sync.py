@@ -292,6 +292,12 @@ class Rows(unittest.TestCase):
         self.assertEqual(h["search queries"], "thiols in beef\nheme and flavour")
         self.assertEqual((h["searches logged / billed"], h["seconds"], h["cost USD"], h["tokens in"], h["tokens out"]), ("2 / 2", 12.3, 0.0753, 1000, 500))
 
+    def test_a_cut_off_answer_carries_a_flag_with_the_number_of_asks(self):                      # D56
+        row = dict(zip(sheet_sync.ANSWER_HEADER, sheet_sync.answer_row(rec(1, status="truncated", asks=2))))
+        self.assertEqual(row["status"], "truncated")
+        self.assertIn("CUT OFF at the output cap (asked 2 time(s))", row["flags"])
+        self.assertNotIn("CUT OFF", dict(zip(sheet_sync.ANSWER_HEADER, sheet_sync.answer_row(rec(2))))["flags"])
+
     def test_flags_collect_leaks_notes_and_errors(self):
         row = dict(zip(sheet_sync.ANSWER_HEADER, sheet_sync.answer_row(rec(1, leak_flags=["repo url"], notes=["no billed counter"], errors=["timeout"]))))
         self.assertEqual(row["flags"], "LEAK repo url; no billed counter; ERROR timeout")
@@ -339,6 +345,15 @@ class Board(unittest.TestCase):
         self.assertEqual(rows["B"][1:5], [2, 1, 0, 1])                    # a refusal is an answer
         self.assertEqual(rows["total"][1:7], [6, 2, 1, 3, 20.0, 0.75])
         self.assertEqual(rows["A"][8], "running")
+
+    def test_a_cut_off_answer_counts_as_done_after_its_second_try_and_as_open_before(self):    # D56
+        b = sheet_sync.LaneBoard("r1", "live", {"A": [1] * 2})
+        b.note("A", "truncated", 1.0, 0.0, "t1")                                                # the first ask: cut off, its re-ask is still to come
+        row = {r[0]: r for r in b.rows("now")[1:] if r}["A"]
+        self.assertEqual(row[1:5], [2, 0, 1, 1])
+        b.note("A", "truncated", 1.0, 0.0, "t2", pass_no=2)                                     # cut off again: it counts as the answer
+        row = {r[0]: r for r in b.rows("now")[1:] if r}["A"]
+        self.assertEqual(row[1:5], [2, 1, 0, 1])
 
     def test_a_second_try_replaces_the_first_failure(self):
         b = sheet_sync.LaneBoard("r1", "live", {"A": [1] * 2})

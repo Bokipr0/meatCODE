@@ -567,6 +567,19 @@ class MeasuredCostTests(Case):
         self.assertAlmostEqual(est["by_cell_usd"][self.GEMINI], 1.4 * 15)
         self.assertEqual(est["google"]["queries"], 66 * 15)
 
+    def test_the_plan_prints_the_worst_case_of_the_one_re_ask_of_a_cut_off_cell(self):                                   # D56 (advisory's suggestion)
+        path = self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok", "latency_s": 9.0}),
+                            (self.GEMINI, {"cost_usd": 1.4, "status": "truncated", "latency_s": 360.0, "searches": 66})])
+        rc, out, _ = run(self.args("plan", "--cells", "sonnet-5-5:low,gemini-4-carbon:high", "--latency-from", str(path), "--time-limit-min", "60"))
+        self.assertEqual(rc, 0, out)
+        line = next(l for l in out.splitlines() if "worst case if every answer of gemini-4-carbon:high" in l)
+        self.assertIn("asked once more", line)
+        self.assertIn("up to about +$", line)
+        self.assertIn("OVER: that lane would need splitting by question", line)
+        self.assertIn("Google queries", line)
+        rc, out, _ = run(self.args("plan", "--cells", "sonnet-5-5:low", "--latency-from", str(self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok", "latency_s": 9.0})], name="x.json"))))
+        self.assertNotIn("worst case if every answer", out)
+
     def test_a_failed_smoke_answer_is_still_not_counted(self):
         path = self.report([(self.GEMINI, {"cost_usd": 1.4, "status": "failed", "searches": 66})])
         m = full_run.load_measured(str(path))
