@@ -1,8 +1,8 @@
-_Last updated: 2026-12-20 15:02 UTC · Claude (Sonnet 5.5, advisory) · NEW: one-page guide to launching the smoke test_
+_Last updated: 2026-12-20 15:21 UTC · Claude (Sonnet 5.5, advisory) · one line on the live sheet (D46) · earlier 2026-12-20 15:02 UTC · Claude (Sonnet 5.5, advisory) · NEW: one-page guide to launching the smoke test_
 
 # Smoke test: one page
 
-**What it does.** Asks ONE question to every model at the same time (the six lanes the real run will use), runs the judge, and scores one answer. It checks that the wiring works, not that the answers are good. **About 15 minutes, about 2 USD.** Langfuse tracing is on.
+**What it does.** Asks ONE question to every model at the same time (the six lanes the real run will use), runs the judge, and scores one answer. It checks that the wiring works, not that the answers are good. **About 15 minutes, about 2 USD.** Langfuse tracing is on. If `BENCHMARK_SHEET_ID` is set in the keys file, the smoke test also writes its answers to two tabs of the live Google Sheet, named after the smoke run (D46); if it is empty, nothing goes to the sheet.
 
 **Already done and tested (nothing to do):** the four vendor keys and the Langfuse keys are in `benchmark/private/benchmark_keys.env`; the judge key answered a real call; the Langfuse project accepted a test trace; Anthropic, OpenAI and Google accepted their keys.
 
