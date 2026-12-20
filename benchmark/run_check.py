@@ -168,14 +168,17 @@ def check_oracle(by_cell: dict[str, list[dict[str, Any]]], run_dir: Path, manife
     personas = sorted({str((r.get("settings") or {}).get("persona_sha256")) for r in recs})
     out.append(check("oracle: persona", PASS if len(personas) == 1 else FAIL,
                      "the same persona text (hash %s) in every MeatCODE answer" % personas[0][:12] if len(personas) == 1 else "%d different persona hashes across the MeatCODE answers" % len(personas)))
-    partial = [r for c, rs in mine.items() if c.endswith(":classic-partial:high") or ":classic-partial:" in c for r in rs]
+    partial = [r for c, rs in mine.items() if ":classic-partial:" in c for r in rs]
     if partial:
         corp = [(r.get("settings") or {}).get("corpus") or {} for r in partial]
-        hashes = sorted({str(c.get("manifest_sha256")) for c in corp})
+        hashes = sorted({str(c["manifest_sha256"]) for c in corp if c.get("manifest_sha256")})
+        no_hash = sum(1 for c in corp if not c.get("manifest_sha256"))
         counts = sorted({(c.get("corpus_id"), c.get("papers"), c.get("excluded_papers")) for c in corp}, key=str)
         problems: list[str] = []
-        if len(hashes) != 1 or not hashes[0] or hashes[0] == "None":
-            problems.append("%d manifest hash value(s) among the partial answers" % len(hashes))
+        if no_hash:
+            problems.append("%d partial answer(s) carry no manifest hash" % no_hash)
+        if len(hashes) > 1:
+            problems.append("%d different manifest hashes among the partial answers (the list changed during the run)" % len(hashes))
         if counts != [("classic-partial", PARTIAL_PAPERS, PARTIAL_EXCLUDED)]:
             problems.append("corpus counts %s, expected one of classic-partial/%d/%d" % (counts, PARTIAL_PAPERS, PARTIAL_EXCLUDED))
         pin = run_dir / CORPUS_PIN_FILE
@@ -184,8 +187,6 @@ def check_oracle(by_cell: dict[str, list[dict[str, Any]]], run_dir: Path, manife
                 pinned = str(json.loads(pin.read_text(encoding="utf-8")).get("manifest_sha256"))
                 if hashes and pinned not in hashes:
                     problems.append("the pin written at the start of the run (%s) differs from the answers (%s)" % (pinned[:16], ", ".join(h[:16] for h in hashes)))
-                elif len(hashes) > 1:
-                    problems.append("several hashes")
             except ValueError:
                 problems.append("the pin file is not readable")
         else:
