@@ -81,16 +81,25 @@ def judge_calls_per_answer(references: bool) -> int:
     return JUDGE_ASSUMED["calls"] + (JUDGE_REFERENCE_CALLS_EXTRA if references else 0)
 
 
-def estimates(cells: list[Any], n_questions: int, repetitions: int, judge_model: str, references: bool = False) -> dict[str, Any]:
-    """The plan's cost in dollars: answers by cell (run_pilot's assumed sizes) and the judge (assumed calls and tokens). `references`: the reference recipes
-    and the building of the references are part of the run (more calls per answer, plus the references' own calls)."""
-    per_cell = {c.cell: run_pilot.estimate(c) * n_questions * repetitions for c in cells}
+def estimates(cells: list[Any], n_questions: int, repetitions: int, judge_model: str, references: bool = False,
+              measured: Optional["Measured"] = None) -> dict[str, Any]:
+    """The plan's cost in dollars: answers by cell and the judge. A cell the smoke test PRICED (`measured`, D50: one real answer each) is
+    counted at that real cost; every other cell (the three MeatCODE cells, and any model cell whose smoke answer failed or cost nothing, such as the OpenAI
+    cells while the account had no credits) at run_pilot's assumed sizes, and the plan says which. The judge: the real cost per call of the smoke test's
+    scored answer when there is one, else the assumed calls and tokens. `references`: the reference recipes and the building of the references are part
+    of the run (more calls per answer, plus the references' own calls)."""
+    m = measured or Measured()
+    per_cell = {c.cell: (m.cells[c.cell] if c.cell in m.cells else run_pilot.estimate(c)) * n_questions * repetitions for c in cells}
     answers = n_questions * repetitions * len(cells)
     pin, pout, _ = judge_mod.PRICES.get(judge_model, (0.0, 0.0, 0.0))
     per_call = (JUDGE_ASSUMED["tokens_in"] * pin + JUDGE_ASSUMED["tokens_out"] * pout) / 1e6
+    if m.judge_usd_per_answer and m.judge_calls:
+        per_call = m.judge_usd_per_answer / m.judge_calls                      # the real mean price of one judge call, reasoning tokens included
     per_answer = judge_calls_per_answer(references) * per_call
     refs = per_call * REFERENCES_ASSUMED_CALLS if references else 0.0
     return {"answers": answers, "by_cell_usd": {k: round(v, 2) for k, v in per_cell.items()}, "answers_usd": round(sum(per_cell.values()), 2),
+            "measured_cells": [c.cell for c in cells if c.cell in m.cells], "assumed_cells": [c.cell for c in cells if c.cell not in m.cells],
+            "cost_source": m.source, "judge_cost_source": "measured" if (m.judge_usd_per_answer and m.judge_calls) else "assumed",
             "judge_usd_per_answer_assumed": round(per_answer, 4), "judge_usd": round(per_answer * answers, 2), "references_usd": round(refs, 2),
             "total_usd": round(sum(per_cell.values()) + per_answer * answers + refs, 2)}
 
@@ -113,6 +122,7 @@ class Setup:
         self.use_references = not args.no_references
         self.must_not_path = Path(args.must_not_include) if args.must_not_include else None
         self.judge_model = judge_mod.JudgeConfig().model
+        self.measured = load_measured(getattr(args, "latency_from", "none"))          # D50: the smoke test's real costs, when there is a live one
 
     @property
     def ref_dir(self) -> Path:
@@ -127,12 +137,11 @@ class Setup:
         return len(self.questions) * len(self.cells) * self.repetitions
 
 
-def load_latencies(spec: str) -> tuple[dict[str, float], str]:
-    """-> ({cell id: seconds}, where they come from). `spec`: `none` (use the guesses), `auto` (the newest LIVE smoke report under data/benchmark/runs),
-    or the path of a smoke_report.json. The smoke test asks every cell once, family by family, so each figure is one sample without contention."""
-    path: Optional[Path] = None
+def read_smoke_report(spec: str) -> tuple[Optional[dict[str, Any]], Optional[Path], str]:
+    """-> (the report or None, its path, why there is none). `spec`: `none` (no measurement), `auto` (the newest LIVE smoke report under
+    data/benchmark/runs) or the path of a smoke_report.json."""
     if spec == "none":
-        return {}, "assumed (no measurement)"
+        return None, None, "assumed (no measurement)"
     if spec == "auto":
         found = []
         for f in glob.glob(str(REPO / "data" / "benchmark" / "runs" / "*" / "smoke_report.json")):
@@ -141,22 +150,57 @@ def load_latencies(spec: str) -> tuple[dict[str, float], str]:
                     found.append((Path(f).stat().st_mtime, Path(f)))
             except (OSError, ValueError):
                 continue
-        path = max(found)[1] if found else None
-        if path is None:
-            return {}, "assumed (no live smoke test yet)"
+        if not found:
+            return None, None, "assumed (no live smoke test yet)"
+        path = max(found)[1]
     else:
         path = Path(spec)
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        return json.loads(Path(path).read_text(encoding="utf-8")), Path(path), ""
     except (OSError, ValueError) as exc:
-        return {}, "assumed (smoke report unreadable: %s)" % type(exc).__name__
+        return None, Path(path), "assumed (smoke report unreadable: %s)" % type(exc).__name__
+
+
+def load_latencies(spec: str) -> tuple[dict[str, float], str]:
+    """-> ({cell id: seconds}, where they come from). The smoke test asks every cell once, family by family, so each figure is one sample without
+    contention."""
+    data, path, why = read_smoke_report(spec)
+    if data is None or path is None:
+        return {}, why
     out = {str(c.get("cell")): float((c.get("facts") or {}).get("latency_s") or 0.0) for c in data.get("cells", []) if (c.get("facts") or {}).get("latency_s")}
-    return out, ("measured by the smoke test %s" % Path(path).parent.name) if out else "assumed (the smoke report has no latencies)"
+    return out, ("measured by the smoke test %s" % path.parent.name) if out else "assumed (the smoke report has no latencies)"
+
+
+@dataclass
+class Measured:
+    """What the live smoke test measured about money (D50): the cost of one real answer per cell that was PRICED (status ok, cost above zero; a
+    failed cell, such as OpenAI with no credits, has none and stays on the assumed sizes) and the judge's real cost of one scored answer."""
+    cells: dict[str, float] = field(default_factory=dict)
+    judge_usd_per_answer: float = 0.0
+    judge_calls: int = 0
+    source: str = "assumed (no measurement)"
+
+
+def load_measured(spec: str) -> Measured:
+    data, path, why = read_smoke_report(spec)
+    if data is None or path is None:
+        return Measured(source=why)
+    cells: dict[str, float] = {}
+    for c in data.get("cells", []):
+        facts = c.get("facts") or {}
+        cost = facts.get("cost_usd")
+        if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost > 0 and facts.get("status", "ok") == "ok":
+            cells[str(c.get("cell"))] = float(cost)
+    judge = ((data.get("projection") or {}).get("judge") or {})
+    usd, calls = judge.get("judge_usd_one_answer"), judge.get("judge_calls_one_answer")
+    ok = isinstance(usd, (int, float)) and usd > 0 and isinstance(calls, int) and calls > 0
+    src = "measured by the smoke test %s (one answer per cell)" % path.parent.name if (cells or ok) else "assumed (the smoke report has no costs)"
+    return Measured(cells, float(usd) if ok else 0.0, int(calls) if ok else 0, src)
 
 
 # ------------------------------------------------------------------------------------------------------------------------- stages
 def stage_plan(s: Setup) -> int:
-    est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model, s.use_references)
+    est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model, s.use_references, s.measured)
     print("PLAN · run %s · %s · out %s" % (s.run_id, "LIVE" if s.live else "DRY (fakes, nothing is spent)", s.out))
     print("  %d cells x %d questions x %d repetitions = %d answers" % (len(s.cells), len(s.questions), s.repetitions, s.grid))
     print("  questions: %s" % ", ".join(str(q["id"]) for q in s.questions))
@@ -273,7 +317,7 @@ def stage_preflight(s: Setup) -> int:
             notes.append("no must-not-include file: QN-B3 reads unscorable on the trap questions (a missing reference is never a zero)")
     for n in notes:
         print("  note    " + n)
-    est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model, s.use_references)
+    est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model, s.use_references, s.measured)
     print("  cost projection: answers about $%.2f + judge about $%.2f%s = about $%.2f for %d answers" % (
         est["answers_usd"], est["judge_usd"], (" + references about $%.2f" % est["references_usd"]) if s.use_references else "", est["total_usd"], s.grid))
     if problems:
@@ -341,13 +385,13 @@ def answers_cap(s: Setup) -> Optional[float]:
     """The USD cap of the answers stage: --answers-max-cost, else 1.5 x the plan's answers estimate when live (a dry run costs nothing real), else none."""
     if s.args.answers_max_cost is not None:
         return s.args.answers_max_cost
-    return round(1.5 * estimates(s.cells, len(s.questions), s.repetitions, s.judge_model)["answers_usd"], 2) if s.live else None
+    return round(1.5 * estimates(s.cells, len(s.questions), s.repetitions, s.judge_model, measured=s.measured)["answers_usd"], 2) if s.live else None
 
 
 def stage_answers(s: Setup) -> int:
     if s.live:
         load_keys_file(Path(s.args.keys_file))
-    est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model)
+    est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model, measured=s.measured)
     cap = answers_cap(s)
     print("ANSWERS · %s · up to %d answers, about $%.2f%s (already recorded ones are skipped; failed or truncated ones are asked again)" % (
         "LIVE" if s.live else "DRY", s.grid, est["answers_usd"], (" · spend cap $%.2f" % cap) if cap is not None else ""))
