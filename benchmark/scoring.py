@@ -192,11 +192,36 @@ def _bootstrap(per_question: Mapping[str, Sequence[float]], seed: str, n: int) -
     return [round(means[int(0.025 * (n - 1))], 3), round(means[int(math.ceil(0.975 * (n - 1)))], 3)]
 
 
+VIEWS = ("graded", "without_pass_fail")          # D51: the two comparison views beside the official Test 1 and Test 2
+VIEW_KEYS = {(1, None): 1, (2, None): 2, (1, "graded"): "graded1", (2, "graded"): "graded2", (1, "without_pass_fail"): "nopf1", (2, "without_pass_fail"): "nopf2"}
+
+
+def _block(per_q: Mapping[str, Sequence[float]], rows: Sequence[Mapping[str, Any]], cell: str, seed: str, bootstrap: int) -> dict[str, Any]:
+    q_means = {q: _mean(v) for q, v in per_q.items() if v}
+    return {"index": _mean([m for m in q_means.values() if m is not None]), "interval_95": _bootstrap(per_q, seed, bootstrap),
+            "questions": {q: round(m, 3) for q, m in sorted(q_means.items()) if m is not None},
+            "questions_without_index": sorted(q for q in {str(r['question_id']) for r in rows if str(r['cell']) == cell} if q not in q_means)}
+
+
+def _ranks(result_cells: Mapping[str, Any], pick: Any) -> dict[str, int]:
+    have = {c: pick(v) for c, v in result_cells.items()}
+    ordered = sorted((c for c, b in have.items() if b and b.get("index") is not None), key=lambda c: -have[c]["index"])
+    return {c: i + 1 for i, c in enumerate(ordered)}
+
+
 def summarise(answers: Iterable[Mapping[str, Any]], table: WeightTable, question_types: Mapping[str, Sequence[Optional[str]]], *,
               rules: Optional[Iterable[str]] = None, references: Optional[Iterable[str]] = None, run_id: str = "",
-              bootstrap: int = BOOTSTRAP_DEFAULT) -> dict[str, Any]:
+              bootstrap: int = BOOTSTRAP_DEFAULT, passfail_params: Iterable[str] = ()) -> dict[str, Any]:
     """answers: dicts with cell, question_id, repetition, scores {parameter: 0-100 or None} (the judge's passes already averaged) and
-    optionally checks {...}. question_types: {question_id: (primary, secondary or None)}."""
+    optionally checks {...} and graded_scores {pass/fail parameter: 100 x the share of its units that passed}. question_types: {question_id:
+    (primary, secondary or None)}.
+
+    D51 (Lior, 20 Dec): with `passfail_params` (the pass/fail recipes) the result also carries two COMPARISON VIEWS computed from the same verdicts,
+    beside the official Test 1 and Test 2 which stay exactly as defined: `graded` (each pass/fail parameter that has a graded value uses it instead
+    of its 100 or 0) and `without_pass_fail` (those parameters left out, the other weights renormalised, as `answer_index` always does). Each view
+    is given for both weightings (`views[view]["test1"|"test2"]`); the report's four headline views use Test 2's weights. `view_order` says whether
+    the order of the cells holds across the four headline views. Nothing here decides a winner (open item 22)."""
+    pf = set(passfail_params)
     rules = None if rules is None else sorted(set(rules))
     references = None if references is None else sorted(set(references))
     rows = list(answers)
@@ -206,16 +231,25 @@ def summarise(answers: Iterable[Mapping[str, Any]], table: WeightTable, question
         if qid not in question_types:
             raise ScoringError(f"Question {qid!r} has no type in the question types given.")
         primary, secondary = (tuple(question_types[qid]) + (None,))[:2]
-        entry = cells.setdefault(cell, {"answers": 0, "idx": {1: {}, 2: {}}, "params": {}, "incomplete": 0, "checks": 0, "seen": set()})
+        entry = cells.setdefault(cell, {"answers": 0, "idx": {k: {} for k in VIEW_KEYS.values()}, "params": {}, "incomplete": 0, "checks": 0, "seen": set()})
         entry["answers"] += 1
         entry["checks"] += 1 if row.get("checks") else 0                     # carried and counted, never used to change a score
         scores = row.get("scores") or {}
+        graded = {k: float(v) for k, v in (row.get("graded_scores") or {}).items() if k in pf and scores.get(k) is not None and v is not None}
         for test in (1, 2):
-            res = answer_index(scores, question_weights(table, primary, secondary, rules=rules, references=references, test=test))
+            w = question_weights(table, primary, secondary, rules=rules, references=references, test=test)
+            res = answer_index(scores, w)
             if res.index is not None:
                 entry["idx"][test].setdefault(qid, []).append(res.index)
             if test == 2 and res.missing:
                 entry["incomplete"] += 1
+            if pf:                                                                  # D51: the comparison views, from the same verdicts
+                res_g = answer_index({**scores, **graded}, w)
+                if res_g.index is not None:
+                    entry["idx"][VIEW_KEYS[(test, "graded")]].setdefault(qid, []).append(res_g.index)
+                res_n = answer_index(scores, {k: (0.0 if k in pf else v) for k, v in w.items()})
+                if res_n.index is not None:
+                    entry["idx"][VIEW_KEYS[(test, "without_pass_fail")]].setdefault(qid, []).append(res_n.index)
         for pid, value in scores.items():
             if pid in PER_QUESTION_PARAMS:
                 if (qid, pid) in entry["seen"]:
@@ -231,13 +265,10 @@ def summarise(answers: Iterable[Mapping[str, Any]], table: WeightTable, question
         out: dict[str, Any] = {"answers": entry["answers"], "answers_with_missing_scores": entry["incomplete"],
                                "answers_with_checks": entry["checks"]}
         for test in (1, 2):
-            per_q = entry["idx"][test]
-            q_means = {q: _mean(v) for q, v in per_q.items() if v}
-            out[f"test{test}"] = {"index": _mean([m for m in q_means.values() if m is not None]),
-                                  "interval_95": _bootstrap(per_q, f"{run_id}|{cell}|test{test}", bootstrap),
-                                  "questions": {q: round(m, 3) for q, m in sorted(q_means.items()) if m is not None},
-                                  "questions_without_index": sorted(q for q in {str(r['question_id']) for r in rows if str(r['cell']) == cell}
-                                                                    if q not in q_means)}
+            out[f"test{test}"] = _block(entry["idx"][test], rows, cell, f"{run_id}|{cell}|test{test}", bootstrap)
+        if pf:
+            out["views"] = {v: {f"test{t}": _block(entry["idx"][VIEW_KEYS[(t, v)]], rows, cell, f"{run_id}|{cell}|{v}|test{t}", bootstrap) for t in (1, 2)}
+                            for v in VIEWS}
         out["parameters"] = {pid: {"scored": len(s["values"]), "na": s["na"],
                                    "mean": round(_mean(s["values"]), 3) if s["values"] else None,
                                    "sd": round(statistics.stdev(s["values"]), 3) if len(s["values"]) > 1 else (0.0 if s["values"] else None)}
@@ -249,9 +280,21 @@ def summarise(answers: Iterable[Mapping[str, Any]], table: WeightTable, question
                          key=lambda c: -result_cells[c][f"test{test}"]["index"])
         ranks[f"test{test}"] = {c: i + 1 for i, c in enumerate(ordered)}
     changed = {c: [ranks["test1"][c], ranks["test2"][c]] for c in ranks["test1"] if c in ranks["test2"] and ranks["test1"][c] != ranks["test2"][c]}
-    return {"weights_version": table.version, "weights_sha256": table.sha256, "rules_in_prompt": rules, "references_available": references, "run_id": run_id,
-            "gate": "none (D35): checks are reported beside the scores and never change them", "cells": result_cells,
-            "ranks": ranks, "rank_changes_test1_to_test2": changed}
+    result: dict[str, Any] = {"weights_version": table.version, "weights_sha256": table.sha256, "rules_in_prompt": rules, "references_available": references,
+                              "run_id": run_id, "gate": "none (D35): checks are reported beside the scores and never change them", "cells": result_cells,
+                              "ranks": ranks, "rank_changes_test1_to_test2": changed}
+    if pf:
+        ranks["graded"] = _ranks(result_cells, lambda v: v["views"]["graded"]["test2"])
+        ranks["without_pass_fail"] = _ranks(result_cells, lambda v: v["views"]["without_pass_fail"]["test2"])
+        everywhere = [c for c in result_cells if all(c in ranks[k] for k in ("test1", "test2", "graded", "without_pass_fail"))]
+        order_of = lambda k: [c for c in sorted(everywhere, key=lambda c: ranks[k][c])]      # noqa: E731
+        moves = {c: {k: ranks[k][c] for k in ("test1", "test2", "graded", "without_pass_fail")} for c in everywhere
+                 if len({ranks[k][c] for k in ("test1", "test2", "graded", "without_pass_fail")}) > 1}
+        result["view_order"] = {"views": ["test1", "test2", "graded", "without_pass_fail"], "cells_compared": len(everywhere),
+                                "same_order_in_all_views": bool(everywhere) and not moves and all(order_of(k) == order_of("test2") for k in ranks),
+                                "cells_whose_rank_differs": moves, "passfail_params": sorted(pf),
+                                "weights_of_the_two_comparison_views": "Test 2 (the table); the Test 1 versions are in cells[...][views]"}
+    return result
 
 
 # ---------------------------------------------------------------- check: what does a weights table do? --------------------------------
