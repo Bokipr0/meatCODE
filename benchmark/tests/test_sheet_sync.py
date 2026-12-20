@@ -1353,7 +1353,6 @@ class GuidedSetup(Base):
             self.assertEqual(self.run_setup(srv, answers={"Move them to": answer}), 0, "\n".join(self.said))
             self.assertEqual(self.trashed, [leftover.name] if moved else [], answer)
             self.assertNotIn("dummy-secret-value", "\n".join(self.said))
-            shutil.rmtree(self.dest.parent / "x", ignore_errors=True)
             self.dest.unlink(missing_ok=True)
 
     def test_no_keys_file_stops_in_words(self):
