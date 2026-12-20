@@ -74,6 +74,8 @@ FILES = [
     ("04_runner_scaffold", "benchmark/tests/test_model_note.py", "Tests of the model note", False),
     ("04_runner_scaffold", "benchmark/answer_store.py", "The shared answer store (D44): answers.jsonl canonical, lanes.jsonl, run.json, derived answers.sqlite index; one read_jsonl and one last-line-wins for every stage", False),
     ("04_runner_scaffold", "benchmark/lanes.py", "The answer lanes (D42/D44): one sequential lane per provider and model, one Oracle lane, circuit breaker, spend cap, one writer, time projection", False),
+    ("04_runner_scaffold", "benchmark/sheet_sync.py", "The live Google Sheet (D45): service-account sign-in, Sheets client, background pusher, lane board, rebuild command; the key and the sheet id live in the private keys file, never here", False),
+    ("04_runner_scaffold", "benchmark/tests/test_sheet_sync.py", "Tests of the live sheet against a loopback fake Google (no network)", False),
     ("04_runner_scaffold", "benchmark/connect.py", "The free connect check per lane (model listing calls, rate-limit facts)", False),
     ("04_runner_scaffold", "benchmark/redact.py", "Key scrubber shared by the smoke test, the lanes and the connect step", False),
     ("04_runner_scaffold", "benchmark/smoke.py", "The smoke test: one question on every cell and the judge, now with the store stage and the time projection", False),

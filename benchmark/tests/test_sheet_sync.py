@@ -570,8 +570,11 @@ class OpenAndCheck(Base):
 
     def test_auto_reports_a_broken_sheet_and_the_run_goes_on_on_stops(self):
         srv = self.server(mode="forbidden")
-        self.assertIsNone(self.open("auto", True, srv, run_dir=self.d / "a"))
-        self.assertIn("LIVE SHEET STOPPED", " ".join(self.said)) if False else None
+        p = self.open("auto", True, srv, run_dir=self.d / "a")           # the run goes on with a pusher that has stopped, and says so once
+        self.assertEqual(p.stopped, "forbidden")
+        self.assertEqual(len([s for s in self.said if "LIVE SHEET STOPPED" in s]), 1)
+        p.add_answer(rec(1), lane="A")
+        self.assertEqual(p.close()["rows_pushed"], 0)
         with self.assertRaises(sheet_sync.SheetError) as cm:
             self.open("on", True, srv, run_dir=self.d / "b")
         self.assertEqual(cm.exception.kind, "forbidden")

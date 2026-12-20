@@ -388,6 +388,7 @@ class LaneBoard:
         self.dirty = True
 
     def rows(self, now: str) -> list[list[Any]]:
+        self.dirty = False
         out: list[list[Any]] = [LANE_HEADER]
         tot = {"planned": 0, "ok": 0, "failed": 0, "secs": 0.0, "cost": 0.0, "last": ""}
         for lane, d in self.lanes.items():
@@ -404,7 +405,6 @@ class LaneBoard:
                     round(tot["cost"], 4), tot["last"], ""])
         out.append([])
         out.append(["run", self.run_id, "mode", self.mode, "updated (UTC)", now])
-        self.dirty = False
         return [[_cell(v) for v in r] for r in out]
 
 
@@ -424,6 +424,7 @@ class SheetPusher:
         self.pushed: set[str] = set()
         self.rows_pushed = self.failed_calls = self.build_errors = self.dropped = 0
         self.failures = 0
+        self._last_exc: Optional[SheetError] = None
         self.stopped = ""                    # reason code once pushing has stopped for good
         self.stopped_text = ""
         self._thread: Optional[threading.Thread] = None
@@ -463,7 +464,7 @@ class SheetPusher:
 
     def close(self, summary: Optional[dict[str, Any]] = None, timeout: float = 60.0) -> dict[str, Any]:
         if self._thread is not None and not self._summary_done:
-            self.board.finish(summary)
+            self._q.put(("finish", summary))                       # the board is changed by the pusher thread only
             self._q.put(("stop", None))
             self._thread.join(timeout)
         self._summary_done = True
@@ -498,11 +499,16 @@ class SheetPusher:
                 else:
                     self._take(kind, payload)
             self._flush()
+            if closing and not self.stopped and (self._pending or self.board.dirty) and self._last_exc is not None:
+                self._stop(self._last_exc)                         # rows are left behind: say so, with the way to send them later
             if self.stopped or closing:
-                return                                             # a last failure is left to `sync`; the rows are in answers.jsonl
+                return                                             # the rows are in answers.jsonl either way
 
     def _take(self, kind: str, payload: Any) -> None:
         try:
+            if kind == "finish":
+                self.board.finish(payload)
+                return
             if kind == "failure":
                 lane, wall_s, pass_no, at = payload
                 self.board.note(lane, "failed", wall_s, 0.0, at, pass_no)
@@ -531,6 +537,7 @@ class SheetPusher:
         except SheetError as exc:
             self.failed_calls += 1
             self.failures += 1
+            self._last_exc = exc
             if exc.kind in FATAL or self.failures >= self.max_failures:
                 self._stop(exc)
 
