@@ -349,6 +349,18 @@ class MainTests(Case):
         self.assertEqual(len((out / "answers.jsonl").read_text(encoding="utf-8").splitlines()), 13)
         self.assertTrue(all((out / ("smoke_%s.log" % f)).exists() for f in smoke.FAMILIES))
 
+    def test_the_judge_stage_tries_32_calls_at_once_and_reports_the_host_numbers(self):                  # D56 (Lior, 20 Dec)
+        out = self.d / "out_par"
+        rc, stdout, stderr = quiet(["--out", str(out), "--run-id", "bm-smoke-p", "--questions", self.questions(), "--question-id", "inv-x", "--only", "judge"])
+        self.assertEqual((rc, stderr), (0, ""), stdout)
+        report = json.loads((out / "smoke_report.json").read_text(encoding="utf-8"))
+        names = {c["name"]: c for c in report["stages"]["judge"]["checks"]}
+        self.assertEqual(names["host: 32 calls at once"]["level"], smoke.PASS)
+        self.assertIn("32 of 32 ok", names["host: 32 calls at once"]["detail"])
+        par = report["stages"]["judge"]["data"]["host_check"]["parallel"]
+        self.assertEqual((par["workers"], par["calls"], par["ok"], par["http_429"], par["clean"]), (32, 32, 32, 0, True))
+        self.assertGreaterEqual(report["stages"]["judge"]["data"]["cost_usd"], par["cost_usd"])            # counted in the stage's cost
+
     def test_the_judge_host_check_and_the_three_pass_marks_are_in_the_report(self):                       # D51 items 3, 4 and 7
         out = self.d / "out_host"
         rc, stdout, stderr = quiet(["--out", str(out), "--run-id", "bm-smoke-h", "--questions", self.questions(), "--question-id", "inv-x", "--score", "--only", "judge,anthropic"])

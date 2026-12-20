@@ -389,6 +389,40 @@ class TwoPassTests(Case):
         self.assertTrue(any("quote" in n for n in rec.notes))
 
 
+class ParallelCheckTests(Case):
+    """D56 (Lior, 20 Dec): 32 tiny judge calls at the same moment against the host: how many come back ok, how many HTTP 429, how long a call takes."""
+
+    def check(self, server, **kw):
+        from benchmark.judge import parallel_check
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+        return parallel_check(DeepInfraClient(KEY, server.url), JudgeConfig(), tmp, sleep=lambda s: None, **kw)
+
+    def test_32_calls_at_once_all_come_back_ok_and_the_numbers_are_there(self):
+        res = self.check(self.serve())
+        self.assertEqual((res["workers"], res["calls"], res["ok"], res["not_ok"], res["http_429"]), (32, 32, 32, 0, 0))
+        self.assertTrue(res["clean"] and res["strict_json_ok"])
+        self.assertEqual(res["model_returned"], {JudgeConfig().model: 32})
+        self.assertAlmostEqual(res["cost_usd"], 32 * 0.0036, places=4)            # the host's own estimated_cost, summed
+        for k in ("wall_s", "latency_s_mean", "latency_s_median", "latency_s_max", "calls_that_needed_a_retry"):
+            self.assertIn(k, res)
+
+    def test_a_429_is_counted_and_the_test_is_not_clean(self):
+        res = self.check(self.serve(mode="rate_limit"))
+        self.assertGreaterEqual(res["http_429"], 1)
+        self.assertFalse(res["clean"])
+        self.assertGreaterEqual(res["calls_that_needed_a_retry"], 1)
+
+    def test_a_reply_that_is_not_json_makes_the_test_not_clean(self):
+        res = self.check(self.serve(mode="bad_json"))
+        self.assertFalse(res["clean"])
+        self.assertLess(res["ok"], 32)
+
+    def test_the_number_of_workers_is_a_parameter(self):
+        res = self.check(self.serve(), workers=5)
+        self.assertEqual((res["workers"], res["calls"]), (5, 5))
+
+
 class SafetyTests(Case):
     def test_the_key_goes_only_to_deepinfra_or_loopback(self):
         DeepInfraClient(KEY, "https://api.deepinfra.com/v1/openai")

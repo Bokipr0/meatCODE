@@ -248,6 +248,40 @@ class ThreePassPlanTests(Case):
         self.assertEqual(full_run.load_measured(str(path)).judge_call_s, 20.0)
         self.assertEqual(full_run.load_measured(str(self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})], name="b.json"))).judge_call_s, 0.0)    # a report without it: assumed
 
+    def host_with(self, parallel):
+        base = {"pinned": "m", "model_returned": "m", "model_returned_is_pinned": True, "effort": "high", "effort_honoured": True, "strict_json_ok": True,
+                "latency_s_mean": 1.6, "http_429": 0}
+        if parallel is not None:
+            base["parallel"] = parallel
+        return base
+
+    def test_the_plan_says_what_32_workers_would_save_when_the_test_was_clean_and_keeps_the_default(self):           # D56
+        clean = {"workers": 32, "calls": 32, "ok": 32, "not_ok": 0, "http_429": 0, "latency_s_mean": 2.5, "wall_s": 5.0, "clean": True}
+        path = self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})], host={"latency_s_mean": 40.0}, host_check=self.host_with(clean))
+        rc, out, _ = run(self.args("plan", "--latency-from", str(path)))
+        self.assertEqual(rc, 0, out)
+        line = next(l for l in out.splitlines() if "judge calls at once in the latest live smoke test" in l)
+        self.assertIn("32 of 32 ok, 0 HTTP 429", line)
+        self.assertIn("at 32 workers the judge stage would take about", line)
+        self.assertIn("the default stays 16 workers until you decide", line)
+        self.assertIn("16 workers", next(l for l in out.splitlines() if "judge stage: THREE passes" in l))          # the default and the line above it did not change
+        self.assertEqual(full_run.build_parser().parse_args(self.args("plan")).workers, 16)
+
+    def test_the_plan_says_so_when_the_32_call_test_was_not_clean_or_not_run(self):
+        bad = {"workers": 32, "calls": 32, "ok": 30, "not_ok": 2, "http_429": 9, "latency_s_mean": 9.0, "wall_s": 40.0, "clean": False}
+        out = run(self.args("plan", "--latency-from", str(self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})], host_check=self.host_with(bad), name="b.json"))))[1]
+        self.assertIn("NOT clean: stay at 16 workers", out)
+        self.assertNotIn("at 32 workers the judge stage would take", out)
+        out = run(self.args("plan", "--latency-from", str(self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})], host_check=self.host_with(None), name="c.json"))))[1]
+        self.assertIn("32 judge calls at once: not tested yet", out)
+
+    def test_the_preflight_prints_the_32_call_result_or_a_note(self):
+        clean = {"workers": 32, "calls": 32, "ok": 32, "not_ok": 0, "http_429": 0, "latency_s_mean": 2.5, "wall_s": 5.0, "clean": True}
+        out = run(self.args("preflight", "--latency-from", str(self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})], host_check=self.host_with(clean), name="d.json"))))[1]
+        self.assertIn("judge host with 32 calls at once (latest live smoke test): 32 of 32 ok · 0 HTTP 429", out)
+        out = run(self.args("preflight", "--latency-from", str(self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})], host_check=self.host_with(None), name="e.json"))))[1]
+        self.assertIn("no 32-calls-at-once test of the judge host", out)
+
     def test_a_low_judge_cap_is_flagged_and_a_high_one_is_not(self):
         out = self.plan(self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})]), "--max-cost", "0.01")[1]
         self.assertIn("BELOW 1.25 x the estimate", out)
