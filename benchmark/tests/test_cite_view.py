@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from benchmark import cite_view as C, fakes, recipes
 from benchmark.anthropic_adapter import parse_segments
 from benchmark.google_adapter import _char_span, parse_interaction
+from benchmark.openai_adapter import parse_response
 
 A, B, X = "https://example.org/a", "https://www.example.org/b/", "https://example.org/x"
 TEXT = "First claim is here. Second claim has more words.\n\nThird claim ends the answer."
@@ -186,6 +187,88 @@ class Edges(unittest.TestCase):
         out = C.marked_text(rec(span("First claim is here.", X, titles={X: "Page [v2]"}), sources=(A,)))
         self.assertIn("[Page (v2)](https://example.org/x)", out)
         self.assertEqual(recipes.citations_in(out), ["url:example.org/x"])
+
+
+class AnswerOffsets(unittest.TestCase):
+    """D50 follow-up: the adapters write where each citation sits in the answer text (answer_start, answer_end)."""
+
+    def blocks_record(self, blocks, sources=(A, B)):
+        """An Anthropic answer from the fakes: a search, then text blocks [(text, [cited urls])]."""
+        content = [fakes.search_call("s1", "q"), fakes.search_result("s1", list(sources))]
+        content += [fakes.text_block(t, [fakes.citation(u, "T " + u[-1]) for u in urls] or None) for t, urls in blocks]
+        parsed = parse_segments([fakes.message(content)])
+        return {"arm": "models", "status": "ok", "answer_text": parsed["answer"],
+                "sources": [{"url": x.url, "title": x.title} for x in parsed["sources"]],
+                "citations": [{"url": c.url, "title": c.title, "block_index": c.block_index, "claim_text": c.claim_text, "start_index": c.start_index,
+                               "end_index": c.end_index, "answer_start": c.answer_start, "answer_end": c.answer_end} for c in parsed["citations"]]}
+
+    def test_an_empty_cited_block_puts_its_marker_at_the_end_of_the_text_before_it(self):
+        r = self.blocks_record([("First part of the answer.", []), ("", [A]), (" Second part.", [B])])
+        self.assertEqual(r["answer_text"], "First part of the answer. Second part.")
+        c = r["citations"]
+        self.assertEqual([(x["answer_start"], x["answer_end"]) for x in c], [(25, 25), (25, 38)])
+        out, rep = C.marked(r)
+        self.assertEqual(out, "First part of the answer. [1] Second part. [2]")
+        self.assertEqual((rep["markers"], rep["not_in_answer"]), (2, 0))
+
+    def test_text_before_the_last_search_is_not_in_the_answer(self):
+        content = [fakes.text_block("Narration. ", [fakes.citation(A, "T a")]), fakes.search_call("s1", "q"), fakes.search_result("s1", [A, B]),
+                   fakes.text_block("The answer.", [fakes.citation(B, "T b")])]
+        parsed = parse_segments([fakes.message(content)])
+        self.assertEqual(parsed["answer"], "The answer.")
+        self.assertEqual([(c.url, c.answer_end) for c in parsed["citations"]], [(A, -2), (B, 11)])
+
+    def test_answer_offsets_beat_the_text_search_when_the_claim_text_repeats(self):
+        t = "Same words. Same words."
+        c = [{"url": B, "title": "", "block_index": 1, "claim_text": "Same words.", "start_index": 0, "end_index": 11, "answer_start": 12, "answer_end": 23}]
+        self.assertEqual(C.marked_text(rec(c, text=t)), "Same words. Same words. [2]")
+
+    def test_offsets_that_do_not_match_the_claim_fall_back_to_the_text_search(self):
+        c = span("First claim is here.", A)
+        c[0].update({"answer_start": 30, "answer_end": 45})
+        self.assertIn("here. [1] ", C.marked_text(rec(c)))
+
+    def test_a_citation_the_adapter_put_outside_the_answer_is_not_searched_for(self):
+        c = span("First claim is here.", A)
+        c[0].update({"answer_start": -2, "answer_end": -2})
+        out, rep = C.marked(rec(c))
+        self.assertEqual((out, rep["not_in_answer"]), (TEXT, 1))
+
+    def test_the_openai_parser_and_the_google_parser_write_offsets_for_every_block(self):
+        text = "Intro. Cited sentence here. Outro."
+        s = text.index("Cited")
+        e = s + len("Cited sentence here.")
+        resp = {"output": [{"type": "web_search_call", "status": "completed", "action": {"type": "search", "query": "q"}},
+                           {"type": "message", "content": [{"type": "output_text", "text": text, "annotations": [
+                               {"type": "url_citation", "url": A, "title": "T", "start_index": s, "end_index": e}]}]}]}
+        c = parse_response(resp)["citations"][0]
+        self.assertEqual((c.answer_start, c.answer_end), (s, e))
+        self.assertEqual(text[c.answer_start:c.answer_end], "Cited sentence here.")
+
+
+class LinksAlreadyInTheText(unittest.TestCase):
+    def test_a_span_that_is_the_link_the_model_wrote_gets_no_second_marker(self):
+        t = "A claim ([site](https://example.org/a)). Next."
+        s = t.index("([site]")
+        e = t.index("). Next") + 1
+        c = [{"url": A, "title": "site", "block_index": 1, "claim_text": t[s:e], "start_index": s, "end_index": e, "answer_start": s, "answer_end": e}]
+        out, rep = C.marked(rec(c, text=t))
+        self.assertEqual(out, t)
+        self.assertEqual((rep["in_text"], rep["markers"], rep["form"], rep["notes"]), (1, 0, "inline", []))
+        self.assertEqual(recipes.citations_in(out), ["url:example.org/a"])
+
+    def test_a_span_with_one_link_and_one_other_source_marks_only_the_other(self):
+        t = "A claim ([site](https://example.org/a)). Next."
+        s, e = t.index("([site]"), t.index("). Next") + 1
+        c = [{"url": u, "title": "", "block_index": 1, "claim_text": t[s:e], "start_index": s, "end_index": e, "answer_start": s, "answer_end": e} for u in (A, B)]
+        out = C.marked_text(rec(c, text=t))
+        self.assertEqual(out, "A claim ([site](https://example.org/a)) [2]. Next.")   # the span ends at the bracket, so the marker follows it
+
+    def test_the_own_markers_note_is_for_numbers_not_for_links(self):
+        t = "Claim one [7]. Claim two."
+        self.assertTrue(C.report(rec(span("Claim two.", A, text=t), text=t))["notes"])
+        t2 = "Claim one ([x](https://example.org/x)). Claim two."
+        self.assertEqual(C.report(rec(span("Claim two.", A, text=t2), text=t2))["notes"], [])
 
 
 class OffsetSelfCheck(unittest.TestCase):

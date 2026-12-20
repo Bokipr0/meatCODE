@@ -151,7 +151,7 @@ def marked(rec: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     for end in sorted(at, reverse=True):
         nums, links, seen = [], [], set()
         for url, title in at[end]:
-            n = ids.get(recipes._norm_url(url))
+            n = ids.get(url)
             if n is not None:
                 if n not in seen:
                     seen.add(n)
