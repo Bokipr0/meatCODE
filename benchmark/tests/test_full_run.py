@@ -13,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from benchmark import full_run, recipes, report, run_check, run_pilot, score_run
+from benchmark import full_run, probes, recipes, references, report, run_check, run_pilot, score_run
 
 MARKER = "QMARK-a synthetic question text that must not be printed"
 CELLS = "sonnet-5-5:low,oracle:classic-partial"
@@ -47,7 +47,7 @@ class Case(unittest.TestCase):
 
     def args(self, stage, *extra, cells=CELLS, reps="2"):
         return [stage, "--questions", str(self.q), "--system-file", str(self.sys), "--weights", str(self.w), "--out", str(self.out), "--cells", cells,
-                "--repetitions", reps, "--keys-file", str(self.keys), "--manifest", "", *extra]
+                "--repetitions", reps, "--keys-file", str(self.keys), "--manifest", "", "--must-not-include", "", *extra]
 
     def answers(self):
         p = self.out / "answers.jsonl"
@@ -289,6 +289,142 @@ class AllTests(Case):
         self.assertIn("0 answers to run", out)
         self.assertEqual(len(self.answers()), 8)
         self.assertEqual(len((self.out / "scoring" / "scores.jsonl").read_text(encoding="utf-8").splitlines()), n_scores)
+
+
+class ReferenceStageTests(Case):
+    """The references (D39: judge-built pool, no human): question lists + persona flags before the answers, the pooled key points after the check."""
+
+    def mni(self, data=None):
+        p = self.d / "mni.json"
+        p.write_text(json.dumps(data if data is not None else {"sample-q2": ["a synthetic forbidden claim"]}), encoding="utf-8")
+        return str(p)
+
+    def test_the_references_stage_freezes_the_question_parts_and_the_persona_flags_and_a_second_call_only_verifies(self):
+        rc, out, err = run(self.args("references"))
+        self.assertEqual(rc, 0, out + err)
+        names = sorted(p.name for p in (self.out / "references").glob("*.json"))
+        self.assertEqual(names, ["persona_flags_sample-q1.json", "persona_flags_sample-q2.json", "question_lists_sample-q1.json", "question_lists_sample-q2.json"])
+        before = {n: (self.out / "references" / n).read_bytes() for n in names}
+        self.assertEqual(run(self.args("references"))[0], 0)
+        self.assertEqual({n: (self.out / "references" / n).read_bytes() for n in names}, before)         # a frozen file is never rebuilt
+        self.assertNotIn(MARKER, out)
+
+    def test_the_pool_stage_needs_the_answers_and_writes_the_pool_of_each_answerable_question(self):
+        run(self.args("answers"))
+        rc, out, err = run(self.args("pool"))
+        self.assertEqual(rc, 0, out + err)
+        self.assertTrue((self.out / "references" / "pool_sample-q1.json").exists())
+        self.assertFalse((self.out / "references" / "pool_sample-q2.json").exists())                   # a trap has no key points
+        self.assertIn("skipped: type TRAP", out)
+
+    def test_no_references_skips_both_stages_and_scores_the_keyless_core(self):
+        rc, out, err = run(self.args("all", "--no-references"))
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("REFERENCES · skipped", out)
+        self.assertIn("POOL · skipped", out)
+        self.assertFalse((self.out / "references").exists())
+        res = json.loads((self.out / "scoring" / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual((res["references"], res["reference_hashes"]), ([], {}))
+        rc, out, err = run(self.args("plan", "--no-references"))
+        self.assertIn("no references (--no-references: the keyless core only)", out)
+
+    def test_all_runs_the_stages_in_order_and_the_score_uses_the_frozen_references(self):
+        rc, out, err = run(self.args("all", "--must-not-include", self.mni()))
+        self.assertEqual(rc, 0, out + err)
+        order = [out.index("=== %s ===" % name) for name in ("preflight", "references", "answers", "check", "pool", "score", "report")]
+        self.assertEqual(order, sorted(order))
+        self.assertNotIn("=== probes ===", out)                                                         # not in `all` unless --with-probes
+        res = json.loads((self.out / "scoring" / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(res["references"]), ["must_not_include", "persona_flags", "pooled_points", "type_tag"])
+        self.assertEqual(set(res["reference_hashes"]), {"sample-q1", "sample-q2"})
+        self.assertNotIn(MARKER, out + (self.out / "report.md").read_text(encoding="utf-8"))
+
+    def test_the_score_stage_passes_the_references_dir_and_the_must_not_file_only_when_they_exist(self):
+        with mock.patch.object(score_run, "main", return_value=0) as sc:
+            run(self.args("score"))
+            self.assertNotIn("--references-dir", sc.call_args[0][0])                                    # no folder yet
+            (self.out / "references").mkdir(parents=True)
+            run(self.args("score"))
+            argv = sc.call_args[0][0]
+            self.assertEqual(argv[argv.index("--references-dir") + 1], str(self.out / "references"))
+            self.assertNotIn("--must-not-include", argv)                                                # no file given
+            run(self.args("score", "--must-not-include", self.mni()))
+            argv = sc.call_args[0][0]
+            self.assertEqual(argv[argv.index("--must-not-include") + 1], str(self.d / "mni.json"))
+            run(self.args("score", "--no-references", "--must-not-include", self.mni()))
+            self.assertNotIn("--references-dir", sc.call_args[0][0])
+            self.assertNotIn("--must-not-include", sc.call_args[0][0])
+
+    def test_the_live_flags_reach_the_references_and_the_pool_only_when_live_and_the_keys_file_is_read_only_then(self):
+        with mock.patch.object(references, "main", return_value=0) as rf, mock.patch.object(full_run, "load_keys_file") as load:
+            run(self.args("references"))
+            run(self.args("pool"))
+            for call in rf.call_args_list:
+                self.assertNotIn("--live", call[0][0])
+                self.assertNotIn("--confirm-spend", call[0][0])
+            load.assert_not_called()
+            rf.reset_mock()
+            run(self.args("references", "--live", "--confirm-spend"), env={})
+            run(self.args("pool", "--live", "--confirm-spend"), env={})
+            self.assertEqual([c[0][0][0] for c in rf.call_args_list], ["question-lists", "persona-flags", "build-pool"])
+            for call in rf.call_args_list:
+                self.assertIn("--live", call[0][0])
+                self.assertIn("--confirm-spend", call[0][0])
+            self.assertEqual(load.call_count, 2)
+            persona_call = rf.call_args_list[1][0][0]
+            self.assertEqual(persona_call[persona_call.index("--persona-file") + 1], str(self.sys))
+
+    def test_a_failed_references_stage_stops_all_before_any_answer_is_asked(self):
+        with mock.patch.object(references, "main", return_value=2), mock.patch.object(run_pilot, "main") as pilot:
+            rc, out, err = run(self.args("all"))
+        self.assertNotEqual(rc, 0)
+        pilot.assert_not_called()
+
+    def test_preflight_checks_the_must_not_file_against_the_trap_questions(self):
+        rc, out, err = run(self.args("preflight", "--must-not-include", self.mni()))
+        self.assertIn("ok      must-not-include lists for 1 question(s)", out)
+        rc, out, err = run(self.args("preflight", "--must-not-include", self.mni({"sample-q1": ["x"]})))
+        self.assertIn("no list for trap question(s) sample-q2", out)
+        self.assertIn("QN-B3 has no must-not-include list for a trap question", out)
+        bad = self.d / "bad.json"
+        bad.write_text("not json", encoding="utf-8")
+        rc, out, err = run(self.args("preflight", "--must-not-include", str(bad)))
+        self.assertIn("FAILED  must-not-include file", out)
+        rc, out, err = run(self.args("preflight"))
+        self.assertIn("no must-not-include file: QN-B3 reads unscorable on the trap questions", out)
+        rc, out, err = run(self.args("preflight", "--no-references"))
+        self.assertNotIn("must-not-include", out)
+
+
+class ProbesStageTests(Case):
+    def test_the_probes_stage_runs_the_small_plan_without_source_texts_and_only_live_flags_when_live(self):
+        run(self.args("answers"))
+        with mock.patch.object(probes, "main", return_value=0) as pr:
+            run(self.args("probes"))
+            argv = pr.call_args[0][0]
+            self.assertEqual((argv[argv.index("--n") + 1], argv[argv.index("--bias-recipes") + 1], argv[argv.index("--max-cost") + 1]), ("20", "QL-S1,QL-S2,ST-S2,ST-S4", "6.0"))
+            self.assertEqual(argv[argv.index("--answers") + 1], str(self.out))
+            self.assertNotIn("--live", argv)
+            self.assertNotIn("--source-texts", argv)                                                    # D40
+            run(self.args("probes", "--probe-n", "30", "--probe-max-cost", "9", "--live", "--confirm-spend"), env={})
+            argv = pr.call_args[0][0]
+            self.assertEqual((argv[argv.index("--n") + 1], argv[argv.index("--max-cost") + 1]), ("30", "9.0"))
+            self.assertIn("--live", argv)
+            self.assertIn("--confirm-spend", argv)
+
+    def test_a_dry_probes_stage_writes_its_files_in_the_run_folder(self):
+        run(self.args("answers"))
+        rc, out, err = run(self.args("probes", "--probe-n", "4"))
+        self.assertEqual(rc, 0, out + err)
+        self.assertTrue((self.out / "probes" / "probes.json").exists())
+        self.assertNotIn(MARKER, out + (self.out / "probes" / "probes.json").read_text(encoding="utf-8"))
+
+    def test_all_with_probes_adds_the_stage_between_score_and_report(self):
+        with mock.patch.object(probes, "main", return_value=0) as pr:
+            rc, out, err = run(self.args("all", "--with-probes"))
+        self.assertEqual(rc, 0, out + err)
+        pr.assert_called_once()
+        self.assertTrue(out.index("=== score ===") < out.index("=== probes ===") < out.index("=== report ===", out.index("=== probes ===")))
 
 
 if __name__ == "__main__":
