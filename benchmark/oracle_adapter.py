@@ -397,6 +397,38 @@ class OracleAdapter:
         in_event = rec.settings.get("source_ids_in_event")
         if in_event is not None and in_event != in_report:
             rec.notes.append("The sources event and the benchmark report list different source ids.")
+        self._attach_passages(rec, report)
+
+    def _attach_passages(self, rec: AnswerRecord, report: dict[str, Any]) -> None:
+        """The report lists, per source, the excerpts the model saw. Store them on the matching Source and CHECK each text against its hash:
+        text that does not match its hash is never used by a recipe (the answer fails, so it cannot be scored on text nobody can vouch for).
+        A server without the passages patch sends no `passages`: the text is then simply absent (the source-text recipes read unscorable)."""
+        ids = rec.settings.get("source_ids_in_order")
+        by_id = {s["id"]: s for s in report.get("sources", []) if isinstance(s, dict) and isinstance(s.get("id"), int)}
+        if not isinstance(ids, list) or len(ids) != len(rec.sources) or not by_id:
+            return
+        bad: list[int] = []
+        have_text = 0
+        for src, sid in zip(rec.sources, ids):
+            row = by_id.get(sid)
+            if row is None:
+                continue
+            hashes = [str(h) for h in (row.get("passage_sha256") or [])]
+            passages = row.get("passages")
+            src.pdf_access = row.get("pdf_access") if isinstance(row.get("pdf_access"), str) else None
+            src.pdf_license = row.get("pdf_license") if isinstance(row.get("pdf_license"), str) else None
+            if not isinstance(passages, list):
+                continue                                           # an older server: hashes only, no text
+            texts = [p for p in passages if isinstance(p, str)]
+            if len(texts) != len(passages) or len(texts) != len(hashes) or any(sha256_text(t) != h for t, h in zip(texts, hashes)):
+                bad.append(sid)
+                continue                                           # nothing of a source that does not check out is stored
+            src.passages, src.passage_sha256 = texts, hashes
+            have_text += 1 if texts else 0
+        if bad:
+            rec.errors.append("The passage text of source(s) %s does not match the hashes in the same report; the report cannot be trusted." % ", ".join(str(b) for b in bad))
+        elif by_id and have_text == 0 and any(s.get("passage_sha256") for s in by_id.values()) and not any("passages" in s for s in by_id.values()):
+            rec.notes.append("The server report has passage hashes but no passage text (a server without the passages patch): the source-text recipes cannot run.")
 
     def _check_corpus(self, rec: AnswerRecord, report: dict[str, Any]) -> None:
         """M3: the classic cells say which pool they answered from. A wrong pool, other counts, or a manifest that changed during the run fails

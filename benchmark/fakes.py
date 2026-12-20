@@ -200,7 +200,7 @@ class FakeOracleServer:
                                      "max_tokens": outer.max_tokens, "input_tokens": 1000, "output_tokens": 500,
                                      "stop_reason": "max_tokens" if outer.mode == "truncated" else "end_turn"}],
                           "timings": {"first_chunk_s": 0.2, "last_chunk_s": 1.1, "total_s": 1.2},
-                          "sources": [] if is_graph else [{"id": 101, "passage_sha256": ["a" * 64]}, {"id": 102, "passage_sha256": []}],
+                          "sources": [] if is_graph else self._report_sources(outer.mode),
                           "used_fallback": False, "grounded": True, "consensus": False,
                           "echo": {"history_turns": 0, "memory": False, "files": 0, "guided": False,
                                    "system_extra_chars": len(extra), "system_extra_sha256": sha}}

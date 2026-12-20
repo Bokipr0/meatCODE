@@ -73,6 +73,12 @@ class Source:
     page_age: Optional[str] = None
     query_index: Optional[int] = None  # which search returned it
     cited: bool = False                # also appears in a citation of the answer
+    # MeatCODE classic cells only (the server's benchmark report, 20 Dec): the exact excerpts the model was given for this source, the hash of
+    # each one (checked by the adapter), and the licence facts of the stored copy. Empty for every other cell. Additive: schema_version stays 2.
+    passages: list[str] = field(default_factory=list)
+    passage_sha256: list[str] = field(default_factory=list)
+    pdf_access: Optional[str] = None
+    pdf_license: Optional[str] = None
 
 
 @dataclass
