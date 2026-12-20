@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · request-phrasing words ("walk me through", "come from", "tell me") no longer count as specific search terms: search_text() · Prior 2026-12-12 · NEW — relevance gate for the classic Oracle's keyword retrieval
+# Last updated: 2026-12-20 00:20 UTC · Claude (Sonnet 5.5, advisory 2 fork) · benchmark cell classic-partial: the same gate over a frozen list of paper ids instead of the relevance pool (GATED_SQL_IN, select_in); nothing existing changed · Prev: 2026-12-19 UTC · Claude (Sonnet 5.5) · request-phrasing words ("walk me through", "come from", "tell me") no longer count as specific search terms: search_text() · Prior 2026-12-12 · NEW — relevance gate for the classic Oracle's keyword retrieval
 """Relevance gate: the Oracle no longer hands Claude (and cites to the user) six papers for every question.
 
 THE DEFECT (reproduced 12 Dec 2026 on the dev corpus, 341 citable sources): `_retrieve_sources()` ranks the corpus with
@@ -135,3 +135,24 @@ def select(pg_rows, question, or_query, min_relevance, limit, ungated, min_cover
     except Exception as e:  # noqa: BLE001 — the answer path must survive a gate problem
         sys.stderr.write("[oracle] relevance gate skipped: %s\n" % type(e).__name__)
         return ungated()
+
+
+# ---- benchmark cell classic-partial (decisions D29, D35): the same gate over a FROZEN LIST of paper ids --------------------------
+# The pool is the list (benchmark.corpus_manifest, server/oracle_benchmark.py), not `search_vec IS NOT NULL AND relevance_llm >= 60`.
+# Everything else is the production gate: the term weights (idf) and the coverage are computed over the papers of the list, the cut
+# is MIN_COVERAGE, the ranking is the OR query's ts_rank_cd, the answer has 0..limit papers. Built from GATED_SQL by replacing its
+# pool clause; if that clause ever changes, GATED_SQL_IN is None and the cell refuses to answer (it never falls back to another pool).
+_POOL_CLAUSE = "WHERE search_vec IS NOT NULL AND (relevance_llm IS NULL OR relevance_llm >= %(minrel)s)"
+GATED_SQL_IN = GATED_SQL.replace(_POOL_CLAUSE, "WHERE search_vec IS NOT NULL AND id = ANY(%(ids)s)") if GATED_SQL.count(_POOL_CLAUSE) == 1 else None
+
+
+def select_in(pg_rows, question, or_query, ids, limit, ungated, min_coverage=None):
+    """The gated fallback retrieval over the papers in `ids`. `ungated()` is the plain OR query over the same ids (gate off).
+    Unlike select(), an error is not swallowed: the cell must not answer from a different pool or a different rule."""
+    if GATED_SQL_IN is None:
+        raise RuntimeError("the gate query changed: the benchmark pool clause was not found")
+    p = params(question, or_query, 0, limit, min_coverage)
+    p["ids"] = [int(i) for i in ids]
+    if p["min_cov"] <= 0:
+        return ungated()
+    return [dict(r, coverage=round(float(r["coverage"]), 3)) for r in pg_rows(GATED_SQL_IN, p)]

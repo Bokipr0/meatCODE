@@ -2,6 +2,8 @@
 # Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · corpus search ignores request-phrasing words (retrieval_gate.search_text); blind test: graph papers named by a hashed DOI get their real title (_papers_by_doi_hash) · Prior 2026-12-12 16:40 UTC · Claude (Opus 5.5) · the bare-site redirect keeps the query string, so a tester link /?t=<code> reaches the platform with its code
 # Prev 2026-12-19 UTC · Claude (Sonnet 5.5) · Like / Dislike under the ordinary Oracle's answers, kept per person: route POST /api/oracle-feedback/press (switch oracle_feedback, server/oracle_feedback.py) · Prev 2026-12-12 UTC · Claude (Fable 5.2) · file attachments follow the Release Center switch `oracle_uploads` (features.json).
 # Prev 2026-12-10 15:35 UTC · Claude (Opus 5.5) · the platform page is also sent with its DEV label (staging) and DEMO label (demo_badge) in every brand name, so they no longer pop in after load · prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
+# Prev 2026-12-20 00:20 UTC · Claude (Sonnet 5.5, advisory 2 fork) · benchmark cell classic-partial answers: _retrieve_sources_in() retrieves from the frozen paper list (benchmark.corpus_manifest, server/oracle_benchmark.py), 503 when the list is not loaded; the benchmark report names the list's hash
+# Prev 2026-12-19 22:17 UTC · Claude (Sonnet 5.5, advisory) · token-gated benchmark path: the header X-Benchmark-Token (env BENCHMARK_TOKEN, 24+ characters, never on prod) opens POST /api/ask and the Graph Oracle without a sign-in, with a `benchmark` envelope and a report of what was used (server/oracle_benchmark.py); unset = no change
 # Prev 2026-12-19 17:38 UTC · Claude (Sonnet 5.5, advisory) · the answer step reads ORACLE_ANSWER_MODEL / _MAX_TOKENS / _TIMEOUT / _EFFORT (server/oracle_answer_settings.py; unset = unchanged); /api/health and /api/version report answer_model
 # Prev 2026-12-10 15:20 UTC · Claude (Fable 5.2) · files attached to an Oracle question: POST /api/oracle/uploads stores the file (oracle_uploads.py), /api/ask reads the named files with the answer.
 # Prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
@@ -282,6 +284,7 @@ ORACLE_TOP_K          = 6    # sources retrieved + handed to Claude per question
 ORACLE_MIN_RELEVANCE  = 60   # relevance_llm gate; sources scored below this are off-topic (PROJECT_STATE.md)
 from oracle_presentation import ANSWER_STYLE, AnswerSections
 import oracle_answer_settings   # env switches for the Oracles' ANSWER step (model, max tokens, timeout, effort); unset = today's behaviour
+import oracle_benchmark         # token-gated benchmark path (BENCHMARK_TOKEN); unset, short or on prod = absent
 ORACLE_ANSWER_MODEL      = oracle_answer_settings.model(MODEL)
 ORACLE_ANSWER_MAX_TOKENS = oracle_answer_settings.max_tokens(MAX_TOKENS)
 ORACLE_ANSWER_KW         = oracle_answer_settings.extra_kwargs()
@@ -1168,6 +1171,12 @@ def _retrieve_sources(question, limit=ORACLE_TOP_K):
     return _with_full_text(rows, asked), True
 
 
+def _retrieve_sources_in(question, ids, limit=ORACLE_TOP_K):
+    """Benchmark cell classic-partial: the same retrieval as _retrieve_sources, over a frozen list of paper ids (the pool is the list,
+    not the relevance gate; server/oracle_benchmark.py, decisions D29 and D35). -> (rows, used_fallback). Raises on a database error."""
+    return oracle_benchmark.retrieve_in_pool(question, ids, pg_rows, _with_full_text, limit)
+
+
 def _papers_by_doi_hash(hashes):
     """Corpus papers whose DOI hashes to a file name of the knowledge graph ("doi-" + the first 20 hex characters of
     SHA-256 of the DOI), with that hash as file_hash. Lets the blind test (server/oracle_ab.py) show the real title,
@@ -1506,8 +1515,21 @@ class Handler(SimpleHTTPRequestHandler):
                 self._pu_memo = user_accounts.current_user(_acct_store()[0], self.headers, allow_pending=True)
         return self._pu_memo
 
+    def _benchmark_request(self):
+        """True for a request on the benchmark path: the right X-Benchmark-Token, a route the path opens, never on prod
+        (server/oracle_benchmark.py). Memoised per request. False whenever BENCHMARK_TOKEN is unset."""
+        if "_bm_memo" not in self.__dict__:
+            try:                                        # on every request: it must never raise (a bare Handler in a test has no headers)
+                self._bm_memo = bool(oracle_benchmark.request_ok(getattr(self, "headers", None), getattr(self, "command", ""),
+                                                                 urlparse(getattr(self, "path", "") or "").path, APP_ENV))
+            except Exception:
+                self._bm_memo = False
+        return self._bm_memo
+
     def _authorized(self):
-        """True if the gate is off, or the request carries valid Basic creds."""
+        """True if the gate is off, or the request carries valid Basic creds (or the benchmark token on its few routes)."""
+        if self._benchmark_request():
+            return True
         if not SITE_PASSWORD:
             return True                       # no password set → gate disabled
         hdr = self.headers.get("Authorization", "")
@@ -1524,6 +1546,8 @@ class Handler(SimpleHTTPRequestHandler):
         """Pick who pays for an LLM call. Returns a client, or None after answering the request itself.
         Shared-password team (or accounts off): our own client — unchanged. A signed-in individual: ONLY their
         linked Claude organization; never our key as a fallback."""
+        if self._benchmark_request():                   # benchmark path: no person, our own client, nothing billed to anyone
+            return client
         # The per-person billing layer is the `user_accounts` switch. With only the sign-in pop-up / profile on
         # (staging since 2026-12-03), a signed-in person is a team member whose browser may no longer send the
         # site password: they stay on the shared key, logged to their name — never asked to connect Claude.
@@ -1755,6 +1779,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _landing_blocks(self, path):
         """Sign-in gate (switch user_landing): the platform's own API answers only to a signed-in person."""
+        if self._benchmark_request():
+            return False
         if not _landing_on() or not path.startswith("/api/") or path.startswith(_LANDING_OPEN):
             return False
         if self._local_admin_ok():
@@ -3478,13 +3504,29 @@ class Handler(SimpleHTTPRequestHandler):
         if not question:
             self.send_error(400, "Missing 'question'"); return
 
+        # Benchmark path (token-gated, off unless BENCHMARK_TOKEN is set; decisions D28 to D30): validate the envelope first.
+        bm = bm_report = bm_corpus = None
+        if self._benchmark_request():
+            try:
+                bm = oracle_benchmark.envelope(body, "classic")
+            except ValueError as e:
+                return self._send_json({"error": str(e)}, 400)
+            if bm["cell"] == "classic-partial":             # the frozen paper list (decisions D29, D35); no list loaded = 503, never another pool
+                try:
+                    bm_corpus = oracle_benchmark.load_manifest(pg_rows)
+                except oracle_benchmark.ManifestError as e:
+                    return self._send_json({"error": str(e)}, 503)
+            if not oracle_benchmark.allow():
+                return self._send_json({"error": "The daily benchmark cap is reached."}, 429)
+            bm_report = oracle_benchmark.Report(bm, BUILD_COMMIT[:12], ORACLE_ANSWER_MODEL, ORACLE_ANSWER_KW, ORACLE_ANSWER_MAX_TOKENS)
+
         # Who pays for this answer: the shared-password team -> our client (unchanged); a signed-in individual
         # -> only their linked Claude organization (402 if they haven't connected). Decided BEFORE streaming.
         self._llm = self._resolve_llm()
         if self._llm is None:
             return
         # Files the person attached to this question (already stored by /api/oracle/uploads): read with the answer.
-        self._ask_files = oracle_uploads.files_for(self, body, "classic", question) if oracle_uploads else []
+        self._ask_files = oracle_uploads.files_for(self, body, "classic", question) if (oracle_uploads and not bm) else []
 
         # ── Guided Oracle (flag oracle_guided): the elicitation step may ASK one short question before
         #    answering. Flag off, or a client that doesn't send guided:true -> the single-turn path below,
@@ -3531,7 +3573,10 @@ class Handler(SimpleHTTPRequestHandler):
 
         if DATABASE_URL:
             try:
-                sources_rows, used_fallback = _retrieve_sources(question)
+                if bm_corpus:                           # benchmark cell classic-partial: the frozen paper list is the pool
+                    sources_rows, used_fallback = _retrieve_sources_in(question, bm_corpus["ids"])
+                else:
+                    sources_rows, used_fallback = _retrieve_sources(question)
             except Exception as e:
                 retrieval_ok = False
                 sys.stderr.write("[oracle] retrieval error: %s\n" % str(e)[:300])
@@ -3556,6 +3601,8 @@ class Handler(SimpleHTTPRequestHandler):
         if files:                                       # attached files: read with the question, named to the page
             system_prompt += oracle_uploads.note_for(files)
             send_event("files", json.dumps(oracle_uploads.public(files)))
+        if bm and bm["system_extra"]:                   # the shared persona + agent brief: answer prompt only, never retrieval
+            system_prompt += "\n\n" + bm["system_extra"]
         send_event("status", "answering")
         try:
             answer_parts = []
@@ -3570,9 +3617,11 @@ class Handler(SimpleHTTPRequestHandler):
             ) as stream:
                 for text in stream.text_stream:
                     if text:
+                        if bm_report: bm_report.chunk()
                         for event, part in presentation.feed(text):
                             if event == "chunk": answer_parts.append(part)
                             send_event(event, part)
+                if bm_report: bm_report.call_from_stream("answer", stream)
             for event, part in presentation.finish():
                 if event == "chunk": answer_parts.append(part)
                 send_event(event, part)
@@ -3584,12 +3633,15 @@ class Handler(SimpleHTTPRequestHandler):
             #    (model, JSON parse, timeout) skips the event entirely — the stream
             #    still ends with `done`, and clients that ignore unknown SSE events
             #    (the current mockup) behave exactly as before.
-            if grounded and sources_rows:
+            if grounded and sources_rows and (bm is None or bm["consensus"]):
                 try:
                     consensus = _consensus_classify(sources_rows, "".join(answer_parts), llm=self._llm_client())
                     send_event("consensus", json.dumps(consensus, default=str))
                 except Exception as e:
                     sys.stderr.write("[oracle] consensus skipped: %s\n" % str(e)[:300])
+            if bm_report:
+                send_event("benchmark", json.dumps(bm_report.as_dict(sources_rows, used_fallback, grounded,
+                                                                    extra=oracle_benchmark.corpus_report(bm["cell"], bm_corpus)), default=str))
             send_event("done", "")
         except _CREDITS_EXC:
             send_event("credits_required", json.dumps({"billing_url": claude_link.BILLING_URL}))

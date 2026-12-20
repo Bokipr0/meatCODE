@@ -1,4 +1,5 @@
 # Last updated: 2026-12-19 17:38 UTC · Claude (Sonnet 5.5, advisory) · answer step reads ORACLE_ANSWER_MODEL / _MAX_TOKENS / _TIMEOUT / _EFFORT (server/oracle_answer_settings.py; unset = unchanged) · Prior: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · files attached to a question (oracle_uploads) are read by the answer step and named to the question step. Prior: 2026-12-09 23:30 UTC · Claude (Fable 5.2) · broad requests are narrowed per subject (the question budget restarts after each answer; a forced answer takes one stated reading and offers the other directions), answers have a hard word limit with the answer written last, and a reply cut off at the token limit is repaired or asked again once instead of failing. Prior: 2026-12-02 13:20 UTC · Claude (Fable 5.2) · on the staging server every question and map correction is also recorded (kg_dev_log, dev database); production is unchanged. Prior: 2026-12-02 13:00 UTC · Claude (Fable 5.2) · the graph search no longer waits for LightRAG's own keyword model step (the search text is sent as the keywords), and when the search by meaning does not answer the records are found by entity name instead. Prior: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · hosted graph is no longer downloaded whole (staging ran out of memory at 17,700 entities): evidence is what LightRAG's search returns, status reads a light entity list; one graph read at a time; model-service refusals (no credit, rate limit, overload, timeout) are told in plain words. Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · replies carry brief.search and graph_version so the research log can record what was searched and on which graph. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · interest-first funnel: no more 'what kind of help?' check; the question step works out what the user is interested in (topic), asks at most 2 questions about the SUBJECT (directions the graph has near the user's words; formulation parameters only for an explicit how-do-I-make request) and writes a clean graph search phrase; retrieval drops filler turns and uses that phrase; the answer prompt answers the stated interest, ignores off-topic records, never opens with what is missing and never uses Next step to ask for more; replies carry brief.topic ('Understood as'). Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · (1) the model reply is read tolerantly (text after the JSON no longer fails the request: 'Extra data' on staging), with plain wording for an unusable reply; (2) the graph is the primary evidence, not a closed set: where it is silent the model completes the answer from established knowledge, uncited and flagged (supplemented + supplement_note, source knowledge_graph_plus_model), also when no record matches; KG_ORACLE_SUPPLEMENT=0 restores graph-only. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · the funnel may also ask the classic 'what are you looking for?' check (options = question types, not graph names), also when the search finds nothing; ask replies carry action/asked/max for the classic question card. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · graph-aware question funnel (search the graph first, ask at most 2 questions about branches the evidence actually has, options named from the graph) and short answers in the classic Oracle's style (max 100 words + Next step, detail behind Expand answer); KG_ORACLE_GRAPH_FUNNEL=0 restores the previous behaviour. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · retrieval through the hosted LightRAG /query/data (vector search + graph expansion + source passages); keyword selection remains the fallback; status and answers report which was used. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · status carries explorer_url (the graph's own viewer) for the "Open the full knowledge graph" button. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided elicitation before answering (reuses oracle_guided: ask one question or answer; the brief steers retrieval and the answer). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · model call no longer passes `temperature` (SDK 2.x TypeError -> "unavailable"); unexpected failures are logged. Prior: 2026-11-21 22:40 UTC · Claude (Opus 5.5) · hosted LightRAG source (KG_ORACLE_REMOTE_URL + KEY) via authenticated /graphs, TTL cache, truncation surfaced · prev 2026-11-18 · Codex · native feedback writer and provenance isolation.
+# Prev 2026-12-19 22:17 UTC · Claude (Sonnet 5.5, advisory) · benchmark requests (token-gated, server/oracle_benchmark.py): the persona goes to the answer prompt as `system`, a report is added to the reply, no team log or activity log; any other request unchanged
 """Graph-only Oracle. Feedback augments a provenance-labelled graph overlay.
 
 Two graph sources (read-only):
@@ -25,6 +26,7 @@ from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
 import graph_feedback_sync
 import oracle_answer_settings
+import oracle_benchmark            # token-gated benchmark path (BENCHMARK_TOKEN); unset = absent
 try:                                   # staging-only record of questions (dev database); absent or broken: no record
     import kg_dev_log
 except Exception:
@@ -1205,6 +1207,8 @@ def staging_record(handler, action, body, started, result=None, error=None):
     """Staging server only: note this question or map correction for the team (kg_dev_log). Never affects the reply."""
     if kg_dev_log is None or action not in ('ask', 'feedback'):
         return
+    if getattr(handler, '_benchmark_request', None) and handler._benchmark_request():
+        return                                          # benchmark questions are private: never written to the team's log
     try:
         kg_dev_log.record(handler.headers.get('X-KG-Session', ''), action, body, result=result, error=error,
                           duration_ms=int((time.time() - started) * 1000))
@@ -1222,32 +1226,48 @@ def handle(handler, action, client, model):
     try:
         if source_label() != 'hosted_lightrag_graph':  # native write-back is loopback-only; hosted = read-only + overlay
             graph_feedback_sync.start_worker(sys.modules[__name__])
+        benchmark_request = bool(getattr(handler, '_benchmark_request', None) and handler._benchmark_request())
         length=int(handler.headers.get('Content-Length','0'))
-        if length < 0 or length > 16384:
+        if length < 0 or length > (60000 if benchmark_request else 16384):   # a benchmark request also carries the persona text
             handler.close_connection=True
             return handler._send_json({'error':'Request is too large.'},413)
         body=handler._read_json_body() if action != 'status' else {}
         asked = body if isinstance(body, dict) else {}
+        bm = report = None
+        if benchmark_request and action == 'ask':       # decisions D28 to D30: validated first, ValueError -> 400 below
+            bm = oracle_benchmark.envelope(body, 'graph')
+            if not oracle_benchmark.allow():
+                return handler._send_json({'error': 'The daily benchmark cap is reached.'}, 429)
+            report = oracle_benchmark.Report(bm, os.environ.get('RENDER_GIT_COMMIT', '')[:12], model,
+                                             oracle_answer_settings.extra_kwargs(),
+                                             oracle_answer_settings.max_tokens(2000 if funnel_on() else 3500))
+            body = {k: v for k, v in body.items() if k != 'benchmark'}
         if isinstance(body, dict):
             body = dict(body); body.pop('_files', None)     # an internal key: a browser can never supply it
-            if action == 'ask' and oracle_uploads is not None:
+            if action == 'ask' and oracle_uploads is not None and not bm:
                 attached = oracle_uploads.files_for(handler, body, 'graph', str(body.get('question') or ''))
                 if attached:
                     body['_files'] = attached
         def reason(prompt, files=None):
             # No `temperature`: the Anthropic SDK 2.x `messages.create()` has no such argument and raises TypeError,
             # which surfaced only as "Graph Oracle is unavailable" (dev, 2026-11-21).
-            response=client.messages.create(model=os.environ.get('KG_ORACLE_MODEL',model),
-                max_tokens=int(os.environ.get('KG_ORACLE_MAX_TOKENS') or oracle_answer_settings.max_tokens(2000 if funnel_on() else 3500)),
-                timeout=oracle_answer_settings.timeout(120 if files else 60), **oracle_answer_settings.extra_kwargs(),
+            used_model = os.environ.get('KG_ORACLE_MODEL',model)
+            limit = int(os.environ.get('KG_ORACLE_MAX_TOKENS') or oracle_answer_settings.max_tokens(2000 if funnel_on() else 3500))
+            persona = {'system': bm['system_extra']} if bm and bm['system_extra'] else {}   # the shared persona: answer prompt only
+            response=client.messages.create(model=used_model, max_tokens=limit,
+                timeout=oracle_answer_settings.timeout(120 if files else 60), **oracle_answer_settings.extra_kwargs(), **persona,
                 messages=oracle_uploads.with_files([{'role':'user','content':prompt}], files) if files else [{'role':'user','content':prompt}])
+            if report:
+                report.call('graph-model', response, used_model, limit)
             text = ModelText(''.join(b.text for b in response.content if getattr(b,'type',None)=='text'))
             text.cut = getattr(response, 'stop_reason', None) == 'max_tokens'
             return text
         result=dispatch(action,body,handler.headers.get('X-KG-Session',''),reason)
+        if report and isinstance(result, dict):
+            result = dict(result, benchmark=report.as_dict(extra=dict(graph_source=source_label())))
         staging_record(handler, action, asked, started, result=result)
         hook = getattr(handler, '_audit_graph_turn', None)       # signed-in person: the question joins their activity log
-        if hook and action == 'ask':
+        if hook and action == 'ask' and not bm:
             try:
                 hook(asked, result)
             except Exception:
