@@ -36,6 +36,23 @@ class VendorHTTP:
             return http.client.HTTPSConnection(self.host, self.port, timeout=timeout)
         return http.client.HTTPConnection(self.host, self.port, timeout=timeout)
 
+    def get(self, path: str, timeout: float = 30.0) -> tuple[int, dict[str, str], str]:
+        """-> (status, headers, text): one plain GET with the key headers, for the free connect check (D43)."""
+        hdrs = {"Accept": "application/json", "User-Agent": "benchmark-runner/1"}
+        hdrs.update(self._headers)
+        conn = self._conn(timeout)
+        try:
+            try:
+                conn.request("GET", self.prefix + path, headers=hdrs)
+                resp = conn.getresponse()
+                return resp.status, {k.lower(): v for k, v in resp.getheaders()}, resp.read().decode("utf-8", "replace")
+            except (http.client.HTTPException, OSError) as exc:
+                if isinstance(exc, TimeoutError):
+                    raise TimeoutError("The vendor did not answer in time.") from None
+                raise ConnectionError(type(exc).__name__) from None
+        finally:
+            conn.close()
+
     def post(self, path: str, body: dict[str, Any], timeout: float = 900.0, stream: bool = False
              ) -> tuple[int, dict[str, str], str, list[tuple[str, str]]]:
         """-> (status, headers, raw text, events). `events` is filled when the reply is a server-sent stream (read to its end);

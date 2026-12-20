@@ -101,9 +101,45 @@ class FakeMessages:
         return _Stream(item)
 
 
+class _FakeRawModel:
+    def __init__(self, obj: Any, headers: dict[str, str]):
+        self._obj, self.headers = obj, headers
+
+    def parse(self) -> Any:
+        return self._obj
+
+
+class FakeModels:
+    """client.models.retrieve(id) and client.models.with_raw_response.retrieve(id), the free check of the connect step (D43)."""
+
+    FAKE_HEADERS = {"anthropic-ratelimit-requests-limit": "4000", "anthropic-ratelimit-requests-remaining": "3999",
+                    "anthropic-ratelimit-input-tokens-limit": "2000000", "request-id": "req_fake"}
+
+    def __init__(self, error: Optional[Exception] = None):
+        self.error = error
+        self.retrieved: list[str] = []
+
+    def retrieve(self, model: str) -> Any:
+        self.retrieved.append(model)
+        if self.error is not None:
+            raise self.error
+        return type("Model", (), {"id": model})()
+
+    @property
+    def with_raw_response(self) -> Any:
+        outer = self
+
+        class Raw:
+            def retrieve(self, model: str) -> _FakeRawModel:
+                return _FakeRawModel(outer.retrieve(model), dict(FakeModels.FAKE_HEADERS))
+        return Raw()
+
+
 class FakeAnthropicClient:
-    def __init__(self, responses: Optional[list[Any]] = None, factory: Optional[Callable[[], dict[str, Any]]] = None):
+    def __init__(self, responses: Optional[list[Any]] = None, factory: Optional[Callable[[], dict[str, Any]]] = None,
+                 models_error: Optional[Exception] = None):
         self.messages = FakeMessages(responses, factory)
+        self.models = FakeModels(models_error)
 
 
 class FakeAPIError(Exception):
@@ -407,6 +443,21 @@ class _FakeVendorServer:
             def log_message(self, *a: Any) -> None:
                 pass
 
+            def do_GET(self) -> None:
+                outer.requests.append(dict(method="GET", path=self.path, headers=dict(self.headers), body={}))
+                status, result, extra = outer.handle_get(self.path, self.headers)
+                data = json.dumps(result).encode()
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    for k, v in extra.items():
+                        self.send_header(k, v)
+                    self.end_headers()
+                    self.wfile.write(data)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
             def do_POST(self) -> None:
                 n = int(self.headers.get("Content-Length", "0"))
                 try:
@@ -438,6 +489,17 @@ class _FakeVendorServer:
         self.port = self._httpd.server_address[1]
         self.url = "http://127.0.0.1:%d" % self.port
         self._thread = threading.Thread(target=self._httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+
+    GET_HEADERS = {"x-ratelimit-limit-requests": "500", "x-ratelimit-remaining-requests": "499", "x-ratelimit-limit-tokens": "800000"}
+
+    def handle_get(self, path: str, headers: Any) -> tuple[int, Any, dict[str, str]]:
+        """GET /v1/models/<id> (OpenAI) and /v1beta/models/<id> (Google): the free check of the connect step (D43)."""
+        if self.mode == "unauthorized":
+            return 401, {"error": {"message": "bad key"}}, {}
+        for prefix in ("/v1/models/", "/v1beta/models/"):
+            if path.startswith(prefix) and len(path) > len(prefix):
+                return 200, {"id": path[len(prefix):]}, dict(self.GET_HEADERS)
+        return 404, {"error": {"message": "no such route"}}, {}
 
     def handle(self, path: str, headers: Any, body: dict[str, Any]) -> tuple[int, Any]:  # pragma: no cover
         raise NotImplementedError
