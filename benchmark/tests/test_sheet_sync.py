@@ -1168,6 +1168,10 @@ class SetupPieces(Base):
         (dl / "notes.txt").write_text("x")
         since = time.time() - 60
         self.assertIsNone(sheet_sync.find_new_key(dl, since))
+        mid = dl / "project-122.json"                                           # an earlier download of this session: the newest one wins
+        mid.write_text(self.key.read_text().replace("bench@", "mid@"))
+        os.utime(mid, (time.time() - 30, time.time() - 30))
+        self.assertEqual(sheet_sync.find_new_key(dl, since), (mid, "mid@fake-project.iam.gserviceaccount.com"))
         new = dl / "project-123.json"
         new.write_text(self.key.read_text())
         self.assertEqual(sheet_sync.find_new_key(dl, since), (new, "bench@fake-project.iam.gserviceaccount.com"))
