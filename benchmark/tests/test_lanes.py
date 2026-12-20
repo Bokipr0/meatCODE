@@ -261,11 +261,7 @@ class Stopping(unittest.TestCase):
     def test_the_spend_cap_stops_new_answers_but_keeps_the_finished_ones(self):
         budget = lanes.Budget(0.5)
         seen = []
-
-        def deliver(out):
-            seen.append(out)
-            budget.add(out.record.cost_usd["total"])
-        summary = lanes.run_lanes(lanes.split(make_plan()), execute=lambda t: (time.sleep(0.002), ok(0.1))[1], deliver=deliver, budget=budget)
+        summary = lanes.run_lanes(lanes.split(make_plan()), execute=lambda t: (time.sleep(0.002), ok(0.1))[1], deliver=seen.append, budget=budget)
         self.assertTrue(summary["budget_stopped"])
         self.assertGreaterEqual(budget.spent, 0.5)
         self.assertLessEqual(budget.spent, 0.5 + 0.1 * 6 + 1e-9)               # at most one answer per lane was in flight

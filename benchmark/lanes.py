@@ -118,10 +118,17 @@ def _failed(rec: Any) -> bool:
     return getattr(rec, "status", None) == "failed"
 
 
+def _cost(rec: Any) -> float:
+    try:
+        return float((getattr(rec, "cost_usd", None) or {}).get("total") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def run_lanes(lanes: dict[str, list[Task]], *, execute: Callable[[Task], Any], deliver: Callable[[Outcome], None],
               max_parallel: Optional[int] = None, budget: Optional[Budget] = None, breaker: int = DEFAULT_BREAKER,
               retry_passes: int = 1, retry_lane: Callable[[str], bool] = lambda lane: lane != ORACLE_LANE,
-              is_failed: Callable[[Any], bool] = _failed, cooldown_s: float = DEFAULT_COOLDOWN_S,
+              is_failed: Callable[[Any], bool] = _failed, cost_of: Callable[[Any], float] = _cost, cooldown_s: float = DEFAULT_COOLDOWN_S,
               sleep: Callable[[float], None] = time.sleep, scrub: Callable[[str], str] = lambda s: s,
               notice: Callable[[str], None] = lambda s: sys.stderr.write(s + "\n")) -> dict[str, Any]:
     """Run every lane on its own thread. `execute(task)` runs on a lane thread; `deliver(outcome)` runs on THIS thread only.
@@ -140,6 +147,8 @@ def run_lanes(lanes: dict[str, list[Task]], *, execute: Callable[[Task], Any], d
             rec, err = execute(task), None
         except Exception as exc:                          # an adapter bug is a finding, never a crash of the other lanes
             rec, err = None, scrub("%s: %s" % (type(exc).__name__, str(exc)[:200]))
+        if budget is not None and rec is not None:
+            budget.add(cost_of(rec))                      # counted the moment the answer ends, not when the writer gets to it
         return Outcome(lane, task, rec, err, started, round(time.monotonic() - t0, 3), pass_no)
 
     def worker(lane: str, tasks: list[Task]) -> None:
