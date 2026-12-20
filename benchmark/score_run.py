@@ -36,7 +36,7 @@ from .answer_store import latest_rows, read_jsonl      # the one reader of the a
 from .fakes import FakeDeepInfraServer, schema_reply
 
 DEFAULT_RULES = ("reading_line", "paraphrase_only")      # D38: the shared prompt states both
-DEFAULT_MAX_COST = 12.0                                  # USD; a judge run is about 3 USD by the 20 Dec price, so this is a stop for a runaway
+DEFAULT_MAX_COST = 18.0                                  # USD; D51: three passes on 195 answers is about 13.3 USD at the measured figures, so this is a stop for a runaway
 CLASS_TYPES = {"answerable": "AP", "trap": "TRAP"}
 
 
@@ -81,7 +81,8 @@ def inputs_for(rec: dict[str, Any], question: dict[str, Any], qtype: str, person
 
 
 def judge_cost(records: Iterable[Any]) -> float:
-    return round(sum(float(r.reported_cost_usd or r.cost_usd or 0.0) for r in records), 6)
+    """What the records cost, the discarded first attempt of a re-ask included (D51: it was paid for)."""
+    return round(sum(r.spent_usd() for r in records), 6)
 
 
 def load_all_references(ref_dir: Path, questions: dict[str, dict[str, Any]], persona: str, must_not_path: Optional[Path]
@@ -111,7 +112,8 @@ def score_one(judge: judge_mod.Judge, rec: dict[str, Any], inp: recipes.AnswerIn
         return {**base, "error": "%s: %s" % (type(exc).__name__, str(exc)[:200])}, []
     records = [j for r in res.results for j in r.judge_records]
     return ({**base, "scores": res.scores, "unscorable": res.unscorable, "recipe_status": {r.param: r.status for r in res.results},
-             "notes": res.notes, "checks": res.checks, "judge_cost_usd": judge_cost(records)}, [j.to_json() for j in records])
+             "notes": res.notes, "checks": res.checks, "graded_scores": res.graded, "flags": res.flags,
+             "judge_cost_usd": judge_cost(records)}, [j.to_json() for j in records])
 
 
 def score_group(judge: judge_mod.Judge, qid: str, cell: str, question: str, texts: list[str], run_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -120,7 +122,7 @@ def score_group(judge: judge_mod.Judge, qid: str, cell: str, question: str, text
         res = recipes.score_consistency(judge, question, texts, run_id=run_id, trace_id="%s|%s" % (cell, qid))
     except Exception as exc:
         return {**base, "status": "error", "reason": "%s: %s" % (type(exc).__name__, str(exc)[:200])}, []
-    return ({**base, "status": res.status, "score": res.score, "reason": res.reason, "note": res.note, "agreement": res.agreement,
+    return ({**base, "status": res.status, "score": res.score, "reason": res.reason, "note": res.note, "agreement": res.agreement, "flags": res.flags,
              "judge_cost_usd": judge_cost(res.judge_records)}, [j.to_json() for j in res.judge_records])
 
 
@@ -163,8 +165,60 @@ def build_rows(score_rows: list[dict[str, Any]], consistency_rows: list[dict[str
         scores = dict(r["scores"])
         if (r["cell"], r["question_id"]) in st_s6:
             scores["ST-S6"] = st_s6[(r["cell"], r["question_id"])]
-        rows.append({"cell": r["cell"], "question_id": r["question_id"], "repetition": r["repetition"], "scores": scores, "checks": r.get("checks")})
+        rows.append({"cell": r["cell"], "question_id": r["question_id"], "repetition": r["repetition"], "scores": scores, "checks": r.get("checks"),
+                     "graded_scores": r.get("graded_scores") or {}, "flags": r.get("flags") or {}})
     return rows
+
+
+FLAG_NAMES = ("single_pass", "two_pass", "retried", "quote_not_found", "schema_problem", "flipped_between_passes", "truncated", "passes_far_apart")
+
+
+def _percentile(values: list[float], q: float) -> Optional[float]:
+    if not values:
+        return None
+    ordered = sorted(values)
+    return round(ordered[min(len(ordered) - 1, int(math.ceil(q * len(ordered))) - 1)], 2)
+
+
+def flag_counts(score_rows: list[dict[str, Any]], consistency_rows: Optional[list[dict[str, Any]]] = None) -> dict[str, dict[str, Any]]:
+    """D51: per cell, how many recipe scores carry each mark (and, for `quote_not_found`, the mean share). Marks only: nothing here changes a score."""
+    latest = {r["trace_id"]: r for r in score_rows if r.get("trace_id") and "error" not in r}
+    out: dict[str, dict[str, Any]] = {}
+    units = [(r["cell"], r.get("flags") or {}, len(r.get("recipe_status") or {})) for r in latest.values()]
+    units += [(r["cell"], r.get("flags") or {}, 1) for r in (consistency_rows or []) if r.get("status") == "scored"]
+    for cell, flags, n_recipes in units:
+        c = out.setdefault(str(cell), {"recipe_scores": 0, "marked": 0, **{k: 0 for k in FLAG_NAMES}, "quote_not_found_mean_share": None, "_shares": []})
+        c["recipe_scores"] += n_recipes
+        for k in FLAG_NAMES:
+            if flags.get(k):
+                c[k] += 1
+        if flags.get("quote_not_found"):
+            c["_shares"].append(float(flags["quote_not_found"]))
+    for cell, c in out.items():
+        shares = c.pop("_shares")
+        c["quote_not_found_mean_share"] = round(sum(shares) / len(shares), 3) if shares else None
+        c["marked"] = sum(c[k] for k in FLAG_NAMES)
+    return dict(sorted(out.items()))
+
+
+def host_stats(judge_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """D51 item 7: how the judge host behaved in this run: seconds a call took, how often it answered 429, which model name it sent back, and
+    how much of the prompt it read from its cache (None where the usage block did not say)."""
+    lat = [float(j.get("latency_s") or 0.0) for j in judge_rows if j.get("latency_s")]
+    prompt = sum(int((j.get("usage") or {}).get("prompt_tokens") or 0) for j in judge_rows)
+    reported = [j for j in judge_rows if ((j.get("usage") or {}).get("prompt_tokens_details") or {}).get("cached_tokens") is not None]
+    cached = sum(int(((j.get("usage") or {}).get("prompt_tokens_details") or {}).get("cached_tokens") or 0) for j in reported)
+    models: dict[str, int] = {}
+    for j in judge_rows:
+        models[str(j.get("model_returned") or "")] = models.get(str(j.get("model_returned") or ""), 0) + 1
+    asked = sum(1 for _ in judge_rows) + sum(1 for j in judge_rows if j.get("first_attempt"))
+    n429 = sum(1 for j in judge_rows for e in (j.get("errors") or []) if "429" in str(e))
+    return {"requests_made": asked, "latency_s_mean": round(sum(lat) / len(lat), 2) if lat else None, "latency_s_median": _percentile(lat, 0.5),
+            "latency_s_p95": _percentile(lat, 0.95), "latency_s_max": round(max(lat), 2) if lat else None, "http_429": n429,
+            "share_429": round(n429 / asked, 4) if asked else None, "model_returned": dict(sorted(models.items())),
+            "cached_prompt_tokens": cached if reported else None, "prompt_tokens": prompt,
+            "cached_share": round(cached / prompt, 3) if reported and prompt else None,
+            "usage_blocks_with_cached_count": len(reported)}
 
 
 def run_stats(score_rows: list[dict[str, Any]], consistency_rows: list[dict[str, Any]], judge_rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -177,15 +231,20 @@ def run_stats(score_rows: list[dict[str, Any]], consistency_rows: list[dict[str,
         failed += sum(1 for s in (r.get("recipe_status") or {}).values() if s == "failed")
     flips = 0
     for r in latest.values():
-        for agr in ((r.get("checks") or {}).get("two_pass_agreement") or {}).values():
+        checks = r.get("checks") or {}
+        for agr in {**(checks.get("two_pass_agreement") or {}), **(checks.get("pass_agreement") or {})}.values():     # records of the two-pass days too
             flips += len((agr or {}).get("flipped") or [])
+    retried = sum(1 for j in judge_rows if j.get("first_attempt"))
+    cost = sum(float(j.get("reported_cost_usd") or j.get("cost_usd") or 0.0)
+               + float((j.get("first_attempt") or {}).get("reported_cost_usd") or (j.get("first_attempt") or {}).get("cost_usd") or 0.0) for j in judge_rows)
     return {"answers_scored": sum(1 for r in latest.values() if "error" not in r), "answers_with_error": sum(1 for r in latest.values() if "error" in r),
             "recipes_failed": failed, "unscorable_by_parameter": dict(sorted(unscorable.items())),
             "consistency_groups": {s: sum(1 for r in consistency_rows if r.get("status") == s) for s in {r.get("status") for r in consistency_rows}},
-            "judge_calls": len(judge_rows), "judge_calls_not_ok": sum(1 for j in judge_rows if j.get("status") != "ok"),
+            "judge_calls": len(judge_rows), "judge_asks": len(judge_rows) + retried, "judge_calls_re_asked": retried,
+            "judge_calls_not_ok": sum(1 for j in judge_rows if j.get("status") != "ok"),
             "quote_problems": sum(len(j.get("quote_problems") or []) for j in judge_rows),
             "schema_problems": sum(len(j.get("schema_problems") or []) for j in judge_rows), "flipped_verdicts_between_passes": flips,
-            "judge_cost_usd": round(sum(float(j.get("reported_cost_usd") or j.get("cost_usd") or 0.0) for j in judge_rows), 4)}
+            "flags_by_cell": flag_counts(score_rows, consistency_rows), "judge_host": host_stats(judge_rows), "judge_cost_usd": round(cost, 4)}
 
 
 def print_summary(result: dict[str, Any], stats: dict[str, Any], skipped: dict[str, int], *, dry: bool) -> None:
