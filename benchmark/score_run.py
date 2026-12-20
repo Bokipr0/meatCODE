@@ -1,0 +1,328 @@
+# Last updated: 2026-12-20 10:50 UTC · Claude (Sonnet 5.5, advisory) · NEW: the score-run, one command from a run's answers.jsonl through the recipes (judge worker pool, judge.jsonl, scores.jsonl, ST-S6 per question and cell) to the Test 1 / Test 2 report of scoring.summarise
+"""Score a whole run: every answer through the recipes, every (question, cell) through ST-S6, then the index of every cell.
+
+    python3 -m benchmark.score_run --answers data/benchmark/runs/<run> --questions <private questions file> --weights <private weights json> \\
+        [--system-file <persona>] [--banned-labels <file>] [--types-file <json>] [--workers 4] [--max-cost 12] [--live --confirm-spend]
+
+Dry (no --live): a fake judge that returns an empty-but-valid reply for any schema, so the plumbing runs end to end; the numbers mean nothing.
+Live: the pinned DeepInfra judge (key from the environment) through a pool of worker threads; the pool stops taking new work when the spend
+reaches --max-cost (in-flight answers finish). Files in the output folder (default <run>/scoring/, private, git-ignored):
+  judge.jsonl        every judge call (status, usage, cost, verdicts, quote and schema problems), appended as answers finish
+  scores.jsonl       one line per answer: the scores, what was unscorable and why, the judge's notes (never scored), the checks, the cost
+  consistency.jsonl  one line per (question, cell): ST-S6 over the repetitions
+  results.json       the report: per cell Test 1 and Test 2 index with a seeded interval, the per-parameter table, ranks, the checks, the cost
+  raw/               the judge's request and reply of every call
+A re-run in the same folder scores only what is not done (an answer with a failed recipe is tried again). Only answers with status ok are
+scored; truncated and failed answers are listed, not scored (6C.7: an infrastructure failure is not a quality result). There is NO gate
+(D35): the judge's checks are numbers beside the scores and never change them.
+
+Question types come from the questions file (a `types` list [primary, secondary] per row, else its `class`: answerable -> AP, trap -> TRAP), or
+from --types-file {question_id: [primary, secondary]}. Prompt rules default to the two the shared prompt states (D38); references default to none
+(a keyless run: only the parameters that need no reference are in the index).
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import sys
+import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from pathlib import Path
+from typing import Any, Callable, Iterable, Optional
+
+from . import judge as judge_mod, recipes, scoring
+from .fakes import FakeDeepInfraServer, schema_reply
+
+DEFAULT_RULES = ("reading_line", "paraphrase_only")      # D38: the shared prompt states both
+DEFAULT_MAX_COST = 12.0                                  # USD; a judge run is about 3 USD by the 20 Dec price, so this is a stop for a runaway
+CLASS_TYPES = {"answerable": "AP", "trap": "TRAP"}
+
+
+# ------------------------------------------------------------------------------------------------------------------------ inputs
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+    return rows
+
+
+def load_types(questions: dict[str, dict[str, Any]], types_file: Optional[Path] = None) -> dict[str, tuple[str, Optional[str]]]:
+    override = json.loads(types_file.read_text(encoding="utf-8")) if types_file else {}
+    out: dict[str, tuple[str, Optional[str]]] = {}
+    for qid, row in questions.items():
+        given = override.get(qid) or row.get("types")
+        if given:
+            out[qid] = (str(given[0]), str(given[1]) if len(given) > 1 and given[1] else None)
+        else:
+            out[qid] = (CLASS_TYPES.get(str(row.get("class", "answerable")).lower(), "AP"), None)
+    return out
+
+
+def source_views(rec: dict[str, Any]) -> tuple[recipes.SourceView, ...]:
+    """The sources of an answer as the recipes see them. A MeatCODE answer cites its own source ids ([101]); a model's sources are numbered
+    1.. in the order the vendor returned them. No source text is shown (no page fetcher yet), so the recipes that need it are unscorable."""
+    ids = (rec.get("settings") or {}).get("source_ids_in_order")
+    rows = rec.get("sources") or []
+    use = ids if isinstance(ids, list) and len(ids) == len(rows) else [i + 1 for i in range(len(rows))]
+    return tuple(recipes.SourceView(str(use[i]), str(s.get("url") or ""), str(s.get("title") or "")) for i, s in enumerate(rows))
+
+
+def inputs_for(rec: dict[str, Any], question: dict[str, Any], qtype: str, persona: str, banned: tuple[str, ...]) -> recipes.AnswerInputs:
+    return recipes.AnswerInputs(question=str(question["text"]), answer=str(rec.get("answer_text") or ""), qtype=qtype, sources=source_views(rec),
+                                persona=persona, banned_labels=banned, trace_id=str(rec.get("trace_id") or ""))
+
+
+def judge_cost(records: Iterable[Any]) -> float:
+    return round(sum(float(r.reported_cost_usd or r.cost_usd or 0.0) for r in records), 6)
+
+
+# ------------------------------------------------------------------------------------------------------------------------ one unit
+def score_one(judge: judge_mod.Judge, rec: dict[str, Any], inp: recipes.AnswerInputs, qtype: str, run_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """-> (the scores.jsonl row, the judge.jsonl rows). An exception inside a recipe becomes an `error` row, never a crash of the pool."""
+    base = {"run_id": run_id, "trace_id": rec.get("trace_id"), "cell": rec.get("cell_id"), "question_id": rec.get("question_id"),
+            "repetition": rec.get("repetition", 1), "qtype": qtype}
+    try:
+        res = recipes.score_answer(judge, inp, run_id=run_id)
+    except Exception as exc:
+        return {**base, "error": "%s: %s" % (type(exc).__name__, str(exc)[:200])}, []
+    records = [j for r in res.results for j in r.judge_records]
+    return ({**base, "scores": res.scores, "unscorable": res.unscorable, "recipe_status": {r.param: r.status for r in res.results},
+             "notes": res.notes, "checks": res.checks, "judge_cost_usd": judge_cost(records)}, [j.to_json() for j in records])
+
+
+def score_group(judge: judge_mod.Judge, qid: str, cell: str, question: str, texts: list[str], run_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    base = {"run_id": run_id, "cell": cell, "question_id": qid, "n_answers": len(texts)}
+    try:
+        res = recipes.score_consistency(judge, question, texts, run_id=run_id, trace_id="%s|%s" % (cell, qid))
+    except Exception as exc:
+        return {**base, "status": "error", "reason": "%s: %s" % (type(exc).__name__, str(exc)[:200])}, []
+    return ({**base, "status": res.status, "score": res.score, "reason": res.reason, "note": res.note, "agreement": res.agreement,
+             "judge_cost_usd": judge_cost(res.judge_records)}, [j.to_json() for j in res.judge_records])
+
+
+# ------------------------------------------------------------------------------------------------------------------------ the pool
+def pool_run(tasks: Iterable[Callable[[], tuple[dict[str, Any], list[dict[str, Any]]]]], workers: int, max_cost: Optional[float],
+             handle: Callable[[dict[str, Any], list[dict[str, Any]]], float]) -> tuple[float, bool]:
+    """Run the tasks on `workers` threads. `handle(row, judge_rows)` runs on the calling thread (the only writer) and returns the cost of
+    that unit. New work is taken only while the spend is under `max_cost`. -> (spend, stopped_by_the_cap)."""
+    spent, stopped, pending, it = 0.0, False, set(), iter(tasks)
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        def fill() -> None:
+            while len(pending) < max(1, workers) * 2 and not stopped:
+                try:
+                    pending.add(pool.submit(next(it)))
+                except StopIteration:
+                    return
+        fill()
+        while pending:
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for fut in done:
+                pending.discard(fut)
+                spent += handle(*fut.result())
+            if max_cost is not None and spent >= max_cost:
+                stopped = True
+            fill()
+    return round(spent, 6), stopped
+
+
+# ------------------------------------------------------------------------------------------------------------------------ the summary
+def build_rows(score_rows: list[dict[str, Any]], consistency_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows scoring.summarise reads: the scored answers (the last line of an answer wins), each with its ST-S6 value when the
+    (question, cell) group has one."""
+    st_s6 = {(r["cell"], r["question_id"]): r["score"] for r in consistency_rows if r.get("status") == "scored" and r.get("score") is not None}
+    latest: dict[str, dict[str, Any]] = {}
+    for r in score_rows:
+        if "error" not in r and r.get("trace_id"):
+            latest[r["trace_id"]] = r
+    rows = []
+    for r in latest.values():
+        scores = dict(r["scores"])
+        if (r["cell"], r["question_id"]) in st_s6:
+            scores["ST-S6"] = st_s6[(r["cell"], r["question_id"])]
+        rows.append({"cell": r["cell"], "question_id": r["question_id"], "repetition": r["repetition"], "scores": scores, "checks": r.get("checks")})
+    return rows
+
+
+def run_stats(score_rows: list[dict[str, Any]], consistency_rows: list[dict[str, Any]], judge_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    latest = {r["trace_id"]: r for r in score_rows if r.get("trace_id")}
+    unscorable: dict[str, int] = {}
+    failed = 0
+    for r in latest.values():
+        for param, why in (r.get("unscorable") or {}).items():
+            unscorable[param] = unscorable.get(param, 0) + 1
+        failed += sum(1 for s in (r.get("recipe_status") or {}).values() if s == "failed")
+    flips = 0
+    for r in latest.values():
+        for agr in ((r.get("checks") or {}).get("two_pass_agreement") or {}).values():
+            flips += len((agr or {}).get("flipped") or [])
+    return {"answers_scored": sum(1 for r in latest.values() if "error" not in r), "answers_with_error": sum(1 for r in latest.values() if "error" in r),
+            "recipes_failed": failed, "unscorable_by_parameter": dict(sorted(unscorable.items())),
+            "consistency_groups": {s: sum(1 for r in consistency_rows if r.get("status") == s) for s in {r.get("status") for r in consistency_rows}},
+            "judge_calls": len(judge_rows), "judge_calls_not_ok": sum(1 for j in judge_rows if j.get("status") != "ok"),
+            "quote_problems": sum(len(j.get("quote_problems") or []) for j in judge_rows),
+            "schema_problems": sum(len(j.get("schema_problems") or []) for j in judge_rows), "flipped_verdicts_between_passes": flips,
+            "judge_cost_usd": round(sum(float(j.get("reported_cost_usd") or j.get("cost_usd") or 0.0) for j in judge_rows), 4)}
+
+
+def print_summary(result: dict[str, Any], stats: dict[str, Any], skipped: dict[str, int], *, dry: bool) -> None:
+    print("\n%-40s %7s %-26s %-26s %5s %5s %8s" % ("cell", "answers", "Test 1 (equal weights)", "Test 2 (Daniel's weights)", "rank1", "rank2", "missing"))
+    fmt = lambda t: ("%.1f [%.1f, %.1f]" % (t["index"], *t["interval_95"]) if t.get("interval_95") else "%.1f" % t["index"]) if t.get("index") is not None else "-"   # noqa: E731
+    for cell, c in result["cells"].items():
+        print("%-40s %7d %-26s %-26s %5s %5s %8d" % (cell, c["answers"], fmt(c["test1"]), fmt(c["test2"]), result["ranks"]["test1"].get(cell, "-"),
+                                                      result["ranks"]["test2"].get(cell, "-"), c["answers_with_missing_scores"]))
+    if result["rank_changes_test1_to_test2"]:
+        print("rank changes Test 1 -> Test 2: %s" % json.dumps(result["rank_changes_test1_to_test2"]))
+    print("\njudge: %d calls, %d not ok, %d quote problem(s), %d schema problem(s), %d flipped verdict(s) between passes, $%.2f%s" % (
+        stats["judge_calls"], stats["judge_calls_not_ok"], stats["quote_problems"], stats["schema_problems"], stats["flipped_verdicts_between_passes"],
+        stats["judge_cost_usd"], " (DRY RUN: synthetic)" if dry else ""))
+    print("answers scored %d (error %d, recipe calls failed %d) · skipped by status %s · unscorable now %s" % (
+        stats["answers_scored"], stats["answers_with_error"], stats["recipes_failed"], json.dumps(skipped) if skipped else "none",
+        json.dumps(stats["unscorable_by_parameter"]) or "none"))
+    print(result["gate"])
+
+
+# ------------------------------------------------------------------------------------------------------------------------ main
+def main(argv: Optional[list[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--answers", required=True, help="a run folder (with answers.jsonl) or an answers.jsonl file")
+    ap.add_argument("--questions", required=True, help="private JSONL of {id, text, class or types}")
+    ap.add_argument("--weights", help="private weights JSON; without it the answers are scored but no index is computed")
+    ap.add_argument("--types-file", help="JSON {question_id: [primary, secondary]}")
+    ap.add_argument("--system-file", help="persona prompt text file (private); some recipes grade the answer against it")
+    ap.add_argument("--banned-labels", help="private text file, one banned label per line")
+    ap.add_argument("--rules", default=",".join(DEFAULT_RULES), help="prompt rules that were really in the prompt (default: the two of the shared prompt, D38)")
+    ap.add_argument("--references", default="none", help="kinds of reference that exist: none | a comma list (default none: a keyless run)")
+    ap.add_argument("--out", help="output folder (default <run>/scoring)")
+    ap.add_argument("--run-id", help="default: the run id found in the answers")
+    ap.add_argument("--only-cells", help="comma list of cell ids to score")
+    ap.add_argument("--limit", type=int, help="score at most this many answers (a trial)")
+    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--max-cost", type=float, default=None, help="USD; stop taking new answers when the judge spend reaches it (live default %s)" % DEFAULT_MAX_COST)
+    ap.add_argument("--bootstrap", type=int, default=scoring.BOOTSTRAP_DEFAULT)
+    ap.add_argument("--live", action="store_true", help="call DeepInfra for real (costs money)")
+    ap.add_argument("--confirm-spend", action="store_true", help="required together with --live")
+    args = ap.parse_args(argv)
+
+    if args.live and not args.confirm_spend:
+        sys.stderr.write("Refusing to call DeepInfra without --confirm-spend.\n")
+        return 2
+    if not 1 <= args.workers <= 16:
+        sys.stderr.write("--workers must be 1 to 16.\n")
+        return 2
+    src = Path(args.answers)
+    answers_path = src / "answers.jsonl" if src.is_dir() else src
+    out_dir = Path(args.out) if args.out else answers_path.parent / "scoring"
+    try:
+        questions = {str(r["id"]): r for r in read_jsonl(Path(args.questions))}
+        types = load_types(questions, Path(args.types_file) if args.types_file else None)
+        table = scoring.load_weights(args.weights) if args.weights else None
+        persona = Path(args.system_file).read_text(encoding="utf-8") if args.system_file else ""
+        banned = tuple(l.strip() for l in Path(args.banned_labels).read_text(encoding="utf-8").splitlines() if l.strip()) if args.banned_labels else ()
+        answers = read_jsonl(answers_path)
+        if not answers:
+            raise ValueError("no answers found in %s" % answers_path)
+        run_id = args.run_id or str(answers[0].get("run_id") or "run")
+        rules = [s for s in args.rules.split(",") if s.strip()]
+        references = [] if args.references.strip().lower() == "none" else [s.strip() for s in args.references.split(",") if s.strip()]
+    except (OSError, ValueError, KeyError, scoring.ScoringError) as exc:
+        sys.stderr.write("STOPPED: %s\n" % exc)
+        return 2
+
+    keep = {c.strip() for c in args.only_cells.split(",")} if args.only_cells else None
+    latest: dict[str, dict[str, Any]] = {}
+    for rec in answers:                                           # a re-run of an answer: the last line wins
+        if rec.get("trace_id") and (keep is None or rec.get("cell_id") in keep):
+            latest[rec["trace_id"]] = rec
+    skipped: dict[str, int] = {}
+    todo_all = []
+    for rec in latest.values():
+        if rec.get("status") != "ok" or not str(rec.get("answer_text") or "").strip():
+            skipped[str(rec.get("status"))] = skipped.get(str(rec.get("status")), 0) + 1
+        elif str(rec.get("question_id")) not in questions:
+            sys.stderr.write("STOPPED: an answer is for question %r, which the questions file does not have.\n" % rec.get("question_id"))
+            return 2
+        else:
+            todo_all.append(rec)
+    todo_all.sort(key=lambda r: (str(r.get("question_id")), str(r.get("cell_id")), int(r.get("repetition") or 1)))
+
+    scores_path, cons_path, judge_path = out_dir / "scores.jsonl", out_dir / "consistency.jsonl", out_dir / "judge.jsonl"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    done = {r["trace_id"] for r in read_jsonl(scores_path) if "error" not in r and "failed" not in (r.get("recipe_status") or {}).values()}
+    todo = [r for r in todo_all if r["trace_id"] not in done]
+    if args.limit is not None:
+        todo = todo[: max(0, args.limit)]
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for rec in todo_all:
+        groups.setdefault((str(rec["cell_id"]), str(rec["question_id"])), []).append(rec)
+    cons_done = {(r["cell"], r["question_id"]) for r in read_jsonl(cons_path) if r.get("status") in ("scored", "unscorable")}
+    group_todo = [(k, v) for k, v in sorted(groups.items()) if k not in cons_done and args.limit is None]
+    max_cost = args.max_cost if args.max_cost is not None else (DEFAULT_MAX_COST if args.live else None)
+    print("%s · run %s · %d answer(s) to score (%d already done), %d consistency group(s), %d skipped by status · %d worker(s) · cap %s · out %s" % (
+        "LIVE" if args.live else "DRY RUN (fake judge)", run_id, len(todo), len(todo_all) - len([r for r in todo_all if r["trace_id"] not in done]),
+        len(group_todo), sum(skipped.values()), args.workers, "$%.2f" % max_cost if max_cost is not None else "none", out_dir))
+
+    with contextlib.ExitStack() as stack:
+        cfg = judge_mod.JudgeConfig().validate()
+        try:
+            if args.live:
+                client, sleep = judge_mod.DeepInfraClient(judge_mod.api_key_from_env()), time.sleep
+                if judge_mod.catalog_entry(client, cfg.model) is None:
+                    sys.stderr.write("STOPPED: %s is not in DeepInfra's model list any more.\n" % cfg.model)
+                    return 2
+            else:
+                fake = stack.enter_context(FakeDeepInfraServer(reply=schema_reply))
+                client, sleep = judge_mod.DeepInfraClient(fake.key, fake.url), (lambda s: None)
+        except judge_mod.JudgeError as exc:
+            sys.stderr.write("STOPPED: %s\n" % exc)
+            return 2
+        judge = judge_mod.Judge(client, cfg, out_dir / "raw", sleep=sleep)
+
+        def writer(path: Path) -> Callable[[dict[str, Any], list[dict[str, Any]]], float]:
+            def handle(row: dict[str, Any], judge_rows: list[dict[str, Any]]) -> float:
+                with path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+                with judge_path.open("a", encoding="utf-8") as fh:
+                    for j in judge_rows:
+                        fh.write(json.dumps(j, ensure_ascii=False, default=str) + "\n")
+                return float(row.get("judge_cost_usd") or 0.0)
+            return handle
+
+        tasks = [(lambda rec=rec: score_one(judge, rec, inputs_for(rec, questions[str(rec["question_id"])], types[str(rec["question_id"])][0], persona, banned),
+                                            types[str(rec["question_id"])][0], run_id)) for rec in todo]
+        spent, stopped = pool_run(tasks, args.workers, max_cost, writer(scores_path))
+        if not stopped and group_todo:
+            gtasks = [(lambda k=k, v=v: score_group(judge, k[1], k[0], str(questions[k[1]]["text"]),
+                                                    [str(r["answer_text"]) for r in sorted(v, key=lambda r: int(r.get("repetition") or 1))], run_id))
+                      for k, v in group_todo]
+            more, stopped = pool_run(gtasks, args.workers, None if max_cost is None else max(0.0, max_cost - spent), writer(cons_path))
+            spent += more
+    if stopped:
+        print("STOPPED at the spend cap ($%.2f): run the same command again to continue with what is left." % spent)
+
+    score_rows, cons_rows, judge_rows = read_jsonl(scores_path), read_jsonl(cons_path), read_jsonl(judge_path)
+    stats = run_stats(score_rows, cons_rows, judge_rows)
+    result: dict[str, Any] = {}
+    rows = build_rows(score_rows, cons_rows)
+    if table is not None and rows:
+        try:
+            result = scoring.summarise(rows, table, types, rules=rules, references=references, run_id=run_id, bootstrap=args.bootstrap)
+        except scoring.ScoringError as exc:
+            sys.stderr.write("STOPPED before the summary: %s\n" % exc)
+            return 2
+        print_summary(result, stats, skipped, dry=not args.live)
+    else:
+        print("scored %d answer(s)%s; no index computed (give --weights)" % (stats["answers_scored"], "" if table is None else " (no scored answers)"))
+    (out_dir / "results.json").write_text(json.dumps({"run_id": run_id, "mode": "live" if args.live else "dry", "summary": result, "stats": stats,
+                                                      "skipped_by_status": skipped, "stopped_by_cap": stopped, "judge_spend_usd_this_call": spent,
+                                                      "rules": rules, "references": references}, indent=1, default=str), encoding="utf-8")
+    return 1 if stopped else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
