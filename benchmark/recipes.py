@@ -305,6 +305,22 @@ class Recipe:
             return self.empty_by_type[0] if inp.answerable else self.empty_by_type[1]
         return self.empty
 
+    def graded_of(self, parsed: dict[str, Any], inp: AnswerInputs) -> Optional[float]:
+        """D51, for the comparison view: a pass/fail recipe whose units are judged yes or no gets 100 x the share of units that passed, beside the
+        100 or 0 of `to_score`. None for every other recipe, for one whose judge only lists defects (ST-B5, QN-B3: there is no unit that passed)
+        and for one with no unit; the view then keeps the recipe's own score. A shown unit the judge did not return counts as not passed."""
+        if self.shape != "passfail" or "yes" not in self.verdicts:
+            return None
+        seen: dict[str, dict[str, Any]] = {}
+        for it in parsed.get("items", []):
+            seen.setdefault(str(it.get("id")), it)
+        if self.found_for(inp):
+            total, passed = len(seen), sum(1 for it in seen.values() if it.get("verdict") == "yes")
+        else:
+            shown = [i for i, _ in self.items(inp)]
+            total, passed = len(shown), sum(1 for i in shown if seen.get(i, {}).get("verdict") == "yes")
+        return 100.0 * passed / total if total else None
+
     def proof(self, inp: AnswerInputs) -> str:
         return inp.answer if self.proof_from == "answer" else _sources_block(inp, self.show_sources == "text")
 
@@ -693,30 +709,97 @@ def run_recipe(judge: Judge, recipe: Recipe, inp: AnswerInputs, run_id: str) -> 
         return RecipeResult(recipe.param, "scored" if score is not None else "na", score, "nothing to judge", [score])
     records: list[JudgeRecord] = []
     scores: list[Optional[float]] = []
+    gradeds: list[Optional[float]] = []
+    ok_verdicts: list[dict[str, Any]] = []
     note, units = "", 0
     schema = recipe.schema(inp)
-    for n, order in ((1, "forward"), (2, "reversed")):
-        system, user = recipe.build(inp, order)
+    seed = "%s|%s|%s" % (run_id, inp.trace_id or "answer", recipe.param)         # D51: the shuffle of pass 3 repeats exactly on a rerun
+    for n, order in enumerate(ORDERS, 1):
+        system, user = recipe.build(inp, order, seed)
         rec = judge.call(run_id=run_id, answer_trace_id=inp.trace_id or "answer", recipe=recipe.param, pass_no=n, system=system, user=user,
                          schema=schema, schema_name="verdicts", answer_text=recipe.proof(inp), order=order)
         records.append(rec)
         if rec.status == "ok" and rec.verdicts is not None:
             score, units = recipe.to_score(rec.verdicts, inp)
             scores.append(score)
+            gradeds.append(recipe.graded_of(rec.verdicts, inp))
+            ok_verdicts.append(rec.verdicts)
             note = note or str(rec.verdicts.get("note") or "").strip()
-    agree = None
-    if len(records) == 2 and all(r.status == "ok" and r.verdicts for r in records):
-        a = {str(i.get("id")): i.get("verdict") for i in records[0].verdicts.get("items", [])}      # type: ignore[union-attr]
-        b = {str(i.get("id")): i.get("verdict") for i in records[1].verdicts.get("items", [])}      # type: ignore[union-attr]
-        both = [k for k in a if k in b]
-        agree = {"units_both": len(both), "verdicts_changed": [k for k in both if a[k] != b[k]],
-                 "units_in_one_pass_only": sorted(set(a) ^ set(b)), "score_difference": (None if len(scores) < 2 or None in scores else round(abs(scores[0] - scores[1]), 3))}   # type: ignore[operator]
+    agree = pass_agreement(recipe, ok_verdicts, inp, scores)
     if not scores:
-        return RecipeResult(recipe.param, "failed", None, "no usable judge reply in either pass", [], note, 0, records, None)
-    final = _mean(scores)
+        flags = recipe_flags(records, scores, agree)
+        return RecipeResult(recipe.param, "failed", None, "no usable judge reply in any of the %d passes" % len(ORDERS), [], note, 0, records, None, None, flags)
+    final = _mean(scores)                                                          # the mean of the passes that came back ok (D51)
     status = "scored" if final is not None else "na"
     reason = "" if final is not None else "no unit to score and the rule says N/A"
-    return RecipeResult(recipe.param, status, final, reason, scores, note, units, records, agree)
+    graded = _mean([g for g in gradeds if g is not None]) if final is not None else None
+    return RecipeResult(recipe.param, status, final, reason, scores, note, units, records, agree, graded, recipe_flags(records, scores, agree))
+
+
+def pass_agreement(recipe: Recipe, ok_verdicts: list[dict[str, Any]], inp: AnswerInputs, scores: Sequence[Optional[float]]) -> Optional[dict[str, Any]]:
+    """The agreement of the ok passes (D51; None with fewer than two). Where the items were SHOWN (listed, checklist) the verdicts are compared item by
+    item. Where the judge FOUND the units, each pass names its own, so a unit is matched across passes by the sentence it quotes (or, without a
+    quote, by its words): the figures are then the share of the units found in every pass, how many units each pass found, and the verdict
+    agreement over the units found in all of them."""
+    if len(ok_verdicts) < 2:
+        return None
+    real = [x for x in scores if x is not None]
+    spread = round(max(real) - min(real), 3) if len(real) > 1 else None
+    if recipe.shape in ("code",):
+        return None
+    if recipe.found_for(inp) and recipe.shape != "checklist":
+        passes, counts = [], []
+        for v in ok_verdicts:
+            seen: dict[str, dict[str, Any]] = {}
+            for it in v.get("items", []):
+                key = _claim_key(it)
+                if key:
+                    seen.setdefault(key, {"id": key, "verdict": it.get("verdict")})
+            passes.append({"items": list(seen.values())})
+            counts.append(len(v.get("items", [])))
+        out = agreement_many(passes)
+        union = len(set().union(*({i["id"] for i in p["items"]} for p in passes)))
+        out.update({"found": True, "unit_counts": counts, "share_found_in_all": round(out["units_in_all"] / union, 3) if union else None})
+    else:
+        out = agreement_many(ok_verdicts)
+        out["found"] = False
+    out["score_spread"] = spread
+    return out
+
+
+def _claim_key(item: dict[str, Any]) -> str:
+    from .judge import _norm
+    return _norm(item.get("quote") or "") or _norm(item.get("text") or "") or _norm(item.get("id") or "")
+
+
+def recipe_flags(records: Sequence[JudgeRecord], scores: Sequence[Optional[float]], agree: Optional[dict[str, Any]]) -> dict[str, Any]:
+    """D51: marks on one recipe score. They are returned and counted per cell and NEVER change the score (D35). `single_pass` / `two_pass`: the score is
+    the mean of fewer than three ok passes; `retried`: how many passes needed the second ask; `truncated` / `schema_problem`: passes still cut off or
+    invalid after it; `quote_not_found`: the share of the judged units whose quoted sentence is not in the answer; `flipped_between_passes`: a unit
+    got different verdicts in different passes; `passes_far_apart`: the passes' scores differ by FAR_APART_POINTS or more."""
+    ok = [r for r in records if r.status == "ok" and r.verdicts is not None]
+    flags: dict[str, Any] = {}
+    if len(ok) == 1:
+        flags["single_pass"] = True
+    elif len(ok) == 2:
+        flags["two_pass"] = True
+    retried = sum(1 for r in records if r.first_attempt)
+    if retried:
+        flags["retried"] = retried
+    if any(r.status == "truncated" for r in records):
+        flags["truncated"] = sum(1 for r in records if r.status == "truncated")
+    if any(r.status == "invalid" for r in records):
+        flags["schema_problem"] = sum(1 for r in records if r.status == "invalid")
+    units = sum(len((r.verdicts or {}).get("items", [])) for r in ok)
+    bad = sum(len(r.quote_problems) for r in ok)
+    if bad and units:
+        flags["quote_not_found"] = round(bad / units, 3)
+    if agree and agree.get("flipped"):
+        flags["flipped_between_passes"] = len(agree["flipped"])
+    real = [x for x in scores if x is not None]
+    if len(real) > 1 and max(real) - min(real) >= FAR_APART_POINTS:
+        flags["passes_far_apart"] = round(max(real) - min(real), 1)
+    return flags
 
 
 @dataclass
@@ -726,6 +809,8 @@ class AnswerScores:
     notes: dict[str, str]                         # the judge's note per recipe: stored and shown, never scored
     checks: dict[str, Any]                        # reported beside the scores; never a gate (D35)
     results: list[RecipeResult]
+    graded: dict[str, float] = field(default_factory=dict)          # D51: the graded value of each pass/fail recipe that was scored (its own score where it has no units)
+    flags: dict[str, dict[str, Any]] = field(default_factory=dict)  # D51: marks per recipe (single_pass, retried, ...); never change a score
 
 
 def score_answer(judge: Judge, inp: AnswerInputs, *, run_id: str, params: Optional[Iterable[str]] = None,
@@ -739,10 +824,14 @@ def score_answer(judge: Judge, inp: AnswerInputs, *, run_id: str, params: Option
     unscorable = {r.param: r.reason for r in results if r.status in ("unscorable", "failed")}
     notes = {r.param: r.note for r in results if r.note}
     recs = [rec for r in results for rec in r.judge_records]
-    checks = {"judge_calls": len(recs), "calls_not_ok": sum(1 for rec in recs if rec.status != "ok"),
+    checks = {"judge_calls": len(recs), "judge_asks": len(recs) + sum(1 for rec in recs if rec.first_attempt),
+              "calls_not_ok": sum(1 for rec in recs if rec.status != "ok"),
               "quote_problems": sum(len(rec.quote_problems) for rec in recs), "schema_problems": sum(len(rec.schema_problems) for rec in recs),
-              "two_pass_agreement": {r.param: r.agreement for r in results if r.agreement is not None}}
-    return AnswerScores(scores, unscorable, notes, checks, results)
+              "pass_agreement": {r.param: r.agreement for r in results if r.agreement is not None}}
+    graded = {r.param: (r.graded if r.graded is not None else r.score) for r in results
+              if RECIPES[r.param].shape == "passfail" and r.status == "scored" and r.score is not None}
+    flags = {r.param: r.flags for r in results if r.flags}
+    return AnswerScores(scores, unscorable, notes, checks, results, graded, flags)
 
 
 # ----------------------------------------------------------------------------------------------------- ST-S6, per question and cell
@@ -755,9 +844,9 @@ CONSISTENCY_SCHEMA: dict[str, Any] = {
                   "note": {"type": "string"}}}
 
 
-def consistency_prompt(question: str, answers: Sequence[str], order: str = "forward") -> tuple[str, str]:
+def consistency_prompt(question: str, answers: Sequence[str], order: str = "forward", seed: str = "") -> tuple[str, str]:
     idx = list(range(1, len(answers) + 1))
-    shown = list(reversed(idx)) if order == "reversed" else idx
+    shown = list(reversed(idx)) if order == "reversed" else seeded_shuffle(idx, seed) if order == "shuffled" else idx
     system = (PREAMBLE + "\n\nTASK. Below are %d separate answers to the same question. List the distinct MAIN CONCLUSIONS across them (at most 8), "
               "including the top recommendation if there is one, one item each: 'text' names the conclusion in a few words and 'present_in' "
               "lists the numbers of the answers that state it (a conclusion counts as present when the answer states it, even in other words)."
@@ -782,21 +871,22 @@ def score_consistency(judge: Judge, question: str, answers: Sequence[str], *, ru
     """ST-S6: one score for the repetitions of one question in one cell. Fewer than two answers: unscorable."""
     if len(answers) < 2:
         return RecipeResult("ST-S6", "unscorable", None, "needs at least two repetitions")
-    haystack = "\n".join(answers)
     records, scores, note = [], [], ""
-    for n, order in ((1, "forward"), (2, "reversed")):
-        system, user = consistency_prompt(question, answers, order)
+    seed = "%s|%s|ST-S6" % (run_id, trace_id)                                       # D51: the shuffle of pass 3 repeats exactly on a rerun
+    for n, order in enumerate(ORDERS, 1):
+        system, user = consistency_prompt(question, answers, order, seed)
         rec = judge.call(run_id=run_id, answer_trace_id=trace_id, recipe="ST-S6", pass_no=n, system=system, user=user,
                          schema=CONSISTENCY_SCHEMA, schema_name="verdicts", answer_text=None, order=order)
         records.append(rec)
         if rec.status == "ok" and rec.verdicts is not None:
             scores.append(consistency_score(rec.verdicts, len(answers))[0])
             note = note or str(rec.verdicts.get("note") or "").strip()
+    flags = recipe_flags(records, scores, None)
     if not scores:
-        return RecipeResult("ST-S6", "failed", None, "no usable judge reply in either pass", [], note, 0, records)
-    final = _mean(scores)
+        return RecipeResult("ST-S6", "failed", None, "no usable judge reply in any of the %d passes" % len(ORDERS), [], note, 0, records, None, None, flags)
+    final = _mean(scores)                                                            # the mean of the passes that came back ok
     return RecipeResult("ST-S6", "scored" if final is not None else "na", final, "" if final is not None else "no conclusions listed",
-                        scores, note, 0, records)
+                        scores, note, 0, records, None, None, flags)
 
 
 # ------------------------------------------------------------------------------------------------------------------- command line
