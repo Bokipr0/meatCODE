@@ -6,7 +6,9 @@
 
 What it answers (each line is pass, warn or FAIL; exit 1 if any FAIL; nothing here ever touches a score, D35 is about scores):
   grid        every (question x cell x repetition) of the plan has exactly one answer with status ok (the last line of a re-run wins);
-              a missing, failed or truncated answer is a hole (6C.7: a truncated answer is an infrastructure failure, not a quality result)
+              a missing or failed answer is a hole, and so is a truncated answer that has not had its re-ask yet. D56 (Lior, 20 Dec): a cut-off answer is
+              asked ONCE more at the same cap; if it is cut off again it counts as the answer (scored on its partial text, marked truncated, counted per
+              cell): not a hole, and listed in the `cut off` line
   extras      answers for a cell, question or repetition that is not in the plan
   settings    the answers of one cell were all made with the same settings (effort, caps, tool version ...), and the cells agree where
               D23 says they must (search cap, country)
@@ -85,14 +87,25 @@ def _fmt_keys(keys: list[tuple[str, str, int]], limit: int = 6) -> str:
 
 
 # ------------------------------------------------------------------------------------------------------------------------- checks
-def check_grid(by_key: dict, plan: list[tuple[str, str, int]]) -> list[Check]:
+def check_grid(by_key: dict, plan: list[tuple[str, str, int]], cut_off: frozenset = frozenset()) -> list[Check]:
+    """`cut_off`: trace ids of answers cut off even after their one re-ask (`answer_store.cut_off_for_good`): they count as the answer (D56)."""
     status: dict[tuple[str, str, int], str] = {k: str(by_key[k].get("status")) if k in by_key else "missing" for k in plan}
-    bad = [k for k, s in status.items() if s != "ok"]
+    counted = [k for k, s in status.items() if s == "truncated" and str(by_key[k].get("trace_id")) in cut_off]
+    bad = [k for k, s in status.items() if s != "ok" and k not in counted]
     counts = Counter(status.values())
+    kept = ", of which %d cut off after their re-ask (counted as the answer)" % len(counted) if counted else ""
     out = [check("grid", FAIL if bad else PASS,
-                 ("%d of %d planned answers are not ok (%s): %s" % (len(bad), len(plan), ", ".join("%d %s" % (n, s) for s, n in sorted(counts.items()) if s != "ok"), _fmt_keys(bad)))
-                 if bad else "all %d planned answers are there with status ok" % len(plan),
-                 {"planned": len(plan), "ok": counts.get("ok", 0), "by_status": dict(counts), "not_ok": [list(k) for k in bad]})]
+                 ("%d of %d planned answers are not ok (%s): %s" % (len(bad), len(plan), ", ".join("%d %s" % (n - sum(1 for k in counted if status[k] == s), s)
+                                                                                                    for s, n in sorted(counts.items()) if s != "ok" and n - sum(1 for k in counted if status[k] == s)), _fmt_keys(bad)))
+                 if bad else "all %d planned answers are there (status ok%s)" % (len(plan), kept),
+                 {"planned": len(plan), "ok": counts.get("ok", 0), "by_status": dict(counts), "not_ok": [list(k) for k in bad],
+                  "cut_off_after_re_ask": [list(k) for k in counted]})]
+    if counted:
+        per_cell = Counter(k[0] for k in counted)
+        out.append(check("cut off", WARN, "%d answer(s) cut off at the output cap even after their one re-ask: they count as the answer, are scored on the partial text and "
+                         "marked truncated (per cell: %s); a cell's scores may be lower than a complete answer would earn" % (
+                             len(counted), ", ".join("%s %d" % (c.split(":", 2)[-1], n) for c, n in sorted(per_cell.items()))),
+                         {"by_cell": dict(per_cell)}))
     planned = set(plan)
     extra = [k for k in by_key if k not in planned]
     out.append(check("extras", WARN if extra else PASS, ("%d answer(s) outside the plan: %s" % (len(extra), _fmt_keys(extra))) if extra else "none",
@@ -241,8 +254,8 @@ def check_model_notes(by_key: dict) -> Check:
     return check("model notes", PASS, detail + " (a note, not a gate; the judge never sees it)", {"with_note": len(have), "answers_ok": len(ok)})
 
 
-def readings(by_cell: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, Any]]:
-    """The raw speed and cost readings per cell (no verdict)."""
+def readings(by_cell: dict[str, list[dict[str, Any]]], cut_off: frozenset = frozenset()) -> dict[str, dict[str, Any]]:
+    """The raw speed and cost readings per cell (no verdict). `cut_off`: see check_grid (D56)."""
     def q(values: list[float], p: float) -> Optional[float]:
         if not values:
             return None
@@ -258,7 +271,8 @@ def readings(by_cell: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, An
                      "cost_total_usd": round(sum(cost), 4) if cost else 0.0,
                      "searches_median": statistics.median([r.get("search_count_logged") or 0 for r in ok]) if ok and cell.startswith("models:") else None,
                      "answer_chars_median": statistics.median([len(str(r.get("answer_text") or "")) for r in ok]) if ok else None,
-                     "answers_with_retries": sum(1 for r in ok if int(r.get("attempts") or 1) > 1)}
+                     "answers_with_retries": sum(1 for r in ok if int(r.get("attempts") or 1) > 1),
+                     "answers_cut_off": sum(1 for r in recs if r.get("status") == "truncated" and str(r.get("trace_id")) in cut_off)}
     return out
 
 
@@ -268,9 +282,10 @@ def run_checks(rows: list[dict[str, Any]], plan: list[tuple[str, str, int]], run
     by_cell: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for rec in by_key.values():
         by_cell[str(rec.get("cell_id"))].append(rec)
-    checks = (check_grid(by_key, plan) + check_settings(by_cell) + check_oracle(by_cell, run_dir, manifest) + check_held_back(by_key, manifest) + check_content(by_key))
+    cut = frozenset(answer_store.cut_off_for_good(rows))
+    checks = (check_grid(by_key, plan, cut) + check_settings(by_cell) + check_oracle(by_cell, run_dir, manifest) + check_held_back(by_key, manifest) + check_content(by_key))
     levels = {c["level"] for c in checks}
-    return {"verdict": FAIL if FAIL in levels else WARN if WARN in levels else PASS, "checks": checks, "readings": readings(by_cell),
+    return {"verdict": FAIL if FAIL in levels else WARN if WARN in levels else PASS, "checks": checks, "readings": readings(by_cell, cut),
             "answers_in_file": len(rows), "superseded_lines": len(rows) - len(by_key)}
 
 
@@ -314,11 +329,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     print("RUN CHECK: %d cell(s) x %d question(s) x %d repetition(s) = %d planned answers" % (len(cell_ids), len(qids), args.repetitions, len(cell_ids) * len(qids) * args.repetitions))
     for c in result["checks"]:
         print("  %-5s %-34s %s" % (c["level"], c["name"], c["detail"]))
-    print("\n%-40s %6s %9s %8s %11s %9s %6s" % ("raw readings per cell", "ok", "median s", "p90 s", "$/answer", "$ total", "retry"))
+    print("\n%-40s %6s %9s %8s %11s %9s %6s %5s" % ("raw readings per cell", "ok", "median s", "p90 s", "$/answer", "$ total", "retry", "cut"))
     for cell, r in result["readings"].items():
         f = lambda v, fmt: (fmt % v) if v is not None else "-"   # noqa: E731
-        print("%-40s %6d %9s %8s %11s %9s %6d" % (cell, r["answers_ok"], f(r["latency_median_s"], "%.1f"), f(r["latency_p90_s"], "%.1f"), f(r["cost_per_answer_usd"], "%.4f"),
-                                                   f(r["cost_total_usd"], "%.2f"), r["answers_with_retries"]))
+        print("%-40s %6d %9s %8s %11s %9s %6d %5d" % (cell, r["answers_ok"], f(r["latency_median_s"], "%.1f"), f(r["latency_p90_s"], "%.1f"), f(r["cost_per_answer_usd"], "%.4f"),
+                                                      f(r["cost_total_usd"], "%.2f"), r["answers_with_retries"], r["answers_cut_off"]))
     print("\nRUN CHECK RESULT: %s · %s" % (result["verdict"], out))
     return 1 if result["verdict"] == FAIL else 0
 

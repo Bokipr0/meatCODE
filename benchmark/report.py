@@ -234,8 +234,12 @@ def readings_table(check: Optional[dict[str, Any]], run_record: Any = None) -> s
     else:
         how = "Speed and cost are raw readings of this run. There is no run record in this folder, so how the answers were scheduled is not stated: read the seconds with care."
     rows = [[cell_label(c), r.get("answers_ok"), fmt(r.get("latency_median_s")), fmt(r.get("latency_p90_s")), fmt(r.get("cost_per_answer_usd"), 4),
-             fmt(r.get("cost_total_usd"), 2), fmt(r.get("searches_median"), 0), fmt(r.get("answer_chars_median"), 0), r.get("answers_with_retries")] for c, r in sorted(rd.items())]
-    return table(["cell", "answers ok", "median s", "p90 s", "$ per answer", "$ total", "searches (median)", "answer chars (median)", "answers retried"], rows) + "\n\n" + how
+             fmt(r.get("cost_total_usd"), 2), fmt(r.get("searches_median"), 0), fmt(r.get("answer_chars_median"), 0), r.get("answers_with_retries"), r.get("answers_cut_off", 0)] for c, r in sorted(rd.items())]
+    cut = sum(int(r.get("answers_cut_off") or 0) for r in rd.values())
+    caveat = ("\n\n**%d answer(s) were cut off at the output cap even after their one re-ask** (cells: %s). They count as the answer: they are scored on their partial text and "
+              "marked truncated, so that cell's scores may be lower than a complete answer would earn." % (
+                  cut, ", ".join("%s %d" % (cell_label(c), r["answers_cut_off"]) for c, r in sorted(rd.items()) if r.get("answers_cut_off")))) if cut else ""
+    return table(["cell", "answers ok", "median s", "p90 s", "$ per answer", "$ total", "searches (median)", "answer chars (median)", "answers retried", "cut off after re-ask"], rows) + caveat + "\n\n" + how
 
 
 def integrity(check: Optional[dict[str, Any]]) -> str:
