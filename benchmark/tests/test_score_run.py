@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 6 tests of the references wiring (load, hashes, no dir, wrong question or persona, tampered file, missing kind) · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40 tests: source text only with --source-texts · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · test: stored passages become source text · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/score_run.py (the whole-run scorer: worker pool, resume, spend cap, ST-S6 groups, the summary)
+# Last updated: 2026-12-20 16:38 UTC · Claude (Sonnet 5.5, advisory 2) · test: inputs_for reads the answer through the citation view (D50) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 6 tests of the references wiring (load, hashes, no dir, wrong question or persona, tampered file, missing kind) · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40 tests: source text only with --source-texts · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · test: stored passages become source text · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/score_run.py (the whole-run scorer: worker pool, resume, spend cap, ST-S6 groups, the summary)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_score_run.py   (from anywhere)"""
 import contextlib
 import io
@@ -80,6 +80,20 @@ class InputTests(Case):
         self.assertTrue(inp.has_source_text)
         none = score_run.inputs_for({"answer_text": "a", "sources": [{"url": "u"}], "settings": {}, "trace_id": "t"}, {"text": "q"}, "AP", "", ())
         self.assertFalse(none.has_source_text)
+
+    def test_the_recipes_read_the_answer_with_the_citation_markers_the_citation_view_writes(self):       # D50 (cite_view)
+        text = "First claim is here. Second claim has more words."
+        rec = {"arm": "models", "vendor": "google", "status": "ok", "answer_text": text, "trace_id": "t", "settings": {},
+               "sources": [{"url": "https://example.org/a", "title": "A"}, {"url": "https://example.org/b", "title": "B"}],
+               "citations": [{"url": "https://example.org/b", "title": "B", "cited_text": "", "block_index": 0, "claim_text": "Second claim has more words.",
+                              "start_index": text.index("Second"), "end_index": len(text)}]}
+        inp = score_run.inputs_for(rec, {"text": "q"}, "AP", "", ())
+        self.assertEqual(inp.answer, text + " [2]")                                                      # source 2 of the record's list, at the end of the span
+        self.assertEqual(rec["answer_text"], text)                                                       # nothing stored changes
+        plain = dict(rec, citations=[])
+        self.assertEqual(score_run.inputs_for(plain, {"text": "q"}, "AP", "", ()).answer, text)          # no structured citations: the text as stored
+        noted = dict(rec, answer_text=text + "\n\nMODEL NOTE\nA note the judge must not read.")
+        self.assertNotIn("A note the judge", score_run.inputs_for(noted, {"text": "q"}, "AP", "", ()).answer)   # the note is still cut off
 
     def test_a_citation_to_a_meatcode_source_id_resolves_in_st_b4(self):
         rec = {"answer_text": "A claim [101] and another [205].", "sources": [{"url": "u1", "title": "t"}, {"url": "u2", "title": "t"}],
