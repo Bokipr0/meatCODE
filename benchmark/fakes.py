@@ -632,3 +632,210 @@ def schema_reply(body: dict[str, Any]) -> Any:
             return False
         return None
     return make(schema) if schema else {"items": [], "note": "Synthetic note."}
+
+
+# ============================================================================================================ fake Google (D45)
+def fake_service_account(folder: Any) -> tuple[Any, Any]:
+    """Write a throwaway service-account key file (a fresh RSA key made with openssl) and its public half into `folder`.
+    -> (key file, public key file). The key is worthless and exists only in the test's temporary folder."""
+    import os
+    import subprocess
+    from pathlib import Path
+    folder = Path(folder)
+    pem, pub = folder / "throwaway.pem", folder / "throwaway_pub.pem"
+    subprocess.run(["openssl", "genrsa", "-out", str(pem), "2048"], check=True, capture_output=True, timeout=60)
+    subprocess.run(["openssl", "rsa", "-in", str(pem), "-pubout", "-out", str(pub)], check=True, capture_output=True, timeout=60)
+    key = folder / "service_account.json"
+    key.write_text(json.dumps({"type": "service_account", "project_id": "fake-project", "client_email": "bench@fake-project.iam.gserviceaccount.com",
+                               "private_key": pem.read_text(), "token_uri": "https://oauth2.googleapis.com/token"}), encoding="utf-8")
+    os.chmod(key, 0o600)
+    pem.unlink()                                              # only the JSON file keeps the private half, like Google's download
+    return key, pub
+
+
+class FakeGoogleSheetsServer:
+    """Loopback stand-in for oauth2.googleapis.com/token and sheets.googleapis.com (D45): a sign-in that checks the signed request
+    (and its RS256 signature when `public_key` is given) and the few Sheets calls sheet_sync.py makes. The tabs live in `.tabs`
+    (title -> list of rows, the header row first).
+    `mode`: ok | bad_key (the sign-in refuses) | forbidden (403) | not_found (404) | rate_limit_once (429 once, Retry-After 0) |
+    server_error (500 on every sheet call) | no_header_write (never used by the tests; kept for symmetry)."""
+
+    SHEET_ID = "fake-sheet-id-0123456789abcdefABCDEF"
+
+    def __init__(self, mode: str = "ok", public_key: Any = None, sheet_id: Optional[str] = None):
+        import re as _re
+        import urllib.parse as _up
+        self.mode, self.public_key = mode, public_key
+        self.sheet_id = sheet_id or self.SHEET_ID
+        self.tabs: dict[str, list[list[Any]]] = {}
+        self.requests: list[dict[str, Any]] = []
+        self.tokens_issued = 0
+        self.reject_tokens_below = 0                         # a sheet call with an older token gets 401 (the token was revoked)
+        self.formats = 0
+        self._lock = threading.Lock()
+        self._rate_limited = False
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a: Any) -> None:
+                pass
+
+            def _send(self, status: int, obj: Any, extra: Optional[dict[str, str]] = None) -> None:
+                data = json.dumps(obj).encode()
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    for k, v in (extra or {}).items():
+                        self.send_header(k, v)
+                    self.end_headers()
+                    self.wfile.write(data)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+            def _handle(self, method: str) -> None:
+                n = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(n).decode("utf-8") if n else ""
+                parsed = _up.urlsplit(self.path)
+                with outer._lock:
+                    outer.requests.append({"method": method, "path": _up.unquote(parsed.path), "query": parsed.query,
+                                           "has_bearer": (self.headers.get("Authorization") or "").startswith("Bearer ")})
+                    if parsed.path == "/token":
+                        status, obj, extra = outer._token(raw)
+                    else:
+                        try:
+                            body = json.loads(raw) if raw else {}
+                        except ValueError:
+                            body = {}
+                        status, obj, extra = outer._sheets(method, _up.unquote(parsed.path), _up.parse_qs(parsed.query), body,
+                                                           self.headers.get("Authorization") or "")
+                self._send(status, obj, extra)
+
+            def do_GET(self) -> None:
+                self._handle("GET")
+
+            def do_POST(self) -> None:
+                self._handle("POST")
+
+        self._re = _re
+        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = "http://127.0.0.1:%d" % self._httpd.server_address[1]
+        self.token_url = self.url + "/token"
+        self._thread = threading.Thread(target=self._httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+
+    # ------------------------------------------------------------------------------------------------------------- the sign-in
+    def _token(self, raw: str) -> tuple[int, Any, dict[str, str]]:
+        import base64
+        import os
+        import subprocess
+        import tempfile
+        import urllib.parse as up
+        form = {k: v[0] for k, v in up.parse_qs(raw).items()}
+        refuse = (400, {"error": "invalid_grant", "error_description": "Invalid JWT Signature."}, {})
+        if self.mode == "bad_key" or form.get("grant_type") != "urn:ietf:params:oauth:grant-type:jwt-bearer":
+            return refuse
+        parts = (form.get("assertion") or "").split(".")
+        if len(parts) != 3:
+            return refuse
+        pad = lambda t: t + "=" * (-len(t) % 4)                    # noqa: E731
+        try:
+            head = json.loads(base64.urlsafe_b64decode(pad(parts[0])))
+            claims = json.loads(base64.urlsafe_b64decode(pad(parts[1])))
+            sig = base64.urlsafe_b64decode(pad(parts[2]))
+        except ValueError:
+            return refuse
+        if (head.get("alg") != "RS256" or not str(claims.get("iss", "")).endswith("iam.gserviceaccount.com")
+                or claims.get("scope") != "https://www.googleapis.com/auth/spreadsheets" or claims.get("aud") != self.token_url
+                or int(claims.get("exp", 0)) - int(claims.get("iat", 0)) != 3600):
+            return refuse
+        if self.public_key is not None:
+            with tempfile.TemporaryDirectory() as d:
+                sigfile = os.path.join(d, "sig")
+                with open(sigfile, "wb") as fh:
+                    fh.write(sig)
+                ok = subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(self.public_key), "-signature", sigfile],
+                                    input=(parts[0] + "." + parts[1]).encode("ascii"), capture_output=True, timeout=20).returncode == 0
+            if not ok:
+                return refuse
+        self.tokens_issued += 1
+        return 200, {"access_token": "fake-token-%d" % self.tokens_issued, "expires_in": 3600, "token_type": "Bearer"}, {}
+
+    # ------------------------------------------------------------------------------------------------------------- the Sheets calls
+    def _range(self, text: str) -> tuple[str, str]:
+        m = self._re.match(r"^'((?:[^']|'')*)'!(.*)$", text)
+        if not m:
+            raise ValueError(text)
+        return m.group(1).replace("''", "'"), m.group(2)
+
+    def _sheets(self, method: str, path: str, query: dict[str, list[str]], body: dict[str, Any], auth: str) -> tuple[int, Any, dict[str, str]]:
+        prefix = "/v4/spreadsheets/" + self.sheet_id
+        token_no = int(auth.rsplit("-", 1)[-1]) if auth.startswith("Bearer fake-token-") and auth.rsplit("-", 1)[-1].isdigit() else -1
+        if token_no < 0 or token_no < self.reject_tokens_below:
+            return 401, {"error": {"message": "invalid credentials"}}, {}
+        if self.mode == "forbidden":
+            return 403, {"error": {"message": "The caller does not have permission"}}, {}
+        if self.mode == "not_found" or not path.startswith(prefix):
+            return 404, {"error": {"message": "Requested entity was not found."}}, {}
+        if self.mode == "server_error":
+            return 500, {"error": {"message": "backend error"}}, {}
+        if self.mode == "rate_limit_once" and not self._rate_limited:
+            self._rate_limited = True
+            return 429, {"error": {"message": "quota"}}, {"Retry-After": "0"}
+        rest = path[len(prefix):]
+        if method == "GET" and rest == "":
+            return 200, {"sheets": [{"properties": {"sheetId": i + 1, "title": t}} for i, t in enumerate(self.tabs)]}, {}
+        if rest == ":batchUpdate":
+            replies: list[Any] = []
+            for req in body.get("requests", []):
+                if "addSheet" in req:
+                    title = req["addSheet"]["properties"]["title"]
+                    if title in self.tabs:
+                        return 400, {"error": {"message": "A sheet with the name %s already exists." % title}}, {}
+                    self.tabs[title] = []
+                    replies.append({"addSheet": {"properties": {"sheetId": len(self.tabs), "title": title}}})
+                elif "repeatCell" in req:
+                    self.formats += 1
+                    replies.append({})
+            return 200, {"replies": replies}, {}
+        if rest == "/values:batchUpdate":
+            if body.get("valueInputOption") != "RAW":
+                return 400, {"error": {"message": "this fake only takes RAW values"}}, {}
+            for item in body.get("data", []):
+                tab, cell = self._range(item["range"])
+                if tab not in self.tabs or cell != "A1":
+                    return 400, {"error": {"message": "Unable to parse range"}}, {}
+                for i, row in enumerate(item["values"]):
+                    while len(self.tabs[tab]) <= i:
+                        self.tabs[tab].append([])
+                    self.tabs[tab][i] = row
+            return 200, {"totalUpdatedRows": 1}, {}
+        if rest.startswith("/values/") and rest.endswith(":append"):
+            tab, _ = self._range(rest[len("/values/"):-len(":append")])
+            if tab not in self.tabs:
+                return 400, {"error": {"message": "Unable to parse range: %s" % tab}}, {}
+            if query.get("valueInputOption") != ["RAW"] or query.get("insertDataOption") != ["INSERT_ROWS"]:
+                return 400, {"error": {"message": "this fake needs RAW and INSERT_ROWS"}}, {}
+            self.tabs[tab].extend(body.get("values", []))
+            return 200, {"updates": {"updatedRows": len(body.get("values", []))}}, {}
+        if rest.startswith("/values/") and rest.endswith(":clear"):
+            tab, cell = self._range(rest[len("/values/"):-len(":clear")])
+            if tab not in self.tabs or cell != "A2:Z":
+                return 400, {"error": {"message": "Unable to parse range"}}, {}
+            self.tabs[tab] = self.tabs[tab][:1]
+            return 200, {}, {}
+        return 404, {"error": {"message": "no such route"}}, {}
+
+    def calls(self, kind: str) -> int:
+        """How many requests of one kind: sheet (any), append, write, clear, token."""
+        want = {"append": lambda r: r["path"].endswith(":append"), "write": lambda r: r["path"].endswith("/values:batchUpdate"),
+                "clear": lambda r: r["path"].endswith(":clear"), "token": lambda r: r["path"] == "/token",
+                "sheet": lambda r: r["path"] != "/token"}[kind]
+        return sum(1 for r in self.requests if want(r))
+
+    def __enter__(self) -> Any:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
