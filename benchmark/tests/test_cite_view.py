@@ -148,6 +148,46 @@ class AnthropicTextBlocks(unittest.TestCase):
         self.assertEqual(C.marked_text(record), "Final answer text. [1]")
 
 
+class Edges(unittest.TestCase):
+    def test_numbers_are_listed_in_ascending_order(self):
+        self.assertIn("here. [2, 3] ", C.marked_text(rec(span("First claim is here.", X, B))))
+
+    def test_two_urls_that_are_one_source_give_one_number(self):
+        self.assertIn("here. [1] ", C.marked_text(rec(span("First claim is here.", A, "http://www.example.org/a/"))))
+
+    def test_a_span_that_ends_inside_a_word_keeps_the_word_apart(self):
+        t = "alphabet soup"
+        self.assertEqual(C.marked_text(rec(span("alpha", A, text=t), text=t)), "alpha [1] bet soup")
+
+    def test_spans_given_out_of_order_are_all_found(self):
+        out = C.marked_text(rec(span("Third claim ends the answer.", A) + span("First claim is here.", B)))
+        self.assertIn("here. [2] ", out)
+        self.assertTrue(out.endswith("answer. [1]"))
+
+    def test_a_span_longer_than_the_text_is_clamped_to_the_end(self):
+        t = "Intro. Tail."
+        c = [{"url": A, "title": "", "block_index": 1, "claim_text": "Tail.", "start_index": 0, "end_index": 1000}]
+        self.assertEqual(C.marked_text(rec(c, text=t)), "Intro. Tail. [1]")
+
+    def test_the_same_span_in_two_blocks_is_two_spans(self):
+        t = "Same words. Same words."
+        c1 = [{"url": A, "title": "", "block_index": 1, "claim_text": "Same words.", "start_index": 0, "end_index": 11}]
+        c2 = [{"url": B, "title": "", "block_index": 2, "claim_text": "Same words.", "start_index": 0, "end_index": 11}]
+        self.assertEqual(C.marked_text(rec(c1 + c2, text=t)), "Same words. [1] Same words. [2]")
+
+    def test_a_cited_page_missing_from_the_list_is_linked_once(self):
+        out = C.marked_text(rec(span("First claim is here.", X, X), sources=(A, B)))
+        self.assertEqual(out.count("](https://example.org/x)"), 1)
+
+    def test_the_first_of_two_equal_sources_is_the_number(self):
+        self.assertIn("here. [1] ", C.marked_text(rec(span("First claim is here.", A), sources=(A, A, B))))
+
+    def test_brackets_in_a_title_do_not_break_the_link(self):
+        out = C.marked_text(rec(span("First claim is here.", X, titles={X: "Page [v2]"}), sources=(A,)))
+        self.assertIn("[Page (v2)](https://example.org/x)", out)
+        self.assertEqual(recipes.citations_in(out), ["url:example.org/x"])
+
+
 class OffsetSelfCheck(unittest.TestCase):
     def test_spans_cut_inside_words_raise_a_note(self):
         t = "alpha beta gamma delta epsilon zeta eta theta iota kappa"

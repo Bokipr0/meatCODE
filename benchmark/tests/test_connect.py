@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · Langfuse check tests (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44): tests of the free connect check per lane, the plan's lane lines and the answers cap
+# Last updated: 2026-12-20 17:05 UTC · Claude (Sonnet 5.5, advisory 2) · D50: plan shows 16 judge workers, 43 s a call and the two Carbon lanes · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · Langfuse check tests (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44): tests of the free connect check per lane, the plan's lane lines and the answers cap
 """Run:  /usr/local/bin/python3 benchmark/tests/test_connect.py   (from anywhere)"""
 import contextlib
 import io
@@ -135,7 +135,11 @@ class PlanAndPreflight(Setup):
         self.assertIn("limit 120 min: within", out)
         self.assertIn("assumed (no measurement)", out)
         self.assertIn("judge stage about", out)
-        self.assertIn("12 workers", out)
+        self.assertIn("16 workers", out)                                    # D50: score_run's maximum
+        self.assertIn("43 s a call", out)
+        for lane in ("google:gemini-4-carbon:low", "google:gemini-4-carbon:high"):            # D50: Carbon on two lanes
+            self.assertIn(lane + " ", out)
+        self.assertIn("answers spend cap if live", out)
 
     def test_the_plan_says_over_when_the_lanes_do_not_fit(self):
         rc, out, _ = run_cli(self.args("plan", "--time-limit-min", "30"))
