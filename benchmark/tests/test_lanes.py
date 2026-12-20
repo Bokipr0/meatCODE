@@ -50,6 +50,32 @@ class Layout(unittest.TestCase):
         for lane, tasks in parts.items():
             self.assertEqual(tasks, [t for t in plan if lanes.lane_of(t[1]) == lane])
 
+    def test_split_oracle_gives_the_graph_cell_its_own_lane(self):
+        layout = lanes.lane_layout(CELLS, split_oracle=True)
+        self.assertEqual(sorted(k for k in layout if lanes.is_oracle_lane(k)), ["oracle:classic", "oracle:graph"])
+        self.assertEqual(len(layout["oracle:classic"]), 2)
+        self.assertEqual(len(layout["oracle:graph"]), 1)
+        self.assertEqual(len(layout), 7)
+        self.assertTrue(lanes.is_oracle_lane("oracle") and not lanes.is_oracle_lane("openai:gpt-6.2-sol"))
+        plan = make_plan()
+        self.assertEqual(sum(len(v) for v in lanes.split(plan, split_oracle=True).values()), len(plan))
+        whole, apart = lanes.project(CELLS, 5, 3), lanes.project(CELLS, 5, 3, split_oracle=True)
+        self.assertLess(apart["wall_s"], whole["wall_s"])                 # the longest lane got shorter
+
+    def test_the_oracle_lanes_never_ask_a_question_twice_even_when_split(self):
+        calls = defaultdict(int)
+        lock = threading.Lock()
+
+        def execute(task):
+            if lanes.is_oracle_lane(lanes.lane_of(task[1], True)) and task[0]["id"] == "q2":
+                with lock:
+                    calls[(task[0]["id"], task[1].cell, task[2])] += 1
+                return failed()
+            return ok()
+        summary = lanes.run_lanes(lanes.split(make_plan(), split_oracle=True), execute=execute, deliver=lambda o: None, breaker=99, sleep=lambda s: None)
+        self.assertEqual(set(calls.values()), {1})
+        self.assertEqual(sum(st["retried"] for lane, st in summary["lanes"].items() if lanes.is_oracle_lane(lane)), 0)
+
     def test_serial_is_one_lane_in_the_plans_own_order(self):
         plan = make_plan()
         self.assertEqual(lanes.split(plan, serial=True), {"all": plan})
@@ -364,6 +390,14 @@ class PilotIntegration(unittest.TestCase):
         rc, _ = self.pilot(self.d / "r", "--lanes", "auto")
         self.assertEqual(rc, 0)
         self.assertEqual(len(answer_store.AnswerStore(self.d / "r").latest()), 52)
+
+    def test_split_oracle_runs_and_is_on_record(self):
+        rc, out = self.pilot(self.d / "r", "--lanes", "auto", "--split-oracle")
+        self.assertEqual(rc, 0)
+        store = answer_store.AnswerStore(self.d / "r")
+        self.assertEqual(sorted({e["lane"] for e in store.lane_events() if str(e["lane"]).startswith("oracle")}), ["oracle:classic", "oracle:graph"])
+        self.assertIn("graph apart", json.loads((self.d / "r" / "run.json").read_text(encoding="utf-8"))["sessions"][0]["oracle_lanes"])
+        self.assertEqual(len(store.latest()), 52)
 
     def test_lanes_option_is_checked(self):
         for bad in ("-2", "x", "1.5"):

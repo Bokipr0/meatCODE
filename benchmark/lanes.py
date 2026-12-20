@@ -8,7 +8,8 @@ on one lane, and the order inside the lane keeps the seeded shuffle), the lanes 
     anthropic:claude-sonnet-5-5   (the low and the high cell)        openai:gpt-6.2-sol
     anthropic:claude-opus-5-5     (low, high)                        google:gemini-4-carbon     google:gemini-4-hydrogen
     oracle                        ALL THREE MeatCODE cells on ONE lane: they share the local server, the dev database and the hosted graph
-                                  service (0.5 CPU), and one stream keeps the latency figures clean.
+                                  service (0.5 CPU), and one stream keeps the latency figures clean. (`--split-oracle`: the graph cell on its own
+                                  lane, only if the smoke test shows one Oracle lane is too slow for the time limit.)
 
 Rules the code keeps (each one has a test, and a mutation check that breaks it):
   * ONE writer. Lane threads only call `execute(task)` (the adapter) and put the result on a queue; `deliver(outcome)` runs on the calling
@@ -45,9 +46,17 @@ DEFAULT_COOLDOWN_S = 30.0
 ASSUMED_LATENCY_S = {"low": 45.0, "high": 120.0, "oracle:classic-full": 90.0, "oracle:classic-partial": 90.0, "oracle:graph": 150.0}
 
 
-def lane_of(cell: Any) -> str:
-    """The lane of a cell: the Oracle cells share one; a model cell goes to the lane of its provider and model (its low and high cells together)."""
+def is_oracle_lane(lane: str) -> bool:
+    return lane == ORACLE_LANE or lane.startswith(ORACLE_LANE + ":")
+
+
+def lane_of(cell: Any, split_oracle: bool = False) -> str:
+    """The lane of a cell: the Oracle cells share one (`split_oracle`: the graph cell gets a lane of its own, the two classic cells keep theirs: a
+    switch for the case that one Oracle lane is too slow for the time limit; the graph service then sees one query at a time, the classic route none);
+    a model cell goes to the lane of its provider and model (its low and high cells together)."""
     if isinstance(cell, OracleCell):
+        if split_oracle:
+            return "oracle:graph" if cell.kind == "graph" else "oracle:classic"
         return ORACLE_LANE
     if isinstance(cell, OpenAICell):
         return "openai:%s" % cell.model
@@ -58,22 +67,22 @@ def lane_of(cell: Any) -> str:
     raise ValueError("no lane for a cell of type %s" % type(cell).__name__)
 
 
-def lane_layout(cells: list[Any]) -> dict[str, list[Any]]:
+def lane_layout(cells: list[Any], split_oracle: bool = False) -> dict[str, list[Any]]:
     """lane -> its cells, lanes in the order of their first cell."""
     out: dict[str, list[Any]] = {}
     for c in cells:
-        out.setdefault(lane_of(c), []).append(c)
+        out.setdefault(lane_of(c, split_oracle), []).append(c)
     return out
 
 
-def split(plan: list[Task], serial: bool = False) -> dict[str, list[Task]]:
+def split(plan: list[Task], serial: bool = False, split_oracle: bool = False) -> dict[str, list[Task]]:
     """The plan cut into lanes, each keeping the plan's order. `serial=True` is one lane holding the whole plan in its own order (the
     old behaviour: one answer after another)."""
     if serial:
         return {SERIAL_LANE: list(plan)}
     out: dict[str, list[Task]] = {}
     for task in plan:
-        out.setdefault(lane_of(task[1]), []).append(task)
+        out.setdefault(lane_of(task[1], split_oracle), []).append(task)
     return out
 
 
@@ -127,7 +136,7 @@ def _cost(rec: Any) -> float:
 
 def run_lanes(lanes: dict[str, list[Task]], *, execute: Callable[[Task], Any], deliver: Callable[[Outcome], None],
               max_parallel: Optional[int] = None, budget: Optional[Budget] = None, breaker: int = DEFAULT_BREAKER,
-              retry_passes: int = 1, retry_lane: Callable[[str], bool] = lambda lane: lane != ORACLE_LANE,
+              retry_passes: int = 1, retry_lane: Callable[[str], bool] = lambda lane: not is_oracle_lane(lane),
               is_failed: Callable[[Any], bool] = _failed, cost_of: Callable[[Any], float] = _cost, cooldown_s: float = DEFAULT_COOLDOWN_S,
               sleep: Callable[[float], None] = time.sleep, scrub: Callable[[str], str] = lambda s: s,
               notice: Callable[[str], None] = lambda s: sys.stderr.write(s + "\n")) -> dict[str, Any]:
@@ -271,12 +280,12 @@ def assumed_latency_s(cell: Any) -> float:
 
 
 def project(cells: list[Any], n_questions: int, repetitions: int, *, max_parallel: Optional[int] = None,
-            latency_by_cell: Optional[dict[str, float]] = None) -> dict[str, Any]:
+            latency_by_cell: Optional[dict[str, float]] = None, split_oracle: bool = False) -> dict[str, Any]:
     """The wall time of the answers stage with lanes, and one after another, from a latency per cell (seconds; the smoke test's measured median
     where `latency_by_cell` has it, otherwise the ASSUMED table above). Lanes beyond `max_parallel` wait for a free slot (longest first)."""
     measured = latency_by_cell or {}
     rows, used_measured, used_assumed = [], 0, 0
-    for lane, lane_cells in lane_layout(cells).items():
+    for lane, lane_cells in lane_layout(cells, split_oracle).items():
         secs = 0.0
         for c in lane_cells:
             if c.cell in measured and measured[c.cell] > 0:

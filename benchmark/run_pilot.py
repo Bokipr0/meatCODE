@@ -229,6 +229,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                     help="run file of the local Oracle (address and token), written by tools/run_oracle_local.command")
     ap.add_argument("--lanes", default="1", help="1 = one answer after another (default); auto = one lane per provider and model, all at once; "
                     "N = the lanes, at most N at a time (D43)")
+    ap.add_argument("--split-oracle", action="store_true", help="with lanes: the graph cell on a lane of its own beside the two classic cells (default: all "
+                    "three MeatCODE cells on ONE lane); only if the smoke test shows that one Oracle lane is too slow")
     ap.add_argument("--max-cost", type=float, default=None, help="USD spend cap of the answers: no lane starts a new answer once it is reached "
                     "(answers in flight finish, at most one per lane)")
     ap.add_argument("--breaker", type=int, default=lanes_mod.DEFAULT_BREAKER, help="a lane stops after this many failed answers in a row")
@@ -330,10 +332,11 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     deny = load_deny(args.deny_file)
     store: answer_store.AnswerStore = tracer.sink.store
-    lane_plan = lanes_mod.split(plan, serial=serial)
+    lane_plan = lanes_mod.split(plan, serial=serial, split_oracle=args.split_oracle)
     budget = lanes_mod.Budget(args.max_cost)
     store.update_run_record(run_id=args.run_id, mode="live" if args.live else "dry", session={
         "started_at": answer_store.now_iso(), "answers_planned": len(plan), "concurrency": "one after another" if serial else "lanes",
+        "oracle_lanes": "not used" if serial else ("graph apart from the classic cells" if args.split_oracle else "one lane for all three MeatCODE cells"),
         "lanes": {lane: len(tasks) for lane, tasks in lane_plan.items()}, "max_parallel_lanes": max_parallel, "spend_cap_usd": args.max_cost,
         "note": "" if serial else "latencies were measured with the lanes running at the same time"})
     if plan:

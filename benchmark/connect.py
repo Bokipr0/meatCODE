@@ -19,7 +19,7 @@ from typing import Any, Optional
 
 from . import judge as judge_mod
 from .fakes import FakeDeepInfraServer
-from .lanes import ORACLE_LANE, lane_layout
+from .lanes import is_oracle_lane, lane_layout
 from .redact import redact
 from .vendor_http import VendorError
 
@@ -116,7 +116,7 @@ def check_lanes(cells: list[Any], *, live: bool, stack: contextlib.ExitStack, ju
     from . import run_pilot                                              # late: run_pilot imports lanes, not this module
     out: list[LaneCheck] = []
     for lane, lane_cells in lane_layout(cells).items():
-        if lane == ORACLE_LANE:
+        if is_oracle_lane(lane):
             continue
         lc = LaneCheck(lane)
         family, model = lane.split(":", 1)

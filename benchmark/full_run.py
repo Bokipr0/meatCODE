@@ -171,7 +171,7 @@ def stage_plan(s: Setup) -> int:
     print("  judge model %s · judge spend cap for the score stage: $%.2f" % (s.judge_model, s.args.max_cost))
     serial, max_parallel = run_pilot.parse_lanes(s.args.lanes)
     lat, lat_from = load_latencies(s.args.latency_from)
-    proj = lanes_mod.project(s.cells, len(s.questions), s.repetitions, max_parallel=max_parallel, latency_by_cell=lat)
+    proj = lanes_mod.project(s.cells, len(s.questions), s.repetitions, max_parallel=max_parallel, latency_by_cell=lat, split_oracle=s.args.split_oracle)
     print("  answers stage, %s:" % ("one answer after another (--lanes 1)" if serial else "one sequential lane per provider and model, lanes at the same time" +
                                     (" (at most %d at once)" % max_parallel if max_parallel else "")))
     for r in proj["lanes"]:
@@ -311,7 +311,7 @@ def pilot_argv(s: Setup) -> list[str]:
             "--repetitions", str(s.repetitions), "--max-answers", str(a.max_answers if a.max_answers else s.grid), "--oracle-env", a.oracle_env]
     if not a.langfuse:
         argv.append("--no-langfuse")
-    argv += ["--lanes", str(a.lanes)]
+    argv += ["--lanes", str(a.lanes)] + (["--split-oracle"] if a.split_oracle else [])
     cap = answers_cap(s)
     if cap is not None:
         argv += ["--max-cost", str(cap)]
@@ -410,6 +410,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--workers", type=int, default=DEFAULT_JUDGE_WORKERS, help="parallel judge calls in the score stage and the probes (1 to 16)")
     ap.add_argument("--lanes", default="auto", help="answers stage (D43): auto = one sequential lane per provider and model, all at the same time (default); "
                     "1 = one answer after another; N = the lanes, at most N at once")
+    ap.add_argument("--split-oracle", action="store_true", help="answers stage: the graph cell on its own lane (only if the smoke test shows one Oracle lane is too slow)")
     ap.add_argument("--answers-max-cost", type=float, default=None, help="USD cap of the answers stage (default live: 1.5 x the plan's estimate): no lane starts "
                     "a new answer once it is reached")
     ap.add_argument("--latency-from", default="auto", help="where the plan takes each cell's latency from: auto (the newest live smoke report), none, or a smoke_report.json")
