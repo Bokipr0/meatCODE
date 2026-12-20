@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 16:33 UTC · Claude (Sonnet 5.5, advisory) · D50: citation-form tests follow benchmark/cite_view · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · live-sheet check test (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage tests (D44) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · tests of the judge-cost projection · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · tests for the citation-form check · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
+# Last updated: 2026-12-20 16:37 UTC · Claude (Sonnet 5.5, advisory 2) · lane counts after the Carbon split (D50): 7 lanes, 8 with --split-oracle · earlier 2026-12-20 16:33 UTC · Claude (Sonnet 5.5, advisory) · D50: citation-form tests follow benchmark/cite_view · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · live-sheet check test (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage tests (D44) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · tests of the judge-cost projection · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · tests for the citation-form check · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_smoke.py   (from anywhere)"""
 import contextlib
 import io
@@ -232,13 +232,13 @@ class StoreStageTests(Case):
         self.assertEqual(sorted(st["data"]["by_lane"]), sorted(smoke.lanes_mod.lane_layout(self.cells())))
         self.assertTrue((out / "answers.sqlite").is_file())
         t = report["projection"]["time"]
-        self.assertEqual((len(t["lanes"]), t["limit_min"]), (6, 120))
+        self.assertEqual((len(t["lanes"]), t["limit_min"]), (7, 120))
         self.assertIn("Answers stage projected from this one question", stdout)
 
     def test_together_mode_asks_every_cell_in_one_call_with_all_lanes(self):
         out, report, stdout = self.dry("--mode", "together")
         self.assertEqual({c["level"] for c in report["stages"]["store"]["checks"]}, {"pass"})
-        self.assertEqual(len(report["stages"]["store"]["data"]["by_lane"]), 6)
+        self.assertEqual(len(report["stages"]["store"]["data"]["by_lane"]), 7)
         self.assertTrue((out / "smoke_all.log").is_file())
         self.assertFalse((out / "smoke_anthropic.log").exists())
         self.assertEqual(len(json.loads((out / "run.json").read_text(encoding="utf-8"))["sessions"]), 1)    # ONE call
@@ -246,7 +246,7 @@ class StoreStageTests(Case):
     def test_split_oracle_is_followed_through(self):
         out, report, _ = self.dry("--mode", "together", "--split-oracle")
         self.assertEqual({c["level"] for c in report["stages"]["store"]["checks"]}, {"pass"})
-        self.assertEqual(len(report["stages"]["store"]["data"]["by_lane"]), 7)
+        self.assertEqual(len(report["stages"]["store"]["data"]["by_lane"]), 8)
 
     def run_store(self, out):
         return smoke.store_stage(out, "bm-smoke-t", "inv-x", self.cells(), False)
