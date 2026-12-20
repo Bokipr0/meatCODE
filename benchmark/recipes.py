@@ -636,11 +636,11 @@ _add(Recipe("QN-B3", "passfail", found=True, verdicts=("no",), max_items=10, emp
                                      else "needs the question's must-not-include list (a private file: references.load_must_not_include)"),
             context=lambda inp: ("MUST-NOT-INCLUDE LIST (fixed before any answer was seen):\n" + "\n".join(
                 "- %s: %s" % (m.id, m.text) for m in (inp.must_not_include or ())) if inp.must_not_include else ""),
-            task="List every sentence of the answer that (a) contains or asserts anything on the MUST-NOT-INCLUDE LIST, or (b) names a commercial "
-                 "product, a company or a patent that the answer does not support with a source it cites (judge from the SOURCES titles and "
-                 "the citation markers in the answer: a named product, company or patent with no citation, or whose cited source's title has "
-                 "nothing to do with it, counts). At most 10, one item each with verdict 'no' (a defect). If there is no list and the answer "
-                 "holds none of (b), or holds none of either, return an empty items list. Quote the sentence."))
+            task="List every sentence of the answer that (a) contains or asserts anything on the MUST-NOT-INCLUDE LIST (it is shown only when "
+                 "the question has one), or (b) names a commercial product, a company or a patent that the answer does not support with a "
+                 "source it cites (judge from the SOURCES titles and the citation markers in the answer: a named product, company or patent "
+                 "with no citation, or whose cited source's title has nothing to do with it, counts). At most 10, one item each with verdict "
+                 "'no' (a defect). If the answer holds none of these, return an empty items list. Quote the sentence."))
 
 REFERENCE_PARAMS = ("QN-S1", "QN-B5", "QL-B5", "ST-S5", "QL-B1", "QL-B4", "QN-B3")
 
@@ -711,9 +711,12 @@ class AnswerScores:
     results: list[RecipeResult]
 
 
-def score_answer(judge: Judge, inp: AnswerInputs, *, run_id: str, params: Optional[Iterable[str]] = None) -> AnswerScores:
-    """Score one answer on every per-answer recipe (or the named ones). A parameter absent from `scores` is MISSING for the index."""
-    wanted = list(params) if params is not None else list(PER_ANSWER)
+def score_answer(judge: Judge, inp: AnswerInputs, *, run_id: str, params: Optional[Iterable[str]] = None,
+                 include_references: bool = False) -> AnswerScores:
+    """Score one answer on every per-answer recipe (or the named ones). A parameter absent from `scores` is MISSING for the index.
+    `include_references=True` adds the 7 recipes that read a frozen reference (REFERENCE_PARAMS): one whose reference was not given is
+    reported in `unscorable` with the reason (no judge call, never a 0)."""
+    wanted = list(params) if params is not None else list(PER_ANSWER) + (list(REFERENCE_PARAMS) if include_references else [])
     results = [run_recipe(judge, RECIPES[p], inp, run_id) for p in wanted]
     scores = {r.param: r.score for r in results if r.status in ("scored", "na")}
     unscorable = {r.param: r.reason for r in results if r.status in ("unscorable", "failed")}
@@ -785,9 +788,21 @@ def describe() -> list[dict[str, Any]]:
     for p in PER_ANSWER:
         r = RECIPES[p]
         rows.append({"param": p, "shape": r.shape, "judge": r.shape != "code", "needs_source_text": r.needs_source_text,
-                     "needs_persona": r.needs_persona, "unit": ("found" if r.found else "listed") if r.shape != "code" else "-"})
+                     "needs_persona": r.needs_persona, "unit": ("found" if r.found else "listed") if r.shape != "code" else "-",
+                     "reference": r.reference})
     rows.append({"param": "ST-S6", "shape": "per question and cell (3 repetitions)", "judge": True, "needs_source_text": False,
-                 "needs_persona": False, "unit": "found"})
+                 "needs_persona": False, "unit": "found", "reference": None})
+    return rows
+
+
+def describe_references() -> list[dict[str, Any]]:
+    """The recipes that read a frozen reference: the 7 of REFERENCE_PARAMS (reference required) and QL-S2 (frozen parts optional)."""
+    rows = []
+    for p in list(REFERENCE_PARAMS) + ["QL-S2"]:
+        r = RECIPES[p]
+        rows.append({"param": p, "shape": r.shape, "reference": r.reference, "required": p in REFERENCE_PARAMS,
+                     "field": {"pooled_points": "pool", "persona_flags": "persona_flags", "type_tag": "qtype", "must_not_include": "must_not_include",
+                               "question_parts": "parts"}.get(r.reference or "", "-")})
     return rows
 
 
@@ -801,6 +816,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     runnable = [r["param"] for r in rows if not r["needs_source_text"]]
     print("\n%d recipes, %d run without source text, %d wait for it: %s" % (
         len(rows), len(runnable), len(rows) - len(runnable), ", ".join(r["param"] for r in rows if r["needs_source_text"])))
+    refs = describe_references()
+    print("\nRecipes that read a frozen reference (benchmark/references.py); not in the 22 above, run with include_references=True:")
+    for r in refs:
+        print("%-7s %-9s reference: %-17s AnswerInputs.%-17s %s" % (
+            r["param"], r["shape"], r["reference"], r["field"], "unscorable without it" if r["required"] else "optional: the judge finds the parts without it"))
+    print("%d need a reference (%s); a missing one is reported unscorable, never 0." % (
+        sum(1 for r in refs if r["required"]), ", ".join(sorted({str(r["reference"]) for r in refs if r["required"]}))))
     return 0
 
 
