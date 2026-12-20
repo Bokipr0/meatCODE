@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,7 +51,8 @@ def load_keys_file(path: Path, environ: Optional[dict[str, str]] = None) -> list
     if not Path(path).is_file():
         return []
     loaded = []
-    for name, value in parse_env_text(Path(path).read_text(encoding="utf-8")).items():
+    text = "\n".join(re.sub(r"^\s*export\s+", "", line) for line in Path(path).read_text(encoding="utf-8").splitlines())    # `source`-style files may say `export NAME=...`
+    for name, value in parse_env_text(text).items():
         if value and not env.get(name):
             env[name] = value
             loaded.append(name)
