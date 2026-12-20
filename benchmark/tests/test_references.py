@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 11:42 UTC · Claude (Sonnet 5.5, references agent) · NEW: tests (strengthened after a 118-mutation check) for benchmark/references.py (the two-stage pooled key points, persona flags, frozen question parts, the must-not-include loader, freeze and verify, blinding and the seeded shuffle, loading into AnswerInputs, the CLI) on a scripted judge and the fake judge server; synthetic text only, no network
+# Last updated: 2026-12-20 11:42 UTC · Claude (Sonnet 5.5, references agent) · NEW: tests (strengthened after a 117-mutation check) for benchmark/references.py (the two-stage pooled key points, persona flags, frozen question parts, the must-not-include loader, freeze and verify, blinding and the seeded shuffle, loading into AnswerInputs, the CLI) on a scripted judge and the fake judge server; synthetic text only, no network
 """Run:  /usr/local/bin/python3 benchmark/tests/test_references.py   (from anywhere)"""
 import contextlib
 import inspect
