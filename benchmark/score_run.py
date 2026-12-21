@@ -46,11 +46,13 @@ PASSFAIL_PARAMS = tuple(sorted(p for p, r in recipes.RECIPES.items() if r.shape 
 MAX_WORKERS = 32                                         # D57 (Lior): the judge stage runs 32 answers at once (the maximum was 16)
 FALLBACK_WORKERS = 16                                    # D57: ... and drops to this for the rest of the stage at the first HTTP 429 from the judge host
 DEFAULT_MAX_COST = 18.0                                  # USD; D51: three passes on 195 answers (180 since D60) is about 13.3 USD (12.3) at the measured figures, so this is a stop for a runaway
-CLASS_TYPES = {"answerable": "AP", "trap": "TRAP"}
+CLASS_TYPES = {"answerable": "AP", "trap": "TRAP", "practical": "PRAC", "mechanism": "MECH"}
 
 
 # ------------------------------------------------------------------------------------------------------------------------ inputs
 def load_types(questions: dict[str, dict[str, Any]], types_file: Optional[Path] = None) -> dict[str, tuple[str, Optional[str]]]:
+    """Audit 21 Dec 2026: a class this table does not know, or a type tag the weights table does not have, STOPS the run (ValueError, before any spend).
+    Before, an unknown class (for example "practical") became AP without a word, so the practical-only parameters (QL-S5, ST-B7) were never asked."""
     override = json.loads(types_file.read_text(encoding="utf-8")) if types_file else {}
     out: dict[str, tuple[str, Optional[str]]] = {}
     for qid, row in questions.items():
@@ -58,8 +60,30 @@ def load_types(questions: dict[str, dict[str, Any]], types_file: Optional[Path] 
         if given:
             out[qid] = (str(given[0]), str(given[1]) if len(given) > 1 and given[1] else None)
         else:
-            out[qid] = (CLASS_TYPES.get(str(row.get("class", "answerable")).lower(), "AP"), None)
+            cls = str(row.get("class", "answerable")).lower()
+            if cls not in CLASS_TYPES:
+                raise ValueError("question %r has class %r, which has no type (known: %s); give it a `types` list or add the class" % (qid, cls, ", ".join(sorted(CLASS_TYPES))))
+            out[qid] = (CLASS_TYPES[cls], None)
+        for tag in out[qid]:
+            if tag is not None and tag not in recipes.KNOWN_TYPES:
+                raise ValueError("question %r has the type tag %r, which the weights table does not have (known: %s)" % (qid, tag, ", ".join(recipes.KNOWN_TYPES)))
     return out
+
+
+def source_id_problem(rec: dict[str, Any]) -> str:
+    """Audit 21 Dec 2026: "" when the sources of a record can be matched to the [n] markers of its answer, else what is wrong. A MeatCODE answer lists
+    its source ids (`settings.source_ids_in_order`); when that list does not fit the sources, `source_views` falls back to the positions 1..n, and every
+    [101] then fails ST-B4 and QN-S4. The fallback stays (it is right for a model cell, whose list is absent); the run now says so."""
+    ids = (rec.get("settings") or {}).get("source_ids_in_order")
+    if ids is None:
+        return ""
+    rows = rec.get("sources") or []
+    if not isinstance(ids, list):
+        return "source_ids_in_order is not a list"
+    if len(ids) != len(rows):
+        return "source_ids_in_order has %d ids for %d sources (positions 1..n are used instead)" % (len(ids), len(rows))
+    blank = sum(1 for i in ids if i is None or not str(i).strip())
+    return "%d source(s) have no id and cannot be cited" % blank if blank else ""
 
 
 def source_views(rec: dict[str, Any], source_texts: bool = False) -> tuple[recipes.SourceView, ...]:
