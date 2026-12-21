@@ -1,5 +1,5 @@
 #!/bin/bash
-# Last updated: 2026-12-21 08:20 UTC · Claude (Sonnet 5.5, advisory) · D57: sheet off, caffeinate, lid warning · earlier 2026-12-20 22:42 UTC · Claude (Sonnet 5.5, advisory) · D56: wording · earlier 2026-12-20 16:38 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50, Lior: test the older Anthropic search tool first): double-click launcher of the citation test; contains no secret
+# Last updated: 2026-12-21 08:20 UTC · Claude (Sonnet 5.5, advisory) · D58: sheet off, caffeinate, lid warning · earlier 2026-12-20 22:42 UTC · Claude (Sonnet 5.5, advisory) · D56: wording · earlier 2026-12-20 16:38 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50, Lior: test the older Anthropic search tool first): double-click launcher of the citation test; contains no secret
 # ============================================================================
 # run_citation_test.command: does the OLDER Anthropic search tool (web_search_20250305) send citations on the text blocks, where the newer tool
 # (web_search_20260318, dynamic filtering) sent none? (D56: the older tool has since become the default) ONE question, two answers (Sonnet 5.5 low, Opus 5.5 low), about 0.50 USD, about 3 minutes.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Last updated: 2026-12-21 08:20 UTC · Claude (Sonnet 5.5, advisory) · D57: sheet off, caffeinate, lid warning · earlier 2026-12-20 16:49 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50/D52, Lior: price OpenAI first, credits added): double-click launcher that asks ONE question of GPT-6.2 Sol low and high; contains no secret
+# Last updated: 2026-12-21 08:20 UTC · Claude (Sonnet 5.5, advisory) · D58: sheet off, caffeinate, lid warning · earlier 2026-12-20 16:49 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50/D52, Lior: price OpenAI first, credits added): double-click launcher that asks ONE question of GPT-6.2 Sol low and high; contains no secret
 # ============================================================================
 # run_openai_price.command: the two OpenAI cells were never priced (the account had no credits in the smoke test). ONE question, two answers
 # (GPT-6.2 Sol low and high), the same question and the same shared prompt as the smoke test. The plan assumes about 0.12 and 0.18 USD an answer;
