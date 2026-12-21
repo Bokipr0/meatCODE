@@ -985,6 +985,115 @@ class CitationsPerRetrievedTests(unittest.TestCase):
         self.assertEqual(a.results[0].units, 2)
 
 
+class AuditBoundaryTests(unittest.TestCase):
+    """Scoring-code audit, 21 Dec 2026 (Lior: "debug for boundary cases, especially in the MeatCODE model lanes"). Each test is one boundary found on the
+    stored answers or by a scratch probe; every one failed on the code before the audit."""
+
+    # ---- ST-B2 gate and the sentence count: a bold heading is not the first section, and "et al." is not the end of a sentence
+    OPUS_LIKE = ("We read this as: what does SAFE find that HS-SPME does not?\n\n**Short answer**\n\n"
+                 "One thing is true. Two things are true. Three things are true. Four things are true. Five things are true. Six things are true.\n\n"
+                 "**What the comparisons show**\n\nA body paragraph. Another one.")
+
+    def test_a_heading_alone_in_a_paragraph_is_not_the_first_section(self):
+        self.assertTrue(R.first_section(self.OPUS_LIKE).startswith("One thing is true."))
+        res = R._short_first(inputs(answer=self.OPUS_LIKE))
+        self.assertEqual((res.status, res.score), ("scored", 0.0))                         # the 6 real sentences, not the 1-sentence heading
+        self.assertIn("6 sentence", res.reason)
+
+    def test_the_gate_passes_a_short_first_paragraph_under_a_heading_and_ignores_inline_labels(self):
+        short = "We read this as: x.\n\n**Short answer**\n\nOne. Two. Three.\n\n**More**\n\nBody."
+        self.assertIsNone(R._short_first(inputs(answer=short)))
+        self.assertEqual(R.first_section("**Short answer:** The two methods differ. HS-SPME finds more."), "**Short answer:** The two methods differ. HS-SPME finds more.")
+        self.assertEqual(R.first_section("**Short answer**\nThe body follows on the next line."), "The body follows on the next line.")
+        self.assertEqual(R.first_section("## Title\n\n### Sub\n\nThe first real paragraph."), "The first real paragraph.")
+        self.assertEqual(R.first_section("**Only a heading**"), "")
+
+    def test_what_is_a_heading_line(self):
+        for line in ("# Title", "## Short answer", "**Short answer**", "**Short answer:**", "__What the comparisons show__", "*Detail*", "Short answer:"):
+            self.assertTrue(R.is_heading_line(line), line)
+        for line in ("**HS-SPME alone is not enough.**", "**A** and **B** are both needed", "Short answer: yes.", "Plain sentence without a full stop",
+                     "**Short answer:** The two methods differ.", "- **Aroma**", "", "   ", "One two three four five:", "**" + "word " * 13 + "**"):
+            self.assertFalse(R.is_heading_line(line), line)
+
+    def test_headings_are_not_counted_as_sentences(self):
+        self.assertEqual(R.sentences("**Short answer**\nOne. Two.\n\n**Detail:**\nThree."), ["One.", "Two.", "Three."])
+
+    def test_a_full_stop_after_an_abbreviation_does_not_end_a_sentence(self):
+        self.assertEqual(len(R.sentences("Smith et al. [3] found it. Jones et al. [5] agree. Wu et al. [6] too.")), 3)
+        self.assertEqual(len(R.sentences("HS-SPME vs. SAFE comparisons are rare. The next one is on mutton.")), 2)
+        self.assertEqual(len(R.sentences("Use esters, e.g. Maillard products, for it. Then taste.")), 2)
+        self.assertEqual(len(R.sentences("It is about ca. Five grams. Next.")), 2)                               # "ca." is protected: "It is about ca. Five grams." stays one
+        self.assertEqual(len(R.sentences("No. Use HS-SPME. It is fast.")), 3)                                     # a real end is still an end
+        self.assertEqual(len(R.sentences("It works. [1] says so.")), 2)
+
+    # ---- citations
+    def test_a_range_or_a_spaced_marker_is_a_citation(self):
+        self.assertEqual(R.citations_in("A [3-5]."), ["3", "4", "5"])
+        self.assertEqual(R.citations_in("A [3–5] and [7—8]."), ["3", "4", "5", "7", "8"])
+        self.assertEqual(R.citations_in("A [ 3 ] and [ 4 , 6 ]."), ["3", "4", "6"])
+        self.assertEqual(R.citations_in("A [1, 3-5]; B [2; 9]."), ["1", "3", "4", "5", "2", "9"])
+        self.assertEqual(R.citations_in("Plain [3] and [3, 5] as before."), ["3", "3", "5"])
+
+    def test_a_year_span_or_a_backwards_range_is_not_a_citation(self):
+        for text in ("In [2020-2022] it was shown.", "In [5-3] it was shown.", "In [1-400] it was shown.", "In [0-2] it was shown."):
+            self.assertEqual(R.citations_in(text), [], text)
+        self.assertEqual(R.citations_in("Smith [2019] found it."), ["2019"])                    # a lone number is read as before (it fails ST-B4 unless it is an id)
+
+    def test_st_b4_accepts_an_answer_that_cites_only_by_a_range(self):
+        res = R.code_citation_format(inputs(answer="Both papers agree [1-2]."))
+        self.assertEqual(res.score, 100.0)
+        res = R.code_citations_per_retrieved(inputs(answer="Both papers agree [1-2].", sources=SOURCES))
+        self.assertEqual(res.score, 100.0)
+
+    # ---- ST-B3
+    def test_an_inch_mark_does_not_open_a_quote(self):
+        text = 'Use a 12" skillet over heat. Then add 3" of water slowly and stir it well.'
+        self.assertEqual(R.quoted_spans(text), [])
+        self.assertEqual(R.code_paraphrase(inputs(answer=text)).score, 100.0)
+
+    def test_real_quotes_are_still_found_and_never_cross_a_line_break(self):
+        self.assertEqual(R.quoted_spans('He wrote "the sulfur note dominates the profile" there.'), ["the sulfur note dominates the profile"])
+        self.assertEqual(R.quoted_spans("He wrote “the sulfur note dominates the profile” there."), ["the sulfur note dominates the profile"])
+        self.assertEqual(R.quoted_spans('("the sulfur note dominates it")'), ["the sulfur note dominates it"])
+        self.assertEqual(R.quoted_spans('He wrote "too short" there.'), [])                         # under 4 words
+        self.assertEqual(R.quoted_spans('A "four words open here\nand close on the next line" B'), [])
+        self.assertEqual(R.code_paraphrase(inputs(answer='He wrote "the sulfur note dominates the profile" there.')).score, 0.0)
+
+    def test_the_shared_run_is_the_same_and_repetitive_text_is_fast(self):
+        import time
+        self.assertEqual(R.longest_shared_run("x the quick brown fox jumps over the lazy dog y", "a the quick brown fox jumps over the lazy dog b"), 8)
+        self.assertEqual(R.longest_shared_run("alpha beta", "gamma"), 0)
+        self.assertEqual(R.longest_shared_run("", "gamma"), 0)
+        rep = "the same word again " * 400                                                       # 1,600 words, every start looks alike
+        began = time.monotonic()
+        self.assertEqual(R.longest_shared_run(rep, rep), 1600)
+        self.assertLess(time.monotonic() - began, 10.0)                                          # before the audit this did not finish in 20 s
+
+    # ---- ST-S5
+    def test_a_persona_term_is_found_in_its_plural_hyphenated_or_wrapped_form(self):
+        for text in ("It has a blood note.", "Blood notes are typical.", "A blood-note here.", "The blood\nnote stays.", "A  blood   note too.", "BLOOD NOTE"):
+            self.assertTrue(R._term_in("blood note", text), text)
+        for text in ("A bloodnote here.", "A blood notebook.", "Blood only.", "A note of blood.", ""):
+            self.assertFalse(R._term_in("blood note", text), text)
+        self.assertFalse(R._term_in("", "anything"))
+        self.assertTrue(R._term_in("tallow-note", "a tallow note"))                              # the same freedom for a term written with a hyphen
+
+    # ---- sources
+    def test_a_source_listed_twice_is_one_source(self):
+        dup = (R.SourceView("1", "", "a"), R.SourceView("1", "", "a again"), R.SourceView("2", "", "b"))
+        inp = inputs(sources=dup)
+        self.assertEqual([s.id for s in inp.sources], ["1", "2"])
+        self.assertEqual([s.title for s in inp.sources], ["a", "b"])                              # the first row of an id stays
+        self.assertEqual([i for i, _ in R.RECIPES["QN-S3"].items(inp)], ["1", "2"])
+        res, _ = run("QN-S3", inp, {"QN-S3": items(("1", "yes"), ("2", "yes"))})
+        self.assertEqual((res.score, res.units), (100.0, 2))                                      # before: 2 items, 1 verdict for id "1" -> counted a miss, 75
+
+    def test_sources_with_unique_ids_are_left_alone_and_blank_ids_are_kept(self):
+        self.assertIs(inputs(sources=SOURCES).sources, SOURCES)
+        blank = (R.SourceView("", "", "a"), R.SourceView("", "", "b"))
+        self.assertEqual(len(inputs(sources=blank).sources), 2)
+
+
 class ListCommandTests(unittest.TestCase):
     def test_the_list_says_what_waits_for_source_text(self):
         out = io.StringIO()
