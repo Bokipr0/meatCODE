@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 22:49 UTC · Claude (Sonnet 5.5, advisory) · D91: the retrieval models are also looked up on DeepInfra's public model page (a reranker is not in the list) · earlier 2026-12-21 22:25 UTC · Claude (Sonnet 5.5, advisory) · D87: lane check for the local graph cell (read-only selects, names only, retrieval models) · earlier 2026-12-21 21:26 UTC · Claude (Sonnet 5.5, advisory) · D82: lane check for the calibration cell (deepinfra:<model>: the public model list, like the judge) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 check_scores_sheet: the separate scores sheet checked like the main one (free; names no id) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: a model cut into several lanes by thinking level (Gemini Carbon) is checked once, per provider and model · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · free live-sheet check and free Langfuse auth check (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
+# Last updated: 2026-12-21 23:42 UTC · Claude (Sonnet 5.5, advisory 2) · D94: check_cards_table for the improved local graph lane · earlier 2026-12-21 22:49 UTC · Claude (Sonnet 5.5, advisory) · D91: the retrieval models are also looked up on DeepInfra's public model page (a reranker is not in the list) · earlier 2026-12-21 22:25 UTC · Claude (Sonnet 5.5, advisory) · D87: lane check for the local graph cell (read-only selects, names only, retrieval models) · earlier 2026-12-21 21:26 UTC · Claude (Sonnet 5.5, advisory) · D82: lane check for the calibration cell (deepinfra:<model>: the public model list, like the judge) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 check_scores_sheet: the separate scores sheet checked like the main one (free; names no id) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: a model cut into several lanes by thinking level (Gemini Carbon) is checked once, per provider and model · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · free live-sheet check and free Langfuse auth check (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
 """The connect step: before any answer is asked, every lane proves its connection WITHOUT spending anything (D44).
 
 For each lane of benchmark/lanes.py (the Oracle lane has its own preflight in full_run) and for the judge:
@@ -146,6 +146,23 @@ def _deepinfra_model_known(model: str) -> Optional[dict[str, Any]]:
     return {"id": model, "page": True} if isinstance(page, dict) and page.get("model_name") == model else None
 
 
+def check_cards_table(live: bool, *, environ: Optional[dict[str, str]] = None) -> list[Check]:
+    """D94: the card table of the improved local graph cell. Dry run: the fake table stands in. Live: the file is read (a path, never a key): missing or unreadable = FAIL; a table
+    built without the sample/replicate extraction = warn (the cards then carry no sample line); otherwise pass with the counts and the hash that every answer will record."""
+    from . import graph_improved
+    if not live:
+        return [("card table", PASS, "dry run: a synthetic card table stands in")]
+    try:
+        book = graph_improved.load_book(environ)
+    except Exception as exc:
+        return [("card table", FAIL, str(exc)[:240])]
+    recorded = sum(1 for c in book.cards.values() if c.recorded)
+    detail = "%d cards, %d with study details, hash %s" % (len(book.cards), recorded, book.sha256[:12])
+    if not book.extraction_done:
+        return [("card table", WARN, detail + "; built without the sample/replicate extraction")]
+    return [("card table", PASS, detail + "; sample/replicate extraction included")]
+
+
 def check_graph_local(live: bool, *, environ: Optional[dict[str, str]] = None, connect: Optional[Any] = None, catalog: Optional[Any] = None) -> list[Check]:
     """D87: the free checks of the local graph cell besides its Anthropic answer model. Names only for the environment; a read-only `select` on the graph store and on the
     sources table (nothing is written, nothing is billed); the embedding and reranker models in DeepInfra's public list. Dry run: nothing is opened (the fakes are used).
@@ -280,6 +297,8 @@ def check_lanes(cells: list[Any], *, live: bool, stack: contextlib.ExitStack, ju
             elif family == "local":                                      # D87: the local graph cell: its answer model, then its database and retrieval checks
                 lc.checks, lc.limits = check_anthropic(client, lane_cells[0].model)
                 lc.checks = lc.checks + check_graph_local(live)
+                if any(getattr(c, "kind", "") == "graph-improved" for c in lane_cells):          # D94: the improved cell also needs its card table
+                    lc.checks = lc.checks + check_cards_table(live)
             elif family == "deepinfra":
                 lc.checks = check_calibration_lane(model, live, stack) if clients is None else [("model", PASS, "calibration model checked by the caller's client")]
             elif family == "openai":

@@ -282,6 +282,36 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(lane_debug.kind_of(cid), "graph-improved")
 
 
+class ConnectCheckTests(unittest.TestCase):
+    def test_the_card_table_check_is_dry_pass_live_fail_when_missing_warn_without_extraction_and_pass_with_it(self):
+        from benchmark import connect
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        self.assertEqual(connect.check_cards_table(False)[0][1], connect.PASS)
+        env = {GI.ENV_CARDS_FILE: str(tmp / "missing.json")}
+        name, level, detail = connect.check_cards_table(True, environ=env)[0]
+        self.assertEqual((name, level), ("card table", connect.FAIL))
+        self.assertIn("missing.json", detail)
+        plain = tmp / "plain.json"
+        plain.write_text(EC.book_to_json({1: {"study_type": "review"}, 2: {"study_type": None}}), encoding="utf-8")
+        name, level, detail = connect.check_cards_table(True, environ={GI.ENV_CARDS_FILE: str(plain)})[0]
+        self.assertEqual(level, connect.WARN)
+        self.assertIn("2 cards, 1 with study details", detail)
+        full = tmp / "full.json"
+        full.write_text(EC.book_to_json({1: {"study_type": "review"}}, {1: {"sample": {"quote": "n = 3"}, "replicates": None}}), encoding="utf-8")
+        self.assertEqual(connect.check_cards_table(True, environ={GI.ENV_CARDS_FILE: str(full)})[0][1], connect.PASS)
+
+    def test_the_lane_of_the_improved_cell_gets_the_card_table_check_in_the_dry_preflight(self):
+        import contextlib
+        from benchmark import connect, run_pilot
+        cells = run_pilot.parse_cells("local:graph-improved:high")
+        with contextlib.ExitStack() as st:
+            lanes = connect.check_lanes(cells, live=False, stack=st, judge=False)
+        (lc,) = [x for x in lanes if x.lane == "local:graph-improved"]
+        self.assertIn("card table", [n for n, _, _ in lc.checks])
+        self.assertIn("graph store", [n for n, _, _ in lc.checks])
+
+
 class HygieneTests(unittest.TestCase):
     def test_the_module_holds_no_address_key_or_persona_wording(self):
         text = Path(GI.__file__).read_text(encoding="utf-8")
