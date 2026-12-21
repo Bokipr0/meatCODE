@@ -196,6 +196,24 @@ class GraphTests(Case):
         self.assertTrue(any("does not match the hashes" in e and "195" in e for e in bad.errors), bad.errors)
         self.assertEqual(bad.sources[0].passages, [])                                 # nothing of a text nobody can vouch for is stored
 
+    def test_only_the_papers_the_answer_names_count_as_cited_and_odd_references_are_ignored(self):
+        ad = self.adapter(self.serve(), "graph")
+        def read(result):
+            rec = self.ask(ad)
+            rec.notes, rec.sources, rec.citations, rec.settings = [], [], [], {}
+            ad._read_graph(rec, json.dumps(result), PERSONA)
+            return rec
+        refs = [{"id": 195, "title": "A"}, {"id": 874, "title": "B"}, {"id": "x", "title": "string id"}, "not a dict", {"title": "no id"}]
+        rec = read({"answer": "One claim [195].", "references": refs})
+        self.assertEqual([s.title for s in rec.sources], ["A", "B"])                  # an entry without a numeric id is not a paper
+        self.assertEqual([s.cited for s in rec.sources], [True, False])
+        self.assertEqual((rec.settings["references_n"], rec.settings["references_cited_n"]), (2, 1))
+        none = read({"answer": "A claim [195].", "references": [{"id": "x"}, "y"]})    # nothing usable: back to graph concepts
+        self.assertEqual(none.settings["citation_style"], "entities")
+        self.assertTrue(any("graph concepts, not papers" in n for n in none.notes))
+        numbers = read({"answer": "A claim [1] and [2].", "evidence": [{"id": 1, "name": "Entity one"}, {"id": 2, "name": "Entity two"}]})
+        self.assertEqual((numbers.citations, [s.cited for s in numbers.sources]), ([], [False, False]))   # a concept's number is not a citation
+
     def test_a_clarifying_question_is_not_an_answer(self):
         rec = self.ask(self.adapter(self.serve(mode="graph_ask"), "graph"))
         self.assertEqual(rec.status, "failed")
