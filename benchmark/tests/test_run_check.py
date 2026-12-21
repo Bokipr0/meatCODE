@@ -481,6 +481,16 @@ class RetrievalTests(Case):
         self.assertIn("EVEN AFTER keyword condensing", d)
         self.assertIn("keyword terms frozen from draft 3", d)
 
+    def test_two_classic_cells_frozen_from_different_drafts_are_flagged(self):                                  # D73: one run takes one draft
+        def condensed(r):
+            r["settings"].update(keyword_condensing=True, condenser_model="claude-haiku-5-5", condenser_prompt_sha256="ab" * 32, retrieval_query_sha256=r["question_id"] * 4,
+                                 retrieval_terms_n=5, retrieval_query_words=9, retrieval_terms_dropped_words_n=0, condenser_cost_usd_shared=0.0, retrieval_terms_echo_ok=True,
+                                 condenser_frozen_from="draft 3" if r["cell_id"] == FULL else "draft 4")
+        self.edit(condensed, where=lambda r: r["cell_id"] in (FULL, PARTIAL))
+        d = self.detail(self.check()[3], "oracle: retrieval")
+        self.assertIn("keyword terms frozen from draft 3 and draft 4", d)
+        self.assertIn("NOT on every classic answer or from more than one source", d)
+
     def test_what_retrieval_did_may_differ_between_the_questions_of_one_cell_and_is_not_a_settings_drift(self):     # a real run has both kinds
         self.edit(lambda r: r["settings"].__setitem__("used_fallback", True), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q1")
         self.edit(lambda r: r["settings"].__setitem__("used_fallback", False), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q2")
