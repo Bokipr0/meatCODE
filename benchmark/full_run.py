@@ -466,13 +466,15 @@ def stage_plan(s: Setup) -> int:
     judge_calls = est["judge_calls"]
     judge_s, judge_s_from = judge_call_seconds(s.measured)
     mode = s.args.sheet
-    configured = bool(os.environ.get(sheet_sync.ENV_ID, "").strip())
+    sheet_env = dict(os.environ)                                    # the plan reads the keys file into a COPY (names only; a value is never printed): the sheet lines say what the stages will see
+    load_keys_file(Path(s.args.keys_file), sheet_env)
+    configured = bool(sheet_env.get(sheet_sync.ENV_ID, "").strip())
     print("  live sheet: %s" % ("off (--sheet off)" if mode == "off" else
                                 "not configured (BENCHMARK_SHEET_ID is empty): the answers file is the only record" if not configured else
                                 "on: a row per answer while the lanes answer (tabs %s-answers and %s-lanes), the scores when scoring ends (tab %s-scores)" % (
                                     s.run_id, s.run_id, s.run_id) if (s.live or mode == "on")
                                 else "configured, but a dry run does not write to it (--sheet on does)"))
-    if mode != "off" and sheet_sync.scores_sheet_state(os.environ) == "separate":                  # D81: only the word, never the id
+    if mode != "off" and sheet_sync.scores_sheet_state(sheet_env) == "separate":                  # D81: only the word, never the id
         print("  scores sheet: SEPARATE (BENCHMARK_SCORES_SHEET_ID is set): when scoring ends the scores, parameters, by-cell, judge-setup, cells and references tabs go there; the answers and lane tabs stay in the main sheet")
     print("  judge stage: THREE passes on everything (forward, reversed, seeded shuffle; D51) · %s requests (%d answers x %d calls) · about $%.2f · %d workers · about %s (%s)" % (
         format(judge_calls, ","), est["answers"], judge_calls_per_answer(s.use_references), est["judge_usd"], s.args.workers,

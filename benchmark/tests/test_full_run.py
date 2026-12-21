@@ -618,6 +618,20 @@ class ScoresSheetWiringTests(Case):
             self.assertFalse([l for l in self.lines(("plan",), env=env)[2] if l.startswith("scores sheet")], env)
         self.assertFalse([l for l in self.lines(("plan", "--sheet", "off"), env=both)[2] if l.startswith("scores sheet")])                              # --sheet off: no sheet at all
 
+    def test_the_plan_reads_the_sheet_ids_from_the_keys_file_too_without_changing_the_environment_or_printing_them(self):
+        self.keys.write_text("BENCHMARK_SHEET_ID=%s\nBENCHMARK_SCORES_SHEET_ID=%s\n" % (self.MAIN, self.SCORES), encoding="utf-8")
+        rc, out, lines = self.lines(("plan", "--live", "--confirm-spend"))
+        self.assertIn("on: a row per answer while the lanes answer", [l for l in lines if l.startswith("live sheet")][0])
+        self.assertEqual(len([l for l in lines if l.startswith("scores sheet: SEPARATE")]), 1)
+        self.assertNotIn(self.MAIN, out)
+        self.assertNotIn(self.SCORES, out)
+        with mock.patch.dict(os.environ, {"PATH": os.environ.get("PATH", "")}, clear=True):                          # the plan loads the file into a copy only
+            s = full_run.Setup(full_run.build_parser().parse_args(self.args("plan")))
+            with contextlib.redirect_stdout(io.StringIO()):
+                full_run.stage_plan(s)
+            self.assertNotIn("BENCHMARK_SHEET_ID", os.environ)
+            self.assertNotIn("BENCHMARK_SCORES_SHEET_ID", os.environ)
+
     def test_a_dry_preflight_lists_the_scores_sheet_check_and_a_live_failure_blocks(self):
         rc, out, lines = self.lines(("preflight",), env={"BENCHMARK_SHEET_ID": self.MAIN, "BENCHMARK_SCORES_SHEET_ID": self.SCORES})
         self.assertTrue([l for l in lines if "lane sheet:google-scores · scores sheet:" in l], out)
