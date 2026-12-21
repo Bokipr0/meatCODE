@@ -469,6 +469,20 @@ class MainTests(Case):
         self.assertIn("judge workers this call: 32, no HTTP 429 seen by the pool", out)
         self.assertEqual(res["stats"]["judge_host"]["http_429"], 0)
 
+    def test_the_answers_pool_and_the_consistency_pool_of_one_call_share_one_pace(self):           # D57: a drop to 16 in the first pool must hold in the second
+        run, q, w = self.make_run(reps=2, cells="sonnet-5-5:low")
+        paces = []
+        real = score_run.pool_run
+        def spy(*a, **kw):
+            paces.append(kw.get("pace"))
+            return real(*a, **kw)
+        with mock.patch.object(score_run, "pool_run", side_effect=spy):
+            rc, out, err = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "32"])
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertEqual(len(paces), 2)                                                          # the answers, then the (question, cell) groups
+        self.assertIsNotNone(paces[0])
+        self.assertIs(paces[0], paces[1])
+
     def test_the_workers_line_says_when_the_pool_dropped_to_16_and_when_it_could_not(self):
         self.assertEqual(score_run.workers_line({"asked": 32, "at_end": 16, "http_429": 3, "fell_back_after_units": 11}),
                          "asked 32, dropped to 16 after the first HTTP 429 (11 answers and groups done by then); 3 HTTP 429 seen in all")

@@ -128,12 +128,12 @@ class SectionTests(unittest.TestCase):
         res["stats"]["workers_this_call"] = {"asked": 32, "at_end": 16, "answers_judged_this_call": 195, "http_429": 3, "fell_back_after_units": 41}
         text = report.judge_section(res, "j")
         self.assertIn("| HTTP 429 from the judge host (every call of the run) | 3 of 8790 requests |", text)
-        self.assertIn("32 asked, 16 at the end (dropped to 16 at the first HTTP 429, after 41 answers and groups)", text)
+        self.assertIn("| judge workers in the last scoring call | 32 asked, 16 at the end (dropped to 16 at the first HTTP 429, after 41 answers and groups) |", text)
         res["stats"]["workers_this_call"] = {"asked": 32, "at_end": 32, "answers_judged_this_call": 195, "http_429": 0, "fell_back_after_units": None}
         res["stats"]["judge_host"] = {"http_429": 0, "requests_made": 8775}
         text = report.judge_section(res, "j")
         self.assertIn("0 of 8775 requests", text)
-        self.assertIn("32 asked, no drop", text)
+        self.assertIn("| judge workers in the last scoring call | 32 asked, no drop |", text)
 
     def test_the_structured_probes_file_is_read_as_defects_padding_and_order(self):
         doc = {"mode": "live", "numbers_are_meaningful": True, "partial": False, "stopped_by_spend_cap": False, "seeds": {"sample_and_mutations": 2026}, "sample": {"n_done": 28, "n_drawn": 40},
