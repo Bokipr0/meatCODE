@@ -719,12 +719,13 @@ class JudgeTabs(ts.Base):
         self.assertEqual(rc, 1)
         self.assertIn("STOPPED", buf.getvalue())
 
-    def test_the_references_tab_goes_to_the_scores_sheet_when_there_is_one(self):       # D81
+    def test_the_references_tab_goes_to_the_judge_sheet_even_when_there_is_a_results_sheet(self):       # D81, D86
         srv = self.server()
+        res = srv.second_sheet("results-sheet-id-0123456789abcdef")
         run = self.scored_run()
         self.freeze_references(self.d / "refs")
         keys = self.d / "keys.env"
-        keys.write_text("%s=%s\n%s=%s\n%s=%s\n%s=%s\n%s=%s\n" % (sheet_sync.ENV_ID, "answers-sheet-id-0123456789abcdef", sheet_sync.ENV_SCORES_ID, srv.sheet_id,
+        keys.write_text("%s=%s\n%s=%s\n%s=%s\n%s=%s\n%s=%s\n" % (sheet_sync.ENV_ID, srv.sheet_id, sheet_sync.ENV_SCORES_ID, "results-sheet-id-0123456789abcdef",
                                                                     sheet_sync.ENV_KEY_FILE, self.key, sheet_sync.ENV_API_BASE, srv.url, sheet_sync.ENV_TOKEN_URL, srv.token_url))
         qfile = self.d / "q.jsonl"
         qfile.write_text(json.dumps({"id": "q1", "text": "T?", "class": "answerable"}) + "\n")
@@ -733,6 +734,7 @@ class JudgeTabs(ts.Base):
             rc = sheet_sync.main(["sync", str(run), "--only", "references", "--questions", str(qfile), "--keys-file", str(keys)])
         self.assertEqual(rc, 0, buf.getvalue())
         self.assertIn("r1-references", srv.tabs)
+        self.assertEqual(res.tabs, {})
 
     def test_the_whole_command_line_sync_keeps_the_answers_tab_sorted(self):
         srv = self.server()
