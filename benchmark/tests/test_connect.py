@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 ScoresSheetCheck (3 tests; 26 in the file) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · 13-cell grid with Carbon high for the per-question lane tests · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: plan shows 32 workers and the five Carbon high lanes (23 tests) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: the plan's judge line is the three-pass wording · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: plan shows 16 judge workers, 43 s a call and the two Carbon lanes · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · Langfuse check tests (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44): tests of the free connect check per lane, the plan's lane lines and the answers cap
+# Last updated: 2026-12-21 23:38 UTC · Claude (Sonnet 5.5, advisory 2) · D94: the grid of these tests is the 12 cells of D60 plus Carbon high (run 1 now has a 13th cell) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 ScoresSheetCheck (3 tests; 26 in the file) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · 13-cell grid with Carbon high for the per-question lane tests · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: plan shows 32 workers and the five Carbon high lanes (23 tests) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: the plan's judge line is the three-pass wording · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: plan shows 16 judge workers, 43 s a call and the two Carbon lanes · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · Langfuse check tests (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44): tests of the free connect check per lane, the plan's lane lines and the answers cap
 """Run:  /usr/local/bin/python3 benchmark/tests/test_connect.py   (from anywhere)"""
 import contextlib
 import io
@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from benchmark import connect, fakes, full_run, run_pilot
 from benchmark.smoke import DEFAULT_CELLS as RUN1_CELLS
 
-DEFAULT_CELLS = RUN1_CELLS + ",gemini-4-carbon:high"        # D60: a 13-cell grid (run 1's 12 plus the cut Carbon high cell): these tests cover its per-question lanes
+TWELVE_CELLS = RUN1_CELLS.replace(",local:graph-improved:high", "")      # the 12 cells of D60; D94 added a 13th to run 1 (the improved local graph cell: its lane is tested separately below)
+DEFAULT_CELLS = TWELVE_CELLS + ",gemini-4-carbon:high"        # D60: a 13-cell grid (the 12 plus the cut Carbon high cell): these tests cover its per-question lanes
 
 CELLS = run_pilot.parse_cells(DEFAULT_CELLS)
 SECRET = "sk-SECRETSECRETSECRET1234567890"

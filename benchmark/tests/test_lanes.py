@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · 13-cell grid with Carbon high for the per-question lane tests · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: per-question Carbon high lane tests (50 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: ReAskOfCutOffAnswers, PilotCutOffReAsk (47 tests) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: Gemini Carbon on two lanes (7 lanes, 8 with --split-oracle) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44): tests of the answer lanes
+# Last updated: 2026-12-21 23:38 UTC · Claude (Sonnet 5.5, advisory 2) · D94: the grid of these tests is the 12 cells of D60 plus Carbon high (run 1 now has a 13th cell) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · 13-cell grid with Carbon high for the per-question lane tests · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: per-question Carbon high lane tests (50 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: ReAskOfCutOffAnswers, PilotCutOffReAsk (47 tests) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: Gemini Carbon on two lanes (7 lanes, 8 with --split-oracle) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44): tests of the answer lanes
 """Run:  /usr/local/bin/python3 benchmark/tests/test_lanes.py   (from anywhere)"""
 import contextlib
 import io
@@ -19,7 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from benchmark import answer_store, lanes, run_pilot
 from benchmark.smoke import DEFAULT_CELLS as RUN1_CELLS
 
-DEFAULT_CELLS = RUN1_CELLS + ",gemini-4-carbon:high"        # D60: a 13-cell grid (run 1's 12 plus the cut Carbon high cell): these tests cover its per-question lanes
+TWELVE_CELLS = RUN1_CELLS.replace(",local:graph-improved:high", "")      # the 12 cells of D60; D94 added a 13th to run 1 (the improved local graph cell: its lane is tested separately below)
+DEFAULT_CELLS = TWELVE_CELLS + ",gemini-4-carbon:high"        # D60: a 13-cell grid (the 12 plus the cut Carbon high cell): these tests cover its per-question lanes
 
 CELLS = run_pilot.parse_cells(DEFAULT_CELLS)
 Q = [{"id": "q%d" % i, "text": "t"} for i in range(1, 4)]
@@ -45,6 +46,12 @@ class Layout(unittest.TestCase):
         self.assertEqual(sorted(c.cell for c in layout["anthropic:claude-sonnet-5-5"]), sorted(c.cell for c in CELLS if "sonnet" in c.cell))
         self.assertEqual(len(layout["oracle"]), 3)                          # classic-full, classic-partial and graph share ONE lane
         self.assertEqual({len(v) for k, v in layout.items() if k != "oracle" and "carbon" not in k}, {2})
+
+    def test_the_improved_local_graph_cell_of_run_1_has_its_own_lane_beside_the_oracle_lane(self):                  # D94
+        layout = lanes.lane_layout(run_pilot.parse_cells(RUN1_CELLS))
+        self.assertEqual([c.cell for c in layout["local:graph-improved"]], ["meatcode:meatcode:graph-improved:high"])
+        self.assertEqual(len(layout["oracle"]), 3)                                                               # the server cells keep their one lane
+        self.assertEqual(len(layout), 7)                                                                         # 6 lanes of the 12 cells of D60 (Carbon low, Hydrogen, Sonnet, Opus, GPT, oracle) + the local one
 
     def test_gemini_carbon_runs_on_two_lanes_one_per_thinking_level_and_nothing_else_is_cut(self):     # D50
         layout = lanes.lane_layout(CELLS)
