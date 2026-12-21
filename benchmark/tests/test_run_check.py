@@ -412,6 +412,40 @@ class ContentAndReadingsTests(Case):
         self.assertIn("RUN CHECK RESULT", out)
 
 
+class RetrievalTests(Case):
+    """Trial of 21 Dec: a classic answer can have no retrieved source (legitimate). The run check counts them per classic cell as a WARNING, never a failure."""
+    def test_every_classic_answer_with_a_source_is_a_pass(self):
+        rc, out, err, res = self.check()
+        self.assertEqual(self.level(res, "oracle: retrieval"), "pass")
+        data = next(c for c in res["checks"] if c["name"] == "oracle: retrieval")["data"]["by_cell"]
+        self.assertEqual(sorted(data), [FULL, PARTIAL])                                                        # the graph cell is not counted
+        self.assertTrue(all(v["no_sources"] == 0 for v in data.values()))
+
+    def test_answers_with_no_source_are_counted_per_cell_as_a_warning_and_the_verdict_is_not_a_failure(self):
+        def empty(r):
+            r["sources"] = []
+            r["settings"]["used_fallback"] = True
+        self.edit(empty, where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q1")
+        self.edit(lambda r: r.__setitem__("sources", []), where=lambda r: r["cell_id"] == PARTIAL and r["repetition"] == 1 and r["question_id"] == "sample-q2")
+        self.edit(lambda r: r.__setitem__("sources", []), where=lambda r: r["cell_id"] == GRAPH)                 # not a classic cell: not counted
+        rc, out, err, res = self.check()
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.level(res, "oracle: retrieval"), "warn")
+        d = self.detail(res, "oracle: retrieval")
+        self.assertIn("classic-full: 3 of 6 answers have no retrieved source (3 marked used_fallback)", d)
+        self.assertIn("classic-partial: 1 of 6 answers have no retrieved source (0 marked used_fallback)", d)
+        self.assertNotIn("graph", d)
+        self.assertEqual(next(c for c in res["checks"] if c["name"] == "oracle: retrieval")["data"]["by_cell"][FULL], {"answers": 6, "no_sources": 3, "used_fallback": 3})
+
+    def test_a_failed_answer_is_not_counted_and_a_run_without_classic_cells_has_no_such_check(self):
+        self.edit(lambda r: r.__setitem__("status", "failed"), where=lambda r: r["cell_id"] == FULL and r["repetition"] == 1)
+        self.edit(lambda r: r.__setitem__("sources", []), where=lambda r: r["cell_id"] == FULL and r["repetition"] == 1)
+        res = self.check()[3]
+        self.assertEqual(self.level(res, "oracle: retrieval"), "pass")
+        self.assertEqual(next(c for c in res["checks"] if c["name"] == "oracle: retrieval")["data"]["by_cell"][FULL]["answers"], 4)
+        self.assertEqual(run_check.check_retrieval({GRAPH: [{"status": "ok", "sources": []}], "models:x": []}), [])
+
+
 class ProvenanceTests(Case):
     """D61: the verdict of oracle_provenance.json (start) and oracle_provenance_end.json (end) is listed; a FAIL stops before the judge, a warning is shown."""
     def proof(self, name="oracle_provenance.json", verdict="pass", oracle=None, render="b6ae1e3c3a0d" + "0" * 28, checks=None):

@@ -66,6 +66,15 @@ class ClassicTests(Case):
         self.assertEqual(rec.settings["timings"]["first_chunk_s"], 0.2)
         self.assertEqual(rec.trace_id, ad.trace_id("bm-test-1", "q1"))
 
+    def test_a_classic_answer_whose_retrieval_found_nothing_gets_a_note_and_a_normal_one_does_not(self):      # trial of 21 Dec: sources [] and used_fallback true
+        rec = self.ask(self.adapter(self.serve(mode="no_sources")))
+        self.assertEqual((rec.status, rec.errors, len(rec.sources)), ("ok", [], 0))
+        self.assertEqual(rec.settings["used_fallback"], True)
+        self.assertTrue(any("Retrieval returned no sources" in n for n in rec.notes), rec.notes)
+        ok = self.ask(self.adapter(self.serve()))
+        self.assertEqual(ok.settings["used_fallback"], False)
+        self.assertFalse(any("Retrieval returned no sources" in n for n in ok.notes))
+
     def test_what_is_sent_is_narrow_and_blank(self):
         server = self.serve()
         ad = self.adapter(server)
