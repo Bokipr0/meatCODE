@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 20:21 UTC · Claude (Sonnet 5.5, advisory 2) · D51: docstring says three passes · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: shared text first, three passes, flags, pass_agreement, graded values · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, references agent) · NEW: 7 recipes that consume the frozen references of benchmark/references.py (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), the frozen question parts of QL-S2, new optional AnswerInputs fields, `unscorable` (never 0) for a missing reference; all earlier recipes and tests unchanged · earlier 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · NEW: the scoring recipes of the 22 reference-free parameters (judge prompts DRAFT, code checks, the arithmetic, the judge's note); tested on a stub and a fake judge only
+# Last updated: 2026-12-21 18:12 UTC · Claude (Sonnet 5.5, advisory) · D80: QN-S4 is a code recipe, the share of the retrieved sources the answer cites (per-source counts in the note) · earlier 2026-12-20 20:21 UTC · Claude (Sonnet 5.5, advisory 2) · D51: docstring says three passes · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: shared text first, three passes, flags, pass_agreement, graded values · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, references agent) · NEW: 7 recipes that consume the frozen references of benchmark/references.py (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), the frozen question parts of QL-S2, new optional AnswerInputs fields, `unscorable` (never 0) for a missing reference; all earlier recipes and tests unchanged · earlier 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · NEW: the scoring recipes of the 22 reference-free parameters (judge prompts DRAFT, code checks, the arithmetic, the judge's note); tested on a stub and a fake judge only
 """From one answer to the 0-100 scores of the parameters that need no answer key (WP4). Brief 6C.5 and 6D.4, the workbook's "Scoring method"
 tab (recipes A, B, F and the pass/fail rows), decisions D18, D24, D27, D33, D35, D37.
 
@@ -15,7 +15,8 @@ Shapes (all but `code` call the judge):
   * passfail   units yes or no; 100 if every unit is yes, else 0 (the pass/fail rows).
   * defects    the judge lists the defects, code counts: 100 - 10 per defect, floor 0 (recipe F).
   * filler     concision: the code counts the sentences, the judge lists the filler ones; score = 100 x (sentences - filler) / sentences.
-  * code       no judge.
+  * code       no judge. QN-S4 (D80, Lior 21 Dec) is one: the unit is each source RETRIEVED for the answer (the record's source list), the verdict is
+               cited at least once 1 or not 0, the score is 100 x cited / retrieved; the citations per source are counted and stored in the note.
 
 What a recipe cannot do is returned, not hidden: `na` (the rule says it does not apply to this question type), `unscorable` (an input is
 missing, for example the text of the cited sources: QN-S2a, QN-S2b, QN-S5, QL-B3 wait for the page fetcher and the passage filter) or
@@ -422,6 +423,42 @@ def code_citation_format(inp: AnswerInputs) -> RecipeResult:
     return RecipeResult("ST-B4", "scored", 100.0 if ok else 0.0, reason, [100.0 if ok else 0.0])
 
 
+MAX_COUNTS_SHOWN = 30
+
+
+def citation_counts(inp: AnswerInputs) -> list[int]:
+    """D80: how many citations the answer makes to each source of `inp.sources`, in the same order. A marker [3, 5] counts once for 3 and once for 5; a link
+    to a source's address counts for it too. A number or an address belongs to the FIRST source that carries it (the numbering cite_view gives), so one
+    citation is never counted for two sources."""
+    first_id: dict[str, int] = {}
+    first_url: dict[str, int] = {}
+    for i, s in enumerate(inp.sources):
+        first_id.setdefault(s.id, i)
+        for u in {_norm_url(s.url) if s.url else "", _norm_url(s.id) if s.id.startswith("http") else ""} - {""}:
+            first_url.setdefault(u, i)
+    counts = [0] * len(inp.sources)
+    for m in citations_in(inp.answer):
+        i = first_url.get(m[4:]) if m.startswith("url:") else first_id.get(m)
+        if i is not None:
+            counts[i] += 1
+    return counts
+
+
+def code_citations_per_retrieved(inp: AnswerInputs) -> RecipeResult:
+    """QN-S4 (D80): of the sources retrieved for the answer, the share the answer cites at least once. No judge. Nothing retrieved: N/A (there is nothing to
+    cite; QN-S3 already scores an empty list). A source the answer cites twice counts once; the counts per source are in the note, never scored."""
+    n = len(inp.sources)
+    if n == 0:
+        return RecipeResult("QN-S4", "na", None, "no source was retrieved for this answer, so there is nothing to cite (QN-S3 scores an empty list)")
+    counts = citation_counts(inp)
+    cited = sum(1 for c in counts if c)
+    score = 100.0 * cited / n
+    shown = ", ".join("%s: %d" % (s.id, c) for s, c in list(zip(inp.sources, counts))[:MAX_COUNTS_SHOWN])
+    more = "" if n <= MAX_COUNTS_SHOWN else " (first %d of %d sources)" % (MAX_COUNTS_SHOWN, n)
+    note = "code: %d retrieved, %d cited at least once, %d citation(s) in all; citations per source (id: count): %s%s" % (n, cited, sum(counts), shown, more)
+    return RecipeResult("QN-S4", "scored", score, "%d of %d retrieved sources are cited" % (cited, n), [score], note, n)
+
+
 def _short_first(inp: AnswerInputs) -> Optional[RecipeResult]:
     section = first_section(inp.answer)
     n = len(sentences(section))
@@ -470,6 +507,7 @@ _add(Recipe("QN-S3", "count", found=False, show_sources="titles", proof_from="so
             task="For each SOURCE shown, decide whether a scientist asking the QUESTION would want to read it, judging from its title and any "
                  "text shown: yes (clearly relevant), partly (related but not what was asked), no (not relevant). Quote the title or a phrase "
                  "of the source text. Return one item per source, using the source's id."))
+_add(Recipe("QN-S4", "code", applies=_answerable, code=code_citations_per_retrieved))     # D80: cited per retrieved source; a question the corpus does not cover: N/A
 _add(Recipe("QN-S2a", "count", needs_source_text=True, show_sources="text", empty_by_type=(0.0, None),
             task="List the answer's main factual claims (at most 8), one item each. For each claim, look at the SOURCE(s) the answer cites for "
                  "it: yes = a cited source clearly supports the claim; partly = a cited source supports part of it; no = no cited source "
@@ -924,7 +962,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     print("\n%d recipes, %d run without source text, %d wait for it: %s" % (
         len(rows), len(runnable), len(rows) - len(runnable), ", ".join(r["param"] for r in rows if r["needs_source_text"])))
     refs = describe_references()
-    print("\nRecipes that read a frozen reference (benchmark/references.py); not in the 22 above, run with include_references=True:")
+    print("\nRecipes that read a frozen reference (benchmark/references.py); not in the %d above, run with include_references=True:" % len(rows))
     for r in refs:
         print("%-7s %-9s reference: %-17s AnswerInputs.%-17s %s" % (
             r["param"], r["shape"], r["reference"], r["field"],
