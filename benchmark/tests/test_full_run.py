@@ -678,7 +678,8 @@ class CalibrationGridTests(Case):
         self.assertEqual(full_run.calibration_ids_of(self.cells("models:a:x:low", self.CAL)), [self.CAL])
 
     def test_run_1s_default_plan_says_it_stays_12_cells_and_a_smaller_plan_does_not(self):
-        rc, out, err = run(["plan", "--manifest", "", "--latency-from", "none"])
+        rc, out, err = run(["plan", "--manifest", "", "--latency-from", "none", "--questions", str(self.q), "--system-file", str(self.sys), "--weights", str(self.w),
+                            "--keys-file", str(self.keys), "--out", str(self.out)])                                        # the default cells = run 1's 12; the inputs are the synthetic ones
         self.assertEqual(rc, 0, err)
         self.assertIn("(run 1 stays 12 cells / 180 answers; the calibration cell is reported separately and is never ranked; the judge model's calibration cell, D82, is a separate run)", out)
         self.assertEqual(out.count("run 1 stays 12 cells"), 1)

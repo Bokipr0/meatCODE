@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 default cells = run 1 (12, or 9 without run.env), question class copied to question.jsonl · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: question.jsonl keeps the question types too · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: store check expects the per-question Carbon high lane · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: judge stage tries 32 calls at once · earlier 2026-12-20 20:33 UTC · Claude (Sonnet 5.5, advisory 2) · --sheet auto|on|off passed to the family runs (Lior: dry smoke test with the sheet on) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: host check, shared-prefix check, three-pass and marks checks, cached tokens (advisory's check_record block untouched) · earlier 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: citation form check knows links already in the text (OpenAI) · earlier 2026-12-20 16:33 UTC · Claude (Sonnet 5.5, advisory) · D50: the citation check and the recipe inputs use benchmark/cite_view · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · store stage warns when the live sheet is missing rows (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage, lanes in the family runs, time projection, --mode together, scrubber moved to redact.py (D44) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · projects the judge cost of the full run from the one scored answer (real tokens when live) and sets it against the old $7 figure · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · new check `citation form`: are the citations also IN the text the judge and the code recipes read? · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: the smoke test Lior asked for before the full run: ONE question on EVERY adapter (Anthropic, OpenAI, Google, the three MeatCODE Oracle cells), then the judge (DeepInfra, effort comparison) and, with --score, the recipes on one real answer
+# Last updated: 2026-12-21 21:16 UTC · Claude (Sonnet 5.5, advisory) · D82: family `deepinfra` (the calibration cell) and its own record checks (no search by design, reasoning not in the answer text) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 default cells = run 1 (12, or 9 without run.env), question class copied to question.jsonl · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: question.jsonl keeps the question types too · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: store check expects the per-question Carbon high lane · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: judge stage tries 32 calls at once · earlier 2026-12-20 20:33 UTC · Claude (Sonnet 5.5, advisory 2) · --sheet auto|on|off passed to the family runs (Lior: dry smoke test with the sheet on) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: host check, shared-prefix check, three-pass and marks checks, cached tokens (advisory's check_record block untouched) · earlier 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: citation form check knows links already in the text (OpenAI) · earlier 2026-12-20 16:33 UTC · Claude (Sonnet 5.5, advisory) · D50: the citation check and the recipe inputs use benchmark/cite_view · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · store stage warns when the live sheet is missing rows (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage, lanes in the family runs, time projection, --mode together, scrubber moved to redact.py (D44) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · projects the judge cost of the full run from the one scored answer (real tokens when live) and sets it against the old $7 figure · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · new check `citation form`: are the citations also IN the text the judge and the code recipes read? · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: the smoke test Lior asked for before the full run: ONE question on EVERY adapter (Anthropic, OpenAI, Google, the three MeatCODE Oracle cells), then the judge (DeepInfra, effort comparison) and, with --score, the recipes on one real answer
 """Smoke test before the full run (Lior, 20 Dec 2026): ONE question on EVERY adapter.
 
     python3 -m benchmark.smoke                                    # dry run: fake servers, no key, no network, no cost
@@ -31,6 +31,7 @@ import argparse
 import contextlib
 import io
 import json
+import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -43,13 +44,14 @@ from .answer_record import sha256_text
 from .answer_store import answers_path, latest_rows, read_jsonl
 from .anthropic_adapter import AnthropicCell
 from .fakes import FakeDeepInfraServer, schema_reply
+from .deepinfra_adapter import DeepInfraCell
 from .google_adapter import GoogleCell
 from .openai_adapter import OpenAICell
 from .oracle_adapter import OracleCell
 from .redact import redact          # a vendor's error message may echo (part of) a key: nothing key-like is printed or written (moved to redact.py, D44)
 
 PASS, WARN, FAIL = "pass", "warn", "FAIL"
-FAMILIES = ("anthropic", "openai", "google", "oracle")
+FAMILIES = ("anthropic", "openai", "google", "oracle", "deepinfra")     # deepinfra = the calibration cell (D82), not in the default cells
 STAGES = FAMILIES + ("judge",)
 DEFAULT_CELLS = run_pilot.RUN1_CELLS         # D60 + smoke test 3 (21 Dec): the smoke test covers the cells of run 1 (12; Gemini Carbon high is cut and stays runnable with --cells)
 MEATCODE_CELLS = "oracle:classic-full,oracle:classic-partial,oracle:graph"
@@ -68,7 +70,7 @@ Check = tuple[str, str, str]                # (name, level, detail)
 
 def family_of(cell: Any) -> str:
     return ("oracle" if isinstance(cell, OracleCell) else "openai" if isinstance(cell, OpenAICell)
-            else "google" if isinstance(cell, GoogleCell) else "anthropic")
+            else "google" if isinstance(cell, GoogleCell) else "deepinfra" if isinstance(cell, DeepInfraCell) else "anthropic")
 
 
 def short(text: str, n: int = 160) -> str:
@@ -82,6 +84,7 @@ def check_record(rec: dict[str, Any], cell: Any) -> list[Check]:
     out: list[Check] = []
     add = lambda name, level, detail="": out.append((name, level, detail))   # noqa: E731
     mine = isinstance(cell, OracleCell)
+    calib = isinstance(cell, DeepInfraCell)                 # D82: the calibration cell has no search, no sources and no citations by design
     errors = [str(e) for e in rec.get("errors") or []]
     notes = [str(n) for n in rec.get("notes") or []]
     status = rec.get("status")
@@ -127,7 +130,17 @@ def check_record(rec: dict[str, Any], cell: Any) -> list[Check]:
             bad.append("%d files but %d hashes" % (len(paths), len(hashes)))
         add("raw record", FAIL if bad else PASS, "; ".join(bad) or "%d file(s), hashes match" % len(paths))
 
-    if not mine:
+    if calib:
+        text_ = rec.get("answer_text") or ""
+        add("search", PASS if not rec.get("search_count_logged") else FAIL, "none, by design: the calibration cell has no web search and no tools")
+        add("answer text", FAIL if re.search(r"</?think>", text_, re.I) else PASS, "the hidden reasoning is not in the answer text" if not re.search(r"</?think>", text_, re.I)
+            else "a <think> tag is in the answer text")
+        rt = (rec.get("usage") or {}).get("reasoning_tokens")
+        add("reasoning", PASS if rt else WARN, "%s reasoning token(s) recorded (reasoning is ON)" % rt if rt else "no reasoning tokens reported although reasoning is on: is the effort setting honoured?")
+        add("settings", PASS if (rec.get("settings") or {}).get("calibration") is True else FAIL, "settings.calibration is true" if (rec.get("settings") or {}).get("calibration") is True
+            else "settings.calibration is missing: the report would rank this cell")
+        add("citation form", PASS, "no sources by design (QN-S3 scores 0 for an answerable question, QN-S4 is n/a)")
+    if not mine and not calib:
         flags = rec.get("leak_flags") or []
         add("own site", FAIL if flags else PASS, ("the web search reached our own material: %s" % short("; ".join(flags))) if flags else "")
         logged, billed = rec.get("search_count_logged") or 0, rec.get("search_count_billed")
@@ -137,11 +150,14 @@ def check_record(rec: dict[str, Any], cell: Any) -> list[Check]:
         else:
             add("search count", PASS if billed == logged else WARN, "logged %d, billed %s" % (logged, billed))
     n_src, n_cit = len(rec.get("sources") or []), len(rec.get("citations") or [])
-    add("sources", PASS if n_src else WARN, "%d source(s)" % n_src)
-    if not mine:
+    if not calib:
+        add("sources", PASS if n_src else WARN, "%d source(s)" % n_src)
+    if not mine and not calib:
         add("citations", PASS if n_cit else WARN, "%d citation(s)" % n_cit)
     view = cite_view.report(rec)          # D50: the judge and the code recipes read the cite_view text, in which structured citations are [n] markers
-    if mine:
+    if calib:
+        pass                                                         # said above: no sources, no citations by design
+    elif mine:
         add("citation form", PASS, "%d in the text (the MeatCODE cell's own [n] markers)" % view["inline"])
     elif view["notes"] and any("inside a word" in n for n in view["notes"]):
         add("citation form", WARN, short(next(n for n in view["notes"] if "inside a word" in n), 220))
