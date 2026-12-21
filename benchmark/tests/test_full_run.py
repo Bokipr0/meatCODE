@@ -597,6 +597,51 @@ class FrozenTermsTests(Case):
         self.assertIn("keyword terms are NOT frozen in this run folder", buf.getvalue())
 
 
+class ScoresSheetWiringTests(Case):
+    """D81: the plan says (in one word, never the id) when the score stage goes to a separate sheet; a live preflight checks it before any spend."""
+    MAIN, SCORES = "m" * 30, "s" * 30
+
+    def lines(self, name, *extra, env=None):
+        rc, out, err = run(self.args(*name, *extra), env=dict(env or {}, PATH=os.environ.get("PATH", "")))
+        return rc, out, [l.strip() for l in out.splitlines()]
+
+    def test_the_plan_names_a_separate_scores_sheet_without_its_id_and_says_nothing_when_there_is_none(self):
+        both = {"BENCHMARK_SHEET_ID": self.MAIN, "BENCHMARK_SCORES_SHEET_ID": self.SCORES}
+        rc, out, lines = self.lines(("plan",), env=both)
+        mine = [l for l in lines if l.startswith("scores sheet")]
+        self.assertEqual(len(mine), 1)
+        self.assertIn("SEPARATE", mine[0])
+        self.assertIn("answers and lane tabs stay in the main sheet", mine[0])
+        self.assertNotIn(self.SCORES, out)
+        self.assertNotIn(self.MAIN, out)
+        for env in ({"BENCHMARK_SHEET_ID": self.MAIN}, {}, {"BENCHMARK_SHEET_ID": self.MAIN, "BENCHMARK_SCORES_SHEET_ID": self.MAIN}):               # one sheet for everything
+            self.assertFalse([l for l in self.lines(("plan",), env=env)[2] if l.startswith("scores sheet")], env)
+        self.assertFalse([l for l in self.lines(("plan", "--sheet", "off"), env=both)[2] if l.startswith("scores sheet")])                              # --sheet off: no sheet at all
+
+    def test_a_dry_preflight_lists_the_scores_sheet_check_and_a_live_failure_blocks(self):
+        rc, out, lines = self.lines(("preflight",), env={"BENCHMARK_SHEET_ID": self.MAIN, "BENCHMARK_SCORES_SHEET_ID": self.SCORES})
+        self.assertTrue([l for l in lines if "lane sheet:google-scores · scores sheet:" in l], out)
+        self.assertNotIn(self.SCORES, out)
+        bad = connect_check_fail()
+        s = full_run.Setup(full_run.build_parser().parse_args(self.args("preflight", "--live", "--confirm-spend", "--no-langfuse", cells="sonnet-5-5:low")))
+        self.assertTrue(s.live)
+        with mock.patch.object(full_run.connect_mod, "check_lanes", return_value=[]), mock.patch.object(full_run.connect_mod, "check_sheet", return_value=None), \
+                mock.patch.object(full_run.connect_mod, "check_scores_sheet", return_value=bad), mock.patch.object(run_pilot, "env_report", return_value=[]), \
+                mock.patch.object(full_run, "load_keys_file", return_value=[]):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = full_run.stage_preflight(s)
+        self.assertEqual(rc, 2)
+        self.assertIn("lane sheet:google-scores · scores sheet: the sheet was not shared with the service account", buf.getvalue())
+        self.assertIn("lane sheet:google-scores: the sheet was not shared with the service account", buf.getvalue())
+
+
+def connect_check_fail():
+    lc = full_run.connect_mod.LaneCheck("sheet:google-scores")
+    lc.checks.append(("scores sheet", full_run.connect_mod.FAIL, "the sheet was not shared with the service account"))
+    return lc
+
+
 class StageTests(Case):
     def test_answers_then_check_then_score_then_report_each_work_alone_and_the_answers_resume(self):
         self.assertEqual(run(self.args("answers"))[0], 0)

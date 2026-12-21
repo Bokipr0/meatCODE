@@ -266,5 +266,29 @@ class LangfuseCheck(unittest.TestCase):
         self.assertIn("RuntimeError", boom.checks[0][2])
 
 
+class ScoresSheetCheck(unittest.TestCase):
+    """D81: the separate scores sheet is checked like the main one (free), and only when there is one."""
+    def test_nothing_to_check_when_the_scores_go_to_the_same_sheet_or_no_sheet_is_set(self):
+        for state in ("same", "none"):
+            with mock.patch.object(connect.sheet_sync, "scores_sheet_state", return_value=state), mock.patch.object(connect.sheet_sync, "check_scores", side_effect=AssertionError("called")):
+                self.assertIsNone(connect.check_scores_sheet(True, {}), state)
+                self.assertIsNone(connect.check_scores_sheet(False, {}), state)
+
+    def test_a_dry_run_only_says_it_is_configured_and_never_calls_the_sheet(self):
+        with mock.patch.object(connect.sheet_sync, "scores_sheet_state", return_value="separate"), mock.patch.object(connect.sheet_sync, "check_scores", side_effect=AssertionError("called")):
+            lc = connect.check_scores_sheet(False, {})
+        self.assertEqual((lc.lane, lc.level), ("sheet:google-scores", connect.PASS))
+        self.assertIn("not tested in a dry run", lc.checks[0][2])
+
+    def test_a_live_run_passes_warns_or_fails_with_the_sheets_own_words(self):
+        for given, want in (("pass", connect.PASS), ("warn", connect.WARN), ("FAIL", connect.FAIL)):
+            with mock.patch.object(connect.sheet_sync, "scores_sheet_state", return_value="separate"), \
+                    mock.patch.object(connect.sheet_sync, "check_scores", return_value=(given, "scores sheet", "detail %s" % given)):
+                lc = connect.check_scores_sheet(True, {})
+            self.assertEqual((lc.level, lc.checks[0][0], lc.checks[0][2]), (want, "scores sheet", "detail %s" % given))
+        with mock.patch.object(connect.sheet_sync, "scores_sheet_state", return_value="separate"), mock.patch.object(connect.sheet_sync, "check_scores", return_value=None):
+            self.assertIsNone(connect.check_scores_sheet(True, {}))
+
+
 if __name__ == "__main__":
     unittest.main()
