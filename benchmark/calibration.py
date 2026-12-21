@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D82): calibration cells: the one place that says which cells are shown beside the ranked cells and never ranked, and the gap table
+# Last updated: 2026-12-21 21:43 UTC · Claude (Sonnet 5.5, advisory 2) · NO_SOURCES_NOTE (the calibration cell has no sources: QN-S3 reads 0, QN-S4 N/A), advisory 21 Dec · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D82): calibration cells: the one place that says which cells are shown beside the ranked cells and never ranked, and the gap table
 """D82 (Lior, 21 Dec 2026): a CALIBRATION CELL answers like any other cell (same shared prompt, record and trace) but is shown BESIDE the ranked cells and is never ranked.
 The first one is the judge model itself (DeepSeek V4.1 Flash 1214 through DeepInfra, reasoning on, no search): the judge also answers, and the same judge scores its answers,
 so its scores include self-judging. It is not in the win views, the intervals compared against the leader, the Test 1 / Test 2 tables or the rank changes; the report gives it its own section with
