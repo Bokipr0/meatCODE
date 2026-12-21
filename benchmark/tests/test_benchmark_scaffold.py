@@ -18,6 +18,7 @@ from benchmark.anthropic_adapter import (AnthropicCell, AnthropicSearchAdapter, 
 from benchmark import answer_record, anthropic_adapter, tracing
 from benchmark.answer_record import doi_from_url, domain_of, trace_id_for, trace_seed
 from benchmark.leak_check import check_record, flags_for, load_deny
+from benchmark import run_pilot
 from benchmark.run_pilot import main as pilot_main, parse_cells, plan_run
 from benchmark.tracing import AnswerContext, JsonlSink, LangfuseTracer, build_tracer
 
@@ -492,6 +493,38 @@ class PydanticNoiseTests(unittest.TestCase):
 
     def test_the_filter_is_installed_when_the_adapter_is_imported(self):
         self.assertTrue(any(f[0] == "ignore" and f[1] is not None and "Pydantic serializer warnings" in f[1].pattern for f in warnings.filters))
+
+
+class RunOneCellsTests(unittest.TestCase):
+    """D60: run 1 is 12 cells; Gemini Carbon high is cut but stays a defined, runnable cell."""
+    WORDING = "Gemini Carbon high not run in run 1 (D60)"
+
+    def run1_ids(self):
+        return [c.cell for c in run_pilot.parse_cells(run_pilot.RUN1_CELLS)]
+
+    def test_run_1_is_twelve_cells_with_the_three_meatcode_cells_and_no_carbon_high(self):
+        ids = self.run1_ids()
+        self.assertEqual(len(ids), 12)
+        self.assertEqual(len(set(ids)), 12)
+        self.assertNotIn("models:google:gemini-4-carbon:high", ids)
+        self.assertEqual(sum(1 for i in ids if i.startswith("meatcode:")), 3)
+        self.assertEqual(sum(1 for i in ids if ":google:" in i), 3)
+
+    def test_the_cut_cell_is_still_defined_and_the_note_names_that_very_cell(self):
+        cut = run_pilot.parse_cells("gemini-4-carbon:high")
+        self.assertEqual([c.cell for c in cut], ["models:google:gemini-4-carbon:high"])
+        self.assertEqual(list(run_pilot.NOT_IN_RUN_1), ["models:google:gemini-4-carbon:high"])
+        self.assertEqual(len(run_pilot.parse_cells(run_pilot.RUN1_CELLS + ",gemini-4-carbon:high")), 13)
+
+    def test_the_note_is_said_only_for_exactly_the_run_1_cells(self):
+        ids = self.run1_ids()
+        self.assertEqual(run_pilot.not_in_run_1(ids), [self.WORDING])
+        self.assertEqual(run_pilot.not_in_run_1(reversed(ids)), [self.WORDING])                    # order does not matter
+        self.assertEqual(run_pilot.not_in_run_1(c for c in ids), [self.WORDING])                   # any iterable
+        self.assertEqual(run_pilot.not_in_run_1(ids[:-1]), [])                                      # a trial of fewer cells is not told it is missing one
+        self.assertEqual(run_pilot.not_in_run_1(ids + ["models:google:gemini-4-carbon:high"]), []) # the cut cell added back: nothing is missing
+        self.assertEqual(run_pilot.not_in_run_1([]), [])
+        self.assertEqual(run_pilot.not_in_run_1(["models:anthropic:claude-sonnet-5-5:low"]), [])
 
 
 class DryRunTests(unittest.TestCase):

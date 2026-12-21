@@ -10,7 +10,7 @@ _Last updated: 2026-12-21 09:06 UTC · Claude (Sonnet 5.5, advisory 2) · D60: c
 
 1. **Open the folder** in Finder: `Documents/Claude/Projects/Claude Database/meatCODE/benchmark/tools/`
 2. **Only if you want the 3 MeatCODE cells tested too:** double-click `run_oracle_local.command` and **leave its window open**. It checks the network first.
-   - If it prints *"the dev database does not answer on port 5432"*, this network blocks the database. Close it and go to step 3 (the 10 model cells and the judge are still tested). Tell Claude; the MeatCODE cells are solved separately.
+   - If it prints *"the dev database does not answer on port 5432"*, this network blocks the database. Close it and go to step 3 (the 9 model cells and the judge are still tested). Tell Claude; the MeatCODE cells are solved separately.
 3. **Double-click `run_smoke.command`.** (First time only, macOS may block it: right-click it, choose Open, then Open again.) It says whether the Oracle is running, then waits: **press Enter** to start.
 4. **Wait about 15 minutes** and do not close the window. Lines print as each model answers.
 5. **Read the last result line:** `SMOKE RESULT: pass` or `warn` is fine (warnings are things to look at, not failures). `FAIL` means something is wrong: copy the lines marked FAIL to Claude.

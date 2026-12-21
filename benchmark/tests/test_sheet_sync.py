@@ -423,6 +423,15 @@ class Board(unittest.TestCase):
         b.lanes["B"]["state"] = "stopped (breaker)"
         self.assertEqual(next(r for r in b.rows("now") if r and r[0] == "total")[8], "stopped or mixed")
 
+    def test_run_level_notes_are_footer_rows_after_the_run_row(self):                           # D60
+        b = sheet_sync.LaneBoard("r1", "live", {"A": [1]}, notes=["Gemini Carbon high not run in run 1 (D60)", "  "])
+        rows = b.rows("now")
+        self.assertEqual(rows[-2][0], "run")
+        self.assertEqual(rows[-1], ["note", "Gemini Carbon high not run in run 1 (D60)"])           # a blank note is dropped
+        self.assertEqual([r[0] for r in rows if r and r[0] == "note"], ["note"])
+        self.assertEqual(sheet_sync.LaneBoard("r1", "live", {"A": [1]}).rows("now")[-1][0], "run")  # no notes: the footer is as before
+        self.assertEqual(sheet_sync.LaneBoard("r1", "live", {"A": [1]}, None).notes, [])
+
     def test_a_cut_off_answer_counts_as_done_after_its_second_try_and_as_open_before(self):    # D56
         b = sheet_sync.LaneBoard("r1", "live", {"A": [1] * 2})
         b.note("A", "truncated", 1.0, 0.0, "t1")                                                # the first ask: cut off, its re-ask is still to come
@@ -759,6 +768,18 @@ class WithRunPilot(Base):
             rc = run_pilot.main(["--out", str(out), "--run-id", "r1", "--cells", cells, "--repetitions", reps, "--max-answers", "500",
                                  "--no-langfuse", "--lanes", "auto", "--retry-cooldown", "0", *extra])
         return rc, buf.getvalue()
+
+    def test_the_run_1_cells_put_the_d60_note_on_the_lanes_tab_and_other_cells_do_not(self):     # D60
+        srv = self.server()
+        rc, out = self.pilot(srv, "--sheet", "on", cells=run_pilot.RUN1_CELLS, reps="1")
+        self.assertEqual(rc, 0, out)
+        notes = [r for r in srv.tabs["r1-lanes"] if r and r[0] == "note"]
+        self.assertEqual(notes, [["note", "Gemini Carbon high not run in run 1 (D60)"]])
+        self.assertEqual({r[0] for r in srv.tabs["r1-lanes"] if r and r[0].startswith("google:")}, {"google:gemini-4-carbon:low", "google:gemini-4-hydrogen"})
+        srv2 = self.server()
+        rc, out = self.pilot(srv2, "--sheet", "on", out=self.d / "other")                          # three cells: not run 1, so no note
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([r for r in srv2.tabs["r1-lanes"] if r and r[0] == "note"], [])
 
     def test_every_answer_becomes_a_row_and_the_lane_tab_ends_done(self):
         srv = self.server()

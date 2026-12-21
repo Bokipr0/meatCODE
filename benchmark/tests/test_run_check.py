@@ -412,6 +412,68 @@ class ContentAndReadingsTests(Case):
         self.assertIn("RUN CHECK RESULT", out)
 
 
+class ProvenanceTests(Case):
+    """D61: the verdict of oracle_provenance.json (start) and oracle_provenance_end.json (end) is listed; a FAIL stops before the judge, a warning is shown."""
+    def proof(self, name="oracle_provenance.json", verdict="pass", oracle=None, render="b6ae1e3c3a0d" + "0" * 28, checks=None):
+        (self.run_dir / name).write_text(json.dumps({"verdict": verdict, "oracle_commit": oracle or self.commit(), "render_commit": render,
+                                                      "checks": checks if checks is not None else [{"level": "pass", "name": "database", "detail": "same"}]}), encoding="utf-8")
+
+    def commit(self):
+        return next(r["settings"]["server_commit"] for r in self.rows() if r["cell_id"].startswith("meatcode:"))
+
+    def test_a_dry_folder_without_a_proof_says_nothing(self):
+        rc, out, err, res = self.check()
+        self.assertEqual([c["name"] for c in res["checks"] if "provenance" in c["name"]], [])
+
+    def test_a_live_run_without_a_proof_is_a_warning_not_a_failure(self):
+        (self.run_dir / "oracle_preflight.json").write_text(json.dumps({"commit": self.commit()}), encoding="utf-8")
+        rc, out, err, res = self.check()
+        self.assertEqual(self.level(res, "oracle: provenance"), "warn")
+        self.assertIn("not proven", self.detail(res, "oracle: provenance"))
+        self.assertEqual(rc, 0)
+
+    def test_a_passing_proof_is_listed_with_both_commits(self):
+        self.proof()
+        rc, out, err, res = self.check()
+        self.assertEqual(self.level(res, "oracle: provenance (start)"), "pass")
+        d = self.detail(res, "oracle: provenance (start)")
+        self.assertIn(self.commit()[:12], d)
+        self.assertIn("b6ae1e3c3a0d", d)
+        self.assertEqual(rc, 0)
+
+    def test_a_failed_proof_fails_the_run_check_and_a_warning_is_shown(self):
+        self.proof(verdict="FAIL", checks=[{"level": "FAIL", "name": "server code", "detail": "x"}, {"level": "pass", "name": "database", "detail": "y"}])
+        rc, out, err, res = self.check()
+        self.assertEqual((rc, res["verdict"], self.level(res, "oracle: provenance (start)")), (1, "FAIL", "FAIL"))
+        self.assertIn("needs a look: server code", self.detail(res, "oracle: provenance (start)"))
+        self.proof(verdict="warn", checks=[{"level": "warn", "name": "answer model", "detail": "x"}])
+        rc, out, err, res = self.check()
+        self.assertEqual((rc, self.level(res, "oracle: provenance (start)")), (0, "warn"))
+        self.assertEqual(res["verdict"], "warn")
+
+    def test_the_end_proof_is_listed_and_a_changed_render_commit_is_a_warning(self):
+        self.proof()
+        self.proof("oracle_provenance_end.json", render="c7d1e2f3a4b5" + "0" * 28)
+        rc, out, err, res = self.check()
+        self.assertEqual(self.level(res, "oracle: provenance (end)"), "pass")
+        self.assertEqual(self.level(res, "oracle: provenance (change)"), "warn")
+        self.assertIn("b6ae1e3c3a0d", self.detail(res, "oracle: provenance (change)"))
+        self.proof("oracle_provenance_end.json")
+        self.assertNotIn("oracle: provenance (change)", [c["name"] for c in self.check()[3]["checks"]])
+
+    def test_a_proof_made_for_another_oracle_commit_is_a_failure(self):
+        self.proof(oracle="1234567890ab" + "0" * 28)
+        rc, out, err, res = self.check()
+        self.assertEqual((rc, self.level(res, "oracle: provenance (start)")), (1, "FAIL"))
+        self.assertIn("1234567890ab", self.detail(res, "oracle: provenance (start)"))
+
+    def test_an_unreadable_or_odd_proof_file_is_a_warning(self):
+        (self.run_dir / "oracle_provenance.json").write_text("not json", encoding="utf-8")
+        self.assertEqual(self.level(self.check()[3], "oracle: provenance (start)"), "warn")
+        (self.run_dir / "oracle_provenance.json").write_text(json.dumps({"verdict": "maybe"}), encoding="utf-8")
+        self.assertEqual(self.level(self.check()[3], "oracle: provenance (start)"), "warn")
+
+
 class CutCellTests(Case):
     """D60: run 1 is the 12 cells without Gemini Carbon high. The cut cell is a NOTE in the run check, never a hole or a failure."""
     NOTE = "cells cut from run 1 (note)"

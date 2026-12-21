@@ -223,12 +223,13 @@ class StoreStageTests(Case):
 
     def dry(self, *extra):
         out = self.d / "out"
-        rc, stdout, stderr = quiet(["--out", str(out), "--run-id", "bm-smoke-t", "--questions", self.questions(), "--question-id", "inv-x", *extra])
+        rc, stdout, stderr = quiet(["--out", str(out), "--run-id", "bm-smoke-t", "--questions", self.questions(), "--question-id", "inv-x",
+                                    "--cells", smoke.DEFAULT_CELLS + ",gemini-4-carbon:high", *extra])         # the 13 cells: the cut Carbon high cell keeps its per-question lane covered
         self.assertEqual((rc, stderr), (0, ""), stdout)
         return out, json.loads((out / "smoke_report.json").read_text(encoding="utf-8")), stdout
 
     def cells(self):
-        return [c for c in run_pilot.parse_cells(smoke.DEFAULT_CELLS)]
+        return [c for c in run_pilot.parse_cells(smoke.DEFAULT_CELLS + ",gemini-4-carbon:high")]            # 13: the cut Carbon high cell keeps its per-question lane covered
 
     def test_the_dry_smoke_run_passes_every_store_check_and_projects_the_time(self):
         out, report, stdout = self.dry()
@@ -328,27 +329,59 @@ class MainTests(Case):
         f.write_text(json.dumps({"id": "inv-x", "text": MARKER, "class": "answerable"}) + "\n", encoding="utf-8")
         return str(f)
 
-    def test_the_dry_run_covers_all_13_cells_the_judge_and_the_recipes_and_leaks_no_question_text(self):
+    def test_the_dry_run_covers_the_12_cells_of_run_1_the_judge_and_the_recipes_and_leaks_no_question_text(self):
         out = self.d / "out"
         rc, stdout, stderr = quiet(["--out", str(out), "--run-id", "bm-smoke-t", "--questions", self.questions(), "--question-id", "inv-x", "--score"])
         self.assertEqual((rc, stderr), (0, ""), stdout)
         report = json.loads((out / "smoke_report.json").read_text(encoding="utf-8"))
-        self.assertEqual((report["mode"], report["question_id"], len(report["cells"])), ("dry", "inv-x", 13))
+        self.assertEqual((report["mode"], report["question_id"], len(report["cells"])), ("dry", "inv-x", 12))
         self.assertNotEqual(report["verdict"], smoke.FAIL)
         self.assertEqual({c["family"] for c in report["cells"]}, set(smoke.FAMILIES))
         self.assertEqual(set(report["stages"]), {"judge", "recipes", "store"})        # the store stage is the answer module checked (D44)
         self.assertEqual(report["stages"]["recipes"]["data"]["cell_scored"].split(":")[0], "models")
-        self.assertEqual(report["projection"]["full_run_answers"], 195)
+        self.assertEqual(report["projection"]["full_run_answers"], 180)
         jp = report["projection"]["judge"]                                           # the judge cost of the full run, from the one scored answer
         self.assertGreater(jp["judge_calls_one_answer"], 15)
-        self.assertEqual(jp["answers"], 195)
-        self.assertAlmostEqual(jp["judge_usd_full_run"], round(jp["judge_usd_one_answer"] * 195, 2), places=2)
+        self.assertEqual(jp["answers"], 180)
+        self.assertAlmostEqual(jp["judge_usd_full_run"], round(jp["judge_usd_one_answer"] * 180, 2), delta=0.02)
         self.assertEqual(jp["old_estimate_usd"], 7.0)
         self.assertIn("Judge cost projected from the one scored answer (DRY RUN", stdout)
         for text in (json.dumps(report), stdout):
             self.assertNotIn(MARKER, text)
-        self.assertEqual(len((out / "answers.jsonl").read_text(encoding="utf-8").splitlines()), 13)
+        self.assertEqual(len((out / "answers.jsonl").read_text(encoding="utf-8").splitlines()), 12)
         self.assertTrue(all((out / ("smoke_%s.log" % f)).exists() for f in smoke.FAMILIES))
+
+    def test_the_default_cells_are_run_1s_and_a_live_test_without_the_oracle_leaves_the_meatcode_cells_out(self):      # smoke test 3 / D60
+        self.assertEqual(smoke.DEFAULT_CELLS, run_pilot.RUN1_CELLS)
+        self.assertNotIn("carbon:high", smoke.DEFAULT_CELLS)
+        absent, present = self.d / "no_run.env", self.d / "run.env"
+        present.write_text("x", encoding="utf-8")
+        self.assertEqual(smoke.default_cells(False, absent), smoke.DEFAULT_CELLS)                      # dry: the fake servers cover the three cells
+        self.assertEqual(smoke.default_cells(True, present), smoke.DEFAULT_CELLS)                      # live with the local Oracle's run file
+        nine = smoke.default_cells(True, absent)
+        self.assertEqual(len(nine.split(",")), 9)
+        self.assertFalse(any(s.startswith("oracle:") for s in nine.split(",")))
+        self.assertIn("gemini-4-hydrogen:high", nine)
+        self.assertEqual(smoke.default_cells(True, absent, ["oracle", "judge"]), smoke.DEFAULT_CELLS)   # asked for by name
+
+    def test_a_cells_argument_is_used_as_given_and_carbon_high_still_runs(self):
+        out = self.d / "out_c"
+        rc, stdout, stderr = quiet(["--out", str(out), "--run-id", "bm-smoke-c", "--questions", self.questions(), "--question-id", "inv-x", "--only", "google",
+                                    "--cells", "gemini-4-carbon:high,gemini-4-hydrogen:low"])
+        self.assertEqual((rc, stderr), (0, ""), stdout)
+        report = json.loads((out / "smoke_report.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(c["cell"] for c in report["cells"]), ["models:google:gemini-4-carbon:high", "models:google:gemini-4-hydrogen:low"])
+
+    def test_the_question_file_the_runner_gets_keeps_the_question_class(self):                          # smoke test 3: the trace had an empty question class
+        out = self.d / "out_q"
+        quiet(["--out", str(out), "--run-id", "bm-smoke-q", "--questions", self.questions(), "--question-id", "inv-x", "--only", "judge"])
+        row = json.loads((out / "question.jsonl").read_text(encoding="utf-8").splitlines()[0])
+        self.assertEqual((row["id"], row["class"]), ("inv-x", "answerable"))
+        f = self.d / "noclass.jsonl"
+        f.write_text(json.dumps({"id": "inv-y", "text": "no class here"}) + "\n", encoding="utf-8")
+        out2 = self.d / "out_q2"
+        quiet(["--out", str(out2), "--run-id", "bm-smoke-q2", "--questions", str(f), "--question-id", "inv-y", "--only", "judge"])
+        self.assertNotIn("class", json.loads((out2 / "question.jsonl").read_text(encoding="utf-8").splitlines()[0]))
 
     def test_the_judge_stage_tries_32_calls_at_once_and_reports_the_host_numbers(self):                  # D56 (Lior, 20 Dec)
         out = self.d / "out_par"

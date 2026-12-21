@@ -219,6 +219,88 @@ class PlanTests(Case):
             self.assertIn(os.path.join("benchmark", "private"), str(p))
 
 
+class ProvenanceWiringTests(Case):
+    """D61: the proof runs in a live preflight and after the live answers stage; a dry run never starts it; only a FAIL blocks."""
+    def proof_file(self, verdict="pass"):
+        def fake_call(out_file):
+            Path(out_file).write_text(json.dumps({"verdict": verdict, "oracle_commit": "ab" * 20, "render_commit": "cd" * 20, "checks": []}), encoding="utf-8")
+            return (1 if verdict == "FAIL" else 0), "  PASS  render service  ok\n  VERDICT: %s" % verdict.upper()
+        return fake_call
+
+    def live_preflight(self, call):
+        with mock.patch.object(full_run, "provenance_call", side_effect=call) as pc, mock.patch.object(full_run.connect_mod, "check_lanes", return_value=[]), \
+                mock.patch.object(run_pilot, "env_report", return_value=[]), mock.patch.object(full_run, "load_run_env", return_value={"BENCHMARK_ORACLE_URL": "http://127.0.0.1:9", "BENCHMARK_TOKEN": "t"}), \
+                mock.patch.object(full_run, "oracle_preflight", return_value={"commit": "ab" * 20, "answer_model": "m", "graph_source": "g", "graph_papers": 3}), \
+                mock.patch.object(full_run, "load_keys_file", return_value=[]):
+            rc, out, err = run(self.args("preflight", "--live", "--confirm-spend", "--no-langfuse", "--sheet", "off", cells="oracle:graph"), env={"PATH": os.environ.get("PATH", "")})
+        return rc, out, err, pc
+
+    def test_a_dry_preflight_never_starts_the_tool_and_says_so(self):
+        with mock.patch.object(full_run, "provenance_call", side_effect=AssertionError("started in a dry run")):
+            rc, out, err = run(self.args("preflight", cells="oracle:graph"))
+        self.assertIn("the provenance proof of the MeatCODE cells is not run", out)
+
+    def test_a_live_preflight_runs_the_proof_into_the_run_folder_and_prints_its_lines(self):
+        rc, out, err, pc = self.live_preflight(self.proof_file("pass"))
+        self.assertEqual(rc, 0, out)
+        pc.assert_called_once()
+        self.assertEqual(Path(pc.call_args[0][0]).name, "oracle_provenance.json")
+        self.assertEqual(Path(pc.call_args[0][0]).parent, self.out)
+        self.assertIn("provenance (start of the run)", out)
+        self.assertIn("VERDICT: PASS", out)
+
+    def test_only_a_fail_blocks_and_a_warning_or_could_not_run_goes_on_with_a_note(self):
+        rc, out, err, _ = self.live_preflight(self.proof_file("FAIL"))
+        self.assertEqual(rc, 2)
+        self.assertIn("provenance check FAIL", out)
+        rc, out, err, _ = self.live_preflight(self.proof_file("warn"))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("the provenance proof is not clean", out)
+        rc, out, err, _ = self.live_preflight(lambda f: (2, "could not run: Render CLI not signed in"))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Render CLI not signed in", out)
+        self.assertIn("the provenance proof is not clean", out)
+
+    def test_run_provenance_maps_exit_codes_and_a_missing_result_file(self):
+        s = full_run.Setup(full_run.build_parser().parse_args(self.args("preflight", cells="oracle:graph")))
+        with mock.patch.object(full_run, "provenance_call", side_effect=self.proof_file("pass")):
+            self.assertEqual(full_run.run_provenance(s, "end")[0], "pass")
+        self.assertTrue((self.out / "oracle_provenance_end.json").exists())
+        with mock.patch.object(full_run, "provenance_call", return_value=(0, "no file written")):
+            level, text = full_run.run_provenance(s, "start")
+            self.assertEqual(level, "warn")
+            self.assertIn("could not be read", text)
+        with mock.patch.object(full_run, "provenance_call", return_value=(2, "")):
+            self.assertEqual(full_run.run_provenance(s, "start")[0], "warn")
+
+    def test_the_tool_call_survives_a_missing_tool_and_a_timeout(self):
+        with mock.patch.object(full_run, "PROVENANCE_TOOL", self.d / "nope.py"):
+            self.assertEqual(full_run.provenance_call(self.d / "o.json")[0], 2)
+        import subprocess as sp
+        with mock.patch.object(full_run.subprocess, "run", side_effect=sp.TimeoutExpired("x", 1)):
+            rc, text = full_run.provenance_call(self.d / "o.json")
+        self.assertEqual(rc, 2)
+        self.assertIn("TimeoutExpired", text)
+
+    def test_the_answers_stage_runs_the_proof_again_at_the_end_when_live_with_oracle_cells_and_not_otherwise(self):
+        s = full_run.Setup(full_run.build_parser().parse_args(self.args("answers", "--live", "--confirm-spend", "--no-langfuse", cells="oracle:graph")))
+        with mock.patch.object(full_run, "provenance_call", side_effect=self.proof_file("FAIL")) as pc, mock.patch.object(full_run.run_pilot, "main", return_value=3), \
+                mock.patch.object(full_run, "load_keys_file", return_value=[]):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = full_run.stage_answers(s)
+        self.assertEqual(rc, 3)                                                    # the stage's own exit code is not changed; the run check carries the FAIL
+        self.assertEqual(Path(pc.call_args[0][0]).name, "oracle_provenance_end.json")
+        self.assertIn("the run check will FAIL on this", buf.getvalue())
+        s2 = full_run.Setup(full_run.build_parser().parse_args(self.args("answers", "--live", "--confirm-spend", "--no-langfuse", cells="sonnet-5-5:low")))
+        with mock.patch.object(full_run, "provenance_call", side_effect=AssertionError("no Oracle cell")), mock.patch.object(full_run.run_pilot, "main", return_value=0), \
+                mock.patch.object(full_run, "load_keys_file", return_value=[]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(full_run.stage_answers(s2), 0)
+        s3 = full_run.Setup(full_run.build_parser().parse_args(self.args("answers", cells="oracle:graph")))              # dry
+        with mock.patch.object(full_run, "provenance_call", side_effect=AssertionError("dry")), mock.patch.object(full_run.run_pilot, "main", return_value=0), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(full_run.stage_answers(s3), 0)
+
+
 class ThreePassPlanTests(Case):
     """D51 item 9 and D52: the plan's three-pass lines, the judge time from the latest recorded latency, the Google quota line, the marked-scores line."""
     CARBON_L, CARBON_H = "models:google:gemini-4-carbon:low", "models:google:gemini-4-carbon:high"

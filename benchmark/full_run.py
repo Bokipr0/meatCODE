@@ -1,10 +1,10 @@
 # Last updated: 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: judge default 32 workers with the 16 fall-back, per-question worst case, auto picks the newest smoke report with cells and the newest host check · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: worst-case re-ask line, 32-worker lines in plan and preflight · earlier 2026-12-20 21:03 UTC · Claude (Sonnet 5.5, advisory 2) · D55: a cut-off smoke answer counts as a lower bound for cost, time and Google queries; --latency-from takes the smoke run's folder · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: three-pass plan lines, judge-compare stage, Google quota line, host line in preflight · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: judge workers 16, judge seconds per call 43 (measured), the plan's cost line from the models smoke run · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): the score stage fills the sheet's scores tab when scoring ends (never changes the stage's result) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · --sheet passed on, plan line and preflight check for the live sheet; Langfuse on by default with --no-langfuse (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · lanes, per-lane connect checks in preflight, time projection in plan, answers cap, --latency-from, 12 judge workers (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · stages references, pool, probes; --no-references, --must-not-include, --with-probes; score gets --references-dir; cost estimate with the reference calls · earlier 2026-12-20 11:34 UTC · Claude (Sonnet 5.5, advisory) · NEW: the one-command run (plan, preflight, answers, check, score, report, all): dry on the fakes by default, nothing live without --live --confirm-spend
 """The whole benchmark run, one command per stage or all of them.
 
-    python3 -m benchmark.full_run plan       # what would run and what it would cost: 13 cells x 5 questions x 3 repetitions = 195 answers
+    python3 -m benchmark.full_run plan       # what would run and what it would cost: 12 cells x 5 questions x 3 repetitions = 180 answers (D60)
     python3 -m benchmark.full_run preflight  # is everything there? (key NAMES, the Oracle, the questions, the prompt, the weights, the partial list)
     python3 -m benchmark.full_run references # before the answers: frozen question parts and persona flags (judge, a few cents)
-    python3 -m benchmark.full_run answers    # generate the 195 answers (resumable: a second call only does what is missing or failed)
+    python3 -m benchmark.full_run answers    # generate the 180 answers (resumable: a second call only does what is missing or failed)
     python3 -m benchmark.full_run check      # run_check: complete, same settings, one corpus pin; exit 1 if the run is not valid
     python3 -m benchmark.full_run pool       # after the check: the pooled key points (QN-S1, QN-B5), built blind and frozen (judge, a few cents)
     python3 -m benchmark.full_run score      # score_run: the recipes through the judge (worker pool, spend cap, resumable), with the frozen references
@@ -18,7 +18,7 @@ DRY by default: every stage runs on the fakes (a fake Oracle, fake vendors, a fa
 never printed). The defaults point at the private files of this repo (questions, the shared prompt, the weights, the manifest of the partial list).
 Questions run in ONE interleaved round per repetition across all cells (D33): never family by family, so a slow hour or a model change hits every
 cell alike. The answers stage runs in LANES (D44, `--lanes auto`, the default): one sequential lane per provider and model, all lanes at the same time, so
-the 195 answers fit the 2-hour limit (`plan` projects the time); `--lanes 1` asks them one after another. Nothing here writes to a server, a database or git.
+the 180 answers fit the 2-hour limit (`plan` projects the time); `--lanes 1` asks them one after another. Nothing here writes to a server, a database or git.
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ import glob
 import json
 import os
 import re
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -57,9 +58,50 @@ JUDGE_ASSUMED_CALL_S = 43.0               # seconds one judge call takes (reason
 DEFAULT_JUDGE_WORKERS = 32                # D57 (Lior): 32 answers at once, dropping to 16 at the first HTTP 429 (score_run takes 1 to 32); a call takes about 39 s, so 4 would need hours
 FALLBACK_WORKERS = score_run.FALLBACK_WORKERS      # the level the pool drops to at the first HTTP 429 (score_run.pool_run)
 PROBE_MAX_WORKERS = 16                    # probes.py keeps its own maximum of 16: the planted-defect probes are small, and a 429 there is not worth a second pool
-JUDGE_REFERENCE_CALLS_EXTRA = 11          # per answer, when the reference recipes run too (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), three passes: 45 calls in total (D51: 195 x 45 = 8,775)
+JUDGE_REFERENCE_CALLS_EXTRA = 11          # per answer, when the reference recipes run too (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), three passes: 45 calls in total (D51: 195 x 45 = 8,775 for 13 cells; D60: 180 x 45 = 8,100 for run 1's 12 cells)
 GOOGLE_DAILY_QUOTA = 1500                 # Grounding with Google Search: the default limit per project and day, per Google's pricing page (advisory, 20 Dec, D52); the console shows the real one
 GOOGLE_FREE_MONTHLY = 5000                # free search requests a month, shared by Gemini 3 and newer; then 14 USD per 1,000 (the same page; scope per project or billing account not stated)
+
+
+# D61 (Lior, 21 Dec): the read-only proof that the MeatCODE cells' answers come from the Render dev service's code, the Neon dev corpus and the hosted graph
+# (tools/provenance_check.py; it prints no secret and changes nothing). It runs in a live preflight (start) and again right after the answers stage (end: a Render
+# redeploy during the run would change the live commit); run_check lists both verdicts. Only a FAIL blocks; "could not run" is a warning that is said.
+PROVENANCE_TOOL = Path(__file__).resolve().parent / "tools" / "provenance_check.py"
+PROVENANCE_FILES = {"start": "oracle_provenance.json", "end": "oracle_provenance_end.json"}
+PROVENANCE_TIMEOUT_S = 240
+
+
+def provenance_call(out_file: Path) -> tuple[int, str]:
+    """-> (exit code, the lines the tool printed). The one place that starts the tool (tests replace it). Exit 0 = no FAIL, 1 = a FAIL, 2 = it could not run."""
+    if not PROVENANCE_TOOL.is_file():
+        return 2, "tools/provenance_check.py was not found next to the runner"
+    try:
+        r = subprocess.run([sys.executable, "-B", str(PROVENANCE_TOOL), "--out", str(out_file)], capture_output=True, text=True, timeout=PROVENANCE_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 2, "the provenance check could not run (%s)" % type(exc).__name__
+    return r.returncode, (r.stdout or "").strip()
+
+
+def run_provenance(s: "Setup", when: str) -> tuple[str, str]:
+    """-> (level, text); level is pass, warn or FAIL. 'Could not run' (exit 2) and an unreadable result are warn: the run goes on and says so."""
+    s.out.mkdir(parents=True, exist_ok=True)
+    out_file = s.out / PROVENANCE_FILES[when]
+    rc, text = provenance_call(out_file)
+    if rc == 1:
+        return "FAIL", text
+    if rc != 0:
+        return "warn", text or "the provenance check could not run"
+    try:
+        verdict = str(json.loads(out_file.read_text(encoding="utf-8")).get("verdict"))
+    except (OSError, ValueError, AttributeError):
+        return "warn", (text + "\n" if text else "") + "the proof's result file could not be read"
+    return ("pass" if verdict == "pass" else "warn"), text
+
+
+def say_provenance(level: str, text: str, label: str) -> None:
+    print("  %-7s MeatCODE cells' provenance (%s), read-only against Render dev and the Neon dev branch" % ("ok" if level == "pass" else level, label))
+    for line in text.splitlines():
+        print("          " + line)
 
 
 def load_keys_file(path: Path, environ: Optional[dict[str, str]] = None) -> list[str]:
@@ -413,6 +455,16 @@ def stage_preflight(s: Setup) -> int:
         except OracleError as exc:
             print("  FAILED  Oracle: %s" % exc)
             problems.append("the Oracle is not ready")
+    if oracle_cells:
+        if s.live:
+            level, text = run_provenance(s, "start")
+            say_provenance(level, text, "start of the run")
+            if level == "FAIL":
+                problems.append("the MeatCODE cells are not proven to run the Render dev code and the Neon dev corpus (provenance check FAIL, see above)")
+            elif level == "warn":
+                notes.append("the provenance proof is not clean (a warning, or it could not run): read it above before the run")
+        else:
+            notes.append("dry run: the provenance proof of the MeatCODE cells is not run (it reads Render, GitHub and Neon); the live preflight runs it")
     if any(":classic-partial" in c.cell for c in s.cells):
         if s.manifest_path and Path(s.manifest_path).is_file():
             try:
@@ -561,7 +613,14 @@ def stage_answers(s: Setup) -> int:
     cap = answers_cap(s)
     print("ANSWERS · %s · up to %d answers, about $%.2f%s (already recorded ones are skipped; failed or truncated ones are asked again)" % (
         "LIVE" if s.live else "DRY", s.grid, est["answers_usd"], (" · spend cap $%.2f" % cap) if cap is not None else ""))
-    return run_pilot.main(pilot_argv(s))
+    rc = run_pilot.main(pilot_argv(s))
+    if s.live and any(isinstance(c, OracleCell) for c in s.cells):
+        level, text = run_provenance(s, "end")                     # D61: again after the answers, so a Render redeploy during the run is seen
+        print()
+        say_provenance(level, text, "end of the answers stage")
+        if level == "FAIL":
+            print("  the run check will FAIL on this: the MeatCODE answers are not proven to come from the Render dev code and the Neon dev corpus")
+    return rc
 
 
 def stage_check(s: Setup) -> int:

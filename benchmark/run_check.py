@@ -146,6 +146,47 @@ def check_settings(by_cell: dict[str, list[dict[str, Any]]]) -> list[Check]:
     return out
 
 
+PROVENANCE_FILES = (("start", "oracle_provenance.json"), ("end", "oracle_provenance_end.json"))
+
+
+def check_provenance(run_dir: Path, live: bool, commits: list[str]) -> list[Check]:
+    """D61: the verdict of the read-only proof that the MeatCODE cells run the Render dev code and the Neon dev corpus (tools/provenance_check.py), written by the full run in
+    its preflight (start) and after the answers stage (end). A FAIL here stops the run before the judge's money is spent; a warning is shown. The Oracle commit the proof
+    checked must be the commit that answered. A LIVE run (one with an oracle_preflight.json) that has no proof is a warning; a dry or trial folder has none and says nothing."""
+    out: list[Check] = []
+    found: dict[str, dict[str, Any]] = {}
+    for when, fname in PROVENANCE_FILES:
+        path = run_dir / fname
+        if not path.exists():
+            continue
+        label = "oracle: provenance (%s)" % when
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            verdict = str(data["verdict"])
+            if verdict not in (PASS, WARN, FAIL):
+                raise ValueError(verdict)
+        except (OSError, ValueError, KeyError, TypeError):
+            out.append(check(label, WARN, "%s cannot be read, so the proof is not counted" % fname))
+            continue
+        found[when] = data
+        oracle_c, render_c = str(data.get("oracle_commit") or ""), str(data.get("render_commit") or "")
+        level = verdict
+        detail = "read-only proof: verdict %s · Oracle commit %s · Render dev live on %s" % (verdict, oracle_c[:12] or "?", render_c[:12] or "?")
+        needs_look = [str(c.get("name")) for c in data.get("checks") or [] if isinstance(c, dict) and c.get("level") in (WARN, FAIL)]
+        if needs_look:
+            detail += " · needs a look: " + ", ".join(needs_look)
+        if oracle_c and commits and not any(c.startswith(oracle_c) or oracle_c.startswith(c) for c in commits):
+            level, detail = FAIL, "the proof was made for Oracle commit %s but the answers report %s" % (oracle_c[:12], ", ".join(c[:12] for c in commits))
+        out.append(check(label, level, detail))
+    if len(found) == 2:
+        a, b = (str(found[w].get("render_commit") or "") for w in ("start", "end"))
+        if a and b and a != b:
+            out.append(check("oracle: provenance (change)", WARN, "the Render dev service's commit changed during the run (start %s, end %s): the end proof says whether that matters" % (a[:12], b[:12])))
+    if not found and live:
+        out.append(check("oracle: provenance", WARN, "no oracle_provenance.json in the run folder: the live preflight of full_run writes it (the MeatCODE answers are not proven to come from Render dev)"))
+    return out
+
+
 def check_oracle(by_cell: dict[str, list[dict[str, Any]]], run_dir: Path, manifest: Optional[dict[str, Any]]) -> list[Check]:
     mine = {c: r for c, r in by_cell.items() if c.startswith("meatcode:")}
     if not mine:
@@ -165,6 +206,7 @@ def check_oracle(by_cell: dict[str, list[dict[str, Any]]], run_dir: Path, manife
     if len(commits) == 1 and pre_commit and not (pre_commit.startswith(commits[0]) or commits[0].startswith(pre_commit)):
         level, detail = FAIL, "the preflight saw commit %s but the answers report %s" % (pre_commit[:12], commits[0][:12])
     out.append(check("oracle: server commit", level, detail))
+    out.extend(check_provenance(run_dir, pre.exists(), commits))             # D61
     personas = sorted({str((r.get("settings") or {}).get("persona_sha256")) for r in recs})
     out.append(check("oracle: persona", PASS if len(personas) == 1 else FAIL,
                      "the same persona text (hash %s) in every MeatCODE answer" % personas[0][:12] if len(personas) == 1 else "%d different persona hashes across the MeatCODE answers" % len(personas)))

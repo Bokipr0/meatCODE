@@ -51,9 +51,16 @@ from .redact import redact          # a vendor's error message may echo (part of
 PASS, WARN, FAIL = "pass", "warn", "FAIL"
 FAMILIES = ("anthropic", "openai", "google", "oracle")
 STAGES = FAMILIES + ("judge",)
-DEFAULT_CELLS = ("sonnet-5-5:low,sonnet-5-5:high,opus-5-5:low,opus-5-5:high,gpt-6.2-sol:low,gpt-6.2-sol:high,"
-                 "gemini-4-carbon:low,gemini-4-carbon:high,gemini-4-hydrogen:low,gemini-4-hydrogen:high,"
-                 "oracle:classic-full,oracle:classic-partial,oracle:graph")
+DEFAULT_CELLS = run_pilot.RUN1_CELLS         # D60 + smoke test 3 (21 Dec): the smoke test covers the cells of run 1 (12; Gemini Carbon high is cut and stays runnable with --cells)
+MEATCODE_CELLS = "oracle:classic-full,oracle:classic-partial,oracle:graph"
+
+
+def default_cells(live: bool, oracle_env: Path, only: Optional[list[str]] = None) -> str:
+    """The cells when --cells is not given: run 1's cells. A LIVE test without the local Oracle (no run file) leaves the three MeatCODE cells out, since there is nothing for
+    them to ask, unless the Oracle stage is asked for by name; a dry run uses the fake servers and keeps all twelve."""
+    if not live or Path(oracle_env).is_file() or (only and "oracle" in only):
+        return DEFAULT_CELLS
+    return ",".join(s for s in DEFAULT_CELLS.split(",") if s not in MEATCODE_CELLS.split(","))
 MIN_ANSWER_CHARS = 200
 Check = tuple[str, str, str]                # (name, level, detail)
 
@@ -514,7 +521,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--questions", help="private JSONL file of {id, text, ...}; without it a synthetic question is used (dry run only)")
     ap.add_argument("--question-id", help="the question to ask (default: the first in the file)")
     ap.add_argument("--system-file", help="persona prompt text file (private)")
-    ap.add_argument("--cells", default=DEFAULT_CELLS)
+    ap.add_argument("--cells", default=None, help="default: the cells of run 1 (D60); a live test without the local Oracle's run file leaves the three MeatCODE cells out")
     ap.add_argument("--only", help="comma list of %s (default: all)" % ", ".join(STAGES))
     ap.add_argument("--score", action="store_true", help="also run the scoring recipes on one answer (needs the judge key)")
     ap.add_argument("--qtype", help="question type for --score (default: AP for an answerable question, TRAP for a trap)")
@@ -546,6 +553,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     if any(s not in STAGES for s in only):
         sys.stderr.write("--only takes: %s\n" % ", ".join(STAGES))
         return 2
+    if args.cells is None:
+        args.cells = default_cells(args.live, Path(args.oracle_env), only)
     if args.score and "judge" not in only:
         sys.stderr.write("--score needs the judge stage (the recipes run on the judge).\n")
         return 2
@@ -577,7 +586,8 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     out_dir.mkdir(parents=True, exist_ok=True)
     qfile = out_dir / "question.jsonl"
-    qfile.write_text(json.dumps({"id": qid, "text": question["text"]}, ensure_ascii=False) + "\n", encoding="utf-8")
+    qfile.write_text(json.dumps({"id": qid, "text": question["text"], **({"class": str(question["class"])} if question.get("class") else {})}, ensure_ascii=False) + "\n",
+                     encoding="utf-8")                         # the class label too (smoke test 3: the Langfuse trace had an empty question class)
     system_text = Path(args.system_file).read_text(encoding="utf-8") if args.system_file else ""
     stops: dict[str, str] = {}
     groups = [("all", [s for s, c in pairs if family_of(c) in families])] if args.mode == "together" else \
