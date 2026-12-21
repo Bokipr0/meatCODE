@@ -64,10 +64,11 @@ class CleaningTests(unittest.TestCase):
 
     def test_the_words_the_model_added_are_listed_for_the_reader_and_a_plural_is_not_one(self):
         extra = cd.words_not_in_question(["thiol", "thiols release", "volatile sulfur", "model system"], "How do thiols form in a model system?")
-        self.assertEqual(extra, ["volatile", "sulfur"])
+        self.assertEqual(extra, ["release", "volatile", "sulfur"])
 
     def test_the_prompt_is_generic_and_its_hash_follows_its_text(self):
-        self.assertNotIn(QUESTION.split()[2].lower(), cd.SYSTEM_PROMPT.lower().split())
+        for word in ("zorbylene", "ribose", "cysteine", "thiol"):                      # no word of any question is in the public prompt text
+            self.assertNotIn(word, (cd.SYSTEM_PROMPT + cd.USER_TEMPLATE).lower())
         before = cd.prompt_sha256()
         with mock.patch.object(cd, "SYSTEM_PROMPT", cd.SYSTEM_PROMPT + " "):
             self.assertNotEqual(cd.prompt_sha256(), before)
