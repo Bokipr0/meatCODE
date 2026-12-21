@@ -493,7 +493,7 @@ def stage_plan(s: Setup) -> int:
                                     s.run_id, s.run_id, s.run_id) if (s.live or mode == "on")
                                 else "configured, but a dry run does not write to it (--sheet on does)"))
     if mode != "off" and sheet_sync.scores_sheet_state(sheet_env) == "separate":                  # D81: only the word, never the id
-        print("  scores sheet: SEPARATE (BENCHMARK_SCORES_SHEET_ID is set): when scoring ends the scores, parameters, by-cell, judge-setup, cells and references tabs go there; the answers and lane tabs stay in the main sheet")
+        print("  scores sheet: SEPARATE (BENCHMARK_SCORES_SHEET_ID is set): when scoring ends ONLY the parameters and cells tabs go there (D86); the scores, by-cell, judge-setup, references, judge-comparison and answers tabs (and the lane tabs) stay in the main (judge) sheet")
     print("  judge stage: THREE passes on everything (forward, reversed, seeded shuffle; D51) · %s requests (%d answers x %d calls) · about $%.2f · %d workers · about %s (%s)" % (
         format(judge_calls, ","), est["answers"], judge_calls_per_answer(s.use_references), est["judge_usd"], s.args.workers,
         lanes_mod.fmt_duration(judge_calls * judge_s / max(1, s.args.workers)), judge_s_from))

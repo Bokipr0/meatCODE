@@ -623,6 +623,14 @@ class ScoresSheetWiringTests(Case):
         rc, out, lines = self.lines(("plan", "--live", "--confirm-spend"))
         self.assertIn("on: a row per answer while the lanes answer", [l for l in lines if l.startswith("live sheet")][0])
         self.assertEqual(len([l for l in lines if l.startswith("scores sheet: SEPARATE")]), 1)
+        line = [l for l in lines if l.startswith("scores sheet: SEPARATE")][0]                                           # D86: only parameters and cells go to the results sheet
+        self.assertIn("ONLY the parameters and cells tabs go there", line)
+        goes, stays = line.split("go there (D86); ")
+        self.assertIn("parameters and cells", goes)
+        for tab in ("scores", "by-cell", "judge-setup", "references", "judge-comparison", "answers"):
+            self.assertIn(tab, stays.split("stay in the main (judge) sheet")[0], tab)
+        self.assertTrue(stays.endswith("stay in the main (judge) sheet"))
+        self.assertNotIn("parameters", stays)
         self.assertNotIn(self.MAIN, out)
         self.assertNotIn(self.SCORES, out)
         with mock.patch.dict(os.environ, {"PATH": os.environ.get("PATH", "")}, clear=True):                          # the plan loads the file into a copy only
