@@ -404,6 +404,8 @@ class CalibrationReportTests(unittest.TestCase):                                
         self.assertIn("| ST-B1 | 80.0 | 50.0 | 30.0 | 5 |", sec)                                                        # 80 against the mean of five cells at 50
         self.assertIn("| QN-S1 | 70.0 | 40.0 | 30.0 | 5 |", sec)
         self.assertIn("| index, Test 1 (equal weights) | 90.0 | 52.0 | 38.0 | 5 |", sec)                                  # ranked cells: 60, 58, 40, 50, 52 -> mean 52
+        self.assertIn("This cell does not search and has no sources, so QN-S3 reads 0 on answerable questions and QN-S4 is N/A", sec)   # advisory, 21 Dec: say it beside the index
+        self.assertLess(sec.index("QN-S3 reads 0"), sec.index("| deepseek-v4.1-flash-1214 (high) [calibration] | 90.0"))
         self.assertNotIn("†", sec)                                                                                       # one run: the same pool, nothing to flag
         self.assertNotIn("Test 1 · rank", sec)
         self.assertNotIn("## The calibration cell", report.build_report(results(), None, None, None, None, None, now="2026-12-21 09:00 UTC"))

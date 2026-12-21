@@ -238,6 +238,7 @@ def calibration_section(results: dict[str, Any], compare: Optional[dict[str, Any
     cells = summary["cells"]
     out = ["_%s. Self-judged scores are not comparable with the ranked cells' scores as a ranking; the gaps below describe the self-judging, not a position._" % (
         calibration_mod.CALIBRATION_NOTE[0].upper() + calibration_mod.CALIBRATION_NOTE[1:]), ""]
+    out[-1:-1] = ["_%s._" % (calibration_mod.NO_SOURCES_NOTE[0].upper() + calibration_mod.NO_SOURCES_NOTE[1:])]
     in_run = calibration_mod.gaps_in_run(summary)
     other = calibration_mod.gaps_against(summary, compare["summary"]) if isinstance(compare, dict) and isinstance(compare.get("summary"), dict) else {}
     head = ["cell", "Test 1 index", "95% interval", "Test 2 index", "95% interval", "answers"]

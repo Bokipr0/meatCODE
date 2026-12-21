@@ -19,6 +19,8 @@ from . import answer_record
 
 
 CALIBRATION_NOTE = "the judge also answered as a calibration cell; its own scores include self-judging"
+NO_SOURCES_NOTE = ("this cell does not search and has no sources, so QN-S3 reads 0 on answerable questions and QN-S4 is N/A: "
+                   "read those two parameters, and the index that contains them, with that in mind")
 RUN_NOTE = "run 1 stays 12 cells / 180 answers; the calibration cell is reported separately and is never ranked"
 POOL_PARAMETERS = ("QN-S1", "QN-B5")                     # these two read a pool of key points built from the answers of ONE run: not like for like across two runs
 LABEL_SUFFIX = " [calibration]"
