@@ -355,6 +355,84 @@ class CorpusEvidenceTests(unittest.TestCase):
         self.assertTrue(out[0].startswith("**Retrieval errors"))
 
 
+CAL = "calibration:deepinfra:deepseek-v4.1-flash-1214:high"
+
+
+def results_with_calibration():
+    """D82: the five cells of results() plus a calibration cell that scores highest (self-judging) and is NOT in the ranks."""
+    r = results()
+    cells = r["summary"]["cells"]
+    cells[CAL] = cell(90.0, [85.0, 95.0], answers=6, params={"ST-B1": {"scored": 6, "na": 0, "mean": 80.0, "sd": 2.0}, "QN-S1": {"scored": 6, "na": 0, "mean": 70.0, "sd": 2.0}})
+    for k in cells:
+        if k != CAL:
+            cells[k]["parameters"].setdefault("QN-S1", {"scored": 6, "na": 0, "mean": 40.0, "sd": 1.0})
+    r["summary"]["calibration_cells"] = [CAL]
+    return r
+
+
+class CalibrationReportTests(unittest.TestCase):                                                         # D82
+    def test_the_label_names_the_judge_model_cell_as_a_calibration_cell(self):
+        self.assertEqual(report.cell_label(CAL), "deepseek-v4.1-flash-1214 (high) [calibration]")
+
+    def test_the_cell_is_in_no_ranking_and_the_ranking_says_where_it_went(self):
+        r = results_with_calibration()
+        for test in (1, 2):
+            text = report.ranking(r, test)
+            self.assertNotIn("deepseek", text.split("Not ranked here")[0])
+            self.assertIn("Not ranked here (calibration cell, see below): deepseek-v4.1-flash-1214 (high) [calibration].", text)
+            self.assertEqual(text.count("| 1 |"), 1)
+            self.assertIn("MeatCODE classic, full pool", [l for l in text.splitlines() if l.startswith("| 1 |")][0])                    # the leader is still the best RANKED cell
+        self.assertNotIn("Not ranked here", report.ranking(results(), 1))                                    # a run without one says nothing
+
+    def test_the_caveat_and_the_facts_line_name_the_calibration_cell_first_among_the_judge_caveats(self):
+        r = results_with_calibration()
+        cav = report.caveats(r, None, "judge-x")
+        mine = [c for c in cav if c.startswith("**Calibration cell (not ranked)")]
+        self.assertEqual(len(mine), 1)
+        self.assertIn("The judge model also answered as a calibration cell; its own scores include self-judging", mine[0])
+        self.assertLess(cav.index(mine[0]), next(i for i, c in enumerate(cav) if c.startswith("Every quality number")))
+        text = report.build_report(r, None, None, None, None, None, now="2026-12-21 09:00 UTC")
+        self.assertIn("- Cells: 5 ranked + 1 calibration (not ranked) · questions:", text)
+        self.assertEqual([c for c in report.caveats(results(), None, "judge-x") if "Calibration cell" in c], [])
+
+    def test_the_section_has_the_index_and_the_gap_to_the_ranked_cells_per_parameter(self):
+        r = results_with_calibration()
+        text = report.build_report(r, None, None, None, None, None, now="2026-12-21 09:00 UTC")
+        sec = text.split("## The calibration cell (not ranked)")[1].split("\n## ")[0]
+        self.assertIn("| deepseek-v4.1-flash-1214 (high) [calibration] | 90.0 | [85.0, 95.0] | 91.0 | [86.0, 96.0] | 6 |", sec)
+        self.assertIn("against the 5 ranked cell(s) of this run", sec)
+        self.assertIn("| ST-B1 | 80.0 | 50.0 | 30.0 | 5 |", sec)                                                        # 80 against the mean of five cells at 50
+        self.assertIn("| QN-S1 | 70.0 | 40.0 | 30.0 | 5 |", sec)
+        self.assertIn("| index, Test 1 (equal weights) | 90.0 | 52.0 | 38.0 | 5 |", sec)                                  # ranked cells: 60, 58, 40, 50, 52 -> mean 52
+        self.assertNotIn("†", sec)                                                                                       # one run: the same pool, nothing to flag
+        self.assertNotIn("Test 1 · rank", sec)
+        self.assertNotIn("## The calibration cell", report.build_report(results(), None, None, None, None, None, now="2026-12-21 09:00 UTC"))
+
+    def test_against_another_run_the_pool_parameters_carry_a_dagger_and_the_label_names_the_run(self):
+        r = results_with_calibration()
+        other = {"run_id": "run-one", "summary": {"cells": {SLOW: cell(70.0, [60.0, 80.0], params={"ST-B1": {"scored": 6, "na": 0, "mean": 60.0, "sd": 1.0}, "QN-S1": {"scored": 6, "na": 0, "mean": 30.0, "sd": 1.0}}),
+                                                  SHIGH: cell(72.0, [62.0, 82.0], params={"ST-B1": {"scored": 6, "na": 0, "mean": 64.0, "sd": 1.0}})},
+                                         "calibration_cells": []}}
+        text = report.build_report(r, None, None, None, None, None, now="2026-12-21 09:00 UTC", compare=other, compare_label="run `run-one`")
+        sec = text.split("## The calibration cell (not ranked)")[1].split("\n## ")[0]
+        self.assertIn("against the 2 ranked cell(s) of run `run-one`", sec)
+        self.assertIn("| ST-B1 | 80.0 | 62.0 | 18.0 | 2 |", sec)
+        self.assertIn("| QN-S1 † | 70.0 | 30.0 | 40.0 | 1 |", sec)                                                          # one cell had a number: the count says so
+        self.assertIn("† QN-S1 and QN-B5 read a pool of key points that each run builds from its own answers", sec)
+
+    def test_the_parameter_matrix_puts_the_calibration_column_last(self):
+        head = report.parameter_matrix(results_with_calibration()).splitlines()[0]
+        self.assertTrue(head.rstrip().endswith("deepseek-v4.1-flash-1214 (high) [calibration] |"), head)
+
+    def test_a_calibration_cell_with_no_ranked_cell_to_compare_says_so(self):
+        r = results_with_calibration()
+        r["summary"]["cells"] = {CAL: r["summary"]["cells"][CAL]}
+        r["summary"]["ranks"] = {"test1": {}, "test2": {}}
+        sec = report.calibration_section(r)
+        self.assertIn("No ranked cell in this run to compare deepseek-v4.1-flash-1214 (high) [calibration] with.", sec)
+        self.assertNotIn("Traceback", sec)
+
+
 class CommandTests(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp())
