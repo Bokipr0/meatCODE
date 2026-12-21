@@ -211,7 +211,7 @@ def _ranks(result_cells: Mapping[str, Any], pick: Any) -> dict[str, int]:
 
 def summarise(answers: Iterable[Mapping[str, Any]], table: WeightTable, question_types: Mapping[str, Sequence[Optional[str]]], *,
               rules: Optional[Iterable[str]] = None, references: Optional[Iterable[str]] = None, run_id: str = "",
-              bootstrap: int = BOOTSTRAP_DEFAULT, passfail_params: Iterable[str] = ()) -> dict[str, Any]:
+              bootstrap: int = BOOTSTRAP_DEFAULT, passfail_params: Iterable[str] = (), calibration: Iterable[str] = ()) -> dict[str, Any]:
     """answers: dicts with cell, question_id, repetition, scores {parameter: 0-100 or None} (the judge's passes already averaged) and
     optionally checks {...} and graded_scores {pass/fail parameter: 100 x the share of its units that passed}. question_types: {question_id:
     (primary, secondary or None)}.
@@ -220,8 +220,12 @@ def summarise(answers: Iterable[Mapping[str, Any]], table: WeightTable, question
     beside the official Test 1 and Test 2 which stay exactly as defined: `graded` (each pass/fail parameter that has a graded value uses it instead
     of its 100 or 0) and `without_pass_fail` (those parameters left out, the other weights renormalised, as `answer_index` always does). Each view
     is given for both weightings (`views[view]["test1"|"test2"]`); the report's four headline views use Test 2's weights. `view_order` says whether
-    the order of the cells holds across the four headline views. Nothing here decides a winner (open item 22)."""
+    the order of the cells holds across the four headline views. Nothing here decides a winner (open item 22).
+
+    D82 (Lior, 21 Dec): the cells named in `calibration` (see benchmark/calibration.py) are computed like any other cell (index, interval, parameters) and marked
+    `calibration: true`, but they get NO rank, are left out of the rank changes and of the order across the four views, and are listed in `calibration_cells`."""
     pf = set(passfail_params)
+    cal_given = {str(c) for c in calibration}
     rules = None if rules is None else sorted(set(rules))
     references = None if references is None else sorted(set(references))
     rows = list(answers)
@@ -264,6 +268,8 @@ def summarise(answers: Iterable[Mapping[str, Any]], table: WeightTable, question
     for cell, entry in sorted(cells.items()):
         out: dict[str, Any] = {"answers": entry["answers"], "answers_with_missing_scores": entry["incomplete"],
                                "answers_with_checks": entry["checks"]}
+        if cell in cal_given:
+            out["calibration"] = True                                              # D82: shown beside the ranked cells, never ranked
         for test in (1, 2):
             out[f"test{test}"] = _block(entry["idx"][test], rows, cell, f"{run_id}|{cell}|test{test}", bootstrap)
         if pf:
@@ -274,19 +280,21 @@ def summarise(answers: Iterable[Mapping[str, Any]], table: WeightTable, question
                                    "sd": round(statistics.stdev(s["values"]), 3) if len(s["values"]) > 1 else (0.0 if s["values"] else None)}
                              for pid, s in sorted(entry["params"].items())}
         result_cells[cell] = out
+    cal = sorted(c for c in result_cells if c in cal_given)
+    ranked_cells = {c: v for c, v in result_cells.items() if c not in cal_given}        # D82: the calibration cells are not ranked
     ranks = {}
     for test in (1, 2):
-        ordered = sorted((c for c in result_cells if result_cells[c][f"test{test}"]["index"] is not None),
-                         key=lambda c: -result_cells[c][f"test{test}"]["index"])
+        ordered = sorted((c for c in ranked_cells if ranked_cells[c][f"test{test}"]["index"] is not None),
+                         key=lambda c: -ranked_cells[c][f"test{test}"]["index"])
         ranks[f"test{test}"] = {c: i + 1 for i, c in enumerate(ordered)}
     changed = {c: [ranks["test1"][c], ranks["test2"][c]] for c in ranks["test1"] if c in ranks["test2"] and ranks["test1"][c] != ranks["test2"][c]}
     result: dict[str, Any] = {"weights_version": table.version, "weights_sha256": table.sha256, "rules_in_prompt": rules, "references_available": references,
                               "run_id": run_id, "gate": "none (D35): checks are reported beside the scores and never change them", "cells": result_cells,
-                              "ranks": ranks, "rank_changes_test1_to_test2": changed}
+                              "ranks": ranks, "rank_changes_test1_to_test2": changed, "calibration_cells": cal}
     if pf:
-        ranks["graded"] = _ranks(result_cells, lambda v: v["views"]["graded"]["test2"])
-        ranks["without_pass_fail"] = _ranks(result_cells, lambda v: v["views"]["without_pass_fail"]["test2"])
-        everywhere = [c for c in result_cells if all(c in ranks[k] for k in ("test1", "test2", "graded", "without_pass_fail"))]
+        ranks["graded"] = _ranks(ranked_cells, lambda v: v["views"]["graded"]["test2"])
+        ranks["without_pass_fail"] = _ranks(ranked_cells, lambda v: v["views"]["without_pass_fail"]["test2"])
+        everywhere = [c for c in ranked_cells if all(c in ranks[k] for k in ("test1", "test2", "graded", "without_pass_fail"))]
         order_of = lambda k: [c for c in sorted(everywhere, key=lambda c: ranks[k][c])]      # noqa: E731
         moves = {c: {k: ranks[k][c] for k in ("test1", "test2", "graded", "without_pass_fail")} for c in everywhere
                  if len({ranks[k][c] for k in ("test1", "test2", "graded", "without_pass_fail")}) > 1}
