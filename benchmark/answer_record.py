@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 retrieval_terms field (answers.jsonl only) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · one stripped prompt hash for every vendor · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: schema 3, seal, usage_extras · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: additive field asks (number of asks of an answer), set by the runner · earlier 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: Citation gets answer_start/answer_end (additive) · earlier 2026-12-20 16:30 UTC · Claude (Sonnet 5.5, advisory) · D50: Citation.claim_text comment only (Anthropic now fills it with the text block) · earlier 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · Source gains passages, passage_sha256, pdf_access, pdf_license (additive; schema_version stays 2) · earlier 2026-12-19 23:09 UTC · Claude (Sonnet 5.5, advisory) · Citation gets claim_text, start_index, end_index (OpenAI and Google cite spans of the ANSWER, Anthropic quotes the source) · earlier: repetition in the record and trace seed (schema 2); common answer record for the benchmark runner
+# Last updated: 2026-12-21 18:30 UTC · Claude (Sonnet 5.5, advisory) · D82: CALIBRATION_ARM, CALIBRATION_CELLS, is_calibration (the one place the calibration cell is defined) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 retrieval_terms field (answers.jsonl only) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · one stripped prompt hash for every vendor · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: schema 3, seal, usage_extras · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: additive field asks (number of asks of an answer), set by the runner · earlier 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: Citation gets answer_start/answer_end (additive) · earlier 2026-12-20 16:30 UTC · Claude (Sonnet 5.5, advisory) · D50: Citation.claim_text comment only (Anthropic now fills it with the text block) · earlier 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · Source gains passages, passage_sha256, pdf_access, pdf_license (additive; schema_version stays 2) · earlier 2026-12-19 23:09 UTC · Claude (Sonnet 5.5, advisory) · Citation gets claim_text, start_index, end_index (OpenAI and Google cite spans of the ANSWER, Anthropic quotes the source) · earlier: repetition in the record and trace seed (schema 2); common answer record for the benchmark runner
 """One record per answer, the same shape for every vendor and for the MeatCODE cells.
 
 Design rules (BENCHMARK_DEV_BRIEF.md, 6C.2, 6C.7, D21, D23):
@@ -35,6 +35,22 @@ def trace_id_for(seed: str) -> str:
 
 def cell_id(arm: str, vendor: str, model: str, level: str) -> str:
     return f"{arm}:{vendor}:{model}:{level}"
+
+
+# D82 (Lior, 21 Dec): the judge model also ANSWERS the run questions as a CALIBRATION cell: shown beside the 12 cells, never ranked, never in a win view. The one place that says
+# which cells those are: the arm "calibration" starts the cell id, and every record of such a cell carries `settings.calibration = true`, so a stored run describes itself.
+CALIBRATION_ARM = "calibration"
+CALIBRATION_CELLS = ("calibration:deepinfra:deepseek-v4.1-flash-1214:high",)
+
+
+def is_calibration(cell_or_record: Any) -> bool:
+    """True for a calibration cell id, an AnswerRecord or a stored answer line (dict) of one. Reads the cell id, then the settings flag."""
+    if isinstance(cell_or_record, str):
+        return cell_or_record.split(":", 1)[0] == CALIBRATION_ARM
+    get = cell_or_record.get if isinstance(cell_or_record, dict) else (lambda k, d=None: getattr(cell_or_record, k, d))
+    if str(get("cell_id") or "").split(":", 1)[0] == CALIBRATION_ARM or str(get("arm") or "") == CALIBRATION_ARM:
+        return True
+    return bool((get("settings") or {}).get("calibration"))
 
 
 def trace_seed(run_id: str, cell: str, question_id: str, repetition: int = 1) -> str:
@@ -98,8 +114,8 @@ class Citation:
 class AnswerRecord:
     run_id: str
     cell_id: str
-    arm: str                    # "models" or "meatcode"
-    vendor: str                 # "anthropic" | "openai" | "google" | "meatcode"
+    arm: str                    # "models", "meatcode" or "calibration" (D82)
+    vendor: str                 # "anthropic" | "openai" | "google" | "meatcode" | "deepinfra" (the calibration cell)
     model_requested: str
     level: str                  # reasoning/effort level as sent
     question_id: str
