@@ -846,7 +846,7 @@ class MeasuredCostTests(Case):
     def test_judge_figures_come_from_the_newest_run_that_has_them_and_that_run_is_named_when_it_supplies_no_cell(self):
         newer = {"mode": "live", "cells": [{"cell": "models:anthropic:claude-sonnet-5-5:low", "facts": {"cost_usd": 0.07, "status": "ok"}},
                                            {"cell": "models:google:gemini-4-carbon:low", "facts": {"cost_usd": 0.5, "status": "ok"}}]}
-        older_still = {"mode": "live", "cells": [{"cell": "c9", "facts": {"cost_usd": 0.01, "status": "ok"}}], "stages": {"recipes": {"data": {"judge_host": {"latency_s_mean": 50.0}}}},
+        older_still = {"mode": "live", "cells": [{"cell": "models:anthropic:claude-sonnet-5-5:low", "facts": {"cost_usd": 0.01, "status": "ok"}}], "stages": {"recipes": {"data": {"judge_host": {"latency_s_mean": 50.0}}}},
                        "projection": {"judge": {"judge_usd_one_answer": 0.09, "judge_calls_one_answer": 40}}}
         with self.auto_runs([("bm-older-still", older_still, 900), ("bm-old-judge-figures", self.MODELS_RUN, 600), ("bm-new-cells", newer, 10)]):
             m = full_run.load_measured("auto")
