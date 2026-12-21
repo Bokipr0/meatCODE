@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 18:30 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D82): tests of benchmark/calibration.py and of scoring.summarise(calibration=...)
+# Last updated: 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D82): tests of benchmark/calibration.py and of scoring.summarise(calibration=...)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_calibration.py   (from anywhere)
 
 D82: a calibration cell is scored like any other cell but never ranked, and the gap table says how it differs, per parameter, from the ranked cells."""
