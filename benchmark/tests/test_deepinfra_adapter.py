@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 21:19 UTC · Claude (Sonnet 5.5, advisory) · NEW (D82): tests for the DeepSeek V4.1 Flash CALIBRATION cell (benchmark/deepinfra_adapter.py, answer_record calibration constants, the fake answerer, run_pilot / lanes / smoke wiring); fake loopback server only, no network, no cost
+# Last updated: 2026-12-21 21:20 UTC · Claude (Sonnet 5.5, advisory) · NEW (D82): tests for the DeepSeek V4.1 Flash CALIBRATION cell (benchmark/deepinfra_adapter.py, answer_record calibration constants, the fake answerer, run_pilot / lanes / smoke wiring); fake loopback server only, no network, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_deepinfra_adapter.py   (from anywhere)"""
 import contextlib
 import io
@@ -424,6 +424,21 @@ class SmokeTests(Base):
             self.assertEqual(got[name][0], smoke.PASS, (name, got[name]))
         for name in ("sources", "citations", "search count", "own site"):
             self.assertNotIn(name, got)
+
+    def test_the_smoke_runner_tests_the_cell_alone_with_no_failure(self):
+        d = self.tmp()
+        q = d / "q.jsonl"
+        q.write_text(json.dumps({"id": "smk-x", "text": Q, "class": "practical"}) + "\n", encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = smoke.main(["--cells", "deepseek-v4.1-flash-1214:high", "--only", "deepinfra", "--out", str(d / "o"), "--run-id", "bm-smoke-cal",
+                             "--questions", str(q), "--question-id", "smk-x"])
+        self.assertEqual((rc, err.getvalue()), (0, ""), out.getvalue())
+        report = json.loads((d / "o" / "smoke_report.json").read_text(encoding="utf-8"))
+        self.assertNotEqual(report["verdict"], smoke.FAIL)
+        self.assertEqual([(c["cell"], c["family"]) for c in report["cells"]], [(CELL, "deepinfra")])
+        self.assertTrue((d / "o" / "smoke_deepinfra.log").exists())
+        self.assertNotIn(Q, json.dumps(report) + out.getvalue())          # the question text stays out of the report and the screen
 
     def test_a_missing_calibration_flag_fails(self):
         rec = self.record()
