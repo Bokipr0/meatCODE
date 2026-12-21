@@ -723,5 +723,58 @@ class ReferenceWiringTests(Case):
 
 
 
+class JudgeModelOptionTests(Case):                                                                        # D86: --judge-model, a judge COMPARISON run
+    PRO = "deepseek-ai/DeepSeek-V4-Pro-0813"
+
+    def go(self, *extra):
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        rc, out, err = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "2", *extra])
+        return run, rc, out, err
+
+    def test_the_default_is_the_pinned_judge_in_the_usual_folder(self):
+        run, rc, out, _ = self.go()
+        self.assertEqual(rc, 0)
+        self.assertNotIn("JUDGE COMPARISON", out)
+        setup = json.loads((run / "scoring" / "judge_setup.json").read_text(encoding="utf-8"))
+        res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual((setup["judge"]["model"], setup["judge_is_pinned"], setup["pinned_judge"]), (score_run.judge_mod.DEFAULT_MODEL, True, score_run.judge_mod.DEFAULT_MODEL))
+        self.assertEqual(res["judge"], {"model": score_run.judge_mod.DEFAULT_MODEL, "pinned": True, "pinned_judge": score_run.judge_mod.DEFAULT_MODEL})
+        self.assertEqual(res["run_id"], "r1")
+
+    def test_another_judge_goes_to_its_own_folder_and_its_labels_name_it(self):
+        run, rc, out, _ = self.go("--judge-model", self.PRO)
+        self.assertEqual(rc, 0)
+        self.assertFalse((run / "scoring").exists())                                                      # it can never mix with the pinned judge's scores
+        folder = run / "scoring-deepseek-v4-pro-0813"
+        setup = json.loads((folder / "judge_setup.json").read_text(encoding="utf-8"))
+        res = json.loads((folder / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual((setup["judge"]["model"], setup["judge_is_pinned"]), (self.PRO, False))
+        self.assertEqual((res["judge"]["model"], res["judge"]["pinned"]), (self.PRO, False))
+        self.assertEqual((res["run_id"], setup["run_id"]), ("r1-judge-deepseek-v4-pro-0813",) * 2)       # the sheet's tab names come from this id
+        self.assertIn("JUDGE COMPARISON: scoring with %s, not the pinned judge" % self.PRO, out)
+        self.assertIn(str(folder), out)
+
+    def test_an_explicit_run_id_and_out_folder_are_kept_as_given(self):
+        run, rc, _, _ = self.go("--judge-model", self.PRO, "--run-id", "mine", "--out", str(self.d / "elsewhere"))
+        self.assertEqual(rc, 0)
+        res = json.loads((self.d / "elsewhere" / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual((res["run_id"], res["judge"]["model"]), ("mine", self.PRO))
+        self.assertFalse((run / "scoring-deepseek-v4-pro-0813").exists())
+
+    def test_a_malformed_model_stops_the_run_and_a_live_comparison_needs_a_cap(self):
+        run, rc, _, err = self.go("--judge-model", "not a model")
+        self.assertEqual(rc, 2)
+        self.assertIn("--judge-model", err)
+        self.assertFalse((run / "scoring").exists())
+        run, rc, _, err = self.go("--judge-model", self.PRO, "--live", "--confirm-spend")                  # refused before any call or key is read
+        self.assertEqual(rc, 2)
+        self.assertIn("explicit --max-cost", err)
+
+    def test_the_pro_checkpoint_has_a_price_entry_so_its_cost_can_be_estimated(self):
+        self.assertIn(self.PRO, score_run.judge_mod.PRICES)
+        self.assertEqual(score_run.judge_slug(self.PRO), "deepseek-v4-pro-0813")
+        self.assertEqual(score_run.judge_slug(score_run.judge_mod.DEFAULT_MODEL), "deepseek-v4.1-flash-1214")
+
+
 if __name__ == "__main__":
     unittest.main()
