@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory 2) · D73 the retrieval check names the draft the keyword terms were frozen from (and flags a run that is only partly frozen or frozen from two drafts) · earlier 2026-12-21 14:01 UTC · Claude (Sonnet 5.5, advisory 2) · D69: retrieval_terms_dropped_words_n (words the condenser filter dropped, per question) is a volatile setting, not a settings drift · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 retrieval check: keyword_condensing and per-question counts, condensed wording; per-question condenser keys are volatile settings · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 cells-cut note; D61 provenance check; oracle: retrieval check; used_fallback and graph_source are per-answer keys, not settings · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: a cut-off answer after its re-ask is not a hole; cut off line and per-cell count · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (one read_jsonl, one last-line-wins) (D44) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: the held-back line is a note, never a warning or gate · earlier 2026-12-20 11:18 UTC · Claude (Sonnet 5.5, advisory) · NEW: the post-run check: is the run complete and comparable before it is scored (grid, settings, models, corpus pin and manifest, Oracle commit and persona, leaks, answers citing a held-back paper), plus the raw readings per cell
+# Last updated: 2026-12-21 22:24 UTC · Claude (Sonnet 5.5, advisory 2) · the searches line says n/a when the run has no model cell with a web search (names the calibration cell), advisory 21 Dec · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory 2) · D73 the retrieval check names the draft the keyword terms were frozen from (and flags a run that is only partly frozen or frozen from two drafts) · earlier 2026-12-21 14:01 UTC · Claude (Sonnet 5.5, advisory 2) · D69: retrieval_terms_dropped_words_n (words the condenser filter dropped, per question) is a volatile setting, not a settings drift · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 retrieval check: keyword_condensing and per-question counts, condensed wording; per-question condenser keys are volatile settings · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 cells-cut note; D61 provenance check; oracle: retrieval check; used_fallback and graph_source are per-answer keys, not settings · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: a cut-off answer after its re-ask is not a hole; cut off line and per-cell count · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (one read_jsonl, one last-line-wins) (D44) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: the held-back line is a note, never a warning or gate · earlier 2026-12-20 11:18 UTC · Claude (Sonnet 5.5, advisory) · NEW: the post-run check: is the run complete and comparable before it is scored (grid, settings, models, corpus pin and manifest, Oracle commit and persona, leaks, answers citing a held-back paper), plus the raw readings per cell
 """Post-run check: is this run a valid, complete, comparable set of answers BEFORE any judge money is spent on it?
 
     python3 -m benchmark.run_check --answers data/benchmark/runs/<run> --questions <private questions file> [--cells <list>] [--repetitions 3]
@@ -35,7 +35,7 @@ from typing import Any, Iterable, Optional
 
 from . import answer_store, model_note, run_pilot
 from .answer_store import latest_rows, read_jsonl      # the one reader of the answers (D44)
-from .answer_record import doi_from_url
+from .answer_record import doi_from_url, is_calibration
 from .oracle_adapter import CORPUS_PIN_FILE, PARTIAL_EXCLUDED, PARTIAL_PAPERS
 
 PASS, WARN, FAIL = "pass", "warn", "FAIL"
@@ -327,12 +327,15 @@ def check_cells_cut(plan: list[tuple[str, str, int]]) -> list[Check]:
 
 def check_content(by_key: dict) -> list[Check]:
     leaks = sorted((str(r.get("cell_id")), str(r.get("trace_id"))) for r in by_key.values() if r.get("leak_flags"))
-    no_search = [str(r.get("cell_id")) for r in by_key.values() if str(r.get("cell_id")).startswith("models:") and r.get("status") == "ok" and not r.get("search_count_logged")]
+    searching = [r for r in by_key.values() if str(r.get("cell_id")).startswith("models:") and r.get("status") == "ok"]       # only the model cells that have a web search
+    no_search = [str(r.get("cell_id")) for r in searching if not r.get("search_count_logged")]
+    calibration_here = any(is_calibration(r) for r in by_key.values())
     short = [str(r.get("cell_id")) for r in by_key.values() if r.get("status") == "ok" and len(str(r.get("answer_text") or "").strip()) < MIN_ANSWER_CHARS]
     per = lambda cells: "; ".join("%s: %d" % (c.split(":", 2)[-1], n) for c, n in sorted(Counter(cells).items()))   # noqa: E731
     return [check("leaks", WARN if leaks else PASS, ("%d answer(s) whose web search reached our own material (%s); listed, not dropped" % (len(leaks), per([c for c, _ in leaks]))) if leaks else "none",
                   {"trace_ids": [t for _, t in leaks]} if leaks else None),
-            check("searches", WARN if no_search else PASS, ("%d model answer(s) ran no web search (%s)" % (len(no_search), per(no_search))) if no_search else "every model answer ran at least one search"),
+            check("searches", WARN if no_search else PASS, ("%d model answer(s) ran no web search (%s)" % (len(no_search), per(no_search))) if no_search else (
+                      "every model answer ran at least one search" if searching else "n/a: no model cell with a web search in this run" + (" (the calibration cell has no search by design, D82)" if calibration_here else ""))),
             check("short answers", WARN if short else PASS, ("%d answer(s) under %d characters (%s)" % (len(short), MIN_ANSWER_CHARS, per(short))) if short else "none"),
             check_model_notes(by_key)]
 

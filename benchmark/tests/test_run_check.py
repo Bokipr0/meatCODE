@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory 2) · D73 two tests of the frozen label in the retrieval check (56 tests) · earlier 2026-12-21 14:01 UTC · Claude (Sonnet 5.5, advisory 2) · D69: the per-question dropped-words count varies between questions and is no drift · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing and per-question tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance tests; retrieval tests; volatile-settings test · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: 2 tests of the cut-off rule (37 tests) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: held-back tests (a note) · earlier 2026-12-20 11:19 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/run_check.py (grid, settings, model drift, Oracle commit/persona/pin/manifest, held-back DOIs, leaks, readings, exit codes)
+# Last updated: 2026-12-21 22:24 UTC · Claude (Sonnet 5.5, advisory 2) · test for the n/a searches line (57 tests) · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory 2) · D73 two tests of the frozen label in the retrieval check (56 tests) · earlier 2026-12-21 14:01 UTC · Claude (Sonnet 5.5, advisory 2) · D69: the per-question dropped-words count varies between questions and is no drift · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing and per-question tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance tests; retrieval tests; volatile-settings test · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: 2 tests of the cut-off rule (37 tests) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: held-back tests (a note) · earlier 2026-12-20 11:19 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/run_check.py (grid, settings, model drift, Oracle commit/persona/pin/manifest, held-back DOIs, leaks, readings, exit codes)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_run_check.py   (from anywhere)"""
 import contextlib
 import copy
@@ -350,6 +350,17 @@ class ContentAndReadingsTests(Case):
         self.assertEqual(rc, 0)
         self.assertEqual(self.level(res, "leaks"), "warn")
         self.assertEqual(next(c for c in res["checks"] if c["name"] == "leaks")["data"]["trace_ids"], [hit["trace_id"]])
+
+    def test_the_searches_line_says_n_a_for_a_run_without_a_searching_model_cell_and_names_the_calibration_cell(self):                    # advisory, 21 Dec
+        calib = {"cell_id": "calibration:deepinfra:deepseek-v4.1-flash-1214:high", "arm": "calibration", "status": "ok", "search_count_logged": 0, "trace_id": "t-cal", "question_id": "q1"}
+        res = run_check.check_content({("c", "q1", 1): calib})
+        line = next(c for c in res if c["name"] == "searches")
+        self.assertEqual(line["level"], "pass")
+        self.assertEqual(line["detail"], "n/a: no model cell with a web search in this run (the calibration cell has no search by design, D82)")
+        plain = run_check.check_content({("c", "q1", 1): dict(calib, cell_id="meatcode:meatcode:graph:high", arm="meatcode")})
+        self.assertEqual(next(c for c in plain if c["name"] == "searches")["detail"], "n/a: no model cell with a web search in this run")
+        both = run_check.check_content({("c", "q1", 1): calib, ("d", "q1", 1): {"cell_id": SONNET, "status": "ok", "search_count_logged": 2, "trace_id": "t-s"}})
+        self.assertEqual(next(c for c in both if c["name"] == "searches")["detail"], "every model answer ran at least one search")
 
     def test_a_model_answer_with_no_search_and_a_very_short_answer_are_warnings(self):
         self.edit(lambda r: r.__setitem__("search_count_logged", 0), where=lambda r: r["cell_id"] == SONNET)

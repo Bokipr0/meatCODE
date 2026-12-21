@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D73: a run folder with frozen keywords builds a client-less condenser (no key, no model call) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 run.json carries the condenser block (summary with the keywords) at the end of the answers stage · earlier 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · D69: build_condenser, one cached condenser per run for the classic cells · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 RUN1_CELLS and NOT_IN_RUN_1; one stripped prompt hash for every vendor (system_prompt_sha256 in run.json too) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: load_questions keeps class and types; the sheet gets the question types and order · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: seal after each answer, prompt and file hashes in run.json · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: asks recorded, cut-off answers re-asked once · earlier 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool is the default · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · --sheet auto|on|off: delivered answers go to the live sheet through a non-blocking queue (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · answer lanes: --lanes, --split-oracle, --max-cost, --breaker, --retry-cooldown; one writer; run record and lane events (D44) · earlier 2026-12-19 23:12 UTC · Claude (Sonnet 5.5, advisory) · the OpenAI and Google cells (gpt-6.2-sol:<level>, gemini-4-carbon:<level>, gemini-4-hydrogen:<level>) and --check-env (names of missing environment variables, never values) · earlier: 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · --repetitions N (D33: one complete round of all cells per repetition, each answer in a blank chat; the repetition is in every record and trace id) · earlier 22:34 UTC: the three MeatCODE Oracle cells can be run too (--cells oracle:classic-full,oracle:classic-partial,oracle:graph; --oracle-env; dry run uses a fake local Oracle) · earlier 2026-12-19: pilot runner for the Anthropic cells (dry-run by default; live needs --live --confirm-spend)
+# Last updated: 2026-12-21 22:25 UTC · Claude (Sonnet 5.5, advisory) · D87: the local graph cell (spec local:graph-curated, estimate, env names, adapter factory build_graph_adapter, condenser, MeatCODE-cell printing) · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D73: a run folder with frozen keywords builds a client-less condenser (no key, no model call) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 run.json carries the condenser block (summary with the keywords) at the end of the answers stage · earlier 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · D69: build_condenser, one cached condenser per run for the classic cells · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 RUN1_CELLS and NOT_IN_RUN_1; one stripped prompt hash for every vendor (system_prompt_sha256 in run.json too) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: load_questions keeps class and types; the sheet gets the question types and order · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: seal after each answer, prompt and file hashes in run.json · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: asks recorded, cut-off answers re-asked once · earlier 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool is the default · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · --sheet auto|on|off: delivered answers go to the live sheet through a non-blocking queue (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · answer lanes: --lanes, --split-oracle, --max-cost, --breaker, --retry-cooldown; one writer; run record and lane events (D44) · earlier 2026-12-19 23:12 UTC · Claude (Sonnet 5.5, advisory) · the OpenAI and Google cells (gpt-6.2-sol:<level>, gemini-4-carbon:<level>, gemini-4-hydrogen:<level>) and --check-env (names of missing environment variables, never values) · earlier: 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · --repetitions N (D33: one complete round of all cells per repetition, each answer in a blank chat; the repetition is in every record and trace id) · earlier 22:34 UTC: the three MeatCODE Oracle cells can be run too (--cells oracle:classic-full,oracle:classic-partial,oracle:graph; --oracle-env; dry run uses a fake local Oracle) · earlier 2026-12-19: pilot runner for the Anthropic cells (dry-run by default; live needs --live --confirm-spend)
 """Run the Anthropic model cells on a few questions and write one AnswerRecord per answer.
 
     python3 -m benchmark.run_pilot                       # dry run: fake client, no network, no cost
@@ -38,12 +38,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from . import answer_store, deepinfra_adapter, google_adapter, judge as judge_mod, lanes as lanes_mod, openai_adapter, sheet_sync
+from . import answer_store, deepinfra_adapter, google_adapter, graph_local, judge as judge_mod, lanes as lanes_mod, openai_adapter, sheet_sync
 from .answer_record import seal, sha256_text
 from .anthropic_adapter import ARM, VENDOR, AnthropicCell, AnthropicSearchAdapter, cost_usd, settings_for
 from .condenser import Condenser, CondenserError, frozen_manifest
 from .fakes import (FakeAnthropicClient, FakeCondenserClient, FakeDeepInfraAnswerServer, FakeGoogleServer, FakeOpenAIServer, FakeOracleServer,
-                    sample_message)
+                    fake_graph_parts, sample_message)
+from .graph_local import GraphLocalAdapter, GraphLocalCell, GraphRetriever, PaperResolver
 from .deepinfra_adapter import DeepInfraAdapter, DeepInfraCell
 from .google_adapter import GoogleAdapter, GoogleCell
 from .openai_adapter import OpenAIAdapter, OpenAICell
@@ -76,12 +77,20 @@ ASSUMED_DEEPINFRA = {"input_tokens": 1500, "output_tokens": 5000}   # D82 calibr
 
 def parse_cells(spec: str, **kw: Any) -> list[Any]:
     """`sonnet-5-5:high` is a model cell (own web search); `oracle:graph` is a MeatCODE cell (the local Oracle); `deepseek-v4.1-flash-1214:high` is the
-    CALIBRATION cell (D82: no search, no tools, shown beside the 12 cells and never ranked)."""
+    CALIBRATION cell (D82: no search, no tools, shown beside the 12 cells and never ranked); `local:graph-curated[:level]` is the benchmark-only local graph cell (D87)."""
     cells: list[Any] = []
     for item in spec.split(","):
         item = item.strip()
         if item.startswith("oracle:"):
             cells.append(OracleCell(kind=item[len("oracle:"):]))
+            continue
+        if item.startswith("local:"):                      # D87: a MeatCODE cell that runs here, not on the Oracle server
+            name, _, level = item[len("local:"):].partition(":")
+            if name != graph_local.VARIANT:
+                raise ValueError(f"unknown local cell {name!r}; known: {graph_local.VARIANT}")
+            local = GraphLocalCell(level=level or "high")
+            local.validate()                                  # an unknown effort level stops here, not at the first answer
+            cells.append(local)
             continue
         name, _, level = item.partition(":")
         if name.startswith("gpt-"):                      # D23: the same cap of searches and the same country as the Anthropic cells
@@ -153,6 +162,8 @@ def file_sha256(path: Optional[str]) -> Optional[str]:
 def estimate(cell: Any) -> float:
     if isinstance(cell, OracleCell):
         return cost_usd(cell.model, ASSUMED_ORACLE, 0)["total"]
+    if isinstance(cell, GraphLocalCell):                     # D87: from the harness comparison (about 24k tokens in, 3k out)
+        return graph_local.ESTIMATE_USD
     low = cell.level == "low"
     if isinstance(cell, DeepInfraCell):
         return deepinfra_adapter.cost_usd(cell.api_model, {"input_tokens": ASSUMED_DEEPINFRA["input_tokens"],
@@ -170,6 +181,8 @@ def estimate(cell: Any) -> float:
 def arm_vendor(cell: Any) -> tuple[str, str]:
     if isinstance(cell, OracleCell):
         return ORACLE_ARM, ORACLE_VENDOR
+    if isinstance(cell, GraphLocalCell):
+        return graph_local.ARM, graph_local.VENDOR
     if isinstance(cell, OpenAICell):
         return openai_adapter.ARM, openai_adapter.VENDOR
     if isinstance(cell, GoogleCell):
@@ -180,7 +193,7 @@ def arm_vendor(cell: Any) -> tuple[str, str]:
 
 
 def settings_of(cell: Any) -> dict[str, Any]:
-    if isinstance(cell, OracleCell):
+    if isinstance(cell, (OracleCell, GraphLocalCell)):
         return {"cell": cell.kind, "level": cell.level, "answer_model_requested": cell.model}
     if isinstance(cell, OpenAICell):
         return openai_adapter.settings_for(cell)
@@ -200,14 +213,17 @@ def env_report(cells: list[Any], *, langfuse: bool, judge: bool, oracle_env: Pat
 
     def either(*names: str) -> None:
         out.append((" or ".join(names), any(bool(env.get(n)) for n in names)))
-    if any(isinstance(c, AnthropicCell) for c in cells):
+    if any(isinstance(c, (AnthropicCell, GraphLocalCell)) for c in cells):      # D87: the graph cell answers with an Anthropic model
         either("ANTHROPIC_API_KEY")
     if any(isinstance(c, OpenAICell) for c in cells):
         either(*openai_adapter.ENV_KEYS)
     if any(isinstance(c, GoogleCell) for c in cells):
         either(*google_adapter.ENV_KEYS)
-    if any(isinstance(c, DeepInfraCell) for c in cells) and not judge:      # the judge's key is the same one (D82): one entry, not two
+    if any(isinstance(c, (DeepInfraCell, GraphLocalCell)) for c in cells) and not judge:      # the judge's key is the same one (D82; the graph cell's embeddings and reranker, D87): one entry, not two
         either(*deepinfra_adapter.ENV_KEYS)
+    if any(isinstance(c, GraphLocalCell) for c in cells):                      # D87: two read-only database addresses, names only
+        either(graph_local.ENV_GRAPH_DSN)
+        either(graph_local.ENV_SOURCES_DSN)
     if any(isinstance(c, OracleCell) for c in cells):
         try:
             run_env = load_run_env(oracle_env)
@@ -239,7 +255,7 @@ def build_vendor_clients(cells: list[Any], live: bool, stack: contextlib.ExitSta
     """-> (the Anthropic client or None, {"openai": client, "google": client, "deepinfra": client}) for the cells given: the real ones for a live run (keys read from the
     environment, never printed), the loopback fakes for a dry run. Raises VendorError with the missing name. Used by the answers stage and by connect.py."""
     client: Any = None
-    if any(isinstance(c, AnthropicCell) for c in cells):
+    if any(isinstance(c, (AnthropicCell, GraphLocalCell)) for c in cells):          # D87: the graph cell answers with an Anthropic model
         if live:
             key = os.environ.get("ANTHROPIC_API_KEY")
             if not key:
@@ -262,10 +278,49 @@ def build_vendor_clients(cells: list[Any], live: bool, stack: contextlib.ExitSta
     return client, http_clients
 
 
+def _read_only_connection(dsn: str, what: str) -> Any:
+    """A psycopg2 connection that cannot write (read-only session, autocommit). A failure says WHAT could not be reached, never the address."""
+    try:
+        import psycopg2
+        conn = psycopg2.connect(dsn, connect_timeout=30)
+        conn.set_session(readonly=True, autocommit=True)
+        return conn
+    except ImportError:
+        raise VendorError("psycopg2 is not installed for this python: the graph cell reads the %s with it." % what) from None
+    except Exception as exc:
+        raise VendorError("Could not open the %s (%s): check %s." % (what, type(exc).__name__, graph_local.ENV_GRAPH_DSN if what.startswith("graph") else graph_local.ENV_SOURCES_DSN)) from None
+
+
+def build_graph_adapter(cell: GraphLocalCell, *, live: bool, client: Any, condenser: Any, raw: Path, environ: Optional[dict[str, str]] = None,
+                        connect: Optional[Any] = None, tools: Optional[Any] = None) -> GraphLocalAdapter:
+    """D87: the adapter of the local graph cell. Live: the curated store and the sources table through read-only connections (addresses from the environment of the run,
+    never printed), the embeddings and the reranker over DeepInfra with the judge's key. Dry: the fakes of fakes.py, so a dry run touches no database and no network.
+    `connect` and `tools` (tests): replace the real connection function and tools. Raises VendorError with a NAME (never a value) when something is missing."""
+    if not live:
+        store, fake_tools, resolver = fake_graph_parts()
+        return GraphLocalAdapter(GraphRetriever(store, fake_tools), resolver, client, cell, raw, condenser=condenser)
+    env = os.environ if environ is None else environ
+    for name in (graph_local.ENV_GRAPH_DSN, graph_local.ENV_SOURCES_DSN):
+        if not (env.get(name) or "").strip():
+            raise VendorError(f"{name} is not set in the environment (the graph cell reads that database read-only).")
+    real_tools = tools if tools is not None else graph_local.DeepInfraTools(deepinfra_adapter.api_key_from_env(env))
+    open_conn = connect or _read_only_connection
+    store = graph_local.PgGraphStore(lambda: open_conn(env[graph_local.ENV_GRAPH_DSN], "graph store"))
+    sources = open_conn(env[graph_local.ENV_SOURCES_DSN], "sources database")
+    try:
+        by_hash, by_id = graph_local.source_maps(sources)
+    finally:
+        try:
+            sources.close()
+        except Exception:
+            pass
+    return GraphLocalAdapter(GraphRetriever(store, real_tools), PaperResolver(by_hash, by_id, store.title_of), client, cell, raw, condenser=condenser)
+
+
 def build_condenser(cells: list[Any], out_dir: Path, live: bool, anthropic_client: Any = None) -> Optional[Condenser]:
     """D68: the keyword condenser for the two classic MeatCODE cells (None when the run has neither). One cached call per question, kept in `<run>/condenser/`.
     Live: the run's Anthropic client when there is one, else a client built from ANTHROPIC_API_KEY (VendorError with the name when it is missing); dry: a loopback fake."""
-    if not any(isinstance(c, OracleCell) and c.kind in ("classic-full", "classic-partial") for c in cells):
+    if not any((isinstance(c, OracleCell) and c.kind in ("classic-full", "classic-partial")) or isinstance(c, GraphLocalCell) for c in cells):          # D87: the graph cell searches with the same terms
         return None
     try:
         frozen = frozen_manifest(out_dir) is not None             # D73: keywords frozen into this run folder: no model call, no key
@@ -402,8 +457,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         sys.stderr.write(f"STOPPED: {exc}\n")
         return 2
     adapters: dict[str, Any] = {}
+    try:
+        for c in cells:
+            if isinstance(c, GraphLocalCell):                                     # D87: built here, so a missing name or an unreachable database stops the run before any answer
+                adapters[c.cell] = build_graph_adapter(c, live=args.live, client=client, condenser=condenser, raw=out_dir / "raw")
+    except VendorError as exc:
+        sys.stderr.write(f"STOPPED: {exc}\n")
+        return 2
     for c in cells:
         raw = out_dir / "raw"
+        if c.cell in adapters:
+            continue
         adapters[c.cell] = (OracleAdapter(oracle_client, c, raw, condenser=condenser) if isinstance(c, OracleCell)
                             else OpenAIAdapter(http_clients["openai"], c, raw) if isinstance(c, OpenAICell)
                             else GoogleAdapter(http_clients["google"], c, raw) if isinstance(c, GoogleCell)
@@ -448,7 +512,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     def deliver(out: lanes_mod.Outcome) -> None:              # runs on this thread only: the one writer of answers.jsonl, lanes.jsonl and the screen
         q, c, rep = out.task
-        rec, mine = out.record, isinstance(c, OracleCell)
+        rec, mine = out.record, isinstance(c, (OracleCell, GraphLocalCell))              # D87: both are MeatCODE cells: no web search, no leak check, sources not searches
         again = " · second try after a cool-down" if out.pass_no > 1 else ""
         if rec is None:
             store.append_lane_event({"lane": out.lane, "cell_id": c.cell, "question_id": q["id"], "repetition": rep, "pass": out.pass_no,

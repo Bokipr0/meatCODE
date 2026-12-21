@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 22:11 UTC · Claude (Sonnet 5.5, advisory) · D86: FakeGoogleSheetsServer.second_sheet (two sheets on one fake) · earlier 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · D69: condenser_message, FAKE_TERMS, the fake rig's retrieval echo and the unpatched/terms_not_echoed/terms_wrong_hash modes · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · graph_detail mode (the graph reply has answer_detail) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · no_sources mode (classic reply with an empty source list and used_fallback) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: the fake sheet has a column grid and refuses what Google refuses · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: the fake sheet answers GET values · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: FakeDeepInfraServer modes bad_json_once and truncated_once · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · FakeGoogleSheetsServer and fake_service_account for the live-sheet tests (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · fake models listing and GET handler for the connect checks (D44) · earlier 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · the Oracle fake sends passages, pdf_access and pdf_license per source as the live server does (modes no_passages, passages_bad, passages_short) · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · the Oracle fake reports `corpus` for the classic cells (M3) and has the modes no_list (503), wrong_pool, corpus_wrong, corpus_drift, corpus_missing · earlier 2026-12-20 10:30 UTC · Claude (Sonnet 5.5, advisory) · schema_reply(): a generic judge reply that satisfies any recipe schema (used by the dry run of benchmark/smoke.py) · earlier 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · the judge fake can return scripted replies (`reply=`) · earlier 2026-12-19 23:41 UTC: judge fake defaults to the V4.1 Flash checkpoint · earlier 2026-12-19 23:18 UTC: Oracle fake reports effort/max_tokens (wrong_effort, wrong_cap modes), judge fake reports reasoning tokens (ignores_effort mode) · earlier 2026-12-19 23:11 UTC: FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
+# Last updated: 2026-12-21 22:24 UTC · Claude (Sonnet 5.5, advisory) · D87 wiring: FakeGraphStore, FakeGraphTools, fake_graph_parts (dry run of the curated graph cell) · earlier 2026-12-21 22:11 UTC · Claude (Sonnet 5.5, advisory) · D86: FakeGoogleSheetsServer.second_sheet (two sheets on one fake) · earlier 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · D69: condenser_message, FAKE_TERMS, the fake rig's retrieval echo and the unpatched/terms_not_echoed/terms_wrong_hash modes · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · graph_detail mode (the graph reply has answer_detail) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · no_sources mode (classic reply with an empty source list and used_fallback) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: the fake sheet has a column grid and refuses what Google refuses · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: the fake sheet answers GET values · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: FakeDeepInfraServer modes bad_json_once and truncated_once · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · FakeGoogleSheetsServer and fake_service_account for the live-sheet tests (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · fake models listing and GET handler for the connect checks (D44) · earlier 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · the Oracle fake sends passages, pdf_access and pdf_license per source as the live server does (modes no_passages, passages_bad, passages_short) · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · the Oracle fake reports `corpus` for the classic cells (M3) and has the modes no_list (503), wrong_pool, corpus_wrong, corpus_drift, corpus_missing · earlier 2026-12-20 10:30 UTC · Claude (Sonnet 5.5, advisory) · schema_reply(): a generic judge reply that satisfies any recipe schema (used by the dry run of benchmark/smoke.py) · earlier 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · the judge fake can return scripted replies (`reply=`) · earlier 2026-12-19 23:41 UTC: judge fake defaults to the V4.1 Flash checkpoint · earlier 2026-12-19 23:18 UTC: Oracle fake reports effort/max_tokens (wrong_effort, wrong_cap modes), judge fake reports reasoning tokens (ignores_effort mode) · earlier 2026-12-19 23:11 UTC: FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
 """A stand-in for `anthropic.Anthropic` that replays canned responses in the shape of
 `Message.model_dump(mode="json")`. All text is synthetic (example.org); nothing here is a real answer."""
 from __future__ import annotations
@@ -693,6 +693,74 @@ class FakeDeepInfraAnswerServer(_FakeVendorServer):
                      "usage": {"prompt_tokens": 1500, "completion_tokens": 5000, "total_tokens": 6500, "estimated_cost": 0.0033,
                                "prompt_tokens_details": {"cached_tokens": 500},
                                "completion_tokens_details": {"reasoning_tokens": 4200 if m != "no_reasoning" else 0}}}
+
+
+GRAPH_HASH_ONE, GRAPH_HASH_TWO = "a" * 20, "b" * 20             # D87: the 20-hex document names of the two synthetic papers of the fake graph store
+
+
+class FakeGraphStore:
+    """D87: a stand-in for the curated LightRAG store (`graph_local.GraphStore`): synthetic entities, relations and chunks, no database. A dry run of the
+    `local:graph-curated` cell uses it. `calls` records what was asked."""
+
+    def __init__(self, entities: Any = None, relations: Any = None, chunks: Any = None, by_id: Optional[dict[str, dict[str, Any]]] = None, fail: bool = False):
+        c = lambda cid, text, h: {"id": cid, "text": text, "file_path": "doi-%s.txt" % h}      # noqa: E731
+        self._e = list(entities) if entities is not None else [{"name": "thiol", "text": "Thiols are sulfur compounds that carry a meaty aroma.", "chunk_ids": ["c3"],
+                                                                 "file_path": "doi-%s.txt" % GRAPH_HASH_ONE}]
+        self._r = list(relations) if relations is not None else [{"source": "thiol", "target": "meaty aroma", "text": "Thiols give a meaty aroma.", "chunk_ids": [],
+                                                                   "file_path": "doi-%s.txt" % GRAPH_HASH_ONE}]
+        self._c = list(chunks) if chunks is not None else [c("c1", "Synthetic passage one about thiols and heat.", GRAPH_HASH_ONE),
+                                                           c("c2", "Synthetic passage two about lipids.", GRAPH_HASH_TWO)]
+        self._by = dict(by_id) if by_id is not None else {"c3": c("c3", "Synthetic linked passage about thiols.", GRAPH_HASH_TWO)}
+        self.fail, self.calls = fail, []
+
+    def _check(self) -> None:
+        if self.fail:
+            raise RuntimeError("the fake graph store is switched off")
+
+    def entities(self, vector: list[float], k: int) -> list[dict[str, Any]]:
+        self.calls.append(("entities", k))
+        self._check()
+        return self._e[:k]
+
+    def relations(self, vector: list[float], k: int) -> list[dict[str, Any]]:
+        self.calls.append(("relations", k))
+        self._check()
+        return self._r[:k]
+
+    def chunks(self, vector: list[float], k: int) -> list[dict[str, Any]]:
+        self.calls.append(("chunks", k))
+        self._check()
+        return self._c[:k]
+
+    def chunks_by_id(self, ids: Any) -> dict[str, dict[str, Any]]:
+        self.calls.append(("chunks_by_id", list(ids)))
+        self._check()
+        return {i: self._by[i] for i in ids if i in self._by}
+
+
+class FakeGraphTools:
+    """D87: embeddings and a reranker without a network (`graph_local.RetrievalTools`): a fixed vector, and a score that is higher for a passage that mentions thiols."""
+
+    def __init__(self) -> None:
+        self.embedded: list[list[str]] = []
+        self.reranked: list[tuple[str, list[str]]] = []
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        self.embedded.append(list(texts))
+        return [[0.1, 0.2, 0.3] for _ in texts]
+
+    def rerank(self, query: str, docs: list[str]) -> list[float]:
+        self.reranked.append((query, list(docs)))
+        return [1.0 if "thiol" in d.lower() else 0.1 for d in docs]
+
+
+def fake_graph_parts() -> tuple[Any, Any, Any]:
+    """D87: (store, tools, resolver) for a dry run of the curated graph cell: two synthetic corpus papers (ids 195 and 874) behind the fake store's two documents."""
+    from .graph_local import PaperResolver
+    resolver = PaperResolver({GRAPH_HASH_ONE: {"id": 195, "title": "Synthetic paper one", "year": 2024, "doi": "10.0000/synthetic.one"},
+                              GRAPH_HASH_TWO: {"id": 874, "title": "Synthetic paper two", "year": 2025, "doi": "10.0000/synthetic.two"}}, {},
+                             title_of=lambda name: "Introduction of " + name)
+    return FakeGraphStore(), FakeGraphTools(), resolver
 
 
 def schema_reply(body: dict[str, Any]) -> Any:

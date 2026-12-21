@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 21:26 UTC · Claude (Sonnet 5.5, advisory) · D82: lane check for the calibration cell (deepinfra:<model>: the public model list, like the judge) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 check_scores_sheet: the separate scores sheet checked like the main one (free; names no id) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: a model cut into several lanes by thinking level (Gemini Carbon) is checked once, per provider and model · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · free live-sheet check and free Langfuse auth check (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
+# Last updated: 2026-12-21 22:25 UTC · Claude (Sonnet 5.5, advisory) · D87: lane check for the local graph cell (read-only selects, names only, retrieval models) · earlier 2026-12-21 21:26 UTC · Claude (Sonnet 5.5, advisory) · D82: lane check for the calibration cell (deepinfra:<model>: the public model list, like the judge) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 check_scores_sheet: the separate scores sheet checked like the main one (free; names no id) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: a model cut into several lanes by thinking level (Gemini Carbon) is checked once, per provider and model · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · free live-sheet check and free Langfuse auth check (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
 """The connect step: before any answer is asked, every lane proves its connection WITHOUT spending anything (D44).
 
 For each lane of benchmark/lanes.py (the Oracle lane has its own preflight in full_run) and for the judge:
@@ -8,6 +8,9 @@ For each lane of benchmark/lanes.py (the Oracle lane has its own preflight in fu
     judge:deepinfra     the public model list                    the pinned judge model is still offered (no key is sent: the first call with the
                                                                  key is the smoke test's judge stage)
     deepinfra:<model>   the public model list                    D82: the calibration cell; its pinned model is still offered (the key itself is the judge's)
+    local:graph-curated Anthropic models.retrieve for the answer model, then (D87) the environment NAMES the cell needs, the curated graph store and the sources
+                        table opened READ-ONLY (a `select`), and the embedding and reranker models in DeepInfra's public list (a model missing from it is a warn:
+                        the list may not carry inference-only models; the first answer settles it)
 These are listing calls: no tokens are generated and nothing is billed. A refused key is a FAIL. An id that the listing does not know is a WARN only:
 a vendor's listing and its answer endpoint do not always share every alias, and the smoke test settles it with one real answer.
 What is printed: the lane, pass/warn/FAIL, and the numbers of the rate-limit headers (requests and tokens per minute): never a key.
@@ -128,6 +131,49 @@ def check_calibration_lane(model: str, live: bool, stack: Optional[contextlib.Ex
             ("key", WARN, "not tested here (the public list needs no key): the calibration run's first answer makes the first call with it")]
 
 
+def check_graph_local(live: bool, *, environ: Optional[dict[str, str]] = None, connect: Optional[Any] = None, catalog: Optional[Any] = None) -> list[Check]:
+    """D87: the free checks of the local graph cell besides its Anthropic answer model. Names only for the environment; a read-only `select` on the graph store and on the
+    sources table (nothing is written, nothing is billed); the embedding and reranker models in DeepInfra's public list. Dry run: nothing is opened (the fakes are used).
+    `connect(dsn, what)`, `catalog(model)` (tests): replace the real connection and the real model list."""
+    import os
+    from . import graph_local
+    if not live:
+        return [("graph store", PASS, "dry run: the fakes stand in for the curated store, the sources table and the retrieval models")]
+    env = os.environ if environ is None else environ
+    out: list[Check] = []
+    missing = [n for n in (graph_local.ENV_GRAPH_DSN, graph_local.ENV_SOURCES_DSN) + (graph_local.ENV_DEEPINFRA_KEYS[0],) if not (env.get(n) or "").strip()
+               and not (n == graph_local.ENV_DEEPINFRA_KEYS[0] and any((env.get(k) or "").strip() for k in graph_local.ENV_DEEPINFRA_KEYS))]
+    if missing:
+        return [("environment", FAIL, "not set: %s (names only; the values are never printed)" % ", ".join(missing))]
+    out.append(("environment", PASS, "the graph store, sources and DeepInfra names are set"))
+    from .run_pilot import _read_only_connection
+    open_conn = connect or _read_only_connection
+    for name, what, sql in ((graph_local.ENV_GRAPH_DSN, "graph store", "select count(*) from (select 1 from lightrag_vdb_chunks_baai_bge_m3_1024d where workspace='default' limit 1000) t"),
+                            (graph_local.ENV_SOURCES_DSN, "sources database", "select count(*) from sources")):
+        try:
+            conn = open_conn(env[name], what)
+            try:
+                cur = conn.cursor()
+                cur.execute(sql)
+                n = cur.fetchone()[0]
+            finally:
+                conn.close()
+            out.append((what, PASS if n else WARN, "opened read-only, rows present" if n else "opened read-only but the table is empty"))
+        except VendorError as exc:
+            out.append((what, FAIL, redact(str(exc))[:200]))
+        except Exception as exc:                                         # a driver error: its type only, never its text (it may hold the address)
+            out.append((what, FAIL, "the read-only select failed (%s)" % type(exc).__name__))
+    try:
+        look = catalog or (lambda m: judge_mod.catalog_entry(judge_mod.DeepInfraClient(judge_mod.api_key_from_env()), m))
+        for label, model in (("embedding model", graph_local.EMBED_MODEL), ("reranker model", graph_local.RERANK_MODEL)):
+            listed = look(model)
+            out.append((label, PASS if listed else WARN, ("%s is listed" % model) if listed
+                        else "%s is not in the public model list (inference-only models may not be listed): the first answer settles it" % model))
+    except (judge_mod.JudgeError, ConnectionError, TimeoutError, VendorError) as exc:
+        out.append(("models", WARN, "the public model list could not be read: %s" % redact(str(exc))[:120]))
+    return out
+
+
 def _langfuse_client() -> Any:
     from langfuse import get_client                                       # the package is only needed when Langfuse is on
     return get_client()
@@ -213,9 +259,12 @@ def check_lanes(cells: list[Any], *, live: bool, stack: contextlib.ExitStack, ju
                 client = clients[family]
             else:
                 anth, http = run_pilot.build_vendor_clients(lane_cells, live, stack)
-                client = anth if family == "anthropic" else http[family]
+                client = anth if family in ("anthropic", "local") else http[family]
             if family == "anthropic":
                 lc.checks, lc.limits = check_anthropic(client, model)
+            elif family == "local":                                      # D87: the local graph cell: its answer model, then its database and retrieval checks
+                lc.checks, lc.limits = check_anthropic(client, lane_cells[0].model)
+                lc.checks = lc.checks + check_graph_local(live)
             elif family == "deepinfra":
                 lc.checks = check_calibration_lane(model, live, stack) if clients is None else [("model", PASS, "calibration model checked by the caller's client")]
             elif family == "openai":

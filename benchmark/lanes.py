@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 21:16 UTC · Claude (Sonnet 5.5, advisory) · D82: provider_lane knows the DeepInfra calibration cell (own lane `deepinfra:<model>`) · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: Carbon high cut into one lane per question (SPLIT_BY_QUESTION, lane_of_task), projection per question lane · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: reask hook (a cut-off answer is asked once more, never trips the breaker) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50 (Lior): the Gemini Carbon cells run on two lanes, low and high, side by side · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: the answer run must finish in under 2 hours): one sequential lane per provider, lanes in parallel, one writer
+# Last updated: 2026-12-21 22:25 UTC · Claude (Sonnet 5.5, advisory) · D87: provider_lane knows the local graph cell (own lane `local:<kind>`) · earlier 2026-12-21 21:16 UTC · Claude (Sonnet 5.5, advisory) · D82: provider_lane knows the DeepInfra calibration cell (own lane `deepinfra:<model>`) · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: Carbon high cut into one lane per question (SPLIT_BY_QUESTION, lane_of_task), projection per question lane · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: reask hook (a cut-off answer is asked once more, never trips the breaker) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50 (Lior): the Gemini Carbon cells run on two lanes, low and high, side by side · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: the answer run must finish in under 2 hours): one sequential lane per provider, lanes in parallel, one writer
 """Lanes: how the answers of a run are spread over time (D42, D44).
 
 The work of the answer step is waiting for APIs, not computing, so the answers of different providers can run at the same time. A LANE is
@@ -37,6 +37,7 @@ from typing import Any, Callable, Optional
 
 from .anthropic_adapter import AnthropicCell
 from .deepinfra_adapter import DeepInfraCell
+from .graph_local import GraphLocalCell
 from .google_adapter import GoogleCell
 from .openai_adapter import OpenAICell
 from .oracle_adapter import OracleCell
@@ -69,6 +70,8 @@ def provider_lane(cell: Any) -> str:
         return "openai:%s" % cell.model
     if isinstance(cell, GoogleCell):
         return "google:%s" % cell.model
+    if isinstance(cell, GraphLocalCell):                 # D87: the local graph cell calls Anthropic, DeepInfra and two Postgres databases: its own lane, never behind the Oracle lanes
+        return "local:%s" % cell.kind
     if isinstance(cell, DeepInfraCell):                  # D82: the calibration cell has its own lane (DeepInfra's key and rate limit)
         return "deepinfra:%s" % cell.model
     if isinstance(cell, AnthropicCell):

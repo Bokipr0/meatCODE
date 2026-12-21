@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 21:16 UTC · Claude (Sonnet 5.5, advisory) · D82: family `deepinfra` (the calibration cell) and its own record checks (no search by design, reasoning not in the answer text) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 default cells = run 1 (12, or 9 without run.env), question class copied to question.jsonl · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: question.jsonl keeps the question types too · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: store check expects the per-question Carbon high lane · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: judge stage tries 32 calls at once · earlier 2026-12-20 20:33 UTC · Claude (Sonnet 5.5, advisory 2) · --sheet auto|on|off passed to the family runs (Lior: dry smoke test with the sheet on) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: host check, shared-prefix check, three-pass and marks checks, cached tokens (advisory's check_record block untouched) · earlier 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: citation form check knows links already in the text (OpenAI) · earlier 2026-12-20 16:33 UTC · Claude (Sonnet 5.5, advisory) · D50: the citation check and the recipe inputs use benchmark/cite_view · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · store stage warns when the live sheet is missing rows (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage, lanes in the family runs, time projection, --mode together, scrubber moved to redact.py (D44) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · projects the judge cost of the full run from the one scored answer (real tokens when live) and sets it against the old $7 figure · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · new check `citation form`: are the citations also IN the text the judge and the code recipes read? · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: the smoke test Lior asked for before the full run: ONE question on EVERY adapter (Anthropic, OpenAI, Google, the three MeatCODE Oracle cells), then the judge (DeepInfra, effort comparison) and, with --score, the recipes on one real answer
+# Last updated: 2026-12-21 22:26 UTC · Claude (Sonnet 5.5, advisory) · D87: family `local` (the local graph cell) and its own record checks (retrieval block, no search) · earlier 2026-12-21 21:16 UTC · Claude (Sonnet 5.5, advisory) · D82: family `deepinfra` (the calibration cell) and its own record checks (no search by design, reasoning not in the answer text) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 default cells = run 1 (12, or 9 without run.env), question class copied to question.jsonl · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: question.jsonl keeps the question types too · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: store check expects the per-question Carbon high lane · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: judge stage tries 32 calls at once · earlier 2026-12-20 20:33 UTC · Claude (Sonnet 5.5, advisory 2) · --sheet auto|on|off passed to the family runs (Lior: dry smoke test with the sheet on) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: host check, shared-prefix check, three-pass and marks checks, cached tokens (advisory's check_record block untouched) · earlier 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: citation form check knows links already in the text (OpenAI) · earlier 2026-12-20 16:33 UTC · Claude (Sonnet 5.5, advisory) · D50: the citation check and the recipe inputs use benchmark/cite_view · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · store stage warns when the live sheet is missing rows (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage, lanes in the family runs, time projection, --mode together, scrubber moved to redact.py (D44) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · projects the judge cost of the full run from the one scored answer (real tokens when live) and sets it against the old $7 figure · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · new check `citation form`: are the citations also IN the text the judge and the code recipes read? · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: the smoke test Lior asked for before the full run: ONE question on EVERY adapter (Anthropic, OpenAI, Google, the three MeatCODE Oracle cells), then the judge (DeepInfra, effort comparison) and, with --score, the recipes on one real answer
 """Smoke test before the full run (Lior, 20 Dec 2026): ONE question on EVERY adapter.
 
     python3 -m benchmark.smoke                                    # dry run: fake servers, no key, no network, no cost
@@ -45,6 +45,7 @@ from .answer_store import answers_path, latest_rows, read_jsonl
 from .anthropic_adapter import AnthropicCell
 from .fakes import FakeDeepInfraServer, schema_reply
 from .deepinfra_adapter import DeepInfraCell
+from .graph_local import GraphLocalCell
 from .google_adapter import GoogleCell
 from .openai_adapter import OpenAICell
 from .oracle_adapter import OracleCell
@@ -53,7 +54,8 @@ from .redact import redact          # a vendor's error message may echo (part of
 PASS, WARN, FAIL = "pass", "warn", "FAIL"
 FAMILIES = ("anthropic", "openai", "google", "oracle")          # the families of the run 1 cells: what the default smoke test covers
 CALIBRATION_FAMILY = "deepinfra"                                # D82: the calibration cell is NOT in run 1, so it is not in the default cells; `--cells ...` with it, or `--only deepinfra`, tests it
-ALL_FAMILIES = FAMILIES + (CALIBRATION_FAMILY,)
+LOCAL_FAMILY = "local"                                          # D87: the local graph cell (meatcode:meatcode:graph-curated) is NOT in run 1 either: `--cells local:graph-curated:high` or `--only local` tests it
+ALL_FAMILIES = FAMILIES + (CALIBRATION_FAMILY, LOCAL_FAMILY)
 STAGES = ALL_FAMILIES + ("judge",)
 DEFAULT_CELLS = run_pilot.RUN1_CELLS         # D60 + smoke test 3 (21 Dec): the smoke test covers the cells of run 1 (12; Gemini Carbon high is cut and stays runnable with --cells)
 MEATCODE_CELLS = "oracle:classic-full,oracle:classic-partial,oracle:graph"
@@ -72,7 +74,8 @@ Check = tuple[str, str, str]                # (name, level, detail)
 
 def family_of(cell: Any) -> str:
     return ("oracle" if isinstance(cell, OracleCell) else "openai" if isinstance(cell, OpenAICell)
-            else "google" if isinstance(cell, GoogleCell) else "deepinfra" if isinstance(cell, DeepInfraCell) else "anthropic")
+            else "google" if isinstance(cell, GoogleCell) else "deepinfra" if isinstance(cell, DeepInfraCell)
+            else LOCAL_FAMILY if isinstance(cell, GraphLocalCell) else "anthropic")
 
 
 def short(text: str, n: int = 160) -> str:
@@ -85,7 +88,8 @@ def check_record(rec: dict[str, Any], cell: Any) -> list[Check]:
     """Plumbing checks of one answer record (a dict as written to answers.jsonl). Pure: no file is changed."""
     out: list[Check] = []
     add = lambda name, level, detail="": out.append((name, level, detail))   # noqa: E731
-    mine = isinstance(cell, OracleCell)
+    mine = isinstance(cell, (OracleCell, GraphLocalCell))     # D87: the local graph cell writes the MeatCODE [n] markers too
+    local_graph = isinstance(cell, GraphLocalCell)
     calib = isinstance(cell, DeepInfraCell)                 # D82: the calibration cell has no search, no sources and no citations by design
     errors = [str(e) for e in rec.get("errors") or []]
     notes = [str(n) for n in rec.get("notes") or []]
@@ -173,7 +177,23 @@ def check_record(rec: dict[str, Any], cell: Any) -> list[Check]:
         add("citation form", PASS, "%d link(s) or marker(s) the model wrote itself; the API sent no structured citation" % view["inline"])
     else:
         add("citation form", WARN, "no citation at all: the API sent none and the answer text holds none, so ST-B4 and QL-S1 will find none (D50: score as 0 or n/a is open)")
-    if mine and cell.kind != "graph":
+    if local_graph:                                                  # D87: no search (local retrieval), no server report; the retrieval block is the evidence
+        retr = (rec.get("settings") or {}).get("retrieval")
+        add("search", PASS if not rec.get("search_count_logged") else FAIL, "none: the retrieval runs locally on the curated graph, not as a web search")
+        if not isinstance(retr, dict):
+            add("retrieval", FAIL, "the record shows no retrieval block: what the model was given is unverified")
+        elif not retr.get("chunks_kept"):
+            add("retrieval", FAIL, "no passage was kept after the rerank: the answer had no sources to cite")
+        else:
+            add("retrieval", PASS, "%s entities, %s relations, %s passages kept of %s, %s paper(s)" % (retr.get("entities"), retr.get("relations"), retr.get("chunks_kept"),
+                                                                                                  retr.get("pool_size"), retr.get("papers")))
+            synth = retr.get("papers_not_in_corpus_table") or 0
+            add("corpus match", WARN if synth else PASS, "%s retrieved paper(s) have no corpus row (synthetic ids): they cannot be resolved to a paper" % synth if synth
+                else "every retrieved paper resolved to a corpus row")
+        add("settings", PASS if (rec.get("settings") or {}).get("graph_source") == "curated_graph_local" else FAIL,
+            "settings.graph_source is curated_graph_local" if (rec.get("settings") or {}).get("graph_source") == "curated_graph_local"
+            else "settings.graph_source is missing: the report could not tell this cell from the server graph cell")
+    if isinstance(cell, OracleCell) and cell.kind != "graph":
         corpus = (rec.get("settings") or {}).get("corpus")
         if not isinstance(corpus, dict):
             add("corpus", FAIL if cell.kind == "classic-partial" else WARN, "the server report shows no corpus: the pool of this answer is unverified")
