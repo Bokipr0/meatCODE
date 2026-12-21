@@ -444,7 +444,8 @@ class RetrievalTests(Case):
         def condensed(r):
             q = r["question_id"]
             r["settings"].update(keyword_condensing=True, condenser_model="claude-haiku-5-5", condenser_prompt_sha256="ab" * 32, retrieval_query_sha256=q * 4,
-                                 retrieval_terms_n=5 if q == "sample-q1" else 7, retrieval_query_words=9, condenser_cost_usd_shared=0.0001, retrieval_terms_echo_ok=True)
+                                 retrieval_terms_n=5 if q == "sample-q1" else 7, retrieval_query_words=9 if q == "sample-q1" else 11,
+                                 condenser_cost_usd_shared=0.0001 if q == "sample-q1" else 0.0002, retrieval_terms_echo_ok=True)
         self.edit(condensed, where=lambda r: r["cell_id"] in (FULL, PARTIAL))
         self.edit(lambda r: r.__setitem__("sources", []), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q2")
         rc, out, err, res = self.check()
