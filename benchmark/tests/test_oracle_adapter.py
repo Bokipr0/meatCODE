@@ -466,6 +466,25 @@ class RunPilotTests(Case):
         with self.assertRaises(ValueError):
             parse_cells("oracle:everything")
 
+    def test_run_json_carries_the_condenser_block_with_the_keywords_and_a_graph_only_run_has_none(self):          # D68: my recording part
+        with tempfile.TemporaryDirectory() as d:
+            code, out, err = self.run_pilot(["--cells", "oracle:classic-full,oracle:classic-partial", "--no-langfuse", "--out", d, "--run-id", "t68"])
+            rows = self.rows(d)
+            run = json.loads((Path(d) / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual((code, err), (0, ""))
+        block = run["condenser"]
+        self.assertIn("benchmark adapter, not the product", block["condenser"])
+        self.assertEqual(set(block["questions"]), {r["question_id"] for r in rows})
+        for qid, one in block["questions"].items():
+            self.assertTrue(one["terms"] and one["terms_n"] == len(one["terms"]), one)                                      # run.json is a private file: the terms are in it
+            self.assertEqual(len(one["query_sha256"]), 64)
+        for r in rows:
+            self.assertEqual(r["retrieval_terms"], block["questions"][r["question_id"]]["terms"])                            # the same keywords, per answer, in answers.jsonl
+            self.assertEqual(r["settings"]["retrieval_query_sha256"], block["questions"][r["question_id"]]["query_sha256"])
+        with tempfile.TemporaryDirectory() as d:
+            self.run_pilot(["--cells", "oracle:graph", "--no-langfuse", "--out", d, "--run-id", "t68g"])
+            self.assertNotIn("condenser", json.loads((Path(d) / "run.json").read_text(encoding="utf-8")))
+
     def test_a_dry_run_of_the_meatcode_cells_needs_no_server_and_no_key(self):
         with tempfile.TemporaryDirectory() as d:
             code, out, err = self.run_pilot(["--cells", "oracle:classic-full,oracle:graph", "--no-langfuse", "--out", d, "--run-id", "t1"])

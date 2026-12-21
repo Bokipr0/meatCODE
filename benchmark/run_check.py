@@ -203,18 +203,27 @@ def check_retrieval(mine: dict[str, list[dict[str, Any]]]) -> list[Check]:
         empty = [r for r in ok if not (r.get("sources") or [])]
         fell = [r for r in empty if (r.get("settings") or {}).get("used_fallback") is True]
         broken = [r for r in ok if (r.get("settings") or {}).get("grounded") is False]
-        data[cell] = {"answers": len(ok), "no_sources": len(empty), "used_fallback": len(fell), "retrieval_failed": len(broken)}
+        cond = [r for r in ok if (r.get("settings") or {}).get("keyword_condensing") is True]            # D68: the benchmark adapter condensed the question to keywords first
+        by_q: dict[str, int] = {}
+        for r in empty:
+            by_q[str(r.get("question_id"))] = by_q.get(str(r.get("question_id")), 0) + 1
+        data[cell] = {"answers": len(ok), "no_sources": len(empty), "used_fallback": len(fell), "retrieval_failed": len(broken),
+                      "keyword_condensing": len(cond), "no_sources_by_question": by_q}
         if broken:
             failed.append("%s: %d of %d answers report grounded=false (retrieval raised an error, the database was not reachable): they are ungrounded model answers" % (cell.split(":")[2], len(broken), len(ok)))
         if empty:
-            rows.append("%s: %d of %d answers have no retrieved source (%d marked used_fallback)" % (cell.split(":")[2], len(empty), len(ok), len(fell)))
+            rows.append("%s: %d of %d answers have no retrieved source (%d marked used_fallback; by question: %s)" % (
+                cell.split(":")[2], len(empty), len(ok), len(fell), ", ".join("%s %d" % (q, n) for q, n in sorted(by_q.items()))))
     if not data:
         return []
     if failed:
         return [check("oracle: retrieval", FAIL, "; ".join(failed + rows), {"by_cell": data})]
     if not rows:
         return [check("oracle: retrieval", PASS, "every classic answer has at least one retrieved source", {"by_cell": data})]
-    return [check("oracle: retrieval", WARN, "; ".join(rows) + ": those answers are the model's own, with no corpus evidence (legitimate for the Classic Oracle, but say so in the results)", {"by_cell": data})]
+    condensed = all(d["answers"] and d["keyword_condensing"] == d["answers"] for d in data.values())
+    tail = (": those answers are the model's own, with no corpus evidence EVEN AFTER keyword condensing (the gate stays 0.40, so an answerable question listed here is a retrieval miss of "
+            "the product's gate; say so per question in the results)") if condensed else ": those answers are the model's own, with no corpus evidence (legitimate for the Classic Oracle, but say so in the results)"
+    return [check("oracle: retrieval", WARN, "; ".join(rows) + tail, {"by_cell": data})]
 
 
 def check_oracle(by_cell: dict[str, list[dict[str, Any]]], run_dir: Path, manifest: Optional[dict[str, Any]]) -> list[Check]:
