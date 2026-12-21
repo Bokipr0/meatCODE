@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 22:47 UTC · Claude (Sonnet 5.5, advisory 2) · the two synthetic database passwords are 5 characters so the auto-commit job no longer refuses the file as secret-like (it refused it from 22:28 UTC) · earlier 2026-12-21 22:31 UTC · Claude (Sonnet 5.5, advisory) · NEW (D87 wiring): tests for how the local graph cell (`local:graph-curated`, benchmark/graph_local.py) is wired into run_pilot, lanes, report, connect, smoke, sheet_sync and fakes; fakes only, no network, no database, no cost
+# Last updated: 2026-12-21 23:38 UTC · Claude (Sonnet 5.5, advisory 2) · D94: run 1 has the improved local cell · earlier 2026-12-21 22:47 UTC · Claude (Sonnet 5.5, advisory 2) · the two synthetic database passwords are 5 characters so the auto-commit job no longer refuses the file as secret-like (it refused it from 22:28 UTC) · earlier 2026-12-21 22:31 UTC · Claude (Sonnet 5.5, advisory) · NEW (D87 wiring): tests for how the local graph cell (`local:graph-curated`, benchmark/graph_local.py) is wired into run_pilot, lanes, report, connect, smoke, sheet_sync and fakes; fakes only, no network, no database, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_graph_wiring.py   (from anywhere)
 
 The CORE of the cell (retrieval, context, adapter) is tested in test_graph_local.py. This file tests the WIRING: that the runner reads the spec string, plans the
@@ -109,8 +109,8 @@ class PilotTests(Base):
         with self.assertRaises(ValueError):
             parse_cells("local:graph-curated:none")
 
-    def test_run_1_has_no_local_cell(self):
-        self.assertFalse(any(isinstance(c, GraphLocalCell) for c in parse_cells(RUN1_CELLS)))
+    def test_run_1_has_one_local_cell_the_improved_one_and_not_the_plain_curated_cell(self):
+        self.assertEqual([c.cell for c in parse_cells(RUN1_CELLS) if isinstance(c, GraphLocalCell)], ["meatcode:meatcode:graph-improved:high"])   # D94
 
     def test_the_estimate_is_the_cells_own_figure(self):
         (c,) = parse_cells("local:graph-curated:high")
@@ -405,13 +405,14 @@ class SmokeTests(Base):
     def checks(self, rec):
         return {name: (level, detail) for name, level, detail in smoke.check_record(rec, GraphLocalCell())}
 
-    def test_the_family_is_its_own_and_not_in_the_default_cells(self):
+    def test_the_family_is_its_own_and_in_the_default_cells_only_through_the_improved_cell(self):
         (c,) = parse_cells("local:graph-curated:high")
         self.assertEqual(smoke.family_of(c), "local")
         self.assertIn("local", smoke.ALL_FAMILIES)
         self.assertIn("local", smoke.STAGES)
-        self.assertNotIn("local", smoke.FAMILIES)
-        self.assertNotIn("graph-curated", smoke.DEFAULT_CELLS)
+        self.assertIn("local", smoke.FAMILIES)                                  # D94: the improved local graph cell is the 13th cell of run 1
+        self.assertNotIn("graph-curated", smoke.DEFAULT_CELLS)                  # the plain curated cell is still not in run 1
+        self.assertIn("local:graph-improved:high", smoke.DEFAULT_CELLS)
 
     def test_a_good_graph_answer_passes_and_has_no_web_search_or_server_corpus_checks(self):
         got = self.checks(self.record())

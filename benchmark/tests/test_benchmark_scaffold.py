@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 retrieval_terms field test · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · one stripped hash for all vendors; whitespace-only prompt; RunOneCellsTests (D60) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: the citations column is found by name · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: seal, trace payload and warning filter tests (42 tests) · earlier 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool pinned · earlier 2026-12-19 22:53 UTC · Claude (Sonnet 5.5, advisory) · plan and record tests for repetitions (D33) · earlier 2026-12-19: tests for the benchmark runner scaffold (no network, no cost)
+# Last updated: 2026-12-21 23:38 UTC · Claude (Sonnet 5.5, advisory 2) · D94: run 1 is 13 cells · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 retrieval_terms field test · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · one stripped hash for all vendors; whitespace-only prompt; RunOneCellsTests (D60) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: the citations column is found by name · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: seal, trace payload and warning filter tests (42 tests) · earlier 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool pinned · earlier 2026-12-19 22:53 UTC · Claude (Sonnet 5.5, advisory) · plan and record tests for repetitions (D33) · earlier 2026-12-19: tests for the benchmark runner scaffold (no network, no cost)
 """Run:  python3 tests/test_benchmark_scaffold.py   (from the repo root or anywhere)"""
 import contextlib
 import hashlib
@@ -521,25 +521,27 @@ class PydanticNoiseTests(unittest.TestCase):
 
 
 class RunOneCellsTests(unittest.TestCase):
-    """D60: run 1 is 12 cells; Gemini Carbon high is cut but stays a defined, runnable cell."""
+    """D60: Gemini Carbon high is cut but stays a defined, runnable cell. D94: run 1 is 13 cells (the 12 of D60 plus the improved local graph cell)."""
     WORDING = "Gemini Carbon high not run in run 1 (D60)"
 
     def run1_ids(self):
         return [c.cell for c in run_pilot.parse_cells(run_pilot.RUN1_CELLS)]
 
-    def test_run_1_is_twelve_cells_with_the_three_meatcode_cells_and_no_carbon_high(self):
+    def test_run_1_is_thirteen_cells_with_the_four_meatcode_cells_and_no_carbon_high(self):
         ids = self.run1_ids()
-        self.assertEqual(len(ids), 12)
-        self.assertEqual(len(set(ids)), 12)
+        self.assertEqual(len(ids), 13)
+        self.assertEqual(len(set(ids)), 13)
         self.assertNotIn("models:google:gemini-4-carbon:high", ids)
-        self.assertEqual(sum(1 for i in ids if i.startswith("meatcode:")), 3)
+        self.assertEqual(sum(1 for i in ids if i.startswith("meatcode:")), 4)
+        self.assertEqual(ids[-1], "meatcode:meatcode:graph-improved:high")                         # D94: the 13th cell
+        self.assertNotIn("meatcode:meatcode:graph-curated:high", ids)                                # the plain local graph cell is not a run 1 cell
         self.assertEqual(sum(1 for i in ids if ":google:" in i), 3)
 
     def test_the_cut_cell_is_still_defined_and_the_note_names_that_very_cell(self):
         cut = run_pilot.parse_cells("gemini-4-carbon:high")
         self.assertEqual([c.cell for c in cut], ["models:google:gemini-4-carbon:high"])
         self.assertEqual(list(run_pilot.NOT_IN_RUN_1), ["models:google:gemini-4-carbon:high"])
-        self.assertEqual(len(run_pilot.parse_cells(run_pilot.RUN1_CELLS + ",gemini-4-carbon:high")), 13)
+        self.assertEqual(len(run_pilot.parse_cells(run_pilot.RUN1_CELLS + ",gemini-4-carbon:high")), 14)
 
     def test_the_note_is_said_only_for_exactly_the_run_1_cells(self):
         ids = self.run1_ids()

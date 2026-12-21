@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 21:20 UTC · Claude (Sonnet 5.5, advisory) · NEW (D82): tests for the DeepSeek V4.1 Flash CALIBRATION cell (benchmark/deepinfra_adapter.py, answer_record calibration constants, the fake answerer, run_pilot / lanes / smoke wiring); fake loopback server only, no network, no cost
+# Last updated: 2026-12-21 23:38 UTC · Claude (Sonnet 5.5, advisory 2) · D94: run 1 is 13 cells · earlier 2026-12-21 21:20 UTC · Claude (Sonnet 5.5, advisory) · NEW (D82): tests for the DeepSeek V4.1 Flash CALIBRATION cell (benchmark/deepinfra_adapter.py, answer_record calibration constants, the fake answerer, run_pilot / lanes / smoke wiring); fake loopback server only, no network, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_deepinfra_adapter.py   (from anywhere)"""
 import contextlib
 import io
@@ -341,9 +341,9 @@ class PilotTests(Base):
         with self.assertRaises(ValueError):
             parse_cells("deepseek-v9:high")
 
-    def test_run_1_stays_twelve_cells_and_has_no_calibration_cell(self):
+    def test_run_1_has_no_calibration_cell_and_stays_the_twelve_of_d60_plus_the_improved_graph_cell(self):
         cells = parse_cells(RUN1_CELLS)
-        self.assertEqual(len(cells), 12)
+        self.assertEqual(len(cells), 13)                                     # D94: 12 + the improved local graph cell
         self.assertFalse(any(answer_record.is_calibration(c.cell) for c in cells))
 
     def test_the_estimate_is_the_price_of_a_short_prompt_and_a_long_reasoned_answer(self):
