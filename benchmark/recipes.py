@@ -770,13 +770,13 @@ def run_recipe(judge: Judge, recipe: Recipe, inp: AnswerInputs, run_id: str) -> 
             note = note or str(rec.verdicts.get("note") or "").strip()
     agree = pass_agreement(recipe, ok_verdicts, inp, scores)
     if not scores:
-        flags = recipe_flags(records, scores, agree)
+        flags = recipe_flags(records, scores, agree, recipe.param)
         return RecipeResult(recipe.param, "failed", None, "no usable judge reply in any of the %d passes" % len(ORDERS), [], note, 0, records, None, None, flags)
     final = _mean(scores)                                                          # the mean of the passes that came back ok (D51)
     status = "scored" if final is not None else "na"
     reason = "" if final is not None else "no unit to score and the rule says N/A"
     graded = _mean([g for g in gradeds if g is not None]) if final is not None else None
-    return RecipeResult(recipe.param, status, final, reason, scores, note, units, records, agree, graded, recipe_flags(records, scores, agree))
+    return RecipeResult(recipe.param, status, final, reason, scores, note, units, records, agree, graded, recipe_flags(records, scores, agree, recipe.param))
 
 
 def pass_agreement(recipe: Recipe, ok_verdicts: list[dict[str, Any]], inp: AnswerInputs, scores: Sequence[Optional[float]]) -> Optional[dict[str, Any]]:
@@ -815,11 +815,34 @@ def _claim_key(item: dict[str, Any]) -> str:
     return _norm(item.get("quote") or "") or _norm(item.get("text") or "") or _norm(item.get("id") or "")
 
 
-def recipe_flags(records: Sequence[JudgeRecord], scores: Sequence[Optional[float]], agree: Optional[dict[str, Any]]) -> dict[str, Any]:
+SHARED_QUOTE_PARAMS = ("QL-B5", "QN-B5")      # D83 (iii): the two reference recipes whose judge must prove each item with its own sentence
+
+
+def shared_quote_passes(records: Sequence[JudgeRecord]) -> int:
+    """D83 (iii): in how many ok passes ONE quoted sentence is given as proof of two or more different items that were marked `yes`. A mark only: the
+    verdicts and the score stay as the judge gave them (D35); the count is shown so a reader can see how often a pass leaned on one sentence twice."""
+    from .judge import _norm
+    n = 0
+    for r in records:
+        if r.status != "ok" or r.verdicts is None:
+            continue
+        by_quote: dict[str, set[Any]] = {}
+        for it in (r.verdicts or {}).get("items", []):
+            q = _norm(it.get("quote") or "")
+            if q and it.get("verdict") == "yes":
+                by_quote.setdefault(q, set()).add(it.get("id"))
+        if any(len(ids) > 1 for ids in by_quote.values()):
+            n += 1
+    return n
+
+
+def recipe_flags(records: Sequence[JudgeRecord], scores: Sequence[Optional[float]], agree: Optional[dict[str, Any]],
+                 param: Optional[str] = None) -> dict[str, Any]:
     """D51: marks on one recipe score. They are returned and counted per cell and NEVER change the score (D35). `single_pass` / `two_pass`: the score is
     the mean of fewer than three ok passes; `retried`: how many passes needed the second ask; `truncated` / `schema_problem`: passes still cut off or
     invalid after it; `quote_not_found`: the share of the judged units whose quoted sentence is not in the answer; `flipped_between_passes`: a unit
-    got different verdicts in different passes; `passes_far_apart`: the passes' scores differ by FAR_APART_POINTS or more."""
+    got different verdicts in different passes; `passes_far_apart`: the passes' scores differ by FAR_APART_POINTS or more; `shared_quote` (D83, QL-B5 and
+    QN-B5 only, given as `param`): the number of passes in which one quote proves two different items."""
     ok = [r for r in records if r.status == "ok" and r.verdicts is not None]
     flags: dict[str, Any] = {}
     if len(ok) == 1:
@@ -839,6 +862,10 @@ def recipe_flags(records: Sequence[JudgeRecord], scores: Sequence[Optional[float
         flags["quote_not_found"] = round(bad / units, 3)
     if agree and agree.get("flipped"):
         flags["flipped_between_passes"] = len(agree["flipped"])
+    if param in SHARED_QUOTE_PARAMS:
+        shared = shared_quote_passes(ok)
+        if shared:
+            flags["shared_quote"] = shared
     real = [x for x in scores if x is not None]
     if len(real) > 1 and max(real) - min(real) >= FAR_APART_POINTS:
         flags["passes_far_apart"] = round(max(real) - min(real), 1)

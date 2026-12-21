@@ -132,6 +132,7 @@ def judge_setup(cfg: judge_mod.JudgeConfig, *, run_id: str, workers: int, table:
         "judge": {**cfg.settings(), "host": urlsplit(cfg.base_url).hostname or "", "config_sha256": cfg.sha256(), "reask": cfg.reask,
                   "max_attempts": cfg.max_attempts, "timeout_s": cfg.timeout_s},
         "passes": {"count": len(judge_mod.ORDERS), "orders": list(judge_mod.ORDERS)},
+        "quote_normaliser": judge_mod.QUOTE_NORMALISER_VERSION,                       # D83: a quote-problem count is comparable only within one version
         "workers": workers,
         "recipes": recipes.describe(),
         "weights": {"version": table.version, "sha256": table.sha256} if table is not None else None,
@@ -260,7 +261,7 @@ def build_rows(score_rows: list[dict[str, Any]], consistency_rows: list[dict[str
     return rows
 
 
-FLAG_NAMES = ("single_pass", "two_pass", "retried", "quote_not_found", "schema_problem", "flipped_between_passes", "truncated", "passes_far_apart")
+FLAG_NAMES = ("single_pass", "two_pass", "retried", "quote_not_found", "schema_problem", "flipped_between_passes", "truncated", "passes_far_apart", "shared_quote")
 
 
 def _percentile(values: list[float], q: float) -> Optional[float]:
@@ -347,6 +348,7 @@ def run_stats(score_rows: list[dict[str, Any]], consistency_rows: list[dict[str,
             "judge_calls": len(judge_rows), "judge_asks": len(judge_rows) + retried, "judge_calls_re_asked": retried,
             "judge_calls_not_ok": sum(1 for j in judge_rows if j.get("status") != "ok"),
             "quote_problems": sum(len(j.get("quote_problems") or []) for j in judge_rows),
+            "quote_normaliser": sorted({int(j.get("quote_normaliser") or 1) for j in judge_rows}) or [judge_mod.QUOTE_NORMALISER_VERSION],   # D83: absent = version 1
             "schema_problems": sum(len(j.get("schema_problems") or []) for j in judge_rows), "flipped_verdicts_between_passes": flips,
             "flags_by_cell": flag_counts(score_rows, consistency_rows), "judge_host": host_stats(judge_rows), "judge_cost_usd": round(cost, 4),
             "answers_cut_off_by_cell": cut_off_counts(score_rows)}
@@ -383,7 +385,7 @@ def print_flags(flags_by_cell: dict[str, dict[str, Any]]) -> None:
     if not flags_by_cell:
         return
     short = {"single_pass": "1 pass", "two_pass": "2 passes", "retried": "retried", "quote_not_found": "quote not found", "schema_problem": "schema",
-             "flipped_between_passes": "flipped", "truncated": "cut off", "passes_far_apart": "far apart"}
+             "flipped_between_passes": "flipped", "truncated": "cut off", "passes_far_apart": "far apart", "shared_quote": "one quote for two items"}
     print("\nmarks per cell (counts of recipe scores; they never change a score):")
     for cell, c in flags_by_cell.items():
         shown = ["%s %d" % (short[k], c[k]) for k in short if c.get(k)]

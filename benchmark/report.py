@@ -374,6 +374,12 @@ def judge_section(results: dict[str, Any], judge_model: Optional[str]) -> str:
             ["verdicts that flipped between the passes", st.get("flipped_verdicts_between_passes")], ["answers with a scoring error", st.get("answers_with_error")],
             ["recipe calls failed", st.get("recipes_failed")], ["judge cost this call (USD)", fmt(results.get("judge_spend_usd_this_call"), 2)],
             ["judge cost in the run files (USD)", fmt(st.get("judge_cost_usd"), 2)]]
+    ver = st.get("quote_normaliser")                                                          # D83: counts of different versions are not comparable
+    if ver:
+        rows.insert(4, ["quote check (normaliser version; 1 = case, spacing, quotes; 2 = also markdown marks)", ", ".join(str(v) for v in ver) if isinstance(ver, list) else ver])
+    shared = sum(int(c.get("shared_quote") or 0) for c in (st.get("flags_by_cell") or {}).values())
+    if "flags_by_cell" in st:
+        rows.append(["recipe scores (QL-B5, QN-B5) where one quote proves two different items (a mark only, no score changes)", shared])
     host, pace = st.get("judge_host") or {}, st.get("workers_this_call") or {}
     if host:                                                                                  # D57 (Lior): the judge runs at 32 workers, so the run says how often the host pushed back
         rows.append(["HTTP 429 from the judge host (every call of the run)", "%s of %s requests" % (host.get("http_429"), host.get("requests_made"))])
