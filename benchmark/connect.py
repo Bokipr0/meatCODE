@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 check_scores_sheet: the separate scores sheet checked like the main one (free; names no id) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: a model cut into several lanes by thinking level (Gemini Carbon) is checked once, per provider and model · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · free live-sheet check and free Langfuse auth check (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
+# Last updated: 2026-12-21 21:26 UTC · Claude (Sonnet 5.5, advisory) · D82: lane check for the calibration cell (deepinfra:<model>: the public model list, like the judge) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 check_scores_sheet: the separate scores sheet checked like the main one (free; names no id) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: a model cut into several lanes by thinking level (Gemini Carbon) is checked once, per provider and model · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · free live-sheet check and free Langfuse auth check (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
 """The connect step: before any answer is asked, every lane proves its connection WITHOUT spending anything (D44).
 
 For each lane of benchmark/lanes.py (the Oracle lane has its own preflight in full_run) and for the judge:
@@ -7,6 +7,7 @@ For each lane of benchmark/lanes.py (the Oracle lane has its own preflight in fu
     google:<model>      GET /v1beta/models/<model>               same
     judge:deepinfra     the public model list                    the pinned judge model is still offered (no key is sent: the first call with the
                                                                  key is the smoke test's judge stage)
+    deepinfra:<model>   the public model list                    D82: the calibration cell; its pinned model is still offered (the key itself is the judge's)
 These are listing calls: no tokens are generated and nothing is billed. A refused key is a FAIL. An id that the listing does not know is a WARN only:
 a vendor's listing and its answer endpoint do not always share every alias, and the smoke test settles it with one real answer.
 What is printed: the lane, pass/warn/FAIL, and the numbers of the rate-limit headers (requests and tokens per minute): never a key.
@@ -17,7 +18,7 @@ import contextlib
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from . import judge as judge_mod, sheet_sync
+from . import deepinfra_adapter, judge as judge_mod, sheet_sync
 from .fakes import FakeDeepInfraServer
 from .lanes import is_oracle_lane, lane_layout, provider_of_lane
 from .redact import redact
@@ -109,6 +110,24 @@ def check_judge(live: bool, config: Optional[judge_mod.JudgeConfig] = None, stac
     return lane
 
 
+def check_calibration_lane(model: str, live: bool, stack: Optional[contextlib.ExitStack] = None) -> list[Check]:
+    """D82: the calibration cell (DeepSeek on DeepInfra) checked like the judge: the public model list still offers its pinned model. The key is the judge's, so the
+    first call with it is the smoke test's; a missing key was already a FAIL when the client was built (`run_pilot.build_vendor_clients`)."""
+    api_model = deepinfra_adapter.MODELS.get(model, model)
+    try:
+        if live:
+            client = judge_mod.DeepInfraClient(judge_mod.api_key_from_env())
+        else:
+            fake = (stack or contextlib.ExitStack()).enter_context(FakeDeepInfraServer())
+            client = judge_mod.DeepInfraClient(fake.key, fake.url)
+        entry = judge_mod.catalog_entry(client, api_model)
+    except (judge_mod.JudgeError, ConnectionError, TimeoutError) as exc:
+        return [("reachable", FAIL, redact(str(exc) or "DeepInfra did not answer")[:160])]
+    return [("model", PASS if entry else FAIL, ("calibration model %s is offered" % api_model) if entry
+             else "calibration model %s is not in DeepInfra's model list any more" % api_model),
+            ("key", WARN, "not tested here (the public list needs no key): the calibration run's first answer makes the first call with it")]
+
+
 def _langfuse_client() -> Any:
     from langfuse import get_client                                       # the package is only needed when Langfuse is on
     return get_client()
@@ -197,6 +216,8 @@ def check_lanes(cells: list[Any], *, live: bool, stack: contextlib.ExitStack, ju
                 client = anth if family == "anthropic" else http[family]
             if family == "anthropic":
                 lc.checks, lc.limits = check_anthropic(client, model)
+            elif family == "deepinfra":
+                lc.checks = check_calibration_lane(model, live, stack) if clients is None else [("model", PASS, "calibration model checked by the caller's client")]
             elif family == "openai":
                 lc.checks, lc.limits = check_http(client, "OpenAI", "/v1/models/" + model, model)
             else:

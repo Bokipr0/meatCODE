@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from benchmark import answer_record, deepinfra_adapter as da, judge as judge_mod, lanes, smoke
+from benchmark import answer_record, connect, deepinfra_adapter as da, judge as judge_mod, lanes, smoke
 from benchmark.fakes import FakeDeepInfraAnswerServer
 from benchmark.run_pilot import RUN1_CELLS, arm_vendor, env_report, estimate, main as pilot_main, parse_cells, settings_of
 from benchmark.vendor_http import VendorError
@@ -397,6 +397,31 @@ class PilotTests(Base):
         self.assertNotIn(marker, (out / "answers.jsonl").read_text(encoding="utf-8"))
         holders = [p.name for p in out.rglob("*.request.json") if marker in p.read_text(encoding="utf-8")]
         self.assertEqual(len(holders), 2)                       # the raw requests of the two synthetic questions are the audit copy
+
+
+# ---------------------------------------------------------------------------------------------------------------------------
+class ConnectTests(Base):
+    def test_the_calibration_lane_is_checked_against_the_public_model_list_and_never_as_google(self):
+        cells = parse_cells("deepseek-v4.1-flash-1214:high")
+        with contextlib.ExitStack() as stack:
+            (lc,) = [x for x in connect.check_lanes(cells, live=False, stack=stack, judge=False)]
+        self.assertEqual(lc.lane, "deepinfra:deepseek-v4.1-flash-1214")
+        self.assertEqual([(n, level) for n, level, _ in lc.checks], [("model", connect.PASS), ("key", connect.WARN)])
+        self.assertIn("DeepSeek-V4.1-Flash-1214", lc.checks[0][2])
+        self.assertFalse(any("Google" in d for _, _, d in lc.checks))
+
+    def test_a_model_the_list_no_longer_offers_is_a_failure(self):
+        from benchmark.fakes import FakeDeepInfraServer
+        with FakeDeepInfraServer(mode="catalog_missing") as fake, contextlib.ExitStack() as stack:
+            client_cls = judge_mod.DeepInfraClient
+            orig = connect.FakeDeepInfraServer
+            connect.FakeDeepInfraServer = lambda *a, **k: fake
+            try:
+                checks = connect.check_calibration_lane("deepseek-v4.1-flash-1214", False, stack)
+            finally:
+                connect.FakeDeepInfraServer = orig
+        self.assertEqual(checks[0][:2], ("model", connect.FAIL))
+        self.assertIn("not in DeepInfra's model list", checks[0][2])
 
 
 # ---------------------------------------------------------------------------------------------------------------------------
