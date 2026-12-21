@@ -412,5 +412,57 @@ class ContentAndReadingsTests(Case):
         self.assertIn("RUN CHECK RESULT", out)
 
 
+class CutCellTests(Case):
+    """D60: run 1 is the 12 cells without Gemini Carbon high. The cut cell is a NOTE in the run check, never a hole or a failure."""
+    NOTE = "cells cut from run 1 (note)"
+    WORDING = "Gemini Carbon high not run in run 1 (D60)"
+
+    def run1(self):
+        d = self.d / "run1"
+        with contextlib.redirect_stdout(io.StringIO()):
+            run_pilot.main(["--out", str(d), "--run-id", "r1", "--cells", run_pilot.RUN1_CELLS, "--repetitions", "1", "--no-langfuse"])
+        return d
+
+    def test_the_default_cells_are_the_twelve_of_run_1_and_carbon_high_is_not_one_of_them(self):
+        ids = [c.cell for c in run_pilot.parse_cells(run_check.DEFAULT_CELLS)]
+        self.assertEqual(len(ids), 12)
+        self.assertNotIn("models:google:gemini-4-carbon:high", ids)
+        self.assertEqual(run_check.DEFAULT_CELLS, run_pilot.RUN1_CELLS)
+        self.assertEqual(len(run_pilot.parse_cells(run_check.DEFAULT_CELLS + ",gemini-4-carbon:high")), 13)        # the cell stays defined and runnable
+
+    def test_a_complete_run_1_passes_with_the_note_and_no_hole(self):
+        d = self.run1()
+        rc, out, err = quiet(["--answers", str(d), "--questions", str(self.q), "--repetitions", "1"])
+        self.assertEqual(rc, 0, out)
+        res = json.loads((d / "run_check.json").read_text(encoding="utf-8"))
+        self.assertEqual(self.level(res, "grid"), "pass")
+        self.assertIn("all 24 planned answers", self.detail(res, "grid"))                                # 12 cells x 2 questions x 1 repetition
+        self.assertEqual(self.level(res, self.NOTE), "pass")                                              # a note: never a warning, never a gate
+        self.assertIn(self.WORDING, self.detail(res, self.NOTE))
+        self.assertNotEqual(res["verdict"], "FAIL")
+        self.assertEqual(len(res["plan"]["cells"]), 12)
+        self.assertNotIn("carbon:high", json.dumps(res["readings"]))
+        self.assertIn(self.WORDING, out)
+
+    def test_the_note_never_changes_the_verdict_or_hides_a_real_failure(self):
+        d = self.run1()
+        rows = [json.loads(l) for l in (d / "answers.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+        rows = [r for r in rows if not (r["cell_id"] == SONNET and r["question_id"] == "sample-q2")]
+        (d / "answers.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        rc, out, err = quiet(["--answers", str(d), "--questions", str(self.q), "--repetitions", "1"])
+        res = json.loads((d / "run_check.json").read_text(encoding="utf-8"))
+        self.assertEqual((rc, res["verdict"], self.level(res, "grid")), (1, "FAIL", "FAIL"))
+        self.assertEqual(self.level(res, self.NOTE), "pass")
+
+    def test_other_plans_get_no_note(self):
+        rc, out, err, res = self.check()                                                                  # the 5-cell trial plan of this file
+        self.assertNotIn(self.NOTE, [c["name"] for c in res["checks"]])
+        d = self.run1()
+        quiet(["--answers", str(d), "--questions", str(self.q), "--repetitions", "1", "--cells", run_pilot.RUN1_CELLS + ",gemini-4-carbon:high"])       # the cell added back
+        res = json.loads((d / "run_check.json").read_text(encoding="utf-8"))
+        self.assertNotIn(self.NOTE, [c["name"] for c in res["checks"]])
+        self.assertEqual(self.level(res, "grid"), "FAIL")                                                 # asked for, so a missing Carbon high IS a hole
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
