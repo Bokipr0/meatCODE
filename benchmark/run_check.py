@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 22:24 UTC · Claude (Sonnet 5.5, advisory 2) · the searches line says n/a when the run has no model cell with a web search (names the calibration cell), advisory 21 Dec · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory 2) · D73 the retrieval check names the draft the keyword terms were frozen from (and flags a run that is only partly frozen or frozen from two drafts) · earlier 2026-12-21 14:01 UTC · Claude (Sonnet 5.5, advisory 2) · D69: retrieval_terms_dropped_words_n (words the condenser filter dropped, per question) is a volatile setting, not a settings drift · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 retrieval check: keyword_condensing and per-question counts, condensed wording; per-question condenser keys are volatile settings · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 cells-cut note; D61 provenance check; oracle: retrieval check; used_fallback and graph_source are per-answer keys, not settings · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: a cut-off answer after its re-ask is not a hole; cut off line and per-cell count · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (one read_jsonl, one last-line-wins) (D44) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: the held-back line is a note, never a warning or gate · earlier 2026-12-20 11:18 UTC · Claude (Sonnet 5.5, advisory) · NEW: the post-run check: is the run complete and comparable before it is scored (grid, settings, models, corpus pin and manifest, Oracle commit and persona, leaks, answers citing a held-back paper), plus the raw readings per cell
+# Last updated: 2026-12-21 23:40 UTC · Claude (Sonnet 5.5, advisory 2) · D94: the oracle checks leave the local graph cells out; new check for the improved cell (one card table, no retry step) · earlier 2026-12-21 22:24 UTC · Claude (Sonnet 5.5, advisory 2) · the searches line says n/a when the run has no model cell with a web search (names the calibration cell), advisory 21 Dec · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory 2) · D73 the retrieval check names the draft the keyword terms were frozen from (and flags a run that is only partly frozen or frozen from two drafts) · earlier 2026-12-21 14:01 UTC · Claude (Sonnet 5.5, advisory 2) · D69: retrieval_terms_dropped_words_n (words the condenser filter dropped, per question) is a volatile setting, not a settings drift · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 retrieval check: keyword_condensing and per-question counts, condensed wording; per-question condenser keys are volatile settings · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 cells-cut note; D61 provenance check; oracle: retrieval check; used_fallback and graph_source are per-answer keys, not settings · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: a cut-off answer after its re-ask is not a hole; cut off line and per-cell count · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (one read_jsonl, one last-line-wins) (D44) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: the held-back line is a note, never a warning or gate · earlier 2026-12-20 11:18 UTC · Claude (Sonnet 5.5, advisory) · NEW: the post-run check: is the run complete and comparable before it is scored (grid, settings, models, corpus pin and manifest, Oracle commit and persona, leaks, answers citing a held-back paper), plus the raw readings per cell
 """Post-run check: is this run a valid, complete, comparable set of answers BEFORE any judge money is spent on it?
 
     python3 -m benchmark.run_check --answers data/benchmark/runs/<run> --questions <private questions file> [--cells <list>] [--repetitions 3]
@@ -234,8 +234,41 @@ def check_retrieval(mine: dict[str, list[dict[str, Any]]]) -> list[Check]:
     return [check("oracle: retrieval", WARN, "; ".join(rows) + tail + froz, {"by_cell": data})]
 
 
+LOCAL_GRAPH_MARKS = (":graph-curated:", ":graph-improved:")        # D87, D94: MeatCODE cells that run here, not on the server: no server commit, no server persona hash
+
+
+def is_local_graph(cell: str) -> bool:
+    return any(m in str(cell) for m in LOCAL_GRAPH_MARKS)
+
+
+def check_improved(by_cell: dict[str, list[dict[str, Any]]]) -> list[Check]:
+    """D94: the improved local graph cell. One card table in every answer (the hash the cell recorded), no retry step, the label call made where two or more papers
+    were retrieved, and the count of answers whose card table has no extracted sample quotes (a warning: the table was built without the extraction). Nothing is checked
+    when the run has no improved cell."""
+    recs = [r for c, rs in by_cell.items() if ":graph-improved:" in c for r in rs if r.get("status") == "ok"]
+    if not recs:
+        return []
+    imp = [((r.get("settings") or {}).get("improved") or {}) for r in recs]
+    missing = sum(1 for i in imp if not i)
+    hashes = sorted({str(i.get("card_table_sha256")) for i in imp if i})
+    retry = sum(1 for i in imp if i.get("retry_step"))
+    no_extraction = sum(1 for i in imp if i and not i.get("sample_extraction_done"))
+    problems = []
+    if missing:
+        problems.append("%d answer(s) carry no improved-cell record" % missing)
+    if len(hashes) > 1:
+        problems.append("%d different card tables across the answers" % len(hashes))
+    if retry:
+        problems.append("%d answer(s) report a retry step (D94 left it out)" % retry)
+    out = [check("improved cell: card table and steps", FAIL if problems else PASS,
+                 "; ".join(problems) if problems else "one card table (hash %s) in all %d answers, no retry step" % (hashes[0][:12], len(recs)))]
+    if no_extraction:
+        out.append(check("improved cell: sample quotes", WARN, "%d of %d answers used a card table without the sample/replicate extraction (cards then carry no sample line)" % (no_extraction, len(recs))))
+    return out
+
+
 def check_oracle(by_cell: dict[str, list[dict[str, Any]]], run_dir: Path, manifest: Optional[dict[str, Any]]) -> list[Check]:
-    mine = {c: r for c, r in by_cell.items() if c.startswith("meatcode:")}
+    mine = {c: r for c, r in by_cell.items() if c.startswith("meatcode:") and not is_local_graph(c)}
     if not mine:
         return []
     recs = [r for rs in mine.values() for r in rs]
@@ -381,7 +414,7 @@ def run_checks(rows: list[dict[str, Any]], plan: list[tuple[str, str, int]], run
     for rec in by_key.values():
         by_cell[str(rec.get("cell_id"))].append(rec)
     cut = frozenset(answer_store.cut_off_for_good(rows))
-    checks = (check_grid(by_key, plan, cut) + check_settings(by_cell) + check_oracle(by_cell, run_dir, manifest) + check_held_back(by_key, manifest) + check_cells_cut(plan) + check_content(by_key))
+    checks = (check_grid(by_key, plan, cut) + check_settings(by_cell) + check_oracle(by_cell, run_dir, manifest) + check_improved(by_cell) + check_held_back(by_key, manifest) + check_cells_cut(plan) + check_content(by_key))
     levels = {c["level"] for c in checks}
     return {"verdict": FAIL if FAIL in levels else WARN if WARN in levels else PASS, "checks": checks, "readings": readings(by_cell, cut),
             "answers_in_file": len(rows), "superseded_lines": len(rows) - len(by_key)}
