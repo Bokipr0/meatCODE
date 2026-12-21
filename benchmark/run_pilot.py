@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 22:25 UTC · Claude (Sonnet 5.5, advisory) · D87: the local graph cell (spec local:graph-curated, estimate, env names, adapter factory build_graph_adapter, condenser, MeatCODE-cell printing) · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D73: a run folder with frozen keywords builds a client-less condenser (no key, no model call) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 run.json carries the condenser block (summary with the keywords) at the end of the answers stage · earlier 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · D69: build_condenser, one cached condenser per run for the classic cells · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 RUN1_CELLS and NOT_IN_RUN_1; one stripped prompt hash for every vendor (system_prompt_sha256 in run.json too) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: load_questions keeps class and types; the sheet gets the question types and order · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: seal after each answer, prompt and file hashes in run.json · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: asks recorded, cut-off answers re-asked once · earlier 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool is the default · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · --sheet auto|on|off: delivered answers go to the live sheet through a non-blocking queue (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · answer lanes: --lanes, --split-oracle, --max-cost, --breaker, --retry-cooldown; one writer; run record and lane events (D44) · earlier 2026-12-19 23:12 UTC · Claude (Sonnet 5.5, advisory) · the OpenAI and Google cells (gpt-6.2-sol:<level>, gemini-4-carbon:<level>, gemini-4-hydrogen:<level>) and --check-env (names of missing environment variables, never values) · earlier: 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · --repetitions N (D33: one complete round of all cells per repetition, each answer in a blank chat; the repetition is in every record and trace id) · earlier 22:34 UTC: the three MeatCODE Oracle cells can be run too (--cells oracle:classic-full,oracle:classic-partial,oracle:graph; --oracle-env; dry run uses a fake local Oracle) · earlier 2026-12-19: pilot runner for the Anthropic cells (dry-run by default; live needs --live --confirm-spend)
+# Last updated: 2026-12-21 23:36 UTC · Claude (Sonnet 5.5, advisory 2) · D94: local:graph-improved (parse_cells, RUN1_CELLS = 13 cells, estimate, build_graph_adapter with the card table) · earlier 2026-12-21 22:25 UTC · Claude (Sonnet 5.5, advisory) · D87: the local graph cell (spec local:graph-curated, estimate, env names, adapter factory build_graph_adapter, condenser, MeatCODE-cell printing) · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D73: a run folder with frozen keywords builds a client-less condenser (no key, no model call) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 run.json carries the condenser block (summary with the keywords) at the end of the answers stage · earlier 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · D69: build_condenser, one cached condenser per run for the classic cells · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 RUN1_CELLS and NOT_IN_RUN_1; one stripped prompt hash for every vendor (system_prompt_sha256 in run.json too) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: load_questions keeps class and types; the sheet gets the question types and order · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: seal after each answer, prompt and file hashes in run.json · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: asks recorded, cut-off answers re-asked once · earlier 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool is the default · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · --sheet auto|on|off: delivered answers go to the live sheet through a non-blocking queue (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · answer lanes: --lanes, --split-oracle, --max-cost, --breaker, --retry-cooldown; one writer; run record and lane events (D44) · earlier 2026-12-19 23:12 UTC · Claude (Sonnet 5.5, advisory) · the OpenAI and Google cells (gpt-6.2-sol:<level>, gemini-4-carbon:<level>, gemini-4-hydrogen:<level>) and --check-env (names of missing environment variables, never values) · earlier: 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · --repetitions N (D33: one complete round of all cells per repetition, each answer in a blank chat; the repetition is in every record and trace id) · earlier 22:34 UTC: the three MeatCODE Oracle cells can be run too (--cells oracle:classic-full,oracle:classic-partial,oracle:graph; --oracle-env; dry run uses a fake local Oracle) · earlier 2026-12-19: pilot runner for the Anthropic cells (dry-run by default; live needs --live --confirm-spend)
 """Run the Anthropic model cells on a few questions and write one AnswerRecord per answer.
 
     python3 -m benchmark.run_pilot                       # dry run: fake client, no network, no cost
@@ -43,7 +43,9 @@ from .answer_record import seal, sha256_text
 from .anthropic_adapter import ARM, VENDOR, AnthropicCell, AnthropicSearchAdapter, cost_usd, settings_for
 from .condenser import Condenser, CondenserError, frozen_manifest
 from .fakes import (FakeAnthropicClient, FakeCondenserClient, FakeDeepInfraAnswerServer, FakeGoogleServer, FakeOpenAIServer, FakeOracleServer,
-                    fake_graph_parts, sample_message)
+                    fake_card_book, fake_graph_parts, fake_labeller, sample_message)
+from . import graph_improved
+from .graph_improved import ImprovedGraphAdapter, ImprovedGraphCell
 from .graph_local import GraphLocalAdapter, GraphLocalCell, GraphRetriever, PaperResolver
 from .deepinfra_adapter import DeepInfraAdapter, DeepInfraCell
 from .google_adapter import GoogleAdapter, GoogleCell
@@ -77,7 +79,7 @@ ASSUMED_DEEPINFRA = {"input_tokens": 1500, "output_tokens": 5000}   # D82 calibr
 
 def parse_cells(spec: str, **kw: Any) -> list[Any]:
     """`sonnet-5-5:high` is a model cell (own web search); `oracle:graph` is a MeatCODE cell (the local Oracle); `deepseek-v4.1-flash-1214:high` is the
-    CALIBRATION cell (D82: no search, no tools, shown beside the 12 cells and never ranked); `local:graph-curated[:level]` is the benchmark-only local graph cell (D87)."""
+    CALIBRATION cell (D82: no search, no tools, shown beside the 12 cells and never ranked); `local:graph-curated[:level]` is the benchmark-only local graph cell (D87); `local:graph-improved[:level]` is the improved local graph cell, the 13th cell of run 1 (D94)."""
     cells: list[Any] = []
     for item in spec.split(","):
         item = item.strip()
@@ -86,8 +88,11 @@ def parse_cells(spec: str, **kw: Any) -> list[Any]:
             continue
         if item.startswith("local:"):                      # D87: a MeatCODE cell that runs here, not on the Oracle server
             name, _, level = item[len("local:"):].partition(":")
+            if name == graph_improved.VARIANT:                      # D94: the improved local graph cell, the 13th cell of run 1
+                cells.append(ImprovedGraphCell(level=level or "high"))
+                continue
             if name != graph_local.VARIANT:
-                raise ValueError(f"unknown local cell {name!r}; known: {graph_local.VARIANT}")
+                raise ValueError(f"unknown local cell {name!r}; known: {graph_local.VARIANT}, {graph_improved.VARIANT}")
             cells.append(GraphLocalCell(level=level or "high"))      # an unknown effort level stops at the validate() below, not at the first answer
             continue
         name, _, level = item.partition(":")
@@ -134,11 +139,11 @@ def plan_run(questions: list[dict[str, str]], cells: list[Any], run_id: str,
     return plan
 
 
-# D60 (Lior, 21 Dec): run 1 is 12 cells, 180 answers. Gemini Carbon high is CUT from it (28% of the model-answer cost, and Google has no search cap, D23). The cell stays
+# D60 (Lior, 21 Dec): run 1 was 12 cells, 180 answers; D90 made it 7 questions and D94 added the improved local graph cell as the 13th (13 cells x 7 questions x 3 repetitions = 273 answers). Gemini Carbon high is CUT from it (28% of the model-answer cost, and Google has no search cap, D23). The cell stays
 # defined and runnable (`--cells ...,gemini-4-carbon:high`); only the run 1 list leaves it out.
 RUN1_CELLS = ("sonnet-5-5:low,sonnet-5-5:high,opus-5-5:low,opus-5-5:high,gpt-6.2-sol:low,gpt-6.2-sol:high,"
               "gemini-4-carbon:low,gemini-4-hydrogen:low,gemini-4-hydrogen:high,"
-              "oracle:classic-full,oracle:classic-partial,oracle:graph")
+              "oracle:classic-full,oracle:classic-partial,oracle:graph,local:graph-improved:high")
 NOT_IN_RUN_1 = {"models:google:gemini-4-carbon:high": "Gemini Carbon high not run in run 1 (D60)"}
 
 
@@ -160,6 +165,8 @@ def file_sha256(path: Optional[str]) -> Optional[str]:
 def estimate(cell: Any) -> float:
     if isinstance(cell, OracleCell):
         return cost_usd(cell.model, ASSUMED_ORACLE, 0)["total"]
+    if isinstance(cell, ImprovedGraphCell):                  # D94: the plain cell's figure plus the longer evidence block and the label call
+        return graph_improved.ESTIMATE_USD
     if isinstance(cell, GraphLocalCell):                     # D87: from the harness comparison (about 24k tokens in, 3k out)
         return graph_local.ESTIMATE_USD
     low = cell.level == "low"
@@ -294,8 +301,11 @@ def build_graph_adapter(cell: GraphLocalCell, *, live: bool, client: Any, conden
     """D87: the adapter of the local graph cell. Live: the curated store and the sources table through read-only connections (addresses from the environment of the run,
     never printed), the embeddings and the reranker over DeepInfra with the judge's key. Dry: the fakes of fakes.py, so a dry run touches no database and no network.
     `connect` and `tools` (tests): replace the real connection function and tools. Raises VendorError with a NAME (never a value) when something is missing."""
+    improved = isinstance(cell, ImprovedGraphCell)                 # D94: the same retrieval, a different answer step and the card table
     if not live:
         store, fake_tools, resolver = fake_graph_parts()
+        if improved:
+            return ImprovedGraphAdapter(GraphRetriever(store, fake_tools), resolver, client, cell, raw, book=fake_card_book(), labeller=fake_labeller, condenser=condenser)
         return GraphLocalAdapter(GraphRetriever(store, fake_tools), resolver, client, cell, raw, condenser=condenser)
     env = os.environ if environ is None else environ
     for name in (graph_local.ENV_GRAPH_DSN, graph_local.ENV_SOURCES_DSN):
@@ -312,7 +322,14 @@ def build_graph_adapter(cell: GraphLocalCell, *, live: bool, client: Any, conden
             sources.close()
         except Exception:
             pass
-    return GraphLocalAdapter(GraphRetriever(store, real_tools), PaperResolver(by_hash, by_id, store.title_of), client, cell, raw, condenser=condenser)
+    retriever, resolver = GraphRetriever(store, real_tools), PaperResolver(by_hash, by_id, store.title_of)
+    if improved:
+        try:
+            book = graph_improved.load_book(env)                       # a missing or unreadable card table stops the run before any answer
+        except graph_local.GraphError as exc:
+            raise VendorError(str(exc)) from None
+        return ImprovedGraphAdapter(retriever, resolver, client, cell, raw, book=book, condenser=condenser)
+    return GraphLocalAdapter(retriever, resolver, client, cell, raw, condenser=condenser)
 
 
 def build_condenser(cells: list[Any], out_dir: Path, live: bool, anthropic_client: Any = None) -> Optional[Condenser]:
