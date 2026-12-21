@@ -868,6 +868,7 @@ class CitationsPerRetrievedTests(unittest.TestCase):
     def test_the_default_answer_cites_both_of_its_sources_and_the_counts_are_in_the_note(self):
         res = R.run_recipe(StubJudge({}), R.RECIPES["QN-S4"], inputs(), "run")
         self.assertEqual(res.score, 100.0)
+        self.assertTrue(res.note.startswith("code: "))                                                 # the note says it was counted by code, not written by the judge
         self.assertIn("2 retrieved, 2 cited at least once, 6 citation(s) in all", res.note)       # [1] x3 (one inside [1, 2]) and [2] x3
         self.assertIn("1: 3, 2: 3", res.note)
         self.assertEqual(res.reason, "2 of 2 retrieved sources are cited")

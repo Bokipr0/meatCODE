@@ -577,6 +577,11 @@ class FrozenTermsTests(Case):
         rc, out, err = run(self.args("preflight"), env={"PATH": os.environ.get("PATH", "")})
         self.assertIn("ok      keyword terms frozen from draft 3 (2 question(s); no model call, cost 0)", out)
         self.assertNotIn("NOT frozen", out)
+        s0 = full_run.Setup(full_run.build_parser().parse_args(self.args("preflight")))
+        free = full_run.estimates(s0.cells, 2, 2, s0.judge_model, s0.use_references, s0.measured, condenser_frozen=True)["total_usd"]
+        paid = full_run.estimates(s0.cells, 2, 2, s0.judge_model, s0.use_references, s0.measured)["total_usd"]
+        self.assertLess(free, paid)
+        self.assertIn("= about $%.2f for 8 answers" % free, out)                  # the preflight's cost projection counts the frozen terms as free
         shutil.rmtree(self.out)
         rc, out, err = run(self.args("preflight"), env={"PATH": os.environ.get("PATH", "")})              # dry: no note (nothing would be called)
         self.assertNotIn("NOT frozen", out)
