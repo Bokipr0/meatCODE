@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · NEW (D69): tests of the keyword condenser, the rig patch and the adapter hooks
+# Last updated: 2026-12-21 14:03 UTC · Claude (Sonnet 5.5, advisory) · D69: filter tests added (47); first written 13:44 UTC: tests of the keyword condenser, the rig patch and the adapter hooks
 """Run:  /usr/local/bin/python3 -B -m unittest benchmark.tests.test_condenser   (from the repo root)
 
 The condenser (benchmark/condenser.py), the local rig's patch (benchmark/tools/rig_condense.py) and the Oracle adapter's use of both, on fakes only:
