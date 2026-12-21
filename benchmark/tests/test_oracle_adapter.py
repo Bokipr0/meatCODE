@@ -75,6 +75,19 @@ class ClassicTests(Case):
         self.assertEqual(ok.settings["used_fallback"], False)
         self.assertFalse(any("Retrieval returned no sources" in n for n in ok.notes))
 
+    def test_the_no_sources_note_needs_both_facts_no_sources_and_the_fallback_flag(self):                   # 21 Dec: the looser fallback query CAN return sources
+        def note_for(used_fallback, with_sources):
+            rec = self.ask(self.adapter(self.serve()))
+            if not with_sources:
+                rec.sources = []
+            rec.notes = []
+            self.adapter(self.serve())._report(rec, {"used_fallback": used_fallback, "calls": []}, PERSONA, None)
+            return any("Retrieval returned no sources" in n for n in rec.notes)
+        self.assertTrue(note_for(True, False))                                      # fallback used and nothing found
+        self.assertFalse(note_for(True, True))                                      # fallback used and it found sources: a normal grounded answer
+        self.assertFalse(note_for(False, False))                                    # no fallback flag: no claim about why the list is empty
+        self.assertFalse(note_for(None, False))
+
     def test_what_is_sent_is_narrow_and_blank(self):
         server = self.serve()
         ad = self.adapter(server)
