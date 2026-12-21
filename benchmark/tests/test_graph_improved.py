@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:29 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): tests for the improved local graph cell (graph_improved.py), on fakes only
+# Last updated: 2026-12-21 23:42 UTC · Claude (Sonnet 5.5, advisory 2) · WiringTests (run_pilot, lanes, report, sheet_sync, lane_debug) · earlier 2026-12-21 23:29 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): tests for the improved local graph cell (graph_improved.py), on fakes only
 """Run:  /usr/local/bin/python3 benchmark/tests/test_graph_improved.py   (from anywhere). No network, no database, no key."""
 import json
 import sys
@@ -192,6 +192,94 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual((rec.cell_id, rec.cost_usd["total"], len(client.messages.requests)), ("meatcode:meatcode:graph-curated:high", 0.087432, 1))
         self.assertNotIn("EVIDENCE OVERVIEW", client.messages.requests[0]["messages"][0]["content"])
         self.assertNotIn("improved", rec.settings)
+
+
+class WiringTests(unittest.TestCase):
+    """D94: the improved cell as the 13th cell of run 1, through the runner's own functions (dry: fakes, no database, no network)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+
+    def pilot(self, argv):
+        import contextlib
+        import io
+        from benchmark import run_pilot
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = run_pilot.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_spec_estimate_arm_settings_and_lane_of_the_cell(self):
+        from benchmark import lanes, run_pilot
+        (c,) = run_pilot.parse_cells("local:graph-improved:high")
+        self.assertIsInstance(c, GI.ImprovedGraphCell)
+        self.assertEqual((c.cell, run_pilot.estimate(c), run_pilot.arm_vendor(c)), ("meatcode:meatcode:graph-improved:high", GI.ESTIMATE_USD, ("meatcode", "meatcode")))
+        self.assertGreater(GI.ESTIMATE_USD, G.ESTIMATE_USD)
+        self.assertEqual(run_pilot.settings_of(c)["cell"], "graph-improved")
+        self.assertEqual(lanes.provider_lane(c), "local:graph-improved")
+        with self.assertRaises(ValueError):
+            run_pilot.parse_cells("local:graph-nothing:high")
+        names = [n for n, _ in run_pilot.env_report([c], langfuse=False, judge=False, oracle_env=Path("/nonexistent"), environ={})]
+        self.assertIn(G.ENV_GRAPH_DSN, names)
+        self.assertIn(G.ENV_SOURCES_DSN, names)
+
+    def test_a_dry_run_of_the_cell_answers_with_cards_and_the_fake_label_and_records_the_improved_settings(self):
+        out = self.tmp / "run"
+        code, _, err = self.pilot(["--cells", "local:graph-improved:high", "--no-langfuse", "--out", str(out), "--run-id", "tp"])
+        self.assertEqual((code, err), (0, ""))
+        rows = [json.loads(x) for x in (out / "answers.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+        self.assertTrue(rows)
+        for r in rows:
+            self.assertEqual((r["cell_id"], r["status"]), ("meatcode:meatcode:graph-improved:high", "ok"))
+            imp = r["settings"]["improved"]
+            self.assertEqual((imp["agreement_label"], imp["label_call"], imp["retry_step"]), ("complementary", False, False))
+            self.assertEqual(imp["overview"]["papers"], 2)
+
+    def test_the_live_builder_stops_naming_the_card_table_when_it_is_missing_and_builds_the_adapter_when_it_is_there(self):
+        from benchmark import run_pilot
+        (c,) = run_pilot.parse_cells("local:graph-improved:high")
+        env = {G.ENV_GRAPH_DSN: "g", G.ENV_SOURCES_DSN: "s", "BENCHMARK_DEEPINFRA_API_KEY": "k", GI.ENV_CARDS_FILE: str(self.tmp / "nope.json")}
+
+        class Conn:
+            def cursor(self):
+                return self
+
+            def execute(self, *a):
+                pass
+
+            def fetchall(self):
+                return []
+
+            def close(self):
+                pass
+        kw = dict(live=True, client=object(), condenser=None, raw=self.tmp / "raw", connect=lambda dsn, what: Conn(), tools=object())
+        with self.assertRaises(run_pilot.VendorError) as cm:
+            run_pilot.build_graph_adapter(c, environ=env, **kw)
+        self.assertIn("nope.json", str(cm.exception))
+        path = self.tmp / "cards.json"
+        path.write_text(EC.book_to_json({1: {"study_type": "review", "year": 2020}}), encoding="utf-8")
+        ad = run_pilot.build_graph_adapter(c, environ=dict(env, **{GI.ENV_CARDS_FILE: str(path)}), **kw)
+        self.assertIsInstance(ad, GI.ImprovedGraphAdapter)
+        self.assertEqual(ad.book.sha256, EC.CardBook.load(path).sha256)
+
+    def test_the_default_card_table_is_under_the_private_graph_folder_and_the_env_name_overrides_it(self):
+        self.assertTrue(str(GI.cards_path({})).endswith("benchmark/private/graph/cards/evidence_cards_v1.json"))
+        self.assertEqual(GI.cards_path({GI.ENV_CARDS_FILE: "/x/y.json"}), Path("/x/y.json"))
+        with self.assertRaises(G.GraphError):
+            GI.load_book({GI.ENV_CARDS_FILE: str(self.tmp / "missing.json")})
+        bad = self.tmp / "bad.json"
+        bad.write_text(json.dumps({"version": "cards-v0", "cards": {}}), encoding="utf-8")
+        with self.assertRaises(G.GraphError):
+            GI.load_book({GI.ENV_CARDS_FILE: str(bad)})
+
+    def test_the_report_the_sheet_and_the_diagnosis_know_the_cell(self):
+        from benchmark import lane_debug, report, sheet_sync
+        cid = "meatcode:meatcode:graph-improved:high"
+        self.assertEqual(report.cell_label(cid), "MeatCODE graph, improved (local)")
+        self.assertTrue(sheet_sync._is_condensed(cid))
+        self.assertFalse(sheet_sync._is_condensed("meatcode:meatcode:graph:high"))
+        self.assertEqual(lane_debug.kind_of(cid), "graph-improved")
 
 
 class HygieneTests(unittest.TestCase):
