@@ -554,7 +554,11 @@ class JudgeTabs(ts.Base):
         by = {r[0]: dict(zip(sheet_sync.CELLS_HEADER, r)) for r in sheet_sync.cell_rows([plain, other], [], {"summary": {"cells": {"models:x:z:low": {"calibration": True}}}})}
         self.assertEqual((by["models:x:y:low"]["calibration"], by["models:x:z:low"]["calibration"]), ("no", "yes"))
         by = {r[0]: dict(zip(sheet_sync.CELLS_HEADER, r)) for r in sheet_sync.cell_rows([dict(plain, cell_id="calibration:a:b:high")], [], None)}
-        self.assertEqual(by["calibration:a:b:high"]["calibration"], "yes")
+        self.assertEqual(by["calibration:a:b:high"]["calibration"], "yes")                                                 # by the arm in its id
+        by = {r[0]: dict(zip(sheet_sync.CELLS_HEADER, r)) for r in sheet_sync.cell_rows([dict(plain, settings={"calibration": True})], [], None)}
+        self.assertEqual(by["models:x:y:low"]["calibration"], "yes")                                                       # by the record's own flag alone
+        by = {r[0]: dict(zip(sheet_sync.CELLS_HEADER, r)) for r in sheet_sync.cell_rows([], [], {"summary": {"cells": {"calibration:a:b:high": {}, "models:x:y:low": {}}}})}
+        self.assertEqual((by["calibration:a:b:high"]["calibration"], by["models:x:y:low"]["calibration"]), ("yes", "no"))   # a cell known only from results.json: by its id
 
     def test_the_answers_tab_says_n_a_for_the_zero_search_column_of_the_calibration_cell(self):
         self.assertEqual(sheet_sync.zero_search_text({"arm": "calibration", "zero_search": False}), "n/a")

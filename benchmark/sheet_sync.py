@@ -1385,7 +1385,7 @@ def cell_rows(answers: list[dict[str, Any]], score_lines: list[dict[str, Any]], 
         if answer_record.is_calibration(a):
             calib.add(cid)
         label = str((a.get("settings") or {}).get("condenser_frozen_from") or "").strip()      # D73: the label of the earlier draft the keyword terms were frozen from (label only)
-        if label and ":classic-" in cid:
+        if label:                                                                              # shown for the classic cells only (below)
             frozen.setdefault(cid, set()).add(label)
         d = stats.setdefault(str(a.get("cell_id")), {"n": 0, "cut": 0, "re": 0, "search": 0, "zero": 0, "secs": 0.0, "cost": 0.0, "nosrc": 0, "fell": 0, "cond": 0})
         d["n"] += 1
