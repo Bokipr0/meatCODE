@@ -1,5 +1,5 @@
 #!/bin/bash
-# Last updated: 2026-12-21 09:36 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher of the REAL run (about 49 USD): shows the plan, power and lid notes, needs a typed word before any spend; contains no secret
+# Last updated: 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory 2) · D73 first step freezes the classic cells' keyword terms from draft 3 before the plan · earlier 2026-12-21 09:36 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher of the REAL run (about 49 USD): shows the plan, power and lid notes, needs a typed word before any spend; contains no secret
 # ============================================================================
 # run_full.command: the real benchmark run (run 1: 12 cells x 5 questions x 3 repetitions = 180 answers, then the judge). It spends real money (the plan below
 # prints the estimate: about 49 USD on the figures of 21 Dec, up to about 70 USD on the earlier ones) and takes a few hours with the judge (the answers alone about
@@ -12,6 +12,7 @@
 #   3. Use a network that lets the dev database through on port 5432 (not eduroam).
 #   4. No push-kg and no push to dev or lightrag-sandbox while the run is going (Release Center rule for the benchmark).
 #
+# Keyword terms: the first step freezes the classic cells' keyword terms from draft 3 (free, no model call); the plan then says FROZEN and prices the condenser at 0.
 # Resume: the same launcher on the same day (same run id) only does what is missing or failed. Run id: bm-run1-<UTC date of the first start>, or RUN_ID=... ./run_full.command
 # The inputs are the defaults of full_run.py (the question file, the shared prompt, the weights); the plan prints their names. Keys come from
 # benchmark/private/benchmark_keys.env (full_run loads it; names and values are never printed).
@@ -29,6 +30,16 @@ cd "$REPO" || exit 1
 
 RUN_ID="${RUN_ID:-bm-run1-$(date -u +%Y%m%d)}"
 echo "Run id: $RUN_ID   (data/benchmark/runs/$RUN_ID)"
+echo
+# D72/D73: the classic MeatCODE cells search with keyword terms frozen from the earlier draft 3 (chosen by retrieval counts and titles before the run, no answer read).
+# Freezing makes no model call and costs nothing; it copies the draft's keyword files into the run folder, applies the current question-words filter, and records the
+# selection history as counts. The same run id freezes the same files again without change; another draft or label in an already frozen folder is refused.
+DRAFT_DIR="$REPO/benchmark/private/probes/condensed_terms_draft3_21dec"
+DRAFT_HISTORY="$REPO/benchmark/private/probes/condenser_selection_history_21dec.json"
+QUESTIONS="$REPO/benchmark/private/questions/oracle_run1_questions_DRAFT.jsonl"
+[ -d "$DRAFT_DIR" ] && [ -f "$DRAFT_HISTORY" ] && [ -f "$QUESTIONS" ] || { echo "STOPPED: the draft 3 keyword files, their selection history or the question file are missing under benchmark/private/."; exit 1; }
+echo "=== freezing the keyword terms of the classic cells (free; no model call) ==="
+"$PY" -B -m benchmark.condenser freeze --from "$DRAFT_DIR" --questions "$QUESTIONS" --run-dir "data/benchmark/runs/$RUN_ID" --label "draft 3" --history "$DRAFT_HISTORY" || { echo "STOPPED: the keyword terms could not be frozen (see above); nothing was spent."; exit 1; }
 echo
 echo "=== the plan (free; nothing is spent by this) ==="
 "$PY" -B -m benchmark.full_run plan --live --confirm-spend --run-id "$RUN_ID" || { echo "STOPPED: the plan failed (see above)."; exit 1; }
