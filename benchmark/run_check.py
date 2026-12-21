@@ -224,7 +224,7 @@ def check_retrieval(mine: dict[str, list[dict[str, Any]]]) -> list[Check]:
     froz = ""
     if labels:
         every = all(d["answers"] and d["frozen_from"] and d["keyword_condensing"] == d["answers"] for d in data.values())
-        froz = " (keyword terms frozen from %s, no model call in the run%s)" % (" and ".join(labels), "" if every and len(labels) == 1 else "; NOT on every classic answer or from more than one source: read the counts") if True else ""
+        froz = " (keyword terms frozen from %s, no model call in the run%s)" % (" and ".join(labels), "" if every and len(labels) == 1 else "; NOT on every classic answer or from more than one source: read the counts")
     if not rows:
         return [check("oracle: retrieval", PASS, "every classic answer has at least one retrieved source" + froz, {"by_cell": data})]
     condensed = all(d["answers"] and d["keyword_condensing"] == d["answers"] for d in data.values())

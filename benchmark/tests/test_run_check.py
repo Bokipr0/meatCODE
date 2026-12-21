@@ -438,7 +438,7 @@ class RetrievalTests(Case):
         self.assertNotIn("EVEN AFTER keyword condensing", d)                                                  # no condensing in these answers: the D66 wording
         self.assertNotIn("graph", d)
         self.assertEqual(next(c for c in res["checks"] if c["name"] == "oracle: retrieval")["data"]["by_cell"][FULL], {"answers": 6, "no_sources": 3, "used_fallback": 3, "retrieval_failed": 0,
-                                                                                                                                                                       "keyword_condensing": 0, "no_sources_by_question": {"sample-q1": 3}})
+                                                                                                                                                                       "keyword_condensing": 0, "no_sources_by_question": {"sample-q1": 3}, "frozen_from": []})
 
     def test_with_keyword_condensing_the_per_question_query_facts_are_no_settings_drift_and_the_warning_says_even_after_condensing(self):     # D68
         def condensed(r):
@@ -460,6 +460,26 @@ class RetrievalTests(Case):
         self.assertEqual((data[FULL]["keyword_condensing"], data[PARTIAL]["keyword_condensing"]), (6, 6))
         self.assertEqual(data[FULL]["no_sources_by_question"], {"sample-q2": 3})
         self.assertEqual(data[PARTIAL]["no_sources_by_question"], {})
+
+    def test_frozen_keyword_terms_are_named_in_the_retrieval_check_and_a_partly_frozen_run_is_flagged(self):     # D73
+        def condensed(r, frozen=True):
+            r["settings"].update(keyword_condensing=True, condenser_model="claude-haiku-5-5", condenser_prompt_sha256="ab" * 32, retrieval_query_sha256=r["question_id"] * 4,
+                                 retrieval_terms_n=5, retrieval_query_words=9, retrieval_terms_dropped_words_n=0, condenser_cost_usd_shared=0.0, retrieval_terms_echo_ok=True)
+            if frozen:
+                r["settings"]["condenser_frozen_from"] = "draft 3"
+        self.edit(condensed, where=lambda r: r["cell_id"] in (FULL, PARTIAL))
+        rc, out, err, res = self.check()
+        self.assertEqual(self.level(res, "oracle: retrieval"), "pass")
+        self.assertIn("(keyword terms frozen from draft 3, no model call in the run)", self.detail(res, "oracle: retrieval"))
+        data = next(c for c in res["checks"] if c["name"] == "oracle: retrieval")["data"]["by_cell"]
+        self.assertEqual((data[FULL]["frozen_from"], data[PARTIAL]["frozen_from"]), (["draft 3"], ["draft 3"]))
+        self.edit(lambda r: r["settings"].pop("condenser_frozen_from"), where=lambda r: r["cell_id"] == PARTIAL and r["question_id"] == "sample-q1")        # one answer without the label
+        d = self.detail(self.check()[3], "oracle: retrieval")
+        self.assertIn("NOT on every classic answer or from more than one source", d)
+        self.edit(lambda r: r.__setitem__("sources", []), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q2")
+        d = self.detail(self.check()[3], "oracle: retrieval")                                                  # the warning keeps the label too
+        self.assertIn("EVEN AFTER keyword condensing", d)
+        self.assertIn("keyword terms frozen from draft 3", d)
 
     def test_what_retrieval_did_may_differ_between_the_questions_of_one_cell_and_is_not_a_settings_drift(self):     # a real run has both kinds
         self.edit(lambda r: r["settings"].__setitem__("used_fallback", True), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q1")
