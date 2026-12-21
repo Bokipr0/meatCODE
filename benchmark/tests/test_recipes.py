@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: counts re-checked (84 tests) · earlier 2026-12-20 17:05 UTC · Claude (Sonnet 5.5, advisory 2) · D51: tests of three passes, the shared prefix, graded values, flags and agreement · earlier 2026-12-20 11:42 UTC · Claude (Sonnet 5.5, references agent) · NEW: tests (strengthened after a 117-mutation check) of the 7 recipes that read a frozen reference (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), the frozen parts of QL-S2, `include_references`, unscorable-not-0, the list command; the 39 earlier tests are unchanged · earlier 2026-12-20 00:02 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests for benchmark/recipes.py (the 22 reference-free scoring recipes: text helpers, code checks, the arithmetic of every shape, applicability, the two passes, the judge's note, no gate, ST-S6) on a stub judge and the scripted fake judge server; synthetic text only
+# Last updated: 2026-12-21 18:12 UTC · Claude (Sonnet 5.5, advisory) · D80: tests of the QN-S4 code recipe, counts 22 and 23 · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: counts re-checked (84 tests) · earlier 2026-12-20 17:05 UTC · Claude (Sonnet 5.5, advisory 2) · D51: tests of three passes, the shared prefix, graded values, flags and agreement · earlier 2026-12-20 11:42 UTC · Claude (Sonnet 5.5, references agent) · NEW: tests (strengthened after a 117-mutation check) of the 7 recipes that read a frozen reference (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), the frozen parts of QL-S2, `include_references`, unscorable-not-0, the list command; the 39 earlier tests are unchanged · earlier 2026-12-20 00:02 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests for benchmark/recipes.py (the 22 reference-free scoring recipes: text helpers, code checks, the arithmetic of every shape, applicability, the two passes, the judge's note, no gate, ST-S6) on a stub judge and the scripted fake judge server; synthetic text only
 """Run:  /usr/local/bin/python3 benchmark/tests/test_recipes.py   (from anywhere)"""
 import contextlib
 import io
@@ -105,7 +105,7 @@ class CodeRecipeTests(unittest.TestCase):
 
     def test_code_recipes_never_call_the_judge(self):
         judge = StubJudge({})
-        for p in ("ST-B1", "ST-B3", "ST-B4"):
+        for p in ("ST-B1", "ST-B3", "ST-B4", "QN-S4"):
             self.assertEqual(R.run_recipe(judge, R.RECIPES[p], inputs(), "run").status, "scored")
         self.assertEqual(judge.calls, [])
 
@@ -643,7 +643,7 @@ class FrozenPartsTests(unittest.TestCase):
 
 class IncludeReferencesTests(unittest.TestCase):
     def test_the_reference_recipes_are_registered_but_not_in_the_default_set(self):
-        self.assertEqual(len(R.PER_ANSWER), 21)
+        self.assertEqual(len(R.PER_ANSWER), 22)
         self.assertEqual(set(R.REFERENCE_PARAMS), {"QN-S1", "QN-B5", "QL-B5", "ST-S5", "QL-B1", "QL-B4", "QN-B3"})
         for p in R.REFERENCE_PARAMS:
             self.assertIn(p, R.RECIPES)
@@ -852,14 +852,104 @@ class FoundAgreementTests(unittest.TestCase):
         self.assertNotIn("share_found_in_all", a)
 
 
+class CitationsPerRetrievedTests(unittest.TestCase):
+    """D80 (Lior, 21 Dec): QN-S4 is the share of the retrieved sources that the answer cites at least once. Code only; the counts per source are in the note."""
+
+    def srcs(self, *ids, urls=()):
+        return tuple(R.SourceView(i, urls[k] if k < len(urls) else "", "t%s" % i) for k, i in enumerate(ids))
+
+    def test_the_share_of_retrieved_sources_that_are_cited(self):
+        res = R.run_recipe(StubJudge({}), R.RECIPES["QN-S4"], inputs(answer="One claim [1]. Another [3].", sources=self.srcs("1", "2", "3", "4")), "run")
+        self.assertEqual((res.status, res.score, res.units), ("scored", 50.0, 4))
+        self.assertEqual(res.pass_scores, [50.0])
+        res = R.run_recipe(StubJudge({}), R.RECIPES["QN-S4"], inputs(answer="One claim [1]. Another [3].", sources=self.srcs("1", "2", "3")), "run")
+        self.assertAlmostEqual(res.score, 100.0 * 2 / 3)
+
+    def test_the_default_answer_cites_both_of_its_sources_and_the_counts_are_in_the_note(self):
+        res = R.run_recipe(StubJudge({}), R.RECIPES["QN-S4"], inputs(), "run")
+        self.assertEqual(res.score, 100.0)
+        self.assertIn("2 retrieved, 2 cited at least once, 6 citation(s) in all", res.note)       # [1] x3 (one inside [1, 2]) and [2] x3
+        self.assertIn("1: 3, 2: 3", res.note)
+        self.assertEqual(res.reason, "2 of 2 retrieved sources are cited")
+
+    def test_a_marker_with_two_numbers_counts_once_for_each(self):
+        self.assertEqual(R.citation_counts(inputs(answer="Claim [1, 2]. Again [2].")), [1, 2])
+
+    def test_citing_a_source_many_times_scores_the_same_as_citing_it_once(self):
+        once = R.code_citations_per_retrieved(inputs(answer="A [1].", sources=self.srcs("1", "2")))
+        many = R.code_citations_per_retrieved(inputs(answer="A [1]. B [1]. C [1]. D [1].", sources=self.srcs("1", "2")))
+        self.assertEqual((once.score, many.score), (50.0, 50.0))
+        self.assertIn("1: 1, 2: 0", once.note)
+        self.assertIn("1: 4, 2: 0", many.note)
+
+    def test_a_citation_of_something_that_was_not_retrieved_earns_nothing(self):
+        res = R.code_citations_per_retrieved(inputs(answer="A [7]. B [8, 9].", sources=self.srcs("1", "2")))
+        self.assertEqual(res.score, 0.0)
+        self.assertEqual(R.citation_counts(inputs(answer="A [7].", sources=self.srcs("1", "2"))), [0, 0])
+
+    def test_a_year_in_brackets_does_not_count_unless_it_is_a_source_id(self):
+        self.assertEqual(R.citation_counts(inputs(answer="Smith [2019] found it [101].", sources=self.srcs("101", "102"))), [1, 0])
+
+    def test_the_meatcode_source_ids_are_read_as_they_are(self):
+        res = R.code_citations_per_retrieved(inputs(answer="Claim [101]. Other [105, 101].", sources=self.srcs("101", "102", "105")))
+        self.assertAlmostEqual(res.score, 100.0 * 2 / 3)
+        self.assertIn("101: 2, 102: 0, 105: 1", res.note)
+
+    def test_a_link_to_a_retrieved_source_counts_and_the_first_source_with_that_address_owns_it(self):
+        sources = (R.SourceView("1", "https://www.example.org/a/", "a"), R.SourceView("2", "https://example.org/a", "same address"),
+                   R.SourceView("3", "https://example.org/b", "b"))
+        self.assertEqual(R.citation_counts(inputs(answer="See [a](https://example.org/a) and [b](https://example.org/b).", sources=sources)), [1, 0, 1])
+        self.assertEqual(R.citation_counts(inputs(answer="Seen at https://example.org/zzz.", sources=sources)), [0, 0, 0])
+
+    def test_a_source_whose_id_is_its_address_is_found_by_the_link(self):
+        sources = (R.SourceView("https://example.org/a", "", "a"),)
+        self.assertEqual(R.citation_counts(inputs(answer="See [a](https://example.org/a).", sources=sources)), [1])
+
+    def test_two_sources_with_the_same_id_never_share_one_citation(self):
+        self.assertEqual(R.citation_counts(inputs(answer="A [1].", sources=self.srcs("1", "1"))), [1, 0])
+
+    def test_nothing_retrieved_is_not_applicable_never_zero_and_never_a_judge_call(self):
+        judge = StubJudge({})
+        res = R.run_recipe(judge, R.RECIPES["QN-S4"], inputs(sources=()), "run")
+        self.assertEqual((res.status, res.score), ("na", None))
+        self.assertIn("nothing to cite", res.reason)
+        self.assertEqual(judge.calls, [])
+
+    def test_a_question_the_corpus_does_not_cover_is_not_applicable_even_when_sources_came_back(self):
+        for qtype in ("TRAP", "GAP"):
+            res = R.run_recipe(StubJudge({}), R.RECIPES["QN-S4"], inputs(qtype=qtype, answer="The corpus does not cover this.", sources=self.srcs("1", "2")), "run")
+            self.assertEqual((res.status, res.score), ("na", None), qtype)
+            self.assertEqual(res.reason, "answerable questions only")
+
+    def test_an_answerable_answer_that_cites_nothing_from_what_it_retrieved_scores_zero(self):
+        res = R.run_recipe(StubJudge({}), R.RECIPES["QN-S4"], inputs(answer="An answer with no citation at all.", sources=self.srcs("1", "2")), "run")
+        self.assertEqual((res.status, res.score), ("scored", 0.0))
+
+    def test_the_note_lists_at_most_thirty_sources_and_says_so(self):
+        ids = [str(i) for i in range(1, 36)]
+        res = R.code_citations_per_retrieved(inputs(answer="A [1]. B [35].", sources=self.srcs(*ids)))
+        self.assertIn("(first 30 of 35 sources)", res.note)
+        self.assertNotIn("35: 1", res.note)
+        self.assertEqual(res.units, 35)
+        self.assertAlmostEqual(res.score, 100.0 * 2 / 35)                  # the score reads every source, the note only shows the first thirty
+
+    def test_the_recipe_is_in_the_default_set_and_scored_with_the_others(self):
+        self.assertIn("QN-S4", R.PER_ANSWER)
+        a = R.score_answer(StubJudge({}), inputs(), run_id="r", params=["QN-S4"])
+        self.assertEqual(a.scores, {"QN-S4": 100.0})
+        self.assertEqual(a.unscorable, {})
+        self.assertIn("QN-S4", a.notes)                                    # the counts travel as the note of the score
+        self.assertEqual(a.results[0].units, 2)
+
+
 class ListCommandTests(unittest.TestCase):
     def test_the_list_says_what_waits_for_source_text(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = R.main(["list"])
         self.assertEqual(code, 0)
-        self.assertIn("22 recipes, 18 run without source text, 4 wait for it", out.getvalue())
-        self.assertEqual(len(R.PER_ANSWER) + len(R.PER_QUESTION), 22)
+        self.assertIn("23 recipes, 19 run without source text, 4 wait for it", out.getvalue())
+        self.assertEqual(len(R.PER_ANSWER) + len(R.PER_QUESTION), 23)
         for text in ("7 need a reference", "pooled_points", "persona_flags", "type_tag", "must_not_include", "question_parts",
                      "AnswerInputs.pool", "AnswerInputs.persona_flags", "AnswerInputs.must_not_include", "AnswerInputs.parts"):
             self.assertIn(text, out.getvalue())
