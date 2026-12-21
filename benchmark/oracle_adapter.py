@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · D69: sends the condenser's terms to the classic cells, checks the rig's echo of their hash · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · graph answer text = answer + answer_detail (Lior, 21 Dec), with a note · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · note when retrieval found no sources and used the fallback · earlier 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · stores each source's passage text, hashes and licence facts from the report and checks every text against its hash · earlier 2026-12-20 10:44 UTC · Claude (Sonnet 5.5, advisory) · the real source ids are kept in order (settings.source_ids_in_order) so the scorer can resolve citation markers like [101] · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · M3: the partial cell is live: report.corpus is stored in settings and checked (pool, 172 papers, 61 excluded, one manifest hash for the whole run, pinned in oracle_corpus_pin.json); the 501 note is gone · earlier 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · OracleCell.max_tokens 16000; the report's effort and max_tokens are checked against the cell (mismatch fails the answer) · earlier 2026-12-19 22:34 UTC: NEW: runner-side adapter for the three MeatCODE Oracle cells (classic-full, classic-partial, graph) over the token-gated benchmark path (decisions D28 to D31); stdlib only
+# Last updated: 2026-12-21 23:14 UTC · Claude (Sonnet 5.5, advisory) · D92: a graph reply with numbered paper references (server paper citations) is read as papers: sources = the references, citations = the [numbers] in the answer, passages checked against their hashes · earlier 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · D69: sends the condenser's terms to the classic cells, checks the rig's echo of their hash · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · graph answer text = answer + answer_detail (Lior, 21 Dec), with a note · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · note when retrieval found no sources and used the fallback · earlier 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · stores each source's passage text, hashes and licence facts from the report and checks every text against its hash · earlier 2026-12-20 10:44 UTC · Claude (Sonnet 5.5, advisory) · the real source ids are kept in order (settings.source_ids_in_order) so the scorer can resolve citation markers like [101] · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · M3: the partial cell is live: report.corpus is stored in settings and checked (pool, 172 papers, 61 excluded, one manifest hash for the whole run, pinned in oracle_corpus_pin.json); the 501 note is gone · earlier 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · OracleCell.max_tokens 16000; the report's effort and max_tokens are checked against the cell (mismatch fails the answer) · earlier 2026-12-19 22:34 UTC: NEW: runner-side adapter for the three MeatCODE Oracle cells (classic-full, classic-partial, graph) over the token-gated benchmark path (decisions D28 to D31); stdlib only
 """Calls the MeatCODE Oracle running on the runner's own Mac and returns one AnswerRecord per answer.
 
 The server side is `server/oracle_benchmark.py` (patch `oracle-benchmark-path.patch`, started by
@@ -341,10 +341,28 @@ class OracleAdapter:
                 doi = item.get("doi")
                 rows.append({"id": item.get("id", i), "title": item.get("title") or item.get("name") or item.get("label") or "",
                              "doi": doi, "url": item.get("url") or (f"https://doi.org/{doi}" if doi else None)})
-        self._sources(rec, rows, cite_markers=False)
+        refs = result.get("references") if isinstance(result.get("references"), list) else []
+        papers = [r for r in refs if isinstance(r, dict) and isinstance(r.get("id"), int)]
+        if papers:        # D92: the server's numbered paper citations: the sources are the papers, the citations are the [numbers] the answer carries
+            self._sources(rec, [{"id": r["id"], "title": r.get("title") or "", "doi": r.get("doi"), "url": r.get("url")} for r in papers])
+            check = result.get("references_check") if isinstance(result.get("references_check"), dict) else {}
+            unseen = [n for n in (check.get("not_retrieved") or []) if isinstance(n, int)]
+            rec.settings.update(citation_style="papers", references_n=len(papers), references_synthetic_n=sum(1 for r in papers if r.get("synthetic")),
+                                references_cited_n=len(rec.citations), references_not_retrieved_n=len(unseen))
+            rec.notes.append("The graph reply lists numbered papers (D92): the sources are those papers and a citation is a [number] in the answer text; "
+                             "%d of %d listed papers are cited, %d of them are documents the corpus table does not hold (synthetic numbers)."
+                             % (len(rec.citations), len(papers), rec.settings["references_synthetic_n"]))
+            if unseen:
+                rec.notes.append("The answer cites %d paper number(s) the model was never shown (not in the references): %s." % (len(unseen), ", ".join(str(n) for n in unseen[:8])))
+        else:
+            self._sources(rec, rows, cite_markers=False)
+            rec.settings["citation_style"] = "entities"
+            rec.notes.append("The graph reply lists graph concepts, not papers (no references): nothing counts as cited. A server without the paper-citations patch (D92), "
+                             "or with KG_ORACLE_PAPER_CITATIONS=0, answers like this.")
         if result.get("supplemented"):
             rec.notes.append("The graph answer includes model knowledge beyond the graph (flagged by the Oracle as supplemented).")
-        rec.notes.append("Graph evidence fields are read best-effort; VERIFY against the first live reply (raw file).")
+        if not papers:
+            rec.notes.append("Graph evidence fields are read best-effort; VERIFY against the first live reply (raw file).")
         rec.settings["graph_source"] = result.get("source")
         self._report(rec, result.get("benchmark"), persona, expect_calls=None)
 
