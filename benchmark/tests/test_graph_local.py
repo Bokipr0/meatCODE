@@ -92,8 +92,8 @@ class CellAndHelperTests(unittest.TestCase):
 
     def test_round_robin_takes_one_of_each_in_turn_skips_taken_chunks_and_stops_at_the_limit(self):
         a, b, c = [{"id": "1"}, {"id": "2"}], [{"id": "1"}, {"id": "3"}], [{"id": "4"}]
-        self.assertEqual([x["id"] for x in G.merge_round_robin(a, b, c, limit=10)], ["1", "2", "3", "4"])
-        self.assertEqual([x["id"] for x in G.merge_round_robin(a, b, c, limit=2)], ["1", "2"])
+        self.assertEqual([x["id"] for x in G.merge_round_robin(a, b, c, limit=10)], ["1", "3", "4", "2"])   # a:1, b:1 taken so 3, c:4, then a:2
+        self.assertEqual([x["id"] for x in G.merge_round_robin(a, b, c, limit=2)], ["1", "3"])
         self.assertEqual(G.merge_round_robin([], [], limit=5), [])
 
     def test_the_resolver_maps_doi_hash_and_tei_names_and_gives_synthetic_ids_to_the_rest(self):
