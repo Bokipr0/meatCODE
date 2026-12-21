@@ -1,4 +1,4 @@
-_Last updated: 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · run 1's plan figures for 7 questions and 252 answers (about 69 to 98 USD, judge cap 22, Google quota) · earlier 2026-12-21 09:06 UTC · Claude (Sonnet 5.5, advisory 2) · D60: cost range from smoke tests 2 and 3 · earlier 2026-12-21 08:43 UTC · Claude (Sonnet 5.5, advisory 2) · D60: the real run's cost and time refreshed for 12 cells and 180 answers · earlier 2026-12-20 20:21 UTC · Claude (Sonnet 5.5, advisory 2) · D51/D53: the real run's cost and time refreshed (about 91 USD on three judge passes, about 87 on two) · earlier 2026-12-20 16:42 UTC · Claude (Sonnet 5.5, advisory) · D50: seven lanes (Carbon split in two) · earlier 2026-12-20 15:21 UTC · Claude (Sonnet 5.5, advisory) · one line on the live sheet (D46) · earlier 2026-12-20 15:02 UTC · Claude (Sonnet 5.5, advisory) · NEW: one-page guide to launching the smoke test_
+_Last updated: 2026-12-21 22:51 UTC · Claude (Sonnet 5.5, advisory) · D91: a section for smoke test 4 · earlier 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · run 1's plan figures for 7 questions and 252 answers (about 69 to 98 USD, judge cap 22, Google quota) · earlier 2026-12-21 09:06 UTC · Claude (Sonnet 5.5, advisory 2) · D60: cost range from smoke tests 2 and 3 · earlier 2026-12-21 08:43 UTC · Claude (Sonnet 5.5, advisory 2) · D60: the real run's cost and time refreshed for 12 cells and 180 answers · earlier 2026-12-20 20:21 UTC · Claude (Sonnet 5.5, advisory 2) · D51/D53: the real run's cost and time refreshed (about 91 USD on three judge passes, about 87 on two) · earlier 2026-12-20 16:42 UTC · Claude (Sonnet 5.5, advisory) · D50: seven lanes (Carbon split in two) · earlier 2026-12-20 15:21 UTC · Claude (Sonnet 5.5, advisory) · one line on the live sheet (D46) · earlier 2026-12-20 15:02 UTC · Claude (Sonnet 5.5, advisory) · NEW: one-page guide to launching the smoke test_
 
 # Smoke test: one page
 
@@ -16,6 +16,15 @@ _Last updated: 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · run 1'
 5. **Read the last result line:** `SMOKE RESULT: pass` or `warn` is fine (warnings are things to look at, not failures). `FAIL` means something is wrong: copy the lines marked FAIL to Claude.
 6. **Check Langfuse:** open https://cloud.langfuse.com, project *My Project*, *Tracing*. You should see one trace per answer.
 7. Press Enter to close the window.
+
+## Smoke test 4 (after the new graph cell; D82, D87, D91)
+
+One practical question (inv-17 of the official run-1 file, type PRAC) on the three MeatCODE cells (classic full, classic partial, the new local graph cell), DeepSeek and GPT-6.2 Sol at low and high, one repetition; the judge and the scoring recipes on one answer (so the practical-only parameters QL-S5 and ST-B7 run on a real answer for the first time); then the free diagnosis of where each MeatCODE answer fails in the process.
+
+1. Start the local Oracle: double-click `run_oracle_local.command` and leave its window open (the two classic cells need it; this network must let the dev database through on port 5432, because the graph cell reads two databases too).
+2. Double-click `run_smoke_v4.command`. It checks every lane for free, prints a dry plan, then waits for the word `SMOKE4`. Anything else stops with nothing spent.
+3. When it finishes, read `SMOKE RESULT` and the table under "where the MeatCODE answers fail in the process" (condense, ask, retrieval, corpus, passages, answer, citations, time; a step marked FAIL is where that answer stopped being what the cell promises).
+4. Optional second word `PROBES` runs the judge probes on these answers (cap 3 USD).
 
 ## If something goes wrong
 
