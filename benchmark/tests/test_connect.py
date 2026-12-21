@@ -136,10 +136,11 @@ class PlanAndPreflight(Setup):
         self.assertIn("assumed (no measurement)", out)
         self.assertIn("judge stage: THREE passes", out)                     # D51: forward, reversed, shuffled
         self.assertIn("8,775 requests (195 answers x 45 calls)", out)
-        self.assertIn("16 workers", out)                                    # D50: score_run's maximum
+        self.assertIn("32 workers", out)                                    # D57: score_run's maximum and the run's setting
         self.assertIn("43 s a call", out)
-        for lane in ("google:gemini-4-carbon:low", "google:gemini-4-carbon:high"):            # D50: Carbon on two lanes
-            self.assertIn(lane + " ", out)
+        self.assertIn("google:gemini-4-carbon:low ", out)                                      # D50: Carbon low on a lane of its own
+        for q in ("q1", "q2", "q3", "q4", "q5"):                                               # D57: Carbon high on one lane per question
+            self.assertIn("google:gemini-4-carbon:high:%s " % q, out)
         self.assertIn("answers spend cap if live", out)
 
     def test_the_plan_says_over_when_the_lanes_do_not_fit(self):
