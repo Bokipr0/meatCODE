@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 21:18 UTC · Claude (Sonnet 5.5, advisory) · NEW (D82): tests for the DeepSeek V4.1 Flash CALIBRATION cell (benchmark/deepinfra_adapter.py, answer_record calibration constants, the fake answerer, run_pilot / lanes / smoke wiring); fake loopback server only, no network, no cost
+# Last updated: 2026-12-21 21:19 UTC · Claude (Sonnet 5.5, advisory) · NEW (D82): tests for the DeepSeek V4.1 Flash CALIBRATION cell (benchmark/deepinfra_adapter.py, answer_record calibration constants, the fake answerer, run_pilot / lanes / smoke wiring); fake loopback server only, no network, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_deepinfra_adapter.py   (from anywhere)"""
 import contextlib
 import io
@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from benchmark import answer_record, deepinfra_adapter as da, judge as judge_mod, lanes, smoke
 from benchmark.fakes import FakeDeepInfraAnswerServer
-from benchmark.run_pilot import RUN1_CELLS, env_report, estimate, main as pilot_main, parse_cells
+from benchmark.run_pilot import RUN1_CELLS, arm_vendor, env_report, estimate, main as pilot_main, parse_cells, settings_of
 from benchmark.vendor_http import VendorError
 
 Q = "A synthetic question about thiols?"
@@ -290,6 +290,23 @@ class AdapterTests(Base):
         self.assertTrue(any("refused the key" in e for e in rec.errors))
         self.assertNotIn("the-wrong-key", json.dumps(rec.to_json()))
 
+    def test_a_rate_limit_waits_what_the_host_asks_but_never_more_than_a_minute(self):
+        class Stub:
+            def __init__(self, retry_after):
+                self.retry_after, self.calls = retry_after, 0
+
+            def post(self, path, body, timeout=0.0, stream=False):
+                self.calls += 1
+                if self.calls == 1:
+                    return 429, {"retry-after": self.retry_after}, "{}", []
+                return 200, {}, json.dumps({"model": da.MODELS["deepseek-v4.1-flash-1214"], "choices": [{"finish_reason": "stop", "message": {"content": "A"}}],
+                                            "usage": {"prompt_tokens": 1, "completion_tokens": 1}}), []
+        for header, expected in (("7", 7.0), ("999", 60.0), ("soon", 2.0)):
+            waits: list = []
+            a = da.DeepInfraAdapter(Stub(header), da.DeepInfraCell(model="deepseek-v4.1-flash-1214"), self.tmp(), sleep=waits.append)
+            rec = a.answer(run_id="r", question_id="q", question_text=Q)
+            self.assertEqual((rec.status, rec.attempts, waits), ("ok", 2, [expected]), header)
+
     def test_the_trace_id_is_stable_and_differs_by_repetition_and_question(self):
         a = da.DeepInfraAdapter(None, da.DeepInfraCell(model="deepseek-v4.1-flash-1214"), Path("."))
         self.assertEqual(a.trace_id("r", "q1", 1), a.trace_id("r", "q1", 1))
@@ -340,6 +357,12 @@ class PilotTests(Base):
         both = env_report(cells, langfuse=False, judge=True, oracle_env=Path("/nonexistent.env"), environ={"DEEPINFRA_API_KEY": "x" * 20})
         self.assertEqual(both, [("BENCHMARK_DEEPINFRA_API_KEY or DEEPINFRA_API_KEY", True)])
         self.assertNotIn("x" * 20, json.dumps(both))
+
+    def test_the_tracing_context_and_the_settings_say_calibration(self):
+        (c,) = parse_cells("deepseek-v4.1-flash-1214:high")
+        self.assertEqual(arm_vendor(c), ("calibration", "deepinfra"))
+        self.assertEqual(settings_of(c), da.settings_for(c))
+        self.assertIs(settings_of(c)["calibration"], True)
 
     def test_the_lane_is_its_own(self):
         (c,) = parse_cells("deepseek-v4.1-flash-1214:high")
