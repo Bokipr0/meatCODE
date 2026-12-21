@@ -40,7 +40,7 @@ FILES = [
     ("03_scheme_for_readers", "benchmark/private/scheme/BM dev doc (20 Dec).pdf",
      "3 pages, refreshed 22 Dec for 13 cells (D94): pipeline cards with status; two tests, question types, weights; judge, self-checks and open items (the workbook's Types sheet still says 5 first-run questions; run 1 has 7)", True),
     ("03_scheme_for_readers", "benchmark/private/scheme/BM launch brief (20 Dec).pdf",
-     "2 pages, refreshed 22 Dec for 13 cells (D94, D95 wording): what run 1 is, what it costs, what Lior has to do before and during the run", True),
+     "2 pages, refreshed 22 Dec for 13 cells (D94, D95 wording): what we run, how, and what must be true first", True),
     ("03_scheme_for_readers", "benchmark/private/scheme/BM judge route (20 Dec).pdf",
      "1 page, 20 Dec: the route of one answer from the open-weights judge to a scored parameter (what the model does, what code does; notes never scored)", True),
     ("01_instructions", "benchmark/private/briefs/RUN_PARAMETERS_AUDIT_20Dec.md",
