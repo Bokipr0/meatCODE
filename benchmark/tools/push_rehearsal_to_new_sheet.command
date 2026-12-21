@@ -1,5 +1,8 @@
 #!/bin/bash
-# Last updated: 2026-12-21 13:25 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher that pushes the score-stage REHEARSAL's results to a SEPARATE new Google Sheet (Lior's decision, 21 Dec); free, contains no secret
+# Last updated: 2026-12-21 22:22 UTC · Claude (Sonnet 5.5, advisory) · note on D86 (this one-off sends every tab to the ONE sheet you paste; the Judge sheet / results sheet routing is `python3 -m benchmark.sheet_sync sync <run folder> --only scores` with the keys file) · earlier 2026-12-21 13:25 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher that pushes the score-stage REHEARSAL's results to a SEPARATE new Google Sheet (Lior's decision, 21 Dec); free, contains no secret
+# ============================================================================
+# NOTE (D86, 21 Dec): this one-off was made before the benchmark had a Judge sheet and a results sheet. It sets only BENCHMARK_SHEET_ID to the sheet you paste, so EVERY tab goes to
+# that one sheet. For the real routing (the results sheet gets only the parameters and cells tabs) use: python3 -m benchmark.sheet_sync sync <run folder> --only scores --keys-file benchmark/private/benchmark_keys.env
 # ============================================================================
 # push_rehearsal_to_new_sheet.command: sends the answers, scores, judge-setup, cells and references tabs of the score-stage rehearsal
 # (data/benchmark/runs/bm-rehearsal-score-20261221) to a NEW Google Sheet that is NOT the benchmark's main sheet. FREE: only Google Sheets calls.

@@ -77,7 +77,7 @@ DEFAULT_API_BASE = "https://" + SHEETS_HOST
 DEFAULT_TOKEN_URL = "https://" + TOKEN_HOST + "/token"
 SCOPE = "https://www.googleapis.com/auth/spreadsheets"
 ENV_ID, ENV_KEY_FILE = "BENCHMARK_SHEET_ID", "BENCHMARK_SHEET_KEY_FILE"
-ENV_SCORES_ID = "BENCHMARK_SCORES_SHEET_ID"          # D81: the sheet that receives the score stage; unset: the same sheet as the answers
+ENV_SCORES_ID = "BENCHMARK_SCORES_SHEET_ID"          # D81/D86: the RESULTS sheet: it receives only RESULTS_TABS (parameters, cells); unset: the one sheet gets everything
 ENV_API_BASE, ENV_TOKEN_URL = "BENCHMARK_SHEET_API_BASE", "BENCHMARK_SHEET_TOKEN_URL"      # tests only: both must be loopback or the real hosts
 DEFAULT_KEY_FILE = "benchmark/private/google_sheets_key.json"
 CELL_LIMIT = 49_000
@@ -178,8 +178,8 @@ def config_from_env(env: Optional[dict[str, str]] = None, repo: Optional[Path] =
 
 
 def scores_config_from_env(env: Optional[dict[str, str]] = None, repo: Optional[Path] = None) -> Optional[SheetConfig]:
-    """D81: the sheet that receives the score stage: BENCHMARK_SCORES_SHEET_ID when it is set, else the same sheet as the answers (`config_from_env`).
-    The key file and the API settings are the same for both."""
+    """D81/D86: the RESULTS sheet: BENCHMARK_SCORES_SHEET_ID when it is set, else the same sheet as the answers (`config_from_env`). It receives only the tabs named in
+    RESULTS_TABS (see `route`); every other tab goes to the sheet of `config_from_env`. The key file and the API settings are the same for both."""
     env = os.environ if env is None else env
     if (env.get(ENV_SCORES_ID) or "").strip():
         return _config_for(env, repo or REPO, ENV_SCORES_ID)
