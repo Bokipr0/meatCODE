@@ -489,6 +489,7 @@ class LaneBoard:
                     round(tot["cost"], 4), tot["last"], total_state])
         out.append([])
         out.append(["run", self.run_id, "mode", self.mode, "updated (UTC)", now])
+        out.extend(["note", n] for n in self.notes)                                # D60: run-level wording under the footer
         return [[_cell(v) for v in r] for r in out]
 
 
@@ -497,12 +498,13 @@ class SheetPusher:
     """Receives delivered answers from the one writer thread (a queue put, never blocking, never raising) and sends them in batches."""
 
     def __init__(self, client: SheetClient, run_id: str, run_dir: Path, *, mode: str, questions: Optional[dict[str, str]],
-                 lane_plan: dict[str, list[Any]], interval: float = 5.0, max_failures: int = 5, say: Callable[[str], None] = print):
+                 lane_plan: dict[str, list[Any]], interval: float = 5.0, max_failures: int = 5, say: Callable[[str], None] = print,
+                 notes: Optional[list[str]] = None):
         self.client, self.run_id, self.run_dir = client, run_id, Path(run_dir)
         self.answers_tab, self.lanes_tab = tab_name(run_id, "answers"), tab_name(run_id, "lanes")
         self.questions = dict(questions or {})
         self.interval, self.max_failures, self._say = interval, max_failures, say
-        self.board = LaneBoard(run_id, mode, lane_plan)
+        self.board = LaneBoard(run_id, mode, lane_plan, notes)
         self._q: "queue.Queue[tuple[str, Any]]" = queue.Queue()
         self._pending: list[tuple[str, list[Any]]] = []
         self.pushed: set[str] = set()
@@ -652,7 +654,7 @@ class SheetPusher:
 
 def open_for_run(mode: str, *, live: bool, run_id: str, run_dir: Path, questions: Optional[dict[str, str]], lane_plan: dict[str, list[Any]],
                  say: Callable[[str], None] = print, env: Optional[dict[str, str]] = None, sleep: Callable[[float], None] = time.sleep,
-                 interval: float = 5.0) -> Optional[SheetPusher]:
+                 interval: float = 5.0, notes: Optional[list[str]] = None) -> Optional[SheetPusher]:
     """`off` -> None. `auto` -> a pusher only for a live run with a sheet configured (a dry run never writes to the real sheet).
     `on` -> a pusher whatever the run is; raises SheetError when it cannot start. In `auto` a sheet that cannot start is reported and the run goes on."""
     if mode == "off" or (mode == "auto" and not live):
@@ -664,7 +666,7 @@ def open_for_run(mode: str, *, live: bool, run_id: str, run_dir: Path, questions
                 raise SheetError("config", "--sheet on needs %s (the sheet's id or address) in the environment." % ENV_ID)
             return None
         pusher = SheetPusher(SheetClient(cfg, ServiceAccountAuth(cfg), sleep=sleep), run_id, run_dir, mode="live" if live else "dry",
-                             questions=questions, lane_plan=lane_plan, interval=interval, say=say)
+                             questions=questions, lane_plan=lane_plan, interval=interval, say=say, notes=notes)
     except SheetError as exc:
         if mode == "on":
             raise

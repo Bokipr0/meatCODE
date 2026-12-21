@@ -435,7 +435,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         try:
             sheet = sheet_sync.open_for_run(args.sheet, live=args.live, run_id=args.run_id, run_dir=out_dir,
                                             questions={str(q["id"]): str(q["text"]) for q in questions}, lane_plan=lane_plan, say=print,
-                                            sleep=_SHEET_SLEEP, interval=_sheet_interval())
+                                            sleep=_SHEET_SLEEP, interval=_sheet_interval(),
+                                            notes=not_in_run_1(c.cell for c in cells))          # D60: the lanes tab says what is not in run 1
         except sheet_sync.SheetError as exc:
             sheet_error = exc
         if sheet:
