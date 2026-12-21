@@ -1380,6 +1380,118 @@ def cell_rows(answers: list[dict[str, Any]], score_lines: list[dict[str, Any]], 
     return [[_cell(v) for v in row] for row in rows]
 
 
+# ----------------------------------------------------------------------------------------------------------- the parameters tabs (D72)
+# Lior, 21 Dec: "make sure all the parameter scores for the smoke test will appear in a new google sheet, also in the real test". The scores tab has one row
+# per answer AND parameter (with the judge's note and the three passes); these two tabs show the same numbers side by side: one row per answer with one column
+# per parameter, and one row per cell with the mean of each parameter. Only ids, numbers and the words N/A / not scorable / judge failed / no recipe are shown.
+PARAM_ORDER = ("QN-B1", "QN-B2", "QN-B3", "QN-B4", "QN-B5", "QN-B6", "QN-S1", "QN-S2a", "QN-S2b", "QN-S3", "QN-S4", "QN-S5", "QN-S6", "QN-S7",
+               "QL-B1", "QL-B2", "QL-B3", "QL-B4", "QL-B5", "QL-B6", "QL-B7", "QL-S1", "QL-S2", "QL-S3", "QL-S4", "QL-S5", "QL-S6",
+               "ST-B1", "ST-B2", "ST-B3", "ST-B4", "ST-B5", "ST-B6", "ST-B7", "ST-S1", "ST-S2", "ST-S3", "ST-S4", "ST-S5", "ST-S6")      # the workbook's order
+NO_RECIPE_YET = ("QN-S4",)        # weighted for six of the seven types but no recipe is written: the column stays and says so, so the gap is visible in the sheet
+PARAM_WORDS = {"na": "N/A", "unscorable": "not scorable", "failed": "judge failed", "error": "error"}
+PARAM_FIRST = ["cell", "question id", "rep", "question type", "trace id"]
+PARAM_LAST = ["parameters scored", "parameters N/A", "parameters not scorable", "judge failed"]
+
+
+def _latest_by_trace(score_lines: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    latest: dict[str, dict[str, Any]] = {}
+    for r in score_lines:
+        if r.get("trace_id"):
+            latest[str(r["trace_id"])] = r                      # the last line of an answer wins, as in the scores tab
+    return latest
+
+
+def _latest_groups(consistency_lines: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    for r in consistency_lines:
+        if r.get("cell") is not None and r.get("question_id") is not None:
+            groups[(str(r["cell"]), str(r["question_id"]))] = r
+    return groups
+
+
+def _param_state(r: dict[str, Any], param: str) -> Optional[str]:
+    """scored / na / unscorable / failed for one parameter of one score line; None when the line has nothing on it."""
+    scores, unscorable, status = r.get("scores") or {}, r.get("unscorable") or {}, r.get("recipe_status") or {}
+    if param not in status and param not in scores and param not in unscorable:
+        return None
+    return status.get(param) or ("unscorable" if param in unscorable else "scored" if scores.get(param) is not None else "na")
+
+
+def parameter_columns(score_lines: list[dict[str, Any]], consistency_lines: list[dict[str, Any]]) -> list[str]:
+    """The parameter ids a run's tabs show: the workbook's order, those with something on them in any answer, plus ST-S6 when a consistency line exists and
+    NO_RECIPE_YET; an id the workbook list does not know comes last."""
+    seen: set[str] = set()
+    for r in _latest_by_trace(score_lines).values():
+        if "error" not in r:
+            seen |= set(r.get("recipe_status") or {}) | set(r.get("scores") or {}) | set(r.get("unscorable") or {})
+    if _latest_groups(consistency_lines):
+        seen.add("ST-S6")
+    return [p for p in PARAM_ORDER if p in seen or p in NO_RECIPE_YET] + sorted(seen - set(PARAM_ORDER))
+
+
+def _param_value(state: Optional[str], score: Any, param: str) -> Any:
+    if state is None:
+        return "no recipe" if param in NO_RECIPE_YET else ""
+    return _number(score) if state == "scored" else PARAM_WORDS.get(state, state)
+
+
+def parameter_rows(score_lines: list[dict[str, Any]], consistency_lines: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]]:
+    """-> (header, rows) of the parameters tab: one row per scored answer (cell, question, repetition, type, trace id, one column per parameter, the counts)
+    and, after a question's answers, one `all reps` row of a cell with its ST-S6. A parameter column is a number (0 to 100), `N/A`, `not scorable`,
+    `judge failed`, `no recipe`, or blank (the recipe did not run for this answer). Sorted by question, cell, repetition."""
+    cols = parameter_columns(score_lines, consistency_lines)
+    header = PARAM_FIRST + cols + PARAM_LAST
+    keyed: list[tuple[tuple[Any, ...], list[Any]]] = []
+    qtype_of: dict[str, str] = {}
+    for r in _latest_by_trace(score_lines).values():
+        cell, qid, rep = str(r.get("cell") or ""), str(r.get("question_id") or ""), r.get("repetition", "")
+        qtype_of.setdefault(qid, str(r.get("qtype") or ""))
+        if "error" in r:
+            row = [cell, qid, rep, r.get("qtype") or "", str(r.get("trace_id"))] + [VERDICT_WORDS["error"]] * len(cols) + ["", "", "", ""]
+        else:
+            states = {p: _param_state(r, p) for p in cols}
+            counts = [sum(1 for s in states.values() if s == k) for k in ("scored", "na", "unscorable", "failed")]
+            row = ([cell, qid, rep, r.get("qtype") or "", str(r.get("trace_id"))]
+                   + [_param_value(states[p], (r.get("scores") or {}).get(p), p) for p in cols] + counts)
+        keyed.append(((_natural(qid), cell_rank(cell), _rep_order(rep), 0), row))
+    for (cell, qid), g in _latest_groups(consistency_lines).items():
+        row = [cell, qid, GROUP_REP, qtype_of.get(qid, ""), ""] + ["" for _ in cols] + ["", "", "", ""]
+        if "ST-S6" in cols:
+            state = str(g.get("status") or "")
+            row[len(PARAM_FIRST) + cols.index("ST-S6")] = _param_value(state or None, g.get("score"), "ST-S6")
+        keyed.append(((_natural(qid), cell_rank(cell), 10_000, 0), row))
+    keyed.sort(key=lambda kv: kv[0])
+    return header, [[_cell(v) for v in row] for _, row in keyed]
+
+
+def by_cell_rows(score_lines: list[dict[str, Any]], consistency_lines: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]]:
+    """-> (header, rows) of the by-cell tab: one row per cell, the number of its scored answers and the mean of every parameter over them (ST-S6: over the
+    cell's questions). The mean is of the 0 to 100 scores the scores tab shows, with no weights and no rounding before the mean. A parameter with no number
+    says why: `N/A` (an answer of the cell was N/A), `not scorable`, `judge failed`, `no recipe`, or stays blank."""
+    cols = parameter_columns(score_lines, consistency_lines)
+    header = ["cell", "scored answers"] + cols
+    latest = {t: r for t, r in _latest_by_trace(score_lines).items() if "error" not in r}
+    groups = _latest_groups(consistency_lines)
+    out: list[list[Any]] = []
+    for cell in sorted({str(r.get("cell") or "") for r in latest.values()} | {c for c, _ in groups}, key=cell_rank):
+        mine = [r for r in latest.values() if str(r.get("cell") or "") == cell]
+        row: list[Any] = [cell, len(mine)]
+        for p in cols:
+            if p == "ST-S6":
+                nums = [float(g["score"]) for (c, _), g in groups.items() if c == cell and isinstance(g.get("score"), (int, float)) and not isinstance(g.get("score"), bool)]
+                states = {str(g.get("status") or "") for (c, _), g in groups.items() if c == cell and not isinstance(g.get("score"), (int, float))}
+            else:
+                nums = [float(r["scores"][p]) for r in mine if _param_state(r, p) == "scored" and isinstance((r.get("scores") or {}).get(p), (int, float))]
+                states = {s for s in (_param_state(r, p) for r in mine) if s and s != "scored"}
+            if nums:
+                row.append(round(sum(nums) / len(nums), 2))
+            else:                                                  # no number: every answer is N/A, or not scorable, or the judge failed, or the recipe did not run
+                word = next((PARAM_WORDS[k] for k in ("na", "unscorable", "failed") if k in states), "")
+                row.append(word or ("no recipe" if p in NO_RECIPE_YET else ""))
+        out.append(row)
+    return header, [[_cell(v) for v in row] for row in out]
+
+
 def reference_rows(refs_dir: Path, question_ids: list[str], *, with_text: bool, must_not_path: Optional[Path] = None) -> list[list[Any]]:
     """The references tab: one row per frozen reference item of the run's questions (benchmark/references.py): the pooled key points and conditions, the
     persona details and terms, the question parts and, when the private list is given, the must-not-include entries. Each file is verified (its stored
@@ -1435,9 +1547,15 @@ def sync_judge_tabs(client: SheetClient, run_dir: Path, src: Path, run_id: str, 
     jobs: list[tuple[str, list[str], list[list[Any]]]] = []
     if setup:
         jobs.append(("judge-setup", SETUP_HEADER, setup_rows(setup)))
-    cells = cell_rows(answers, answer_store.read_jsonl(src / "scores.jsonl"), _read_json(src / "results.json"))
+    score_lines = answer_store.read_jsonl(src / "scores.jsonl")
+    cells = cell_rows(answers, score_lines, _read_json(src / "results.json"))
     if cells:
         jobs.append(("cells", CELLS_HEADER, cells))
+    if any(r.get("trace_id") for r in score_lines):                                       # D72: every parameter score side by side, per answer and per cell
+        consistency = answer_store.read_jsonl(src / "consistency.jsonl")
+        for kind, (head, rows) in (("parameters", parameter_rows(score_lines, consistency)), ("by-cell", by_cell_rows(score_lines, consistency))):
+            if rows:
+                jobs.append((kind, head, rows))
     refs_dir = str(setup.get("references_dir") or "")
     if refs_dir and Path(refs_dir).is_dir():
         with_text = references_text_on(env) if references_text is None else references_text

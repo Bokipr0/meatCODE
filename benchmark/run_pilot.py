@@ -41,7 +41,7 @@ from typing import Any, Optional
 from . import answer_store, google_adapter, judge as judge_mod, lanes as lanes_mod, openai_adapter, sheet_sync
 from .answer_record import seal, sha256_text
 from .anthropic_adapter import ARM, VENDOR, AnthropicCell, AnthropicSearchAdapter, cost_usd, settings_for
-from .condenser import Condenser
+from .condenser import Condenser, CondenserError, frozen_manifest
 from .fakes import FakeAnthropicClient, FakeCondenserClient, FakeGoogleServer, FakeOpenAIServer, FakeOracleServer, sample_message
 from .google_adapter import GoogleAdapter, GoogleCell
 from .openai_adapter import OpenAIAdapter, OpenAICell
@@ -251,6 +251,12 @@ def build_condenser(cells: list[Any], out_dir: Path, live: bool, anthropic_clien
     Live: the run's Anthropic client when there is one, else a client built from ANTHROPIC_API_KEY (VendorError with the name when it is missing); dry: a loopback fake."""
     if not any(isinstance(c, OracleCell) and c.kind in ("classic-full", "classic-partial") for c in cells):
         return None
+    try:
+        frozen = frozen_manifest(out_dir) is not None             # D69b: keywords frozen into this run folder: no model call, no key
+    except CondenserError as exc:                                  # an unreadable manifest, or one made with another filter version: stop, never fall back to a model call
+        raise VendorError(str(exc)) from None
+    if frozen:
+        return Condenser(None, out_dir)
     if not live:
         return Condenser(FakeCondenserClient(), out_dir)
     if anthropic_client is None:

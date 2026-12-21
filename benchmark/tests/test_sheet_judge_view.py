@@ -529,8 +529,8 @@ class JudgeTabs(ts.Base):
         self.freeze_references(self.d / "refs")
         c = self.client(srv)
         done = sheet_sync.sync_scores(c, run)
-        self.assertEqual(sorted(done["judge_tabs"]), ["cells", "judge-setup", "references"])
-        self.assertEqual(sorted(srv.tabs), ["r1-cells", "r1-judge-setup", "r1-references", "r1-scores"])
+        self.assertEqual(sorted(done["judge_tabs"]), ["by-cell", "cells", "judge-setup", "parameters", "references"])
+        self.assertEqual(sorted(srv.tabs), ["r1-by-cell", "r1-cells", "r1-judge-setup", "r1-parameters", "r1-references", "r1-scores"])
         tab = srv.tabs["r1-references"]
         self.assertEqual(tab[0], sheet_sync.REFERENCE_HEADER)
         self.assertEqual(tab[-1], ["note", sheet_sync.REFERENCE_NOTE])
@@ -553,8 +553,72 @@ class JudgeTabs(ts.Base):
         srv = self.server()
         run = self.scored_run(with_refs=False)
         done = sheet_sync.sync_judge_tabs(self.client(srv), run, run / "scoring", "r1")
-        self.assertEqual(sorted(done), ["cells", "judge-setup"])
+        self.assertEqual(sorted(done), ["by-cell", "cells", "judge-setup", "parameters"])
         self.assertNotIn("r1-references", srv.tabs)
+
+    def test_the_parameters_tab_has_one_row_per_answer_and_one_column_per_parameter_in_the_workbook_order(self):       # D72 (Lior, 21 Dec)
+        lines = [ts.score_line(1, cell="models:anthropic:claude-sonnet-5-5:low", qid="q1"), ts.score_line(2, cell="meatcode:meatcode:classic-full:high", qid="q1", rep=2)]
+        groups = [ts.group_line(cell="models:anthropic:claude-sonnet-5-5:low", qid="q1", score=50.0)]
+        head, rows = sheet_sync.parameter_rows(lines, groups)
+        self.assertEqual(head[:5], sheet_sync.PARAM_FIRST)
+        self.assertEqual(head[5:-4], ["QN-B1", "QN-B3", "QN-S1", "QN-S2a", "QN-S4", "QL-B1", "ST-S6"])          # workbook order; QN-S4 is kept, ST-S6 comes from the consistency line
+        self.assertEqual(head[-4:], sheet_sync.PARAM_LAST)
+        self.assertTrue(all(len(r) == len(head) for r in rows))
+        self.assertEqual([(r[0], r[2]) for r in rows], [("meatcode:meatcode:classic-full:high", 2), ("models:anthropic:claude-sonnet-5-5:low", 1),
+                                                         ("models:anthropic:claude-sonnet-5-5:low", sheet_sync.GROUP_REP)])
+        by = dict(zip(head, rows[1]))
+        self.assertEqual((by["QN-B1"], by["QN-S1"], by["QL-B1"], by["QN-S2a"], by["QN-B3"]), (100.0, 66.67, "N/A", "not scorable", "judge failed"))
+        self.assertEqual((by["QN-S4"], by["ST-S6"]), ("no recipe", ""))                                         # no recipe is written for QN-S4; the answer row leaves ST-S6 to its own row
+        self.assertEqual((by["parameters scored"], by["parameters N/A"], by["parameters not scorable"], by["judge failed"]), (2, 1, 1, 1))
+        group = dict(zip(head, rows[2]))
+        self.assertEqual((group["ST-S6"], group["QN-S1"], group["trace id"], group["question type"]), (50.0, "", "", "AP"))
+
+    def test_a_parameter_with_no_recipe_for_the_answer_is_blank_and_a_failed_answer_says_error_in_every_column(self):
+        lines = [ts.score_line(1, qid="q1"), {"trace_id": "t2", "cell": "c1", "question_id": "q2", "repetition": 1, "qtype": "TRAP", "error": "a recipe raised"}]
+        head, rows = sheet_sync.parameter_rows(lines, [])
+        self.assertNotIn("ST-S6", head)                                                                          # no consistency line: no ST-S6 column
+        err = dict(zip(head, rows[1]))
+        self.assertEqual({err[p] for p in head[5:-4]}, {"error"})
+        self.assertEqual(err["parameters scored"], "")
+        later = ts.score_line(1, qid="q1", scores={"QN-S1": 10.0}, unscorable={}, recipe_status={"QN-S1": "scored"})       # a re-scored answer replaces its older line
+        head2, rows2 = sheet_sync.parameter_rows([lines[0], later], [])
+        self.assertEqual(head2[5:-4], ["QN-S1", "QN-S4"])
+        self.assertEqual(dict(zip(head2, rows2[0]))["QN-S1"], 10.0)
+
+    def test_repetitions_come_in_number_order_and_a_parameter_the_workbook_list_lacks_is_kept_at_the_end(self):
+        lines = [ts.score_line(i, cell="c1", qid="q1", rep=rep, scores={"QN-S1": float(rep), "ZZ-X9": 5.0}, recipe_status={"QN-S1": "scored", "ZZ-X9": "scored"}, unscorable={})
+                 for i, rep in ((1, 10), (2, 2), (3, 1))]
+        head, rows = sheet_sync.parameter_rows(lines, [])
+        self.assertEqual([r[2] for r in rows], [1, 2, 10])
+        self.assertEqual(head[5:-4], ["QN-S1", "QN-S4", "ZZ-X9"])
+        self.assertEqual(dict(zip(head, rows[0]))["ZZ-X9"], 5.0)
+
+    def test_the_by_cell_tab_has_the_mean_of_the_scored_answers_per_parameter_and_says_why_there_is_none(self):
+        a = ts.score_line(1, cell="c1", qid="q1", scores={"QN-S1": 40.0, "QL-B1": None}, recipe_status={"QN-S1": "scored", "QL-B1": "na"}, unscorable={})
+        b = ts.score_line(2, cell="c1", qid="q2", scores={"QN-S1": 80.0, "QL-B1": None}, recipe_status={"QN-S1": "scored", "QL-B1": "na"}, unscorable={})
+        c = ts.score_line(3, cell="c2", qid="q1", scores={"QN-S1": None}, recipe_status={"QN-S1": "unscorable"}, unscorable={"QN-S1": "no text"})
+        head, rows = sheet_sync.by_cell_rows([a, b, c], [ts.group_line(cell="c1", qid="q1", score=30.0), ts.group_line(cell="c1", qid="q2", score=50.0),
+                                                         ts.group_line(cell="c2", qid="q1", status="unscorable", score=None)])
+        self.assertEqual(head[:2], ["cell", "scored answers"])
+        r1, r2 = (dict(zip(head, r)) for r in rows)
+        self.assertEqual((r1["cell"], r1["scored answers"], r1["QN-S1"], r1["QL-B1"], r1["ST-S6"], r1["QN-S4"]), ("c1", 2, 60.0, "N/A", 40.0, "no recipe"))
+        self.assertEqual((r2["QN-S1"], r2["ST-S6"], r2["QL-B1"]), ("not scorable", "not scorable", ""))
+
+    def test_the_parameter_tabs_are_not_made_for_a_run_with_no_scores_and_are_never_doubled(self):
+        srv = self.server()
+        run = self.scored_run(with_refs=False)
+        c = self.client(srv)
+        sheet_sync.sync_judge_tabs(c, run, run / "scoring", "r1")
+        n = {t: len(srv.tabs[t]) for t in srv.tabs}
+        self.assertEqual((n["r1-parameters"], n["r1-by-cell"]), (1 + 3, 1 + 2))                                  # header + 2 answers of one cell and 1 of the other + 0 groups; header + 2 cells
+        sheet_sync.sync_judge_tabs(c, run, run / "scoring", "r1")
+        self.assertEqual({t: len(srv.tabs[t]) for t in srv.tabs}, n)
+        empty = self.d / "empty"
+        (empty / "scoring").mkdir(parents=True)
+        srv2 = self.server()
+        done = sheet_sync.sync_judge_tabs(self.client(srv2), empty, empty / "scoring", "r2")
+        self.assertNotIn("parameters", done)
+        self.assertNotIn("r2-parameters", srv2.tabs)
 
     def test_a_sheet_that_refuses_the_extra_tabs_is_said_in_the_result_and_the_scores_tab_stays(self):
         srv = self.server()
