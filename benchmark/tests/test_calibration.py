@@ -40,10 +40,10 @@ class SetTests(unittest.TestCase):
         self.assertFalse(calibration.is_calibration("models:a:x:low"))
         self.assertFalse(calibration.is_calibration("meatcode:x:graph"))
         self.assertEqual(calibration.split_cells(["models:a:x:low", CAL, "models:b:y:low"]), (["models:a:x:low", "models:b:y:low"], [CAL]))
-        with mock.patch.object(answer_record, "CALIBRATION_CELLS", ("models:listed:elsewhere:high",), create=True):     # a cell listed in the one place counts too
+        with mock.patch.object(answer_record, "CALIBRATION_CELLS", ("models:listed:elsewhere:high",)):     # a cell listed in the one place counts too
             self.assertTrue(calibration.is_calibration("models:listed:elsewhere:high"))
             self.assertEqual(calibration.calibration_set(["models:a:x:low", "models:listed:elsewhere:high", CAL]), frozenset({"models:listed:elsewhere:high", CAL}))
-        with mock.patch.object(answer_record, "CALIBRATION_ARM", "other-arm", create=True):
+        with mock.patch.object(answer_record, "CALIBRATION_ARM", "other-arm"):
             self.assertFalse(calibration.is_calibration(CAL))                                                      # the arm is read from answer_record, not copied here
 
     def test_a_record_flag_adds_a_cell_and_a_stored_run_describes_itself(self):

@@ -38,11 +38,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from . import answer_store, google_adapter, judge as judge_mod, lanes as lanes_mod, openai_adapter, sheet_sync
+from . import answer_store, deepinfra_adapter, google_adapter, judge as judge_mod, lanes as lanes_mod, openai_adapter, sheet_sync
 from .answer_record import seal, sha256_text
 from .anthropic_adapter import ARM, VENDOR, AnthropicCell, AnthropicSearchAdapter, cost_usd, settings_for
 from .condenser import Condenser, CondenserError, frozen_manifest
-from .fakes import FakeAnthropicClient, FakeCondenserClient, FakeGoogleServer, FakeOpenAIServer, FakeOracleServer, sample_message
+from .fakes import (FakeAnthropicClient, FakeCondenserClient, FakeDeepInfraAnswerServer, FakeGoogleServer, FakeOpenAIServer, FakeOracleServer,
+                    sample_message)
+from .deepinfra_adapter import DeepInfraAdapter, DeepInfraCell
 from .google_adapter import GoogleAdapter, GoogleCell
 from .openai_adapter import OpenAIAdapter, OpenAICell
 from .vendor_http import VendorError
@@ -69,10 +71,12 @@ ALIASES = {"sonnet-5-5": "claude-sonnet-5-5", "opus-5-5": "claude-opus-5-5"}
 ASSUMED = {"input_tokens": 25000, "output_low": 2000, "output_high": 8000, "searches": 5}
 ASSUMED_GOOGLE = {"input_tokens": 6000, "output_tokens": 1200, "thought_low": 800, "thought_high": 5000, "queries": 5}   # grounding results are not billed as input
 ASSUMED_ORACLE = {"input_tokens": 12000, "output_tokens": 6000}     # a MeatCODE answer: 6 papers' passages in, a long answer out
+ASSUMED_DEEPINFRA = {"input_tokens": 1500, "output_tokens": 5000}   # D82 calibration cell: no search, so a short prompt in; reasoning plus answer out (reasoning tokens are inside the output)
 
 
 def parse_cells(spec: str, **kw: Any) -> list[Any]:
-    """`sonnet-5-5:high` is a model cell (own web search); `oracle:graph` is a MeatCODE cell (the local Oracle)."""
+    """`sonnet-5-5:high` is a model cell (own web search); `oracle:graph` is a MeatCODE cell (the local Oracle); `deepseek-v4.1-flash-1214:high` is the
+    CALIBRATION cell (D82: no search, no tools, shown beside the 12 cells and never ranked)."""
     cells: list[Any] = []
     for item in spec.split(","):
         item = item.strip()
@@ -84,6 +88,8 @@ def parse_cells(spec: str, **kw: Any) -> list[Any]:
             cells.append(OpenAICell(model=name, level=level or "high", max_tool_calls=kw.get("max_uses", 5), country=kw.get("country", "US")))
         elif name.startswith("gemini-"):
             cells.append(GoogleCell(model=name, level=level or "high"))
+        elif name.startswith("deepseek-"):
+            cells.append(DeepInfraCell(model=name, level=level or "high"))
         else:
             cells.append(AnthropicCell(model=ALIASES.get(name, name), level=level or "high", **kw))
     for c in cells:
@@ -148,6 +154,9 @@ def estimate(cell: Any) -> float:
     if isinstance(cell, OracleCell):
         return cost_usd(cell.model, ASSUMED_ORACLE, 0)["total"]
     low = cell.level == "low"
+    if isinstance(cell, DeepInfraCell):
+        return deepinfra_adapter.cost_usd(cell.api_model, {"input_tokens": ASSUMED_DEEPINFRA["input_tokens"],
+                                                           "output_tokens": ASSUMED_DEEPINFRA["output_tokens"]})["total"]
     if isinstance(cell, GoogleCell):
         usage = {"input_tokens": ASSUMED_GOOGLE["input_tokens"], "output_tokens": ASSUMED_GOOGLE["output_tokens"],
                  "thought_tokens": ASSUMED_GOOGLE["thought_low"] if low else ASSUMED_GOOGLE["thought_high"]}
@@ -165,6 +174,8 @@ def arm_vendor(cell: Any) -> tuple[str, str]:
         return openai_adapter.ARM, openai_adapter.VENDOR
     if isinstance(cell, GoogleCell):
         return google_adapter.ARM, google_adapter.VENDOR
+    if isinstance(cell, DeepInfraCell):
+        return deepinfra_adapter.ARM, deepinfra_adapter.VENDOR
     return ARM, VENDOR
 
 
@@ -175,6 +186,8 @@ def settings_of(cell: Any) -> dict[str, Any]:
         return openai_adapter.settings_for(cell)
     if isinstance(cell, GoogleCell):
         return google_adapter.settings_for(cell)
+    if isinstance(cell, DeepInfraCell):
+        return deepinfra_adapter.settings_for(cell)
     return settings_for(cell)
 
 
@@ -193,6 +206,8 @@ def env_report(cells: list[Any], *, langfuse: bool, judge: bool, oracle_env: Pat
         either(*openai_adapter.ENV_KEYS)
     if any(isinstance(c, GoogleCell) for c in cells):
         either(*google_adapter.ENV_KEYS)
+    if any(isinstance(c, DeepInfraCell) for c in cells) and not judge:      # the judge's key is the same one (D82): one entry, not two
+        either(*deepinfra_adapter.ENV_KEYS)
     if any(isinstance(c, OracleCell) for c in cells):
         try:
             run_env = load_run_env(oracle_env)
@@ -221,7 +236,7 @@ def parse_lanes(value: Any) -> tuple[bool, Optional[int]]:
 
 
 def build_vendor_clients(cells: list[Any], live: bool, stack: contextlib.ExitStack) -> tuple[Any, dict[str, Any]]:
-    """-> (the Anthropic client or None, {"openai": client, "google": client}) for the cells given: the real ones for a live run (keys read from the
+    """-> (the Anthropic client or None, {"openai": client, "google": client, "deepinfra": client}) for the cells given: the real ones for a live run (keys read from the
     environment, never printed), the loopback fakes for a dry run. Raises VendorError with the missing name. Used by the answers stage and by connect.py."""
     client: Any = None
     if any(isinstance(c, AnthropicCell) for c in cells):
@@ -235,7 +250,8 @@ def build_vendor_clients(cells: list[Any], live: bool, stack: contextlib.ExitSta
             client = FakeAnthropicClient(factory=sample_message)
     http_clients: dict[str, Any] = {}
     for kind, adapter_mod, fake_cls, cls in (("openai", openai_adapter, FakeOpenAIServer, OpenAICell),
-                                              ("google", google_adapter, FakeGoogleServer, GoogleCell)):
+                                              ("google", google_adapter, FakeGoogleServer, GoogleCell),
+                                              ("deepinfra", deepinfra_adapter, FakeDeepInfraAnswerServer, DeepInfraCell)):
         if not any(isinstance(c, cls) for c in cells):
             continue
         if live:
@@ -391,6 +407,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         adapters[c.cell] = (OracleAdapter(oracle_client, c, raw, condenser=condenser) if isinstance(c, OracleCell)
                             else OpenAIAdapter(http_clients["openai"], c, raw) if isinstance(c, OpenAICell)
                             else GoogleAdapter(http_clients["google"], c, raw) if isinstance(c, GoogleCell)
+                            else DeepInfraAdapter(http_clients["deepinfra"], c, raw) if isinstance(c, DeepInfraCell)
                             else AnthropicSearchAdapter(client, c, raw))
     trace_of = lambda c, qid, rep: adapters[c.cell].trace_id(args.run_id, qid, rep)  # noqa: E731
     plan = plan_run(questions, cells, args.run_id, tracer.done_trace_ids(), trace_of, args.repetitions)

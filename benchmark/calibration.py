@@ -24,18 +24,10 @@ POOL_PARAMETERS = ("QN-S1", "QN-B5")                     # these two read a pool
 LABEL_SUFFIX = " [calibration]"
 
 
-def _arm() -> str:
-    return str(getattr(answer_record, "CALIBRATION_ARM", "calibration"))
-
-
-def _known() -> frozenset[str]:
-    return frozenset(getattr(answer_record, "CALIBRATION_CELLS", ()))
-
-
 def is_calibration(cell_id: Any) -> bool:
     """A calibration cell: its id starts with the calibration arm (`calibration:...`) or is listed in `answer_record.CALIBRATION_CELLS`."""
     c = str(cell_id)
-    return c.split(":", 1)[0] == _arm() or c in _known()
+    return answer_record.is_calibration(c) or c in answer_record.CALIBRATION_CELLS
 
 
 def calibration_set(cell_ids: Iterable[Any], records: Iterable[Mapping[str, Any]] = ()) -> frozenset[str]:
@@ -43,8 +35,9 @@ def calibration_set(cell_ids: Iterable[Any], records: Iterable[Mapping[str, Any]
     ids = {str(c) for c in cell_ids}
     out = {c for c in ids if is_calibration(c)}
     for r in records:
-        if (r.get("settings") or {}).get("calibration") is True and str(r.get("cell_id") or r.get("cell") or "") in ids:
-            out.add(str(r.get("cell_id") or r.get("cell")))
+        cid = str(r.get("cell_id") or r.get("cell") or "")
+        if cid in ids and answer_record.is_calibration(r):
+            out.add(cid)
     return frozenset(out)
 
 

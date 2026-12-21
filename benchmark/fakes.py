@@ -647,6 +647,54 @@ class FakeGoogleServer(_FakeVendorServer):
         return 200, resp
 
 
+class FakeDeepInfraAnswerServer(_FakeVendorServer):
+    """POST /v1/openai/chat/completions as the DeepInfra ANSWERER of the calibration cell uses it (D82; the judge's fake above answers key-point
+    JSON, this one answers a free-text question). Key in `Authorization: Bearer`. Loopback only, synthetic text.
+    The reply carries a hidden reasoning (`message.reasoning_content`, which holds REASONING_MARKER so a test can prove it never reaches the record
+    or the answer text), `usage` with cached prompt tokens, reasoning tokens inside the completion tokens and DeepInfra's `estimated_cost`.
+    `mode`: ok | think_inline (a <think> block inside `content`) | think_unclosed | truncated (finish_reason length) | content_filter |
+    empty_content | no_reasoning | rate_limit (429 once) | always_500 | unauthorized | wrong_model | no_choices | not_json."""
+
+    TEXT = "Synthetic DeepSeek answer about thiols. A second claim follows without any source."
+    REASONING_MARKER = "HIDDEN-REASONING-MARKER-7F3A"
+
+    def __init__(self, key: str = "d" * 32, mode: str = "ok", model: str = "deepseek-ai/DeepSeek-V4.1-Flash-1214"):
+        super().__init__(key, mode, model)
+        self.url = "http://127.0.0.1:%d/v1/openai" % self.port
+
+    def handle(self, path: str, headers: Any, body: dict[str, Any]) -> tuple[int, Any]:
+        if self.mode == "unauthorized" or headers.get("Authorization") != "Bearer " + self.key:
+            return 401, {"error": {"message": "Invalid token"}}
+        if not path.endswith("/v1/openai/chat/completions"):
+            return 404, {"error": {"message": "no such route"}}
+        if self.mode == "always_500":
+            return 500, {"error": {"message": "boom"}}
+        if self.mode == "rate_limit" and self._count == 1:
+            return 429, {"error": {"message": "Rate limited"}}
+        if self.mode == "not_json":
+            return 200, "this is not a chat completion"
+        if self.mode == "no_choices":
+            return 200, {"id": "x", "object": "chat.completion", "model": self.model, "choices": []}
+        m, text = self.mode, self.TEXT
+        content = text
+        if m == "think_inline":
+            content = "<think>%s inline reasoning</think>%s" % (self.REASONING_MARKER, text)
+        elif m == "think_unclosed":
+            content = "<think>%s the reasoning ran out of tokens" % self.REASONING_MARKER
+        elif m == "empty_content":
+            content = ""
+        message: dict[str, Any] = {"role": "assistant", "content": content}
+        if m != "no_reasoning":
+            message["reasoning_content"] = "%s step by step about thiols" % self.REASONING_MARKER
+        finish = "length" if m == "truncated" else "content_filter" if m == "content_filter" else "stop"
+        return 200, {"id": "fake-answer", "object": "chat.completion", "created": 0,
+                     "model": "some-other/Model" if m == "wrong_model" else body.get("model", self.model),
+                     "choices": [{"index": 0, "finish_reason": finish, "message": message}],
+                     "usage": {"prompt_tokens": 1500, "completion_tokens": 5000, "total_tokens": 6500, "estimated_cost": 0.0033,
+                               "prompt_tokens_details": {"cached_tokens": 500},
+                               "completion_tokens_details": {"reasoning_tokens": 4200 if m != "no_reasoning" else 0}}}
+
+
 def schema_reply(body: dict[str, Any]) -> Any:
     """A reply for `FakeDeepInfraServer(reply=...)` that satisfies WHATEVER JSON schema the request carries: one element per array, the
     last enum value (a recipe's "no") for a verdict, an empty string elsewhere, a short synthetic `note`. It proves that a stage runs end to
