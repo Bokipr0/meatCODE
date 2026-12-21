@@ -1706,11 +1706,12 @@ class ScoresSheet(Base):
 
     def test_check_scores_is_silent_for_one_sheet_and_checks_the_separate_one(self):
         srv = self.server()
+        srv.second_sheet(self.RESULTS)
         self.assertIsNone(sheet_sync.check_scores(self.env(srv)))
         self.assertIsNone(sheet_sync.check_scores({}))
         level, name, detail = sheet_sync.check_scores(self.env2(srv))
         self.assertEqual((level, name), ("pass", "scores sheet"))
-        self.assertNotIn(srv.sheet_id, detail)
+        self.assertNotIn(self.RESULTS, detail)
         bad = self.env2(srv)
         bad[sheet_sync.ENV_SCORES_ID] = "wrong-scores-sheet-id-0123456789ab"
         self.assertEqual(sheet_sync.check_scores(bad)[:2], ("FAIL", "scores sheet"))
@@ -1748,7 +1749,7 @@ class ScoresSheet(Base):
             sheet = sheet_sync.open_for_run("on", live=True, run_id="r1", run_dir=run, questions={}, lane_plan={"laneA": [1]}, say=self.said.append,
                                             sleep=lambda s: None, interval=0.05)
             self.assertIsNotNone(sheet)
-            sheet.add_answer(rec(1).to_json(), lane="laneA", wall_s=1.0, pass_no=1)
+            sheet.add_answer(rec(1), lane="laneA", wall_s=1.0, pass_no=1)
             sheet.close(None)
         self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-lanes"])
         self.assertEqual(res.tabs, {})
