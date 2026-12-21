@@ -123,6 +123,46 @@ class CellAndHelperTests(unittest.TestCase):
         self.assertEqual(G.cost_usd("claude-sonnet-5-5", {"input_tokens": 24071, "output_tokens": 3929}), {"input": 0.048142, "output": 0.03929, "web_search": 0.0, "total": 0.087432})
 
 
+class FakeCursor:
+    def __init__(self, tables):
+        self.tables, self.sql = tables, ""
+
+    def execute(self, sql, args=None):
+        self.sql = sql
+
+    def fetchall(self):
+        for key, rows in self.tables.items():
+            if key in self.sql:
+                return rows
+        return []
+
+
+class FakeConn:
+    def __init__(self, tables):
+        self.tables = tables
+
+    def cursor(self):
+        return FakeCursor(self.tables)
+
+
+class SourceMapTests(unittest.TestCase):
+    def test_three_routes_lead_to_the_same_source_and_the_strongest_wins(self):
+        from pipeline.benchmark_corpus import graph_file_hash
+        conn = FakeConn({"from source_pdfs": [("https://doi.org/10.2/two", 2), ("10.1/ONE", 1)],
+                         "from sources where url": [(3, "https://doi.org/10.3/three"), (1, "https://doi.org/10.9/other")],
+                         "from sources": [(1, "Paper one", 2024, "10.1/one"), (2, "Paper two", 2025, None), (3, "Paper three", None, "")]})
+        by_hash, by_id = G.source_maps(conn)
+        self.assertEqual(sorted(by_id), [1, 2, 3])
+        self.assertEqual(by_hash[graph_file_hash("10.1/one")]["id"], 1)                                     # sources.doi
+        self.assertEqual((by_hash[graph_file_hash("10.2/two")]["id"], by_hash[graph_file_hash("10.2/two")]["doi"]), (2, "10.2/two"))   # a PDF row, the source has no DOI
+        self.assertEqual(by_hash[graph_file_hash("10.3/three")]["id"], 3)                                  # a doi.org address
+        self.assertEqual(by_hash[graph_file_hash("10.9/other")]["id"], 1)                                  # a weaker route only adds what the stronger ones lack
+        self.assertEqual(len(by_hash), 4)
+        r = G.PaperResolver(by_hash, by_id)
+        self.assertEqual(r.resolve("doi-%s.txt" % graph_file_hash("10.2/two"))[0]["title"], "Paper two")
+        self.assertEqual(r.resolve("3.tei.xml")[0]["id"], 3)
+
+
 class RetrieverTests(unittest.TestCase):
     def test_the_terms_are_the_search_text_the_reranker_sees_the_question_and_8_chunks_are_kept_best_first(self):
         chunks = [chunk("c%d" % i, ("SAFE " if i == 7 else "") + "text %d" % i) for i in range(12)]

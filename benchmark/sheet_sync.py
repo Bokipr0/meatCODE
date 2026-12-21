@@ -1707,18 +1707,18 @@ def _env_from_keys_file(path: str) -> dict[str, str]:
 
 def use_scores_sheet(text: str, keys_file: Path, say: Callable[[str], None] = print, sleep: Callable[[float], None] = time.sleep) -> int:
     """D81: save the scores sheet in the keys file (that one line; the id is never printed) and run the free check on it. `same` empties the line, so the
-    score stage goes to the one sheet again."""
+    score stage goes to the one sheet again. D86: that sheet is the RESULTS sheet: it receives only the parameters and cells tabs (RESULTS_TABS)."""
     try:
         if text.strip().lower() == "same":
             set_env_line(keys_file, ENV_SCORES_ID, "")
-            say("The score stage goes to the same sheet as the answers again.")
+            say("Everything goes to the one sheet again (no separate results sheet).")
             return 0
         sid = parse_sheet_id(text, "the sheet address")
     except SheetError as exc:
         say("STOPPED: %s" % exc.message)
         return 1
     set_env_line(keys_file, ENV_SCORES_ID, sid)
-    say("Saved: the score stage will write to that sheet (its id is in the keys file, not shown here).")
+    say("Saved: that is now the results sheet; it receives only the %s tabs of a run (its id is in the keys file, not shown here); everything else goes to the main sheet." % " and ".join(RESULTS_TABS))
     result = check_scores(_env_from_keys_file(str(keys_file)), sleep=sleep)
     if result is None:
         say("It is the same sheet as the answers, so everything stays in one sheet.")

@@ -330,6 +330,33 @@ class DeepInfraTools:
         return [float(s) for s in out["scores"]]
 
 
+def source_maps(conn: Any) -> tuple[dict[str, dict], dict[int, dict]]:
+    """Read-only, from the science database: graph file name hash -> corpus source, and source id -> source. A graph document is named `doi-<first 20 hex of
+    sha256(normalised DOI)>.txt`. Three routes to the same source, strongest first: the DOI in `sources.doi`; the DOI of a stored PDF whose source has none
+    (`source_pdfs.doi`); a doi.org address in `sources.url`. (Checked 21 Dec: the second route resolves 18 more graph documents than the first alone.)"""
+    from pipeline.benchmark_corpus import graph_file_hash, normalise_doi
+    cur = conn.cursor()
+    by_hash: dict[str, dict] = {}
+    by_id: dict[int, dict] = {}
+    cur.execute("select id, name, year, doi from sources")
+    for sid, name, year, doi in cur.fetchall():
+        row = {"id": sid, "title": name, "year": year, "doi": normalise_doi(doi)}
+        by_id[int(sid)] = row
+        if row["doi"]:
+            by_hash[graph_file_hash(row["doi"])] = row
+    cur.execute("select sp.doi, s.id from source_pdfs sp join sources s on s.id = sp.source_id where sp.doi is not null")
+    for doi, sid in cur.fetchall():
+        d = normalise_doi(doi)
+        if d:
+            by_hash.setdefault(graph_file_hash(d), dict(by_id[int(sid)], doi=by_id[int(sid)]["doi"] or d))
+    cur.execute("select id, url from sources where url ilike '%doi.org/%'")
+    for sid, url in cur.fetchall():
+        d = normalise_doi(url)
+        if d:
+            by_hash.setdefault(graph_file_hash(d), dict(by_id[int(sid)], doi=by_id[int(sid)]["doi"] or d))
+    return by_hash, by_id
+
+
 class PgGraphStore:
     """Read-only access to the curated LightRAG store (the vector tables the harness used). `connect` returns a psycopg2 connection that is already read-only."""
 
@@ -360,6 +387,12 @@ class PgGraphStore:
         rows = self._rows("select id, content, file_path from lightrag_vdb_chunks_baai_bge_m3_1024d where workspace='default' "
                           "order by content_vector <=> %s::vector limit %s", (self._vec(vector), k))
         return [{"id": r[0], "text": r[1], "file_path": r[2]} for r in rows]
+
+    def title_of(self, file_name: str) -> str:
+        """The first words of a graph document (used to name a document that has no corpus source row)."""
+        rows = self._rows("select content from lightrag_vdb_chunks_baai_bge_m3_1024d where workspace='default' and file_path = %s order by chunk_order_index limit 1",
+                          (file_name,))
+        return _clip(rows[0][0], 90) if rows else ""
 
     def chunks_by_id(self, ids: Sequence[str]) -> dict[str, dict]:
         if not ids:
