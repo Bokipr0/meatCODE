@@ -17,7 +17,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from benchmark import answer_store, lanes, run_pilot
-from benchmark.smoke import DEFAULT_CELLS
+from benchmark.smoke import DEFAULT_CELLS as RUN1_CELLS
+
+DEFAULT_CELLS = RUN1_CELLS + ",gemini-4-carbon:high"        # D60: a 13-cell grid (run 1's 12 plus the cut Carbon high cell): these tests cover its per-question lanes
 
 CELLS = run_pilot.parse_cells(DEFAULT_CELLS)
 Q = [{"id": "q%d" % i, "text": "t"} for i in range(1, 4)]
