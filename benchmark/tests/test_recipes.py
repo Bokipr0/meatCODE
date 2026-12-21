@@ -987,7 +987,8 @@ class CitationsPerRetrievedTests(unittest.TestCase):
 
 class AuditBoundaryTests(unittest.TestCase):
     """Scoring-code audit, 21 Dec 2026 (Lior: "debug for boundary cases, especially in the MeatCODE model lanes"). Each test is one boundary found on the
-    stored answers or by a scratch probe; every one failed on the code before the audit."""
+    stored answers or by a scratch probe. Run against the pre-audit recipes.py and score_run.py (from GitHub, in a scratch copy) 12 of the 14 tests of
+    this class failed; the other two (a year span is not a citation, sources with unique ids stay as they are) pin behaviour that must not move."""
 
     # ---- ST-B2 gate and the sentence count: a bold heading is not the first section, and "et al." is not the end of a sentence
     OPUS_LIKE = ("We read this as: what does SAFE find that HS-SPME does not?\n\n**Short answer**\n\n"
