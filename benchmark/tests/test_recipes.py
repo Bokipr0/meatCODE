@@ -932,8 +932,18 @@ class CitationsPerRetrievedTests(unittest.TestCase):
         sources = (R.SourceView("https://example.org/a", "", "a"),)
         self.assertEqual(R.citation_counts(inputs(answer="See [a](https://example.org/a).", sources=sources)), [1])
 
-    def test_two_sources_with_the_same_id_never_share_one_citation(self):
-        self.assertEqual(R.citation_counts(inputs(answer="A [1].", sources=self.srcs("1", "1"))), [1, 0])
+    def test_two_sources_with_the_same_id_are_one_source_and_one_citation_is_never_counted_twice(self):
+        """Audit 21 Dec 2026 (before: [1, 0], a second row of the same document could never be cited and cost the cell a share of QN-S4)."""
+        self.assertEqual(R.citation_counts(inputs(answer="A [1].", sources=self.srcs("1", "1"))), [1])
+        res = R.code_citations_per_retrieved(inputs(answer="A [1].", sources=self.srcs("1", "1", "2")))
+        self.assertEqual(res.score, 50.0)                       # 2 distinct sources retrieved, 1 cited
+        self.assertEqual(res.units, 2)
+
+    def test_the_arithmetic_of_unique_sources_is_what_it_was(self):
+        """The D80 numbers for an answer whose source ids are already unique do not move with the audit's de-duplication."""
+        res = R.code_citations_per_retrieved(inputs(answer="A [1]. B [3].", sources=self.srcs("1", "2", "3", "4")))
+        self.assertEqual((res.score, res.units), (50.0, 4))
+        self.assertIn("1: 1, 2: 0, 3: 1, 4: 0", res.note)
 
     def test_nothing_retrieved_is_not_applicable_never_zero_and_never_a_judge_call(self):
         judge = StubJudge({})

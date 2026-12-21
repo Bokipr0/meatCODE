@@ -46,7 +46,7 @@ PASSFAIL_PARAMS = tuple(sorted(p for p, r in recipes.RECIPES.items() if r.shape 
 MAX_WORKERS = 32                                         # D57 (Lior): the judge stage runs 32 answers at once (the maximum was 16)
 FALLBACK_WORKERS = 16                                    # D57: ... and drops to this for the rest of the stage at the first HTTP 429 from the judge host
 DEFAULT_MAX_COST = 18.0                                  # USD; D51: three passes on 195 answers (180 since D60) is about 13.3 USD (12.3) at the measured figures, so this is a stop for a runaway
-CLASS_TYPES = {"answerable": "AP", "trap": "TRAP", "practical": "PRAC", "mechanism": "MECH"}
+CLASS_TYPES = {"answerable": "AP", "trap": "TRAP"}       # sheet_sync.CLASS_TYPES must stay equal (a test checks); any other class needs a `types` list
 
 
 # ------------------------------------------------------------------------------------------------------------------------ inputs
