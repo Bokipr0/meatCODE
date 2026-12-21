@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing column test · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab counts test · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · NEW (D62): the sheet shows what the judge read and decided (43 tests)
+# Last updated: 2026-12-21 14:02 UTC · Claude (Sonnet 5.5, advisory 2) · D69: dry-pilot question texts have at least three distinct longer words (the condenser filter needs three kept terms) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing column test · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab counts test · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · NEW (D62): the sheet shows what the judge read and decided (43 tests)
 """Run:  python3 -m unittest benchmark.tests.test_sheet_judge_view   (from the repo root). Synthetic text only; the fake Google, no network, no spend.
 
 D62 (Lior, 21 Dec): the live sheet shows the judge's side of every answer: the question type, the answer as the judge reads it (with its [n] markers), a
@@ -614,7 +614,7 @@ class SmokeAndPilotWiring(ts.Base):
     def test_the_dry_pilot_with_the_sheet_on_fills_the_question_type_and_sorts_the_tab(self):
         srv = self.server()
         q = self.d / "q.jsonl"
-        q.write_text(json.dumps({"id": "qb", "text": "Second question?", "class": "trap"}) + "\n" + json.dumps({"id": "qa", "text": "First question?", "types": ["MECH", "NU"]}) + "\n",
+        q.write_text(json.dumps({"id": "qb", "text": "Second synthetic question about heat and salt?", "class": "trap"}) + "\n" + json.dumps({"id": "qa", "text": "First synthetic question about meat flavour and fat?", "types": ["MECH", "NU"]}) + "\n",
                      encoding="utf-8")
         env = dict(self.env(srv), BENCHMARK_SHEET_INTERVAL="0.05")
         from benchmark import run_pilot
