@@ -51,8 +51,10 @@ from .oracle_adapter import OracleCell
 from .redact import redact          # a vendor's error message may echo (part of) a key: nothing key-like is printed or written (moved to redact.py, D44)
 
 PASS, WARN, FAIL = "pass", "warn", "FAIL"
-FAMILIES = ("anthropic", "openai", "google", "oracle", "deepinfra")     # deepinfra = the calibration cell (D82), not in the default cells
-STAGES = FAMILIES + ("judge",)
+FAMILIES = ("anthropic", "openai", "google", "oracle")          # the families of the run 1 cells: what the default smoke test covers
+CALIBRATION_FAMILY = "deepinfra"                                # D82: the calibration cell is NOT in run 1, so it is not in the default cells; `--cells ...` with it, or `--only deepinfra`, tests it
+ALL_FAMILIES = FAMILIES + (CALIBRATION_FAMILY,)
+STAGES = ALL_FAMILIES + ("judge",)
 DEFAULT_CELLS = run_pilot.RUN1_CELLS         # D60 + smoke test 3 (21 Dec): the smoke test covers the cells of run 1 (12; Gemini Carbon high is cut and stays runnable with --cells)
 MEATCODE_CELLS = "oracle:classic-full,oracle:classic-partial,oracle:graph"
 
@@ -581,7 +583,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     except (ValueError, OSError, KeyError) as exc:
         sys.stderr.write("STOPPED: %s\n" % exc)
         return 2
-    qid, families = str(question["id"]), [f for f in FAMILIES if f in only and any(family_of(c) == f for _, c in pairs)]
+    qid, families = str(question["id"]), [f for f in ALL_FAMILIES if f in only and any(family_of(c) == f for _, c in pairs)]
     chosen = [c for _, c in pairs if family_of(c) in families]
     qtype = args.qtype or ("TRAP" if str(question.get("class", "")).lower() == "trap" else "AP")
     out_dir = (Path(args.out) if args.out else run_pilot.REPO / "data" / "benchmark" / "runs" / args.run_id).resolve()

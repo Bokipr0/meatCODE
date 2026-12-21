@@ -413,7 +413,9 @@ class SmokeTests(Base):
     def test_the_family_is_its_own_and_not_in_the_default_cells(self):
         (c,) = parse_cells("deepseek-v4.1-flash-1214:high")
         self.assertEqual(smoke.family_of(c), "deepinfra")
-        self.assertIn("deepinfra", smoke.FAMILIES)
+        self.assertIn("deepinfra", smoke.ALL_FAMILIES)
+        self.assertIn("deepinfra", smoke.STAGES)
+        self.assertNotIn("deepinfra", smoke.FAMILIES)                  # the default smoke test covers the run 1 families only
         self.assertNotIn("deepseek", smoke.DEFAULT_CELLS)
 
     def test_a_good_calibration_answer_passes_its_own_checks_and_has_no_source_checks(self):
