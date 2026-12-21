@@ -1061,7 +1061,7 @@ class AuditBoundaryTests(unittest.TestCase):
 
     def test_the_shared_run_is_the_same_and_repetitive_text_is_fast(self):
         import time
-        self.assertEqual(R.longest_shared_run("x the quick brown fox jumps over the lazy dog y", "a the quick brown fox jumps over the lazy dog b"), 8)
+        self.assertEqual(R.longest_shared_run("x the quick brown fox jumps over the lazy dog y", "a the quick brown fox jumps over the lazy dog b"), 9)
         self.assertEqual(R.longest_shared_run("alpha beta", "gamma"), 0)
         self.assertEqual(R.longest_shared_run("", "gamma"), 0)
         rep = "the same word again " * 400                                                       # 1,600 words, every start looks alike

@@ -57,6 +57,45 @@ class InputTests(Case):
         self.assertEqual(got, {"a": ("AP", None), "b": ("TRAP", None), "c": ("MECH", "GAP"), "d": ("AP", None), "e": ("PRAC", None)})
         self.assertEqual(score_run.load_types({"a": {"class": "trap"}})["a"], ("TRAP", None))
 
+    def test_an_unknown_class_or_type_tag_stops_the_run_instead_of_becoming_ap(self):
+        """Audit 21 Dec 2026: a class without a type ("practical") used to become AP silently, so QL-S5 and ST-B7 were never asked."""
+        with self.assertRaises(ValueError) as cm:
+            score_run.load_types({"smk-17": {"class": "practical"}})
+        self.assertIn("smk-17", str(cm.exception))
+        self.assertIn("types", str(cm.exception))
+        self.assertEqual(score_run.load_types({"smk-17": {"class": "practical", "types": ["PRAC"]}})["smk-17"], ("PRAC", None))
+        with self.assertRaises(ValueError):
+            score_run.load_types({"q": {"class": "answerable", "types": ["PRACT"]}})                    # a typo in a type tag
+        with self.assertRaises(ValueError):
+            score_run.load_types({"q": {"class": "answerable", "types": ["AP", "NOPE"]}})
+        f = self.d / "t.json"
+        f.write_text(json.dumps({"q": ["MECH", "BAD"]}), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            score_run.load_types({"q": {"class": "answerable"}}, f)                                      # the override file is checked too
+        self.assertEqual(score_run.load_types({"q": {"types": ["ECO", None]}})["q"], ("ECO", None))      # a None second tag is fine
+
+    def test_the_official_run_one_questions_all_have_a_type(self):
+        official = Path(__file__).resolve().parents[1] / "private" / "questions" / "oracle_run1_questions_DRAFT.jsonl"
+        if not official.is_file():
+            self.skipTest("the private questions file is not on this machine")
+        rows = {str(r["id"]): r for r in (json.loads(l) for l in official.read_text(encoding="utf-8").splitlines() if l.strip())}
+        self.assertEqual(set(score_run.load_types(rows)), set(rows))                                      # raises if one question has no usable type
+
+    def test_the_sources_of_a_record_either_fit_their_ids_or_the_run_says_so(self):
+        ok = {"sources": [{}, {}], "settings": {"source_ids_in_order": [101, 205]}}
+        self.assertEqual(score_run.source_id_problem(ok), "")
+        self.assertEqual(score_run.source_id_problem({"sources": [{}, {}], "settings": {}}), "")           # a model cell has no id list: positions are right
+        self.assertEqual(score_run.source_id_problem({"sources": [], "settings": {"source_ids_in_order": []}}), "")
+        self.assertEqual(score_run.source_id_problem({}), "")
+        self.assertIn("1 ids for 2 sources", score_run.source_id_problem({"sources": [{}, {}], "settings": {"source_ids_in_order": [101]}}))
+        self.assertIn("no id", score_run.source_id_problem({"sources": [{}, {}], "settings": {"source_ids_in_order": [101, None]}}))
+        self.assertIn("no id", score_run.source_id_problem({"sources": [{}, {}], "settings": {"source_ids_in_order": [101, " "]}}))
+        self.assertIn("not a list", score_run.source_id_problem({"sources": [{}], "settings": {"source_ids_in_order": "101"}}))
+
+    def test_the_code_hash_list_still_holds_the_two_files_the_audit_changed(self):
+        for name in ("recipes.py", "score_run.py", "cite_view.py", "scoring.py", "judge.py"):
+            self.assertIn(name, score_run.CODE_FILES)
+
     def test_a_meatcode_answer_keeps_its_own_source_ids_and_a_model_answer_is_numbered_from_one(self):
         rows = [{"url": "u1", "title": "t1"}, {"url": "u2", "title": "t2"}]
         oracle = score_run.source_views({"sources": rows, "settings": {"source_ids_in_order": [101, 205]}})
