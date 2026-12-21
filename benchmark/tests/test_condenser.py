@@ -396,6 +396,21 @@ class AdapterTests(CondenserCase):
         for term in TERMS:
             self.assertNotIn(term, json.dumps(s))
 
+    def test_a_frozen_run_sends_the_frozen_terms_marks_the_record_and_never_touches_the_model(self):               # D69b
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        src = tmp / "draft"
+        src.mkdir()
+        (src / "q1.json").write_text(json.dumps({"question_sha256": cd.sha256_text(QUESTION), "model": "claude-haiku-5-5", "prompt_sha256": "ab" * 32, "terms": DRAFT_RAW}), encoding="utf-8")
+        cd.freeze(src, [{"id": "q1", "text": QUESTION}], tmp / "run", label="draft 3")
+        server = self.serve()
+        rec = self.ask(self.adapter(server, condenser=cd.Condenser(ExplodingClient(), tmp / "run")))
+        (post,) = [p for p in server.requests if p["method"] == "POST"]
+        self.assertEqual(post["body"]["benchmark"]["retrieval_terms"], DRAFT_KEPT)
+        self.assertEqual((rec.status, rec.errors, rec.retrieval_terms), ("ok", [], DRAFT_KEPT))
+        self.assertEqual((rec.settings["condenser_frozen_from"], rec.settings["condenser_cost_usd_shared"], rec.settings["retrieval_terms_echo_ok"]), ("draft 3", 0.0, True))
+        self.assertEqual(rec.settings["retrieval_terms_dropped_words_n"], 3)
+
     def test_both_classic_cells_and_all_repetitions_share_one_condenser_call_and_the_graph_cell_gets_none(self):
         server = self.serve()
         c = self.condenser(TERMS)
@@ -497,6 +512,7 @@ class ExplodingClient:
 DRAFT_RAW = ["zorbylene-7", "thiol release", "ribose", "cysteine", "synthetic flavour evaporation", "heated", "off-notes"]      # two words (flavour, evaporation) and a term (off-notes) are not in QUESTION
 HISTORY = {"gate": 0.4, "steps": [{"step": "draft 1, synonyms allowed", "rows": {"q1": [1, 2], "q2": [0, 0]}}, {"step": "option b", "rows": {"q1": [6, 6], "q2": [1, 0]}}]}
 QUESTION2 = "Does zorbylene-7 change thiol release in ribose cysteine model systems that are heated?"
+DRAFT_KEPT = ["zorbylene-7", "thiol release", "ribose", "cysteine", "synthetic", "heated"]      # DRAFT_RAW through the filter: flavour, evaporation and off-notes are not words of QUESTION
 
 
 class FreezeTests(unittest.TestCase):
@@ -523,9 +539,8 @@ class FreezeTests(unittest.TestCase):
         self.assertEqual(self.files(), ["_frozen.json", "q1.json", "q2.json"])
         d = json.loads((self.run / "condenser" / "q1.json").read_text(encoding="utf-8"))
         self.assertEqual(d["terms_raw"], DRAFT_RAW)                                  # the draft's own list, kept
-        self.assertEqual(d["terms"], ["zorbylene-7", "thiol release", "ribose", "cysteine", "heated"])
-        self.assertEqual(d["dropped_words"], ["flavour", "evaporation", "off-notes"] if "off-notes" in d["dropped_words"] else d["dropped_words"])
-        self.assertIn("synthetic", d["terms"][0] + " synthetic")                      # (the word 'synthetic' IS in the question; 'flavour' and 'evaporation' are not)
+        self.assertEqual(d["terms"], DRAFT_KEPT)
+        self.assertEqual((d["dropped_words"], d["dropped_terms"]), (["flavour", "evaporation", "off-notes"], ["off-notes"]))
         self.assertEqual((d["frozen"], d["frozen_from"], d["cost_usd"], d["attempts"], d["usage"]), (True, "draft 3", 0.0, 0, {}))
         self.assertIsNone(d["prompt_sha256"])                                        # the current prompt hash is NOT claimed
         self.assertEqual((d["source_prompt_sha256"], d["filter_sha256"]), ("ab" * 32, cd.filter_sha256()))
@@ -551,7 +566,7 @@ class FreezeTests(unittest.TestCase):
         self.freeze()
         c = cd.Condenser(ExplodingClient(), self.run)
         got = c.terms_for("q1", QUESTION)
-        self.assertEqual((got.terms, got.from_cache, got.cost_usd, got.frozen_from), (("zorbylene-7", "thiol release", "ribose", "cysteine", "heated"), True, 0.0, "draft 3"))
+        self.assertEqual((got.terms, got.from_cache, got.cost_usd, got.frozen_from), (tuple(DRAFT_KEPT), True, 0.0, "draft 3"))
         rec = got.record_fields()
         self.assertEqual((rec["condenser_frozen_from"], rec["condenser_prompt_sha256"], rec["condenser_model"], rec["condenser_cost_usd_shared"]), ("draft 3", "ab" * 32, "claude-haiku-5-5", 0.0))
         self.assertEqual(rec["retrieval_terms_dropped_words_n"], len(got.dropped_words))
@@ -637,7 +652,7 @@ class FreezeTests(unittest.TestCase):
         first = (self.run / "condenser" / "q1.json").read_text()
         self.freeze()                                                                  # the same sources: fine
         self.assertEqual(json.loads((self.run / "condenser" / "q1.json").read_text())["terms"], json.loads(first)["terms"])
-        (self.src / "q1.json").write_text(json.dumps({"terms": DRAFT_RAW[:5]}))
+        (self.src / "q1.json").write_text(json.dumps({"prompt_sha256": "ab" * 32, "model": "claude-haiku-5-5", "terms": DRAFT_RAW[:5]}))
         with self.assertRaises(cd.CondenserError) as ctx2:
             self.freeze()
         self.assertIn("already frozen", str(ctx2.exception))
@@ -743,21 +758,6 @@ class FreezeTests(unittest.TestCase):
         (self.run / "condenser" / cd.FROZEN_MANIFEST).write_text("not json")
         with self.assertRaises(run_pilot.VendorError):
             run_pilot.build_condenser(cells, self.run, True)
-
-    def test_the_adapter_sends_the_frozen_terms_and_marks_the_settings(self):
-        self.freeze()
-        c = cd.Condenser(ExplodingClient(), self.run)
-        server = FakeOracleServer()
-        server.__enter__()
-        self.addCleanup(lambda: server.__exit__(None, None, None))
-        cell = OracleCell("classic-full", "high")
-        raw = self.tmp / "raw"
-        adapter = OracleAdapter(OracleClient(server.url, server.token), cell, raw, condenser=c)
-        rec = adapter.answer(QUESTION, question_id="q1")
-        self.assertEqual(rec.status, "ok", rec.errors)
-        self.assertEqual(rec.settings["condenser_frozen_from"], "draft 3")
-        self.assertEqual(rec.retrieval_terms, ["zorbylene-7", "thiol release", "ribose", "cysteine", "heated"])
-        self.assertEqual(rec.settings["condenser_cost_usd_shared"], 0.0)
 
 
 class MakeCommandTests(unittest.TestCase):
