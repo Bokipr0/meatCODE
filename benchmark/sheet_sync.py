@@ -72,7 +72,9 @@ FATAL = {"config", "bad_key", "forbidden", "not_found"}          # retrying cann
 
 ANSWER_HEADER = ["delivered (UTC)", "lane", "cell", "question id", "rep", "status", "question", "answer", "model's note", "sources",
                  "source list (* = cited)", "search queries", "searches logged / billed", "seconds", "cost USD", "tokens in", "tokens out",
-                 "flags", "trace id"]
+                 "flags", "trace id",
+                 # D59: appended at the RIGHT end, so a tab written before keeps its columns where they were (ensure_tab adds the new header cells)
+                 "thinking tokens", "cached tokens read", "tool version", "citations", "prompt hash (first 12)"]
 LANE_HEADER = ["lane", "planned", "answered", "failed", "left", "avg seconds", "cost USD", "last answer (UTC)", "state"]
 SCORE_HEADER = ["cell", "question id", "rep", "parameter", "score", "verdict", "why there is no score", "judge's note", "trace id"]
 JUDGE_COMPARISON_HEADER = ["measure", "judge A", "judge B"]      # D53: the Flash-versus-Pro table of smoke test 2 (numbers only), a display copy
@@ -304,6 +306,7 @@ class SheetClient:
     def ensure_tab(self, title: str, header: list[str]) -> bool:
         """Create the tab with a bold, frozen header row if it does not exist. True if it was created."""
         if title in self.tabs():
+            self.widen_header(title, header)
             return False
         reply = self._call("POST", self._base + ":batchUpdate", {"requests": [
             {"addSheet": {"properties": {"title": title, "gridProperties": {"frozenRowCount": 1}}}}]})
@@ -315,6 +318,16 @@ class SheetClient:
                             "fields": "userEnteredFormat.wrapStrategy"}}]})
         self.write(title, [header])
         return True
+
+    def widen_header(self, title: str, header: list[str]) -> bool:
+        """D59: a tab made before columns were appended at the right end has a shorter header. When its header cells are exactly the first ones of the new
+        header, write the whole new header row (the rows below are never touched); a tab whose header differs in any other way is left as it is."""
+        reply = self._call("GET", self._base + "/values/%s" % quote(a1(title, "A1:AZ1"), safe=""))
+        have = (reply.get("values") or [[]])[0]
+        if have and len(have) < len(header) and list(have) == list(header[:len(have)]):
+            self.write(title, [header])
+            return True
+        return False
 
     def write(self, tab: str, rows: list[list[Any]], cell: str = "A1") -> None:
         self._call("POST", self._base + "/values:batchUpdate",
@@ -355,6 +368,10 @@ def answer_row(rec: dict[str, Any], *, lane: str = "", question: str = "", at: s
            "%s / %s" % (rec.get("search_count_logged", 0), "?" if billed is None else billed),
            round(float(rec.get("latency_s") or 0.0), 1), round(float(cost.get("total") or 0.0), 4),
            int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0), "; ".join(flags), rec.get("trace_id", "")]
+    extras = answer_record.usage_extras(usage)         # D59: what the vendor reported besides input and output; blank where it reported nothing
+    row += [extras.get("reasoning", ""), extras.get("cache_read_input", ""), rec.get("tool_version") or "",
+            rec.get("citation_count", len(rec.get("citations") or [])) if rec.get("schema_version", 2) >= 3 else len(rec.get("citations") or []),
+            (rec.get("prompt_sha256") or "")[:12]]
     return [_cell(v) for v in row]
 
 
@@ -465,8 +482,10 @@ class LaneBoard:
             tot["cost"] += d["cost"]
             tot["last"] = max(tot["last"], d["last"])
         n = tot["ok"] + tot["failed"]
+        states = {d["state"] for d in self.lanes.values()}
+        total_state = "" if not states else "done" if states == {"done"} else "running" if "running" in states else "waiting" if states == {"waiting"} else "stopped or mixed"
         out.append(["total", tot["planned"], tot["ok"], tot["failed"], max(0, tot["planned"] - n), round(tot["secs"] / n, 1) if n else "",
-                    round(tot["cost"], 4), tot["last"], ""])
+                    round(tot["cost"], 4), tot["last"], total_state])
         out.append([])
         out.append(["run", self.run_id, "mode", self.mode, "updated (UTC)", now])
         return [[_cell(v) for v in r] for r in out]
