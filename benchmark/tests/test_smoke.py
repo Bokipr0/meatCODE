@@ -240,7 +240,7 @@ class StoreStageTests(Case):
         self.assertEqual(sorted(st["data"]["by_lane"]), want)
         self.assertTrue((out / "answers.sqlite").is_file())
         t = report["projection"]["time"]
-        self.assertEqual((len(t["lanes"]), t["limit_min"]), (6 + 5, 120))      # D57: Carbon high is one lane per question (the plan of the full run: 5 questions)
+        self.assertEqual((len(t["lanes"]), t["limit_min"]), (6 + 7, 120))      # D57: Carbon high is one lane per question (D90: the plan of the full run has 7 questions)
         self.assertIn("Answers stage projected from this one question", stdout)
 
     def test_together_mode_asks_every_cell_in_one_call_with_all_lanes(self):
@@ -339,7 +339,7 @@ class MainTests(Case):
         self.assertEqual({c["family"] for c in report["cells"]}, set(smoke.FAMILIES))
         self.assertEqual(set(report["stages"]), {"judge", "recipes", "store"})        # the store stage is the answer module checked (D44)
         self.assertEqual(report["stages"]["recipes"]["data"]["cell_scored"].split(":")[0], "models")
-        self.assertEqual(report["projection"]["full_run_answers"], 180)
+        self.assertEqual(report["projection"]["full_run_answers"], 252)                 # D90: 12 cells x 7 questions x 3 repetitions
         jp = report["projection"]["judge"]                                           # the judge cost of the full run, from the one scored answer
         self.assertGreater(jp["judge_calls_one_answer"], 15)
         self.assertEqual(jp["answers"], 180)

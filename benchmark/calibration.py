@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 21:43 UTC · Claude (Sonnet 5.5, advisory 2) · NO_SOURCES_NOTE (the calibration cell has no sources: QN-S3 reads 0, QN-S4 N/A), advisory 21 Dec · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D82): calibration cells: the one place that says which cells are shown beside the ranked cells and never ranked, and the gap table
+# Last updated: 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · RUN_NOTE carries no count (run 1 went from 5 to 7 questions) · earlier 2026-12-21 21:43 UTC · Claude (Sonnet 5.5, advisory 2) · NO_SOURCES_NOTE (the calibration cell has no sources: QN-S3 reads 0, QN-S4 N/A), advisory 21 Dec · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D82): calibration cells: the one place that says which cells are shown beside the ranked cells and never ranked, and the gap table
 """D82 (Lior, 21 Dec 2026): a CALIBRATION CELL answers like any other cell (same shared prompt, record and trace) but is shown BESIDE the ranked cells and is never ranked.
 The first one is the judge model itself (DeepSeek V4.1 Flash 1214 through DeepInfra, reasoning on, no search): the judge also answers, and the same judge scores its answers,
 so its scores include self-judging. It is not in the win views, the intervals compared against the leader, the Test 1 / Test 2 tables or the rank changes; the report gives it its own section with
@@ -21,7 +21,7 @@ from . import answer_record
 CALIBRATION_NOTE = "the judge also answered as a calibration cell; its own scores include self-judging"
 NO_SOURCES_NOTE = ("this cell does not search and has no sources, so QN-S3 reads 0 on answerable questions and QN-S4 is N/A: "
                    "read those two parameters, and the index that contains them, with that in mind")
-RUN_NOTE = "run 1 stays 12 cells / 180 answers; the calibration cell is reported separately and is never ranked"
+RUN_NOTE = "run 1 keeps its own cells, questions and answer count; the calibration cell is reported separately and is never ranked"
 POOL_PARAMETERS = ("QN-S1", "QN-B5")                     # these two read a pool of key points built from the answers of ONE run: not like for like across two runs
 LABEL_SUFFIX = " [calibration]"
 

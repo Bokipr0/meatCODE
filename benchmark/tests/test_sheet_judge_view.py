@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory) · D82: tests for the cells-tab calibration and frozen-from columns · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory) · D81: the references tab goes to the scores sheet · earlier 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: the no-recipe word is tested with a patched list; QN-S4 now has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: tests of the parameters and by-cell tabs, tab-count expectations · earlier 2026-12-21 14:02 UTC · Claude (Sonnet 5.5, advisory 2) · D69: dry-pilot question texts have at least three distinct longer words (the condenser filter needs three kept terms) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing column test · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab counts test · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · NEW (D62): the sheet shows what the judge read and decided (43 tests)
+# Last updated: 2026-12-21 22:41 UTC · Claude (Sonnet 5.5, advisory) · D91: tests for the models tab (ModelsTab) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory) · D82: tests for the cells-tab calibration and frozen-from columns · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory) · D81: the references tab goes to the scores sheet · earlier 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: the no-recipe word is tested with a patched list; QN-S4 now has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: tests of the parameters and by-cell tabs, tab-count expectations · earlier 2026-12-21 14:02 UTC · Claude (Sonnet 5.5, advisory 2) · D69: dry-pilot question texts have at least three distinct longer words (the condenser filter needs three kept terms) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing column test · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab counts test · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · NEW (D62): the sheet shows what the judge read and decided (43 tests)
 """Run:  python3 -m unittest benchmark.tests.test_sheet_judge_view   (from the repo root). Synthetic text only; the fake Google, no network, no spend.
 
 D62 (Lior, 21 Dec): the live sheet shows the judge's side of every answer: the question type, the answer as the judge reads it (with its [n] markers), a
@@ -572,8 +572,8 @@ class JudgeTabs(ts.Base):
         self.freeze_references(self.d / "refs")
         c = self.client(srv)
         done = sheet_sync.sync_scores(c, run)
-        self.assertEqual(sorted(done["judge_tabs"]), ["by-cell", "cells", "judge-setup", "parameters", "references"])
-        self.assertEqual(sorted(srv.tabs), ["r1-by-cell", "r1-cells", "r1-judge-setup", "r1-parameters", "r1-references", "r1-scores"])
+        self.assertEqual(sorted(done["judge_tabs"]), ["by-cell", "cells", "judge-setup", "models", "parameters", "references"])
+        self.assertEqual(sorted(srv.tabs), ["r1-by-cell", "r1-cells", "r1-judge-setup", "r1-models", "r1-parameters", "r1-references", "r1-scores"])
         tab = srv.tabs["r1-references"]
         self.assertEqual(tab[0], sheet_sync.REFERENCE_HEADER)
         self.assertEqual(tab[-1], ["note", sheet_sync.REFERENCE_NOTE])
@@ -596,7 +596,7 @@ class JudgeTabs(ts.Base):
         srv = self.server()
         run = self.scored_run(with_refs=False)
         done = sheet_sync.sync_judge_tabs(self.client(srv), run, run / "scoring", "r1")
-        self.assertEqual(sorted(done), ["by-cell", "cells", "judge-setup", "parameters"])
+        self.assertEqual(sorted(done), ["by-cell", "cells", "judge-setup", "models", "parameters"])
         self.assertNotIn("r1-references", srv.tabs)
 
     @mock.patch.object(sheet_sync, "NO_RECIPE_YET", ("QN-S4",))      # D80: QN-S4 has a recipe now; the word for a parameter without one is still tested
@@ -789,6 +789,121 @@ class SmokeAndPilotWiring(ts.Base):
         with mock.patch.object(run_pilot, "_SHEET_SLEEP", lambda s: None), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             smoke.main(["--out", str(out2), "--run-id", "bm-smoke-cls2", "--questions", str(plain), "--question-id", "inv-y", "--only", "anthropic", "--sheet", "off"])
         self.assertEqual(sorted(json.loads((out2 / "question.jsonl").read_text().splitlines()[0])), ["id", "text"])                # nothing added when there is nothing to copy
+
+
+class ModelsTab(unittest.TestCase):
+    """D91 (Lior, 21 Dec: a total averaged score for the models, a separate table): one row per MODEL, its levels averaged."""
+    S, O, G, CAL = "models:anthropic:sonnet-5-5", "models:anthropic:opus-5-5", "meatcode:meatcode:graph", "calibration:deepinfra:deepseek-v4.1-flash-1214"
+
+    @staticmethod
+    def cell(t1, t2, graded=None, nopf=None, **extra):
+        d = {"test1": {"index": t1}, "test2": {"index": t2},
+             "views": {"graded": {"test2": {"index": graded if graded is not None else t2}}, "without_pass_fail": {"test2": {"index": nopf if nopf is not None else t2}}}}
+        d.update(extra)
+        return d
+
+    @staticmethod
+    def ans(cell, n=1, secs=10.0, cost=0.5):
+        return [{"cell_id": cell, "trace_id": "%s-%d" % (cell, i), "latency_s": secs, "cost_usd": {"total": cost}, "status": "ok"} for i in range(n)]
+
+    def rows(self, cells, answers=None, scores=None):
+        by = {r[0]: dict(zip(sheet_sync.MODELS_HEADER, r)) for r in sheet_sync.model_rows(answers or [], scores or [], {"summary": {"cells": cells}})}
+        return by
+
+    def test_a_models_levels_are_averaged_and_the_total_is_the_mean_of_the_four_views(self):
+        by = self.rows({self.S + ":low": self.cell(60, 50, 40, 30), self.S + ":high": self.cell(80, 70, 60, 50)})
+        r = by[self.S]
+        self.assertEqual((r["Test 1 index"], r["Test 2 index"], r["graded view (Test 2)"], r["without pass/fail (Test 2)"]), (70, 60, 50, 40))
+        self.assertEqual(r["total averaged score"], 55)
+        self.assertEqual((r["levels (cells)"], r["best level (Test 2)"], r["rank (total averaged score)"], r["note"]), ("low, high", "high", 1, ""))
+
+    def test_every_cell_counts_once_whatever_its_number_of_answers(self):
+        cells = {self.S + ":low": self.cell(10, 10), self.S + ":high": self.cell(30, 30)}
+        answers = self.ans(self.S + ":low", 1) + self.ans(self.S + ":high", 9)
+        self.assertEqual(self.rows(cells, answers)[self.S]["Test 2 index"], 20)                 # not the answer-weighted 28
+
+    def test_models_are_ranked_by_the_total_with_ties_sharing_a_rank_and_sorted_by_it(self):
+        cells = {self.S + ":high": self.cell(50, 50), self.O + ":high": self.cell(80, 80), self.G + ":high": self.cell(50, 50)}
+        rows = sheet_sync.model_rows([], [], {"summary": {"cells": cells}})
+        by = {r[0]: dict(zip(sheet_sync.MODELS_HEADER, r)) for r in rows}
+        self.assertEqual([r[0] for r in rows][0], self.O)                                          # best first
+        self.assertEqual((by[self.O]["rank (total averaged score)"], by[self.S]["rank (total averaged score)"], by[self.G]["rank (total averaged score)"]), (1, 2, 2))
+
+    def test_a_rank_after_a_tie_skips_the_shared_places(self):
+        cells = {self.S + ":high": self.cell(50, 50), self.O + ":high": self.cell(50, 50), self.G + ":high": self.cell(10, 10)}
+        by = self.rows(cells)
+        self.assertEqual(sorted(r["rank (total averaged score)"] for r in by.values()), [1, 1, 3])
+
+    def test_the_calibration_model_is_shown_last_and_never_ranked(self):
+        cells = {self.S + ":high": self.cell(10, 10), self.CAL + ":high": self.cell(99, 99)}
+        rows = sheet_sync.model_rows(self.ans(self.CAL + ":high", 1), [], {"summary": {"cells": cells}})
+        by = {r[0]: dict(zip(sheet_sync.MODELS_HEADER, r)) for r in rows}
+        self.assertEqual(rows[-1][0], self.CAL)
+        self.assertEqual((by[self.CAL]["rank (total averaged score)"], by[self.CAL]["note"]), ("not ranked", "calibration: not ranked"))
+        self.assertEqual(by[self.S]["rank (total averaged score)"], 1)                             # the higher calibration score takes no place from the ranked model
+        flagged = self.rows({self.S + ":high": self.cell(10, 10, calibration=True)})
+        self.assertEqual(flagged[self.S]["rank (total averaged score)"], "not ranked")             # results.json's own flag says it too
+
+    def test_a_calibration_cell_is_known_by_its_id_alone_and_comes_before_a_model_with_no_index(self):
+        cells = {self.S + ":high": self.cell(None, None), self.CAL + ":high": self.cell(70, 70), self.O + ":high": self.cell(40, 40)}
+        rows = sheet_sync.model_rows([], [], {"summary": {"cells": cells}})                      # no answers and no flag: only the id says calibration
+        self.assertEqual([r[0] for r in rows], [self.O, self.CAL, self.S])
+        self.assertEqual(dict(zip(sheet_sync.MODELS_HEADER, rows[1]))["rank (total averaged score)"], "not ranked")
+
+    def test_equal_levels_name_the_lower_one_as_the_best(self):
+        by = self.rows({self.S + ":low": self.cell(50, 50), self.S + ":high": self.cell(50, 50)})
+        self.assertEqual(by[self.S]["best level (Test 2)"], "low")
+
+    def test_a_cell_without_an_index_is_left_out_of_the_mean_and_the_note_says_so(self):
+        cells = {self.S + ":low": self.cell(None, None), self.S + ":high": self.cell(80, 80)}
+        r = self.rows(cells)[self.S]
+        self.assertEqual((r["Test 2 index"], r["total averaged score"]), (80, 80))
+        self.assertIn("no index", r["note"])
+        self.assertEqual(r["levels (cells)"], "low, high")
+
+    def test_a_model_with_no_index_at_all_comes_last_without_a_rank_and_no_scores_means_no_table(self):
+        cells = {self.S + ":high": self.cell(None, None), self.O + ":high": self.cell(40, 40)}
+        rows = sheet_sync.model_rows([], [], {"summary": {"cells": cells}})
+        self.assertEqual([r[0] for r in rows], [self.O, self.S])
+        self.assertEqual(dict(zip(sheet_sync.MODELS_HEADER, rows[1]))["rank (total averaged score)"], "")
+        self.assertEqual(sheet_sync.model_rows([], [], {"summary": {"cells": {self.S + ":high": self.cell(None, None)}}}), [])
+        self.assertEqual(sheet_sync.model_rows([], [], None), [])
+        self.assertEqual(sheet_sync.model_rows([], [], {"summary": {}}), [])
+
+    def test_a_missing_view_makes_the_total_over_the_views_there_are(self):
+        c = self.cell(60, 40)
+        c["views"] = {}
+        r = self.rows({self.S + ":high": c})[self.S]
+        self.assertEqual((r["total averaged score"], r["graded view (Test 2)"]), (50, ""))
+        self.assertIn("2 of 4 views", r["note"])
+
+    def test_the_counts_cost_and_seconds_are_the_models_and_only_the_latest_score_lines_count(self):
+        cells = {self.S + ":low": self.cell(10, 10), self.S + ":high": self.cell(10, 10), self.O + ":high": self.cell(5, 5)}
+        answers = self.ans(self.S + ":low", 2, 10.0, 0.25) + self.ans(self.S + ":high", 1, 40.0, 1.0) + self.ans(self.O + ":high", 3, 5.0, 2.0)
+        scores = [{"trace_id": "t1", "cell": self.S + ":low"}, {"trace_id": "t1", "cell": self.S + ":low"}, {"trace_id": "t2", "cell": self.S + ":high"},
+                  {"trace_id": "t3", "cell": self.S + ":high", "error": "judge failed"}, {"trace_id": "t4", "cell": self.O + ":high"}]
+        by = self.rows(cells, answers, scores)
+        s_, o_ = by[self.S], by[self.O]
+        self.assertEqual((s_["answers"], s_["scored answers"], s_["cost USD"], s_["mean seconds"]), (3, 2, 1.5, 20.0))
+        self.assertEqual((o_["answers"], o_["scored answers"], o_["cost USD"], o_["mean seconds"]), (3, 1, 6.0, 5.0))
+
+    def test_a_cell_id_of_another_shape_is_its_own_model_and_the_level_is_the_last_part(self):
+        self.assertEqual(sheet_sync.model_of("models:anthropic:claude-sonnet-5-5:low"), ("models:anthropic:claude-sonnet-5-5", "low"))
+        self.assertEqual(sheet_sync.model_of("meatcode:meatcode:graph-curated:high"), ("meatcode:meatcode:graph-curated", "high"))
+        self.assertEqual(sheet_sync.model_of("odd-cell"), ("odd-cell", ""))
+        by = self.rows({"odd-cell": self.cell(30, 30)})
+        self.assertEqual((by["odd-cell"]["levels (cells)"], by["odd-cell"]["Test 2 index"]), ("-", 30))
+
+    def test_the_rows_hold_numbers_and_words_only_and_fit_the_header(self):
+        rows = sheet_sync.model_rows(self.ans(self.S + ":low", 1), [], {"summary": {"cells": {self.S + ":low": self.cell(61.234, 55.557)}}})
+        self.assertEqual(len(rows[0]), len(sheet_sync.MODELS_HEADER))
+        self.assertEqual((rows[0][4], rows[0][5]), (61.23, 55.56))                                  # rounded for reading
+        self.assertTrue(all(isinstance(v, (int, float, str)) for v in rows[0]))
+
+    def test_the_tab_goes_to_the_results_sheet_and_the_models_kind_is_named_once(self):
+        self.assertIn("models", sheet_sync.RESULTS_TABS)
+        judge, results = object(), object()
+        self.assertIs(sheet_sync.route("models", judge, results), results)
 
 
 if __name__ == "__main__":

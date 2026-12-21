@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D82): tests of benchmark/calibration.py and of scoring.summarise(calibration=...)
+# Last updated: 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · RUN_NOTE has no count · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D82): tests of benchmark/calibration.py and of scoring.summarise(calibration=...)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_calibration.py   (from anywhere)
 
 D82: a calibration cell is scored like any other cell but never ranked, and the gap table says how it differs, per parameter, from the ranked cells."""
@@ -54,7 +54,8 @@ class SetTests(unittest.TestCase):
 
     def test_the_notes_say_what_the_decision_says_and_the_label_marks_the_cell(self):
         self.assertIn("self-judging", calibration.CALIBRATION_NOTE)
-        self.assertIn("12 cells / 180 answers", calibration.RUN_NOTE)
+        self.assertIn("run 1 keeps its own cells, questions and answer count", calibration.RUN_NOTE)
+        self.assertNotRegex(calibration.RUN_NOTE.replace("run 1", "run"), r"\d")              # no count in it: the question count changed from 5 to 7 on 21 Dec and the note must not go stale again
         self.assertIn("never ranked", calibration.RUN_NOTE)
         self.assertEqual(calibration.label("x (high)"), "x (high) [calibration]")
 

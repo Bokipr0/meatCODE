@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 plan line wording (105 tests) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 the real calibration cell spec plans as one calibration cell (105 tests) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationGridTests (3 tests) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 ScoresSheetWiringTests (3 tests; 101 in the file) · earlier 2026-12-21 18:17 UTC · Claude (Sonnet 5.5, advisory 2) · D73 FrozenTermsTests (4 tests; 98 in the file) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condenser cost in the plan tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance wiring tests; per-cell merge of smoke runs (7 tests) · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32-worker plan, per-question worst case, auto-report tests, probes clamp (78 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: worst case and 32-worker plan tests (75 tests) · earlier 2026-12-20 21:03 UTC · Claude (Sonnet 5.5, advisory 2) · D55: 3 tests (cut-off cell counted and labelled, failed cell not counted, folder accepted); 71 tests · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: ThreePassPlanTests, JudgeCompareStageTests (68 tests) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: tests of the score hand-over to the sheet (the 4 mutations that survived advisory's harness), the plan's real costs, 16 workers / 43 s · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · tests for --sheet, the plan line, Langfuse on by default (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · live preflight tests patch the connect step (D44) · earlier 2026-12-20 13:45 UTC · Claude (Sonnet 5.5, advisory) · tests for the probes keys-file guard, the no-references plan totals and both reference calls failing · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 11 tests for the references, pool and probes stages, the preflight must-not check and the estimate with references · earlier 2026-12-20 11:35 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/full_run.py (live guard, keys file, plan, preflight, each stage, all, resume, no question text)
+# Last updated: 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · default-plan tests follow the question file (7 since 21 Dec); references per question · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 plan line wording (105 tests) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 the real calibration cell spec plans as one calibration cell (105 tests) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationGridTests (3 tests) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 ScoresSheetWiringTests (3 tests; 101 in the file) · earlier 2026-12-21 18:17 UTC · Claude (Sonnet 5.5, advisory 2) · D73 FrozenTermsTests (4 tests; 98 in the file) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condenser cost in the plan tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance wiring tests; per-cell merge of smoke runs (7 tests) · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32-worker plan, per-question worst case, auto-report tests, probes clamp (78 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: worst case and 32-worker plan tests (75 tests) · earlier 2026-12-20 21:03 UTC · Claude (Sonnet 5.5, advisory 2) · D55: 3 tests (cut-off cell counted and labelled, failed cell not counted, folder accepted); 71 tests · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: ThreePassPlanTests, JudgeCompareStageTests (68 tests) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: tests of the score hand-over to the sheet (the 4 mutations that survived advisory's harness), the plan's real costs, 16 workers / 43 s · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · tests for --sheet, the plan line, Langfuse on by default (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · live preflight tests patch the connect step (D44) · earlier 2026-12-20 13:45 UTC · Claude (Sonnet 5.5, advisory) · tests for the probes keys-file guard, the no-references plan totals and both reference calls failing · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 11 tests for the references, pool and probes stages, the preflight must-not check and the estimate with references · earlier 2026-12-20 11:35 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/full_run.py (live guard, keys file, plan, preflight, each stage, all, resume, no question text)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_full_run.py   (from anywhere)"""
 import contextlib
 import io
@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from benchmark import full_run, probes, recipes, references, report, run_check, run_pilot, score_run
 
 MARKER = "QMARK-a synthetic question text that must not be printed"
+DEFAULT_N = sum(1 for _line in open(full_run.DEFAULT_QUESTIONS, encoding="utf-8") if _line.strip()) if full_run.DEFAULT_QUESTIONS.is_file() else 0     # the real run-1 question count (5 until 21 Dec, 7 after): tests of the DEFAULT plan follow the file, they do not hard-code it
 CELLS = "sonnet-5-5:low,oracle:classic-partial"
 
 
@@ -179,8 +180,10 @@ class PlanTests(Case):
         with_refs = full_run.estimates(s.cells, 2, 2, s.judge_model, references=True)
         self.assertEqual(full_run.judge_calls_per_answer(True), 45)                          # D51: three passes: 34 + 11
         self.assertAlmostEqual(with_refs["judge_usd_per_answer_assumed"], 45 * per_call, places=3)
-        self.assertAlmostEqual(with_refs["references_usd"], full_run.REFERENCES_ASSUMED_CALLS * per_call, delta=0.01)
-        self.assertGreater(with_refs["references_usd"], 0.1)
+        self.assertAlmostEqual(with_refs["references_usd"], full_run.REFERENCES_ASSUMED_CALLS_PER_QUESTION * 2 * per_call, delta=0.006)      # 2 questions here
+        self.assertGreater(with_refs["references_usd"], 0.03)
+        four = full_run.estimates(s.cells, 4, 2, s.judge_model, references=True)
+        self.assertAlmostEqual(four["references_usd"], 2 * with_refs["references_usd"], delta=0.011)           # the references' own calls grow with the number of questions (5 to 7 on 21 Dec)
         self.assertAlmostEqual(with_refs["total_usd"], with_refs["answers_usd"] + with_refs["judge_usd"] + with_refs["references_usd"] + with_refs["condenser_usd"], delta=0.02)
         self.assertAlmostEqual(est["judge_usd"], est["judge_usd_per_answer_assumed"] * 8, delta=0.01)
         per = 34 * (4000 * 0.20 + 1500 * 0.60) / 1e6                                       # 34 calls (three passes) at the judge's price per million tokens
@@ -194,10 +197,10 @@ class PlanTests(Case):
         self.assertNotIn(MARKER, out + err)
         self.assertFalse(self.out.exists())
 
-    def test_the_default_run_is_12_cells_x_5_questions_x_3_repetitions(self):          # D60: Gemini Carbon high is cut from run 1
+    def test_the_default_run_is_12_cells_x_the_default_questions_x_3_repetitions(self):          # D60: Gemini Carbon high is cut from run 1; the question count follows the private file (7 since 21 Dec)
         rc, out, err = run(["plan", "--manifest", ""])
         self.assertEqual(rc, 0, err)
-        self.assertIn("12 cells x 5 questions x 3 repetitions = 180 answers", out)
+        self.assertIn("12 cells x %d questions x 3 repetitions = %d answers" % (DEFAULT_N, 36 * DEFAULT_N), out)
         self.assertNotIn("models:google:gemini-4-carbon:high ", out)
         self.assertIn("Gemini Carbon high not run in run 1 (D60)", out)
         self.assertEqual(len(full_run.Setup(full_run.build_parser().parse_args(["plan"])).cells), 12)
@@ -205,7 +208,7 @@ class PlanTests(Case):
     def test_the_cut_cell_is_still_defined_and_runnable_with_cells(self):                # D60
         rc, out, err = run(["plan", "--manifest", "", "--latency-from", "none", "--cells", run_check.DEFAULT_CELLS + ",gemini-4-carbon:high"])
         self.assertEqual(rc, 0, err)
-        self.assertIn("13 cells x 5 questions x 3 repetitions = 195 answers", out)
+        self.assertIn("13 cells x %d questions x 3 repetitions = %d answers" % (DEFAULT_N, 39 * DEFAULT_N), out)
         self.assertIn("models:google:gemini-4-carbon:high ", out)
         self.assertNotIn("not run in run 1", out)                                        # the cell is back: the plan does not say it is missing
 
@@ -326,15 +329,17 @@ class ThreePassPlanTests(Case):
             argv += ["--cells", cells]
         return run(argv)
 
-    def test_the_default_grid_is_180_answers_x_45_calls_8100_requests_at_the_assumed_43_seconds_and_32_workers(self):      # D57, D60: 12 cells
+    def test_the_default_grid_is_answers_x_45_calls_at_the_assumed_43_seconds_and_32_workers(self):      # D57, D60: 12 cells; 180 answers and 8,100 requests with 5 questions, 252 and 11,340 with 7
         rc, out, err = run(["plan", "--manifest", "", "--latency-from", "none"])
         self.assertEqual(rc, 0, err)
         self.assertIn("THREE passes on everything (forward, reversed, seeded shuffle; D51)", out)
-        self.assertIn("8,100 requests (180 answers x 45 calls)", out)
+        answers, calls = 36 * DEFAULT_N, 36 * DEFAULT_N * 45
+        fmt = full_run.lanes_mod.fmt_duration
+        self.assertIn("{:,} requests ({} answers x 45 calls)".format(calls, answers), out)
         self.assertIn("32 workers", out)
-        self.assertIn("3 h 01 min", out)                                                       # 8,100 x 43 s / 32 workers
+        self.assertIn(fmt(calls * 43.0 / 32), out)                                             # calls x 43 s / 32 workers (3 h 01 min for 8,100)
         self.assertIn("32 workers drop to 16 for the rest of the stage at the first HTTP 429", out)
-        self.assertIn("at 16 the stage would take about 6 h 03 min", out)                       # 8,100 x 43 s / 16 workers: the fall-back level
+        self.assertIn("at 16 the stage would take about %s" % fmt(calls * 43.0 / 16), out)       # calls x 43 s / 16 workers: the fall-back level (6 h 03 min for 8,100)
         self.assertIn("assumed 43 s a call", out)
         self.assertIn("judge spend cap $18.00", out)
 
@@ -406,15 +411,17 @@ class ThreePassPlanTests(Case):
         path = self.report(self.google_cells((56, 50, 6, 44)))
         rc, out, err = run(["plan", "--manifest", "", "--cells", cells, "--latency-from", str(path), "--repetitions", "3"])
         self.assertEqual(rc, 0, err)
-        # the default five questions x three repetitions = 15 answers a cell: 840 + 750 + 90 + 660 queries
-        self.assertIn("about 2,340 queries", out)
-        self.assertIn("carbon:low 840", out)
+        a = DEFAULT_N * 3                                                              # answers a cell: 15 with 5 questions (840 + 750 + 90 + 660 = 2,340 queries), 21 with 7
+        total = (56 + 50 + 6 + 44) * a
+        fit = round(1500.0 / total, 2)
+        self.assertIn("about {:,} queries".format(total), out)
+        self.assertIn("carbon:low {:,}".format(56 * a), out)
         self.assertIn("default limit 1,500 a day per project: OVER", out)
-        self.assertIn("only about 64% of them fit in one day", out)
+        self.assertIn("only about %d%% of them fit in one day" % round(fit * 100), out)
         self.assertIn("5,000 free search requests a month, then $14 per 1,000", out)
-        g = full_run.google_quota(full_run.Setup(full_run.build_parser().parse_args(["plan", "--manifest", "", "--cells", cells, "--latency-from", str(path)])).cells, 5, 3,
+        g = full_run.google_quota(full_run.Setup(full_run.build_parser().parse_args(["plan", "--manifest", "", "--cells", cells, "--latency-from", str(path)])).cells, DEFAULT_N, 3,
                                   full_run.load_measured(str(path)))
-        self.assertEqual((g["queries"], g["over"], g["share_that_fits_in_a_day"]), (2340, True, 0.64))
+        self.assertEqual((g["queries"], g["over"], g["share_that_fits_in_a_day"]), (total, True, fit))
 
     def test_a_small_google_load_is_within_and_an_unmeasured_cell_is_listed_not_guessed(self):
         path = self.report(self.google_cells((5, 5, 5, 5)))
@@ -683,7 +690,7 @@ class CalibrationGridTests(Case):
         self.assertIn(self.CAL, lines[1])
         self.assertIn("self-judging", lines[1])
         self.assertIn("never ranked", lines[1])
-        self.assertIn("run 1 stays 12 cells / 180 answers", lines[1])
+        self.assertIn("run 1 keeps its own cells, questions and answer count", lines[1])
         self.assertEqual(full_run.calibration_ids_of(self.cells("models:a:x:low", self.CAL)), [self.CAL])
 
     def test_the_real_calibration_cell_spec_plans_as_one_calibration_cell_and_no_pool_can_be_built_from_it(self):
@@ -692,14 +699,14 @@ class CalibrationGridTests(Case):
         self.assertIn("1 cells (0 ranked + 1 calibration, not ranked) x 2 questions x 3 repetitions = 6 answers", out)
         self.assertIn("calibration cell: calibration:deepinfra:deepseek-v4.1-flash-1214:high.", out)
         self.assertIn("deepinfra:deepseek-v4.1-flash-1214", out)                                                   # its own lane
-        self.assertNotIn("run 1 stays 12 cells / 180 answers; the judge model's calibration cell", out)            # that sentence is run 1's own plan
+        self.assertNotIn("%s; the judge model's calibration cell" % full_run.calibration_mod.RUN_NOTE, out)       # that sentence is run 1's own plan
 
     def test_run_1s_default_plan_says_it_stays_12_cells_and_a_smaller_plan_does_not(self):
         rc, out, err = run(["plan", "--manifest", "", "--latency-from", "none", "--questions", str(self.q), "--system-file", str(self.sys), "--weights", str(self.w),
                             "--keys-file", str(self.keys), "--out", str(self.out)])                                        # the default cells = run 1's 12; the inputs are the synthetic ones
         self.assertEqual(rc, 0, err)
-        self.assertIn("(run 1 stays 12 cells / 180 answers; the calibration cell is reported separately and is never ranked; the judge model's calibration cell, D82, is a separate run)", out)
-        self.assertEqual(out.count("run 1 stays 12 cells"), 1)
+        self.assertIn("(%s; the judge model's calibration cell, D82, is a separate run)" % full_run.calibration_mod.RUN_NOTE, out)
+        self.assertEqual(out.count("run 1 keeps its own cells, questions and answer count"), 1)
         rc, out, err = run(self.args("plan"))
         self.assertNotIn("run 1 stays 12 cells", out)
 
@@ -840,7 +847,7 @@ class MeasuredCostTests(Case):
         self.assertAlmostEqual(est["judge_usd_per_answer_assumed"], 34 * 0.044 / 22, places=4)         # the keyless core asks 34 calls an answer (three passes, D51)
         with_refs = full_run.estimates(s.cells, 2, 2, s.judge_model, references=True, measured=s.measured)
         self.assertAlmostEqual(with_refs["judge_usd_per_answer_assumed"], 45 * 0.044 / 22, places=4)
-        self.assertAlmostEqual(with_refs["references_usd"], full_run.REFERENCES_ASSUMED_CALLS * 0.044 / 22, delta=0.01)
+        self.assertAlmostEqual(with_refs["references_usd"], full_run.REFERENCES_ASSUMED_CALLS_PER_QUESTION * 2 * 0.044 / 22, delta=0.006)
         self.assertEqual(full_run.estimates(s.cells, 2, 2, s.judge_model)["judge_cost_source"], "assumed")
 
     def test_the_answers_cap_follows_the_real_cost(self):

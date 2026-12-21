@@ -88,9 +88,7 @@ def parse_cells(spec: str, **kw: Any) -> list[Any]:
             name, _, level = item[len("local:"):].partition(":")
             if name != graph_local.VARIANT:
                 raise ValueError(f"unknown local cell {name!r}; known: {graph_local.VARIANT}")
-            local = GraphLocalCell(level=level or "high")
-            local.validate()                                  # an unknown effort level stops here, not at the first answer
-            cells.append(local)
+            cells.append(GraphLocalCell(level=level or "high"))      # an unknown effort level stops at the validate() below, not at the first answer
             continue
         name, _, level = item.partition(":")
         if name.startswith("gpt-"):                      # D23: the same cap of searches and the same country as the Anthropic cells

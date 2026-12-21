@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 22:27 UTC · Claude (Sonnet 5.5, advisory) · D87: cells tab keyword columns also for the local graph cell (`:graph-curated:`; used_fallback stays classic only) · earlier 2026-12-21 22:11 UTC · Claude (Sonnet 5.5, advisory) · D86: the results sheet gets only the parameters and cells tabs (RESULTS_TABS, route()); every other tab goes to the Judge sheet · earlier 2026-12-21 21:20 UTC · Claude (Sonnet 5.5, advisory) · D82: cells tab columns `keyword terms frozen from` and `calibration`; the calibration cell shows n/a for searches · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory) · D81: a second sheet for the score stage (BENCHMARK_SCORES_SHEET_ID): scores_config_from_env, scores_sheet_state, check_scores, use-scores-sheet · earlier 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: NO_RECIPE_YET is empty, QN-S4 has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: parameters and by-cell tabs (every parameter score per answer and per cell) with the judge tabs · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 cells tab: keyword condensing (answers) column · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab: answers with no corpus evidence and used_fallback (classic cells) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 lane-tab notes rows (LaneBoard notes) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: judge columns on the answers tab, answers sorted, grid widening, references / judge-setup / cells tabs, per-pass score columns · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: five columns appended, widen_header, lanes total state · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: CUT OFF flag in the answers tab; lane board counts it as done after the re-ask · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: tab <run id>-judge-comparison (sync_judge_comparison, push_judge_comparison) · earlier 2026-12-20 16:22 UTC · Claude (Sonnet 5.5, advisory 2) · the guided setup also finds a key downloaded up to 30 minutes before the window opened (run it again after downloading) · earlier 2026-12-20 15:58 UTC · Claude (Sonnet 5.5, advisory 2) · guided one-time setup (`sheet_sync setup`, setup_sheet.command): installs the downloaded service-account key, saves the sheet address from the clipboard, checks · earlier 2026-12-20 15:49 UTC · Claude (Sonnet 5.5, advisory 2) · the lanes tab is cleared when a session starts, so a later session of the same run (split run) leaves no stale lane rows · earlier 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · an OAuth-client file given as the key is named as the wrong credential (D47b follow-up) · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): a third tab `<run id>-scores`, filled once the score stage has finished (score_rows, sync_scores, push_scores; sync rebuilds it) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
+# Last updated: 2026-12-21 22:39 UTC · Claude (Sonnet 5.5, advisory) · D91: tab `<run id>-models` (model_rows, MODELS_HEADER): one row per model, its levels averaged, the total averaged score and a rank; sent to the results sheet (RESULTS_TABS) · earlier 2026-12-21 22:27 UTC · Claude (Sonnet 5.5, advisory) · D87: cells tab keyword columns also for the local graph cell (`:graph-curated:`; used_fallback stays classic only) · earlier 2026-12-21 22:11 UTC · Claude (Sonnet 5.5, advisory) · D86: the results sheet gets only the parameters and cells tabs (RESULTS_TABS, route()); every other tab goes to the Judge sheet · earlier 2026-12-21 21:20 UTC · Claude (Sonnet 5.5, advisory) · D82: cells tab columns `keyword terms frozen from` and `calibration`; the calibration cell shows n/a for searches · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory) · D81: a second sheet for the score stage (BENCHMARK_SCORES_SHEET_ID): scores_config_from_env, scores_sheet_state, check_scores, use-scores-sheet · earlier 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: NO_RECIPE_YET is empty, QN-S4 has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: parameters and by-cell tabs (every parameter score per answer and per cell) with the judge tabs · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 cells tab: keyword condensing (answers) column · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab: answers with no corpus evidence and used_fallback (classic cells) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 lane-tab notes rows (LaneBoard notes) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: judge columns on the answers tab, answers sorted, grid widening, references / judge-setup / cells tabs, per-pass score columns · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: five columns appended, widen_header, lanes total state · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: CUT OFF flag in the answers tab; lane board counts it as done after the re-ask · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: tab <run id>-judge-comparison (sync_judge_comparison, push_judge_comparison) · earlier 2026-12-20 16:22 UTC · Claude (Sonnet 5.5, advisory 2) · the guided setup also finds a key downloaded up to 30 minutes before the window opened (run it again after downloading) · earlier 2026-12-20 15:58 UTC · Claude (Sonnet 5.5, advisory 2) · guided one-time setup (`sheet_sync setup`, setup_sheet.command): installs the downloaded service-account key, saves the sheet address from the clipboard, checks · earlier 2026-12-20 15:49 UTC · Claude (Sonnet 5.5, advisory 2) · the lanes tab is cleared when a session starts, so a later session of the same run (split run) leaves no stale lane rows · earlier 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · an OAuth-client file given as the key is named as the wrong credential (D47b follow-up) · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): a third tab `<run id>-scores`, filled once the score stage has finished (score_rows, sync_scores, push_scores; sync rebuilds it) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
 """The live Google Sheet (D46): every answer appears as a row within seconds of being delivered, a second tab shows each lane's progress.
 D47(b): a third tab shows the scores once the score stage has finished.
 
@@ -23,14 +23,14 @@ answer as the judge reads it with its [n] markers, how many markers and which so
 zero-search flag, the re-asks, the settings, the word counts) and its source list is numbered with the same [n]; the tab is rewritten SORTED when the
 answers stage ends (question, cell, repetition) and by `sync`. The scores tab has the per-pass scores, the graded value, the units judged, the marks and the
 agreement of the passes. Three more tabs, written with the scores (the end of the score stage) or by `sync`: `<run id>-judge-setup` (one row per setting
-of the judge: model, effort, passes, token limits, recipes, weights version, prompt, question and file hashes), `<run id>-cells` (one row per cell) and
+of the judge: model, effort, passes, token limits, recipes, weights version, prompt, question and file hashes), `<run id>-cells` (one row per cell), `<run id>-models` (D91: one row per model, its levels averaged, with the total averaged score) and
 `<run id>-references` (one row per frozen reference item: the pooled key points and conditions, the persona flags, the question parts, the must-not-include
 entries; D64: with the full text, a note row says who may see the sheet; BENCHMARK_SHEET_REFERENCE_TEXT=0 leaves the text out).
 What is NOT sent: the shared prompt (persona), raw vendor JSON, keys, the Oracle's token or address.
 
-TWO SHEETS (D81, narrowed by D86, Lior 21 Dec). The JUDGE sheet (BENCHMARK_SHEET_ID) receives everything of a run except two tabs: the answers, lanes, scores, by-cell,
+TWO SHEETS (D81, narrowed by D86, Lior 21 Dec). The JUDGE sheet (BENCHMARK_SHEET_ID) receives everything of a run except the results tabs: the answers, lanes, scores, by-cell,
 judge-setup, references and judge-comparison tabs. The RESULTS sheet (BENCHMARK_SCORES_SHEET_ID, the same key file, so it must be shared with the service account too)
-receives ONLY `<run id>-parameters` and `<run id>-cells` (`RESULTS_TABS`). The routing is in ONE place, `route()`: a tab goes to the results sheet only if its kind is
+receives ONLY `<run id>-parameters`, `<run id>-cells` and (D91) `<run id>-models`, the total averaged score per model (`RESULTS_TABS`). The routing is in ONE place, `route()`: a tab goes to the results sheet only if its kind is
 named in RESULTS_TABS, so a tab added later goes to the Judge sheet by default and can never slip into the results sheet. The answers tab and the lanes tab are written by
 the live sheet and by `sync_run`, which never see the results client. BENCHMARK_SCORES_SHEET_ID unset (or the same sheet): everything goes to the one sheet, as before.
 `python3 -m benchmark.sheet_sync use-scores-sheet <address or id>` saves the results sheet in the keys file (the id is never printed).
@@ -86,7 +86,7 @@ REQUEST_BYTES = 2_000_000
 STATE_FILE = "sheet_state.json"
 RESORT_WAIT_S = 240.0                                    # D62: how long close() waits for the sorted rewrite of the answers tab
 FATAL = {"config", "bad_key", "forbidden", "not_found"}          # retrying cannot help; stop pushing and say why
-RESULTS_TABS = ("parameters", "cells")                 # D86 (Lior, 21 Dec): the ONLY tab kinds the results sheet (BENCHMARK_SCORES_SHEET_ID) receives; every other tab goes to the Judge sheet
+RESULTS_TABS = ("parameters", "cells", "models")       # D86 (Lior, 21 Dec): the ONLY tab kinds the results sheet (BENCHMARK_SCORES_SHEET_ID) receives; every other tab goes to the Judge sheet. D91: + the models table (the total averaged score per model), a results view
 
 
 def route(kind: str, judge_client: Any, results_client: Any = None) -> Any:
@@ -114,6 +114,8 @@ CELLS_HEADER = ["cell", "answers", "scored answers", "cut off", "re-asked", "ans
                 "Test 2 index", "graded view (Test 2)", "without pass/fail (Test 2)", "rank Test 1", "rank Test 2", "parameters with a score",
                 "parameters N/A", "parameters not scorable", "judge marks (answer-parameters)", "answers with no corpus evidence", "of which used_fallback", "keyword condensing (answers)",
                 "keyword terms frozen from", "calibration"]    # D66/D68: the three before the last two are MeatCODE classic cells only; D82: the frozen label (classic cells) and the calibration flag
+MODELS_HEADER = ["model", "levels (cells)", "answers", "scored answers", "Test 1 index", "Test 2 index", "graded view (Test 2)", "without pass/fail (Test 2)",
+                 "total averaged score", "rank (total averaged score)", "best level (Test 2)", "cost USD", "mean seconds", "note"]      # D91: one row per MODEL, its levels averaged
 DEFAULT_GRID_COLUMNS = 26                                # a new tab of Google Sheets has columns A to Z; D62: the answers tab is wider, so a tab is made wide enough
 CLASS_TYPES = {"answerable": "AP", "trap": "TRAP"}       # the same map as score_run.CLASS_TYPES (a test keeps them equal; score_run is not imported here)
 VENDOR_ORDER = ("meatcode", "anthropic", "openai", "google")                       # D62: the order of the cells in a sorted tab: MeatCODE first, then the models
@@ -1421,7 +1423,7 @@ def cell_rows(answers: list[dict[str, Any]], score_lines: list[dict[str, Any]], 
             d["cond"] += 1
         if _is_condensed(a.get("cell_id")) and a.get("status") == "ok" and not (a.get("sources") or []):        # D66: an answer with nothing retrieved is the model's own
             d["nosrc"] += 1
-            d["fell"] += 1 if _is_classic(a.get("cell_id")) and (a.get("settings") or {}).get("used_fallback") is True else 0
+            d["fell"] += 1 if (a.get("settings") or {}).get("used_fallback") is True else 0
         d["cut"] += 1 if a.get("status") == "truncated" else 0
         d["re"] += 1 if int(a.get("asks") or 1) > 1 else 0
         if a.get("arm") not in ("meatcode", answer_record.CALIBRATION_ARM):
@@ -1464,6 +1466,89 @@ def cell_rows(answers: list[dict[str, Any]], score_lines: list[dict[str, Any]], 
                      d.get("cond", 0) if _is_condensed(cell) and d else "n/a",
                      ("; ".join(sorted(frozen.get(cell) or ())) or "not frozen") if _is_condensed(cell) and d else "n/a",
                      "yes" if cell in calib or answer_record.is_calibration(cell) else "no"])
+    return [[_cell(v) for v in row] for row in rows]
+
+
+def model_of(cell_id: Any) -> tuple[str, str]:
+    """(the model, the level) of a cell id: `models:anthropic:claude-sonnet-5-5:low` -> (`models:anthropic:claude-sonnet-5-5`, `low`). The level is the last part of a
+    four-part id; an id of another shape is its own model with no level."""
+    parts = str(cell_id).split(":")
+    return (":".join(parts[:-1]), parts[-1]) if len(parts) >= 4 else (str(cell_id), "")
+
+
+def _mean(values: list[float]) -> Optional[float]:
+    return sum(values) / len(values) if values else None
+
+
+def model_rows(answers: list[dict[str, Any]], score_lines: list[dict[str, Any]], results: Optional[dict[str, Any]]) -> list[list[Any]]:
+    """D91 (Lior, 21 Dec: "a total averaged score for models, a separate table"): one row per MODEL, its levels (cells) averaged. Each score is the plain mean of the model's
+    cells' indexes (every cell counts once, whatever its number of answers): Test 1, Test 2 (the official ones) and the two comparison views of Test 2 (graded, without
+    pass/fail). `total averaged score` is the plain mean of those four. The rank is by the total, calibration models are shown last and never ranked; a model with no
+    index is shown without a rank. Numbers and the words in `note` only; nothing here reads or shows an answer text."""
+    summary = (results or {}).get("summary") or {}
+    scells = summary.get("cells") or {}
+    calib = set(str(c) for c in (summary.get("calibration_cells") or []))
+    stats: dict[str, dict[str, Any]] = {}
+    for a in answers:
+        cid = str(a.get("cell_id"))
+        if answer_record.is_calibration(a):
+            calib.add(cid)
+        d = stats.setdefault(cid, {"n": 0, "secs": 0.0, "cost": 0.0})
+        d["n"] += 1
+        d["secs"] += float(a.get("latency_s") or 0.0)
+        d["cost"] += float((a.get("cost_usd") or {}).get("total") or 0.0)
+    calib |= {c for c, e in scells.items() if isinstance(e, dict) and e.get("calibration") is True}
+    scored: dict[str, int] = {}
+    for r in {str(r["trace_id"]): r for r in score_lines if r.get("trace_id")}.values():
+        if "error" not in r:
+            scored[str(r.get("cell"))] = scored.get(str(r.get("cell")), 0) + 1
+    groups: dict[str, list[str]] = {}
+    for cid in sorted(set(stats) | set(scells), key=cell_rank):
+        groups.setdefault(model_of(cid)[0], []).append(cid)
+    views = ("test1", "test2", "graded", "without_pass_fail")
+    out: list[dict[str, Any]] = []
+    for model, cids in groups.items():
+        per: dict[str, list[float]] = {v: [] for v in views}
+        best: Optional[tuple[float, str]] = None
+        for cid in cids:
+            sc = scells.get(cid) or {}
+            vals = {"test1": (sc.get("test1") or {}).get("index"), "test2": (sc.get("test2") or {}).get("index"),
+                    "graded": (((sc.get("views") or {}).get("graded") or {}).get("test2") or {}).get("index"),
+                    "without_pass_fail": (((sc.get("views") or {}).get("without_pass_fail") or {}).get("test2") or {}).get("index")}
+            for v, x in vals.items():
+                if isinstance(x, (int, float)) and not isinstance(x, bool):
+                    per[v].append(float(x))
+            t2 = vals["test2"]
+            if isinstance(t2, (int, float)) and not isinstance(t2, bool) and (best is None or t2 > best[0]):
+                best = (float(t2), model_of(cid)[1])
+        means = {v: _mean(per[v]) for v in views}
+        present = [m for m in means.values() if m is not None]
+        total = _mean(present)
+        is_calib = any(c in calib or answer_record.is_calibration(c) for c in cids)
+        notes = []
+        if is_calib:
+            notes.append("calibration: not ranked")
+        if present and any(len(per[v]) != len(cids) for v in views if per[v]):
+            notes.append("some cells have no index: the means are over the cells that have one")
+        if present and len(present) < len(views):
+            notes.append("the total is over %d of 4 views" % len(present))
+        out.append({"model": model, "cids": cids, "means": means, "total": total, "calib": is_calib, "best": best[1] if best else "",
+                    "n": sum((stats.get(c) or {}).get("n", 0) for c in cids), "scored": sum(scored.get(c, 0) for c in cids),
+                    "cost": sum((stats.get(c) or {}).get("cost", 0.0) for c in cids), "secs": sum((stats.get(c) or {}).get("secs", 0.0) for c in cids),
+                    "note": "; ".join(notes)})
+    if not any(o["total"] is not None for o in out):
+        return []
+    ranked = sorted((o for o in out if o["total"] is not None and not o["calib"]), key=lambda o: -o["total"])
+    for i, o in enumerate(ranked):                                               # standard competition ranking on the rounded total: equal totals share a rank
+        o["rank"] = 1 + next(j for j, q in enumerate(ranked) if round(q["total"], 2) == round(o["total"], 2))
+    order = ranked + [o for o in out if o["calib"] and o["total"] is not None] + [o for o in out if o["total"] is None]
+    rows = []
+    for o in order:
+        m = o["means"]
+        levels = [model_of(c)[1] for c in o["cids"]]
+        rows.append([o["model"], ", ".join(l for l in levels if l) or "-", o["n"] or "", o["scored"] or "", _number(m["test1"]), _number(m["test2"]), _number(m["graded"]),
+                     _number(m["without_pass_fail"]), _number(o["total"]), o.get("rank", "not ranked" if o["calib"] else ""), o["best"],
+                     round(o["cost"], 4) if o["n"] else "", round(o["secs"] / o["n"], 1) if o["n"] else "", o["note"]])
     return [[_cell(v) for v in row] for row in rows]
 
 
@@ -1639,6 +1724,9 @@ def sync_judge_tabs(client: SheetClient, run_dir: Path, src: Path, run_id: str, 
     cells = cell_rows(answers, score_lines, _read_json(src / "results.json"))
     if cells:
         jobs.append(("cells", CELLS_HEADER, cells))
+    models = model_rows(answers, score_lines, _read_json(src / "results.json"))                   # D91: the total averaged score per model, a separate table
+    if models:
+        jobs.append(("models", MODELS_HEADER, models))
     if any(r.get("trace_id") for r in score_lines):                                       # D74: every parameter score side by side, per answer and per cell
         consistency = answer_store.read_jsonl(src / "consistency.jsonl")
         for kind, (head, rows) in (("parameters", parameter_rows(score_lines, consistency)), ("by-cell", by_cell_rows(score_lines, consistency))):

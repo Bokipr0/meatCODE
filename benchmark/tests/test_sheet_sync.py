@@ -1301,7 +1301,7 @@ class WithFullRun(Base):
         self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-lanes"])            # nothing about scores while the answers come in
         rc, out = self.fr("score", srv, "--sheet", "on")
         self.assertEqual(rc, 0, out)
-        self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-by-cell", "r1-cells", "r1-judge-setup", "r1-lanes", "r1-parameters", "r1-scores"])      # D62: the judge's tabs come with the scores; D74: and the parameter tabs
+        self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-by-cell", "r1-cells", "r1-judge-setup", "r1-lanes", "r1-models", "r1-parameters", "r1-scores"])      # D91: the models tab; D62: the judge's tabs come with the scores; D74: and the parameter tabs
         tab = srv.tabs["r1-scores"]
         self.assertEqual(tab[0], sheet_sync.SCORE_HEADER)
         scored = {json.loads(l)["trace_id"] for l in (self.out / "scoring" / "scores.jsonl").read_text().splitlines() if l.strip()}
@@ -1660,9 +1660,9 @@ class ScoresSheet(Base):
         run = self.run_scored()
         info = sheet_sync.push_scores("auto", live=True, run_dir=run, say=self.said.append, env=self.env2(srv), sleep=lambda s: None)
         self.assertEqual((info["rows_sent"], info["scores_tab"], info["stopped"], info["scores_sheet"]), (11, "r1-scores", "", "separate"))
-        self.assertEqual(info["results_tabs"], ["parameters", "cells"])
-        self.assertEqual(sorted(srv.tabs), ["r1-by-cell", "r1-scores"])                     # the Judge sheet: everything but the two results tabs
-        self.assertEqual(sorted(res.tabs), ["r1-cells", "r1-parameters"])                   # the results sheet: those two only
+        self.assertEqual(info["results_tabs"], ["parameters", "cells", "models"])
+        self.assertEqual(sorted(srv.tabs), ["r1-by-cell", "r1-scores"])                     # the Judge sheet: everything but the results tabs
+        self.assertEqual(sorted(res.tabs), ["r1-cells", "r1-parameters"])                   # the results sheet: result tabs only (this run has no index, so no models tab)
         self.assertEqual(self.said[0], "  scores tab: 11 row(s) sent to the live sheet")
         self.assertTrue(any(line.startswith("  results sheet (separate): ") and "parameters" in line and "cells" in line for line in self.said), self.said)
         raw = (run / "run.json").read_text(encoding="utf-8")
@@ -1754,14 +1754,33 @@ class ScoresSheet(Base):
         self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-lanes"])
         self.assertEqual(res.tabs, {})
 
+    def test_the_models_table_goes_to_the_results_sheet_with_the_other_result_tabs_and_never_to_the_judge_sheet(self):      # D91
+        srv = self.server()
+        res = srv.second_sheet(self.RESULTS)
+        run = self.run_scored()
+        results = run / "scoring" / "results.json"
+        data = json.loads(results.read_text(encoding="utf-8")) if results.exists() else {}
+        cell = {"test1": {"index": 40.0}, "test2": {"index": 50.0}, "views": {"graded": {"test2": {"index": 55.0}}, "without_pass_fail": {"test2": {"index": 45.0}}}}
+        data.setdefault("summary", {})["cells"] = {"models:anthropic:claude-sonnet-5-5:low": cell, "models:anthropic:claude-sonnet-5-5:high": cell}
+        results.write_text(json.dumps(data), encoding="utf-8")
+        sheet_sync.push_scores("auto", live=True, run_dir=run, say=self.said.append, env=self.env2(srv), sleep=lambda s: None)
+        self.assertEqual(sorted(res.tabs), ["r1-cells", "r1-models", "r1-parameters"])
+        self.assertNotIn("r1-models", srv.tabs)
+        self.assertEqual(res.tabs["r1-models"][0][0], "model")                                  # the header row, then one row for the one model
+        self.assertEqual(len(res.tabs["r1-models"]), 2)                                         # one model (its two levels averaged) beside the run's one real answer
+        row = dict(zip(res.tabs["r1-models"][0], res.tabs["r1-models"][1]))
+        self.assertEqual((row["model"], row["levels (cells)"], row["answers"], row["scored answers"], row["total averaged score"], row["rank (total averaged score)"]),
+                         ("models:anthropic:claude-sonnet-5-5", "low, high", 1, 1, 47.5, 1))
+        self.assertTrue(any(line.startswith("  results sheet (separate): ") and "models" in line for line in self.said), self.said)
+
     def test_route_names_the_two_results_tabs_and_sends_every_other_kind_to_the_judge_sheet(self):      # D86: the one place that decides
         judge, results = object(), object()
-        self.assertEqual(sheet_sync.RESULTS_TABS, ("parameters", "cells"))
-        for kind in ("parameters", "cells"):
+        self.assertEqual(sheet_sync.RESULTS_TABS, ("parameters", "cells", "models"))
+        for kind in ("parameters", "cells", "models"):
             self.assertIs(sheet_sync.route(kind, judge, results), results, kind)
         for kind in ("answers", "lanes", "scores", "by-cell", "judge-setup", "references", "judge-comparison", "a-tab-kind-added-later", ""):
             self.assertIs(sheet_sync.route(kind, judge, results), judge, kind)
-        for kind in ("parameters", "cells", "scores"):                                        # no separate results sheet: everything stays in the one sheet
+        for kind in ("parameters", "cells", "models", "scores"):                              # no separate results sheet: everything stays in the one sheet
             self.assertIs(sheet_sync.route(kind, judge, None), judge, kind)
 
     def test_after_a_fatal_error_the_rest_of_that_sheets_tabs_are_not_tried_and_the_other_sheet_goes_on(self):      # D86

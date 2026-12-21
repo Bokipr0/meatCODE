@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: usage_details, model returned, hashes and counts in the metadata · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · JsonlSink now writes through the shared AnswerStore (D44) · earlier 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · repetition in the answer context, trace name, tags and metadata · earlier 2026-12-19: local JSONL sink + optional Langfuse tracing (SDK v5) for benchmark answers
+# Last updated: 2026-12-21 22:39 UTC · Claude (Sonnet 5.5, advisory) · docstring: Lior's decision of 21 Dec, the keys file sets BENCHMARK_LANGFUSE_TEXT=full (code default unchanged) · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: usage_details, model returned, hashes and counts in the metadata · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · JsonlSink now writes through the shared AnswerStore (D44) · earlier 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · repetition in the answer context, trace name, tags and metadata · earlier 2026-12-19: local JSONL sink + optional Langfuse tracing (SDK v5) for benchmark answers
 """Where an AnswerRecord goes.
 
 1. JsonlSink  - always on: one line per answer in <out>/answers.jsonl (the record, not the question text).
@@ -6,9 +6,11 @@
    real API call, one `tool` child per web search, usage and cost attached. It never breaks a run: any Langfuse
    problem is printed as a warning and tracing for the rest of the run is switched off.
 
-Privacy default (open item: Langfuse project, host, region and retention are not chosen yet): text_policy="hashes"
-sends NO question, answer or query text and only domains of sources, plus lengths and hashes. Switch to "full"
-(--text-policy full or BENCHMARK_LANGFUSE_TEXT=full) only after Lior has decided where the traces live.
+Text policy: the code default stays text_policy="hashes" (NO question, answer or query text, only domains of sources, lengths and hashes) so a run that
+is not told otherwise sends no text. Lior decided on 21 Dec 2026 (free text, in the chat with the advisory session: "update langfuse not to be hashed") that
+his runs send the TEXT to his Langfuse Cloud project: `BENCHMARK_LANGFUSE_TEXT=full` is set in his private keys file, which every launcher loads, and
+`--text-policy hashes` (or the value `hashes`) switches back. With "full" the question, the shared prompt, the answer, the search queries and the titles and
+DOIs of the sources are in Langfuse (a dry run never sends anything: Langfuse is live runs only).
 
 Langfuse Python SDK v5 (checked on 5.3.0): get_client, start_as_current_observation(trace_context=..., as_type=...),
 propagate_attributes, create_trace_id(seed=...), create_score. Legacy REST endpoints were removed on Langfuse Cloud on
