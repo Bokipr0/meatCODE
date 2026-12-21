@@ -85,12 +85,41 @@ def check_by_name(check: Optional[dict[str, Any]], name: str) -> Optional[dict[s
 
 
 # ------------------------------------------------------------------------------------------------------------------------- sections
+RETRIEVAL_CHECK = "oracle: retrieval"            # the name of run_check's retrieval check (run_check.check_retrieval)
+
+
+def corpus_evidence_caveat(check: Optional[dict[str, Any]]) -> list[str]:
+    """D66 (Lior, 21 Dec): the classic MeatCODE cells run as the product is (retrieval gate 0.40); when their retrieval found nothing, those answers are the model's own. Said
+    first, per classic cell, from the run check's counts. Nothing is printed when every classic answer had a retrieved source."""
+    found = check_by_name(check, RETRIEVAL_CHECK)
+    by = ((found or {}).get("data") or {}).get("by_cell") or {}
+    lines = []
+    failed = []
+    for cell, d in sorted(by.items()):
+        if not isinstance(d, dict):
+            continue
+        empty, total, fell = int(d.get("no_sources") or 0), int(d.get("answers") or 0), int(d.get("used_fallback") or 0)
+        if empty:
+            lines.append("%s: %d of %d answers had no corpus evidence (empty sources, used_fallback true on %d)" % (cell_label(cell), empty, total, fell))
+        if d.get("retrieval_failed"):
+            failed.append("%s: %d answer(s) reported grounded=false (retrieval raised an error)" % (cell_label(cell), int(d["retrieval_failed"])))
+    out = []
+    if lines:
+        out.append("**No corpus evidence in the classic MeatCODE cells.** %s. These cells then measure the persona plus the Oracle's answer model (Sonnet 5.5 at high) without corpus "
+                   "evidence and cannot show what the corpus adds; the graph cell is the grounded MeatCODE cell. (Run 1 asks the classic cells as the product is, retrieval gate "
+                   "0.40, no change to the Oracle: Lior's decision of 21 Dec.)" % "; ".join(lines))
+    if failed:
+        out.append("**Retrieval errors in the classic MeatCODE cells:** %s. Those answers are ungrounded model answers, not Classic Oracle answers." % "; ".join(failed))
+    return out
+
+
 def caveats(results: dict[str, Any], check: Optional[dict[str, Any]], judge_model: Optional[str]) -> list[str]:
     summary, stats = results.get("summary", {}), results.get("stats", {})
     cells = list(summary.get("cells", {}))
     out: list[str] = []
     if results.get("mode") == "dry":
         out.append("**THIS IS A DRY RUN.** The answers and the judge were synthetic: none of the numbers below mean anything.")
+    out.extend(corpus_evidence_caveat(check))
     out.append("Every quality number is the judge's reading (%s), not a person's: there is no human check and no answer key in this run. The scores say how the "
                "judge reads the answers, and the judge can be wrong in ways that favour some answer styles (see the probes, when they were run)." % (judge_model or "one judge model"))
     out.append("The shared prompt and the weights are drafts until they are frozen (weights version `%s`, hash `%s`)." % (

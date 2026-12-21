@@ -504,8 +504,20 @@ class JudgeTabs(ts.Base):
         self.assertEqual(s["judge marks (answer-parameters)"], "retried 1; single_pass 2")
         m = by["meatcode:meatcode:classic-full:high"]
         self.assertEqual((m["answers with zero searches"], m["zero-search rate %"]), ("n/a", "n/a"))                              # no search tool to leave unused
+        self.assertEqual((s["answers with no corpus evidence"], s["of which used_fallback"]), ("n/a", "n/a"))                       # a model cell: not a corpus question
         none = sheet_sync.cell_rows(answers, [], None)                                                                               # nothing scored yet
         self.assertEqual({r[0]: r[9] for r in none}["models:anthropic:claude-sonnet-5-5:low"], "")
+
+    def test_the_cells_tab_counts_classic_answers_without_corpus_evidence_and_the_fallback_flag(self):      # D66 (Lior, 21 Dec): run 1 runs the classic cells as the product is
+        def ans(cell, n, sources, fallback, status="ok"):
+            return {"cell_id": cell, "trace_id": "%s-%d" % (cell, n), "status": status, "sources": sources, "settings": {"used_fallback": fallback}, "latency_s": 1.0, "cost_usd": {"total": 0.1}}
+        full, part, graph = "meatcode:meatcode:classic-full:high", "meatcode:meatcode:classic-partial:high", "meatcode:meatcode:graph:high"
+        answers = [ans(full, 1, [], True), ans(full, 2, [], True), ans(full, 3, [{"url": "u"}], False), ans(full, 4, [], False), ans(full, 5, [], True, status="failed"),
+                   ans(part, 1, [{"url": "u"}], False), ans(graph, 1, [], None)]
+        by = {r[0]: dict(zip(sheet_sync.CELLS_HEADER, r)) for r in sheet_sync.cell_rows(answers, [], None)}
+        self.assertEqual((by[full]["answers with no corpus evidence"], by[full]["of which used_fallback"]), (3, 2))       # the failed answer is not counted; one is empty without the flag
+        self.assertEqual((by[part]["answers with no corpus evidence"], by[part]["of which used_fallback"]), (0, 0))
+        self.assertEqual((by[graph]["answers with no corpus evidence"], by[graph]["of which used_fallback"]), ("n/a", "n/a"))
 
     def test_the_three_tabs_are_filled_beside_the_scores_with_the_note_row_and_never_doubled(self):
         srv = self.server()
