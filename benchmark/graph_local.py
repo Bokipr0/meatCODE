@@ -60,7 +60,7 @@ class GraphLocalCell:
 
     @property
     def cell(self) -> str:
-        return cell_id(ARM, VENDOR, VARIANT, self.level)
+        return cell_id(ARM, VENDOR, self.kind, self.level)
 
     def validate(self) -> None:
         if self.model not in PRICES_USD_PER_MTOK:
@@ -116,13 +116,19 @@ class PaperResolver:
         return found
 
 
-def build_context(entities: Sequence[dict], relations: Sequence[dict], chunks: Sequence[dict], resolver: PaperResolver) -> tuple[str, list[dict]]:
-    """The evidence block. Passages are grouped under the paper they come from and numbered with the corpus source id; entities and relations are leads that
-    carry no paper id. Returns (text, papers) with the papers in order of first appearance and the passages each one shows."""
+def group_by_paper(chunks: Sequence[dict], resolver: PaperResolver) -> dict[int, dict]:
+    """The kept chunks grouped under the paper each comes from (first paper of a chunk), papers in order of first appearance, passages in chunk order."""
     papers: dict[int, dict] = {}
     for c in chunks:
         for p in resolver.resolve(c.get("file_path"))[:1]:
             papers.setdefault(p["id"], dict(p, passages=[]))["passages"].append(str(c["text"]).strip())
+    return papers
+
+
+def build_context(entities: Sequence[dict], relations: Sequence[dict], chunks: Sequence[dict], resolver: PaperResolver) -> tuple[str, list[dict]]:
+    """The evidence block. Passages are grouped under the paper they come from and numbered with the corpus source id; entities and relations are leads that
+    carry no paper id. Returns (text, papers) with the papers in order of first appearance and the passages each one shows."""
+    papers = group_by_paper(chunks, resolver)
     lines = ["RETRIEVED EVIDENCE. The numbered papers below are the only sources you may cite. Cite a paper by its number in square brackets,",
              "for example [195] or [195, 874]. Entities and relations are leads from the knowledge graph, not sources.", "", "PAPERS (passages)"]
     for pid, p in papers.items():
@@ -144,6 +150,25 @@ def cost_usd(model: str, usage: dict[str, Any]) -> dict[str, float]:
     p_in, p_out = PRICES_USD_PER_MTOK[model]
     cin, cout = int(usage.get("input_tokens") or 0) * p_in / 1e6, int(usage.get("output_tokens") or 0) * p_out / 1e6
     return {"input": round(cin, 6), "output": round(cout, 6), "web_search": 0.0, "total": round(cin + cout, 6)}
+
+
+def add_costs(*costs: dict[str, float]) -> dict[str, float]:
+    """Sum cost dicts of the shape `cost_usd` returns (an answer that needed more than one model call)."""
+    out = {"input": 0.0, "output": 0.0, "web_search": 0.0, "total": 0.0}
+    for c in costs:
+        for k in out:
+            out[k] = round(out[k] + float(c.get(k) or 0.0), 6)
+    return out
+
+
+@dataclass
+class Prepared:
+    """What the answer step sends: the user turn, the papers it shows, and anything the preparation itself cost or wants recorded. The plain cell has none."""
+    user_content: str
+    papers: list[dict]
+    costs: list[dict[str, float]] = field(default_factory=list)
+    settings: dict[str, Any] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
 
 
 # ---- what the retriever needs from the outside (replaced by fakes in a test) --------------------------------------------------
@@ -231,6 +256,11 @@ class GraphLocalAdapter:
                 self._sleep(2.0 * 2 ** (attempt - 1))
         raise last                                                     # pragma: no cover
 
+    def _prepare(self, got: Retrieval, question_text: str, system: str) -> Prepared:
+        """The plain cell: the evidence block of `build_context`, then the question. A variant overrides this (it may raise; the answer is then marked failed)."""
+        ctx, papers = build_context(got.entities, got.relations, got.chunks, self.resolver)
+        return Prepared(user_text(ctx, question_text), papers)
+
     def answer(self, *, run_id: str, question_id: str, question_text: str, system_text: Optional[str] = None, repetition: int = 1) -> AnswerRecord:
         cell = self.cell
         trace_id = self.trace_id(run_id, question_id, repetition)
@@ -256,9 +286,16 @@ class GraphLocalAdapter:
             rec.errors.append(f"Graph retrieval failed: {type(exc).__name__}: {str(exc)[:300]}")
             rec.latency_s = round(self._clock() - t0, 3)
             return rec
-        ctx, papers = build_context(got.entities, got.relations, got.chunks, self.resolver)
         system = (system_text or "").strip()
-        req: dict[str, Any] = {"model": cell.model, "max_tokens": cell.max_tokens, "messages": [{"role": "user", "content": user_text(ctx, question_text)}],
+        try:
+            prep = self._prepare(got, question_text, system)
+        except Exception as exc:                                       # a failed preparation step is a failed answer, never a plainer prompt
+            rec.status = "failed"
+            rec.errors.append(f"Evidence preparation failed: {type(exc).__name__}: {str(exc)[:300]}")
+            rec.latency_s = round(self._clock() - t0, 3)
+            return rec
+        papers = prep.papers
+        req: dict[str, Any] = {"model": cell.model, "max_tokens": cell.max_tokens, "messages": [{"role": "user", "content": prep.user_content}],
                                "output_config": {"effort": cell.level}}
         if system:
             req["system"] = system
@@ -293,15 +330,17 @@ class GraphLocalAdapter:
             rec.notes.append("Stopped at max_tokens: an infrastructure failure, not a quality result (6C.7).")
         rec.segments, rec.attempts = 1, attempts
         rec.usage = {k: usage[k] for k in ("input_tokens", "output_tokens") if k in usage}
-        rec.cost_usd = cost_usd(cell.model, usage)
+        rec.cost_usd = add_costs(cost_usd(cell.model, usage), *prep.costs) if prep.costs else cost_usd(cell.model, usage)
         rec.latency_s = round(self._clock() - t0, 3)
         rec.settings.update({
-            "graph_source": "curated_graph_local", "model": cell.model, "max_tokens": cell.max_tokens, "effort": cell.level, "cell": VARIANT,
+            "graph_source": "curated_graph_local", "model": cell.model, "max_tokens": cell.max_tokens, "effort": cell.level, "cell": cell.kind,
             "source_ids_in_order": [pap["id"] for pap in papers],
             "retrieval": {"recipe": "terms+reranker", "embedding_model": EMBED_MODEL, "reranker": RERANK_MODEL, "entities": len(got.entities),
                           "relations": len(got.relations), "pool_size": got.pool_size, "chunks_kept": len(got.chunks),
                           "papers": len(papers), "papers_not_in_corpus_table": sum(1 for pap in papers if pap.get("synthetic")),
                           "search_text_sha256": sha256_text(got.search_text)}})
+        rec.settings.update(prep.settings)
+        rec.notes += prep.notes
         rec.notes.append("Local benchmark retrieval on the curated graph (read-only): an approximation of LightRAG's mix, not the production Oracle.")
         if any(pap.get("synthetic") for pap in papers):
             rec.notes.append("Some retrieved graph documents have no corpus source row; they carry synthetic ids from 900001 and cannot be resolved to a corpus paper.")
