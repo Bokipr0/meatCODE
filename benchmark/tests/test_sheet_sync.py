@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: the scores-stage tab lists include the parameters and by-cell tabs · earlier 2026-12-21 14:02 UTC · Claude (Sonnet 5.5, advisory 2) · D69: dry-pilot question texts have at least three distinct longer words (the condenser filter needs three kept terms) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 notes rows tests · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: expectations for the new columns, tabs and sorted rebuild · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: new columns, header widening, lanes total (137 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: CUT OFF flag and lane board tests (131 tests) · earlier 2026-12-20 20:33 UTC · Claude (Sonnet 5.5, advisory 2) · 2 tests of the smoke test's --sheet switch (129 tests) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: JudgeComparisonTab (127 tests) · earlier 2026-12-20 16:22 UTC · Claude (Sonnet 5.5, advisory 2) · test: a key downloaded just before the setup window opened is found · earlier 2026-12-20 15:58 UTC · Claude (Sonnet 5.5, advisory 2) · tests of the guided setup (key finding, install, keys-file edit, clipboard, full flow on the fakes) · earlier 2026-12-20 15:49 UTC · Claude (Sonnet 5.5, advisory 2) · test: a later session of the same run replaces the lane rows and adds to the answers · earlier 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · test: an OAuth-client file is named as the wrong credential · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): tests of the scores tab (rows, sync, push step, command line, full_run score wiring) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46): tests of the live Google Sheet (sign-in, client, rows, pusher, sync, connect check, run_pilot wiring) against the loopback fake
+# Last updated: 2026-12-21 18:21 UTC · Claude (Sonnet 5.5, advisory) · D81: tests of the second sheet for the score stage · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: the scores-stage tab lists include the parameters and by-cell tabs · earlier 2026-12-21 14:02 UTC · Claude (Sonnet 5.5, advisory 2) · D69: dry-pilot question texts have at least three distinct longer words (the condenser filter needs three kept terms) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 notes rows tests · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: expectations for the new columns, tabs and sorted rebuild · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: new columns, header widening, lanes total (137 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: CUT OFF flag and lane board tests (131 tests) · earlier 2026-12-20 20:33 UTC · Claude (Sonnet 5.5, advisory 2) · 2 tests of the smoke test's --sheet switch (129 tests) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: JudgeComparisonTab (127 tests) · earlier 2026-12-20 16:22 UTC · Claude (Sonnet 5.5, advisory 2) · test: a key downloaded just before the setup window opened is found · earlier 2026-12-20 15:58 UTC · Claude (Sonnet 5.5, advisory 2) · tests of the guided setup (key finding, install, keys-file edit, clipboard, full flow on the fakes) · earlier 2026-12-20 15:49 UTC · Claude (Sonnet 5.5, advisory 2) · test: a later session of the same run replaces the lane rows and adds to the answers · earlier 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · test: an OAuth-client file is named as the wrong credential · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): tests of the scores tab (rows, sync, push step, command line, full_run score wiring) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46): tests of the live Google Sheet (sign-in, client, rows, pusher, sync, connect check, run_pilot wiring) against the loopback fake
 """Run:  /usr/local/bin/python3 benchmark/tests/test_sheet_sync.py   (from anywhere). Needs the system's `openssl` (it signs the sign-in request)."""
 import contextlib
 import io
@@ -1611,6 +1611,167 @@ class GuidedSetup(Base):
         with mock.patch.object(sheet_sync, "setup", side_effect=KeyboardInterrupt), contextlib.redirect_stdout(buf):
             self.assertEqual(sheet_sync.main(["setup", "--downloads", str(self.dl), "--keys-file", str(self.keys)]), 1)
         self.assertIn("Stopped", buf.getvalue())
+
+
+class ScoresSheet(Base):
+    """D81 (Lior, 21 Dec): the score stage goes to BENCHMARK_SCORES_SHEET_ID when it is set; the answers stay in BENCHMARK_SHEET_ID."""
+    MAIN = "main-sheet-id-0123456789abcdefABCDEF"
+
+    def env2(self, srv, main=None, scores=True):
+        """The scores sheet is the fake's own sheet; the answers sheet is another id (the fake answers 404 to it)."""
+        env = self.env(srv)
+        env[sheet_sync.ENV_ID] = main or self.MAIN
+        if scores:
+            env[sheet_sync.ENV_SCORES_ID] = srv.sheet_id
+        return env
+
+    def run_scored(self):
+        return ScoresTab.run_with_scores(self)
+
+    def test_the_scores_config_is_the_scores_sheet_when_set_else_the_answers_sheet_with_the_same_key(self):
+        srv = self.server()
+        env = self.env2(srv)
+        sc, main = sheet_sync.scores_config_from_env(env), sheet_sync.config_from_env(env)
+        self.assertEqual((sc.sheet_id, main.sheet_id), (srv.sheet_id, self.MAIN))
+        self.assertEqual((sc.key_file, sc.api_base, sc.token_url), (main.key_file, main.api_base, main.token_url))
+        env.pop(sheet_sync.ENV_SCORES_ID)
+        self.assertEqual(sheet_sync.scores_config_from_env(env).sheet_id, self.MAIN)
+        self.assertIsNone(sheet_sync.scores_config_from_env({}))
+        env[sheet_sync.ENV_SCORES_ID] = "  "                                          # a blank line in the keys file is not a sheet
+        self.assertEqual(sheet_sync.scores_config_from_env(env).sheet_id, self.MAIN)
+        env[sheet_sync.ENV_SCORES_ID] = "not a sheet id!"
+        with self.assertRaises(sheet_sync.SheetError) as ctx:
+            sheet_sync.scores_config_from_env(env)
+        self.assertIn(sheet_sync.ENV_SCORES_ID, ctx.exception.message)               # the message names the right setting
+
+    def test_the_state_says_separate_same_or_none_without_naming_an_id(self):
+        main, other = "abcdefghijklmnop", "qrstuvwxyz0123456"
+        self.assertEqual(sheet_sync.scores_sheet_state({}), "none")
+        self.assertEqual(sheet_sync.scores_sheet_state({sheet_sync.ENV_ID: main}), "same")
+        self.assertEqual(sheet_sync.scores_sheet_state({sheet_sync.ENV_ID: main, sheet_sync.ENV_SCORES_ID: other}), "separate")
+        self.assertEqual(sheet_sync.scores_sheet_state({sheet_sync.ENV_ID: main, sheet_sync.ENV_SCORES_ID: "https://docs.google.com/spreadsheets/d/%s/edit#gid=0" % main}), "same")
+        self.assertEqual(sheet_sync.scores_sheet_state({sheet_sync.ENV_SCORES_ID: other}), "separate")
+        self.assertEqual(sheet_sync.scores_sheet_state({sheet_sync.ENV_ID: main, sheet_sync.ENV_SCORES_ID: " "}), "same")
+
+    def test_the_score_stage_writes_every_score_tab_to_the_scores_sheet_and_says_so_with_words_only(self):
+        srv = self.server()
+        run = self.run_scored()
+        info = sheet_sync.push_scores("auto", live=True, run_dir=run, say=self.said.append, env=self.env2(srv), sleep=lambda s: None)
+        self.assertEqual((info["rows_sent"], info["scores_tab"], info["stopped"], info["scores_sheet"]), (11, "r1-scores", "", "separate"))
+        self.assertEqual(sorted(srv.tabs), ["r1-by-cell", "r1-cells", "r1-parameters", "r1-scores"])
+        self.assertEqual(self.said[0], "  scores tab: 11 row(s) sent to the separate scores sheet")
+        raw = (run / "run.json").read_text(encoding="utf-8")
+        self.assertEqual(json.loads(raw)["sheet_scores"]["scores_sheet"], "separate")
+        for bad in (srv.sheet_id, self.MAIN, str(self.key), "iam.gserviceaccount"):
+            self.assertNotIn(bad, raw + " ".join(self.said))
+
+    def test_without_a_scores_sheet_nothing_changes_and_no_word_is_added_to_the_record(self):
+        srv = self.server()
+        run = self.run_scored()
+        info = sheet_sync.push_scores("auto", live=True, run_dir=run, say=self.said.append, env=self.env(srv), sleep=lambda s: None)
+        self.assertNotIn("scores_sheet", info)
+        self.assertEqual(self.said[0], "  scores tab: 11 row(s) sent to the live sheet")
+
+    def test_a_scores_sheet_that_does_not_exist_is_reported_and_the_answers_sheet_is_not_used_instead(self):
+        srv = self.server()
+        run = self.run_scored()
+        env = self.env2(srv, main=srv.sheet_id)                                        # the answers sheet would work; the scores sheet id is wrong
+        env[sheet_sync.ENV_SCORES_ID] = "wrong-scores-sheet-id-0123456789ab"
+        info = sheet_sync.push_scores("auto", live=True, run_dir=run, say=self.said.append, env=env, sleep=lambda s: None)
+        self.assertEqual((info["stopped"], info["rows_sent"]), ("not_found", 0))
+        self.assertEqual(srv.tabs, {})
+        self.assertIn("SCORES TAB NOT FILLED", self.said[-1])
+
+    def test_the_judge_comparison_goes_to_the_scores_sheet_too(self):
+        srv = self.server()
+        run = self.d / "run"
+        answer_store.AnswerStore(run).append(rec(1))
+        info = sheet_sync.push_judge_comparison("auto", live=True, run_dir=run, rows=[["measure", "a", "b"]], say=self.said.append, env=self.env2(srv), sleep=lambda s: None)
+        self.assertEqual((info["stopped"], info["rows_sent"]), ("", 1))
+        self.assertEqual(list(srv.tabs), ["r1-judge-comparison"])
+
+    def test_a_missing_scores_setting_with_the_answers_setting_present_falls_back_to_the_answers_sheet(self):
+        srv = self.server()
+        run = self.run_scored()
+        env = self.env(srv)
+        env[sheet_sync.ENV_SCORES_ID] = ""
+        self.assertEqual(sheet_sync.push_scores("auto", live=True, run_dir=run, say=self.said.append, env=env, sleep=lambda s: None)["rows_sent"], 11)
+
+    def test_check_scores_is_silent_for_one_sheet_and_checks_the_separate_one(self):
+        srv = self.server()
+        self.assertIsNone(sheet_sync.check_scores(self.env(srv)))
+        self.assertIsNone(sheet_sync.check_scores({}))
+        level, name, detail = sheet_sync.check_scores(self.env2(srv))
+        self.assertEqual((level, name), ("pass", "scores sheet"))
+        self.assertNotIn(srv.sheet_id, detail)
+        bad = self.env2(srv)
+        bad[sheet_sync.ENV_SCORES_ID] = "wrong-scores-sheet-id-0123456789ab"
+        self.assertEqual(sheet_sync.check_scores(bad)[:2], ("FAIL", "scores sheet"))
+
+    def keys_file(self, srv, main, scores):
+        path = self.d / "keys.env"
+        path.write_text("ANTHROPIC_API_KEY=x\n%s=%s\n%s=%s\n%s=%s\n%s=%s\n%s=%s\n" % (
+            sheet_sync.ENV_ID, main, sheet_sync.ENV_SCORES_ID, scores, sheet_sync.ENV_KEY_FILE, self.key, sheet_sync.ENV_API_BASE, srv.url,
+            sheet_sync.ENV_TOKEN_URL, srv.token_url), encoding="utf-8")
+        return path
+
+    def test_the_sync_command_sends_the_scores_to_the_scores_sheet_and_the_answers_to_the_answers_sheet(self):
+        scores_srv = self.server()
+        main_srv = self.server(sheet_id="main-sheet-id-0123456789abcdefABCDEF")
+        run = self.run_scored()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc1 = sheet_sync.main(["sync", str(run), "--only", "scores", "--keys-file", str(self.keys_file(scores_srv, self.MAIN, scores_srv.sheet_id))])
+            rc2 = sheet_sync.main(["sync", str(run), "--only", "answers", "--keys-file", str(self.keys_file(main_srv, main_srv.sheet_id, "wrong-scores-sheet-id-0123456789ab"))])
+        self.assertEqual((rc1, rc2), (0, 0))
+        self.assertEqual(sorted(scores_srv.tabs), ["r1-by-cell", "r1-cells", "r1-parameters", "r1-scores"])
+        self.assertEqual(list(main_srv.tabs), ["r1-answers"])
+        self.assertNotIn(scores_srv.sheet_id, buf.getvalue())
+
+    def test_the_check_command_prints_a_second_line_for_a_separate_scores_sheet(self):
+        srv = self.server()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = sheet_sync.main(["check", "--keys-file", str(self.keys_file(srv, srv.sheet_id, "wrong-scores-sheet-id-0123456789ab"))])
+        lines = buf.getvalue().splitlines()
+        self.assertEqual(rc, 1)                                                           # the scores sheet fails, the answers sheet passes
+        self.assertTrue(lines[0].startswith("pass") and "sheet:" in lines[0])
+        self.assertTrue(lines[1].startswith("FAIL") and "scores sheet:" in lines[1])
+
+    def test_use_scores_sheet_saves_one_line_in_the_keys_file_checks_it_and_never_prints_the_id(self):
+        srv = self.server()
+        keys = self.keys_file(srv, self.MAIN, "")
+        keys.chmod(0o600)
+        before = keys.read_text(encoding="utf-8")
+        said: list[str] = []
+        rc = sheet_sync.use_scores_sheet("https://docs.google.com/spreadsheets/d/%s/edit?gid=0#gid=0" % srv.sheet_id, keys, say=said.append, sleep=lambda s: None)
+        after = keys.read_text(encoding="utf-8")
+        self.assertEqual(rc, 0)
+        self.assertIn("%s=%s" % (sheet_sync.ENV_SCORES_ID, srv.sheet_id), after)
+        self.assertEqual([l for l in after.splitlines() if not l.startswith(sheet_sync.ENV_SCORES_ID)], [l for l in before.splitlines() if not l.startswith(sheet_sync.ENV_SCORES_ID)])
+        self.assertEqual(keys.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(srv.sheet_id, " ".join(said))
+        self.assertIn("scores sheet", " ".join(said))
+        said2: list[str] = []
+        self.assertEqual(sheet_sync.use_scores_sheet("same", keys, say=said2.append), 0)
+        self.assertEqual(sheet_sync._env_from_keys_file(str(keys)).get(sheet_sync.ENV_SCORES_ID), os.environ.get(sheet_sync.ENV_SCORES_ID))     # the line is empty again: unset
+        self.assertNotIn(srv.sheet_id, keys.read_text(encoding="utf-8"))
+
+    def test_use_scores_sheet_refuses_something_that_is_not_a_sheet_and_changes_nothing(self):
+        srv = self.server()
+        keys = self.keys_file(srv, self.MAIN, "")
+        before = keys.read_text(encoding="utf-8")
+        said: list[str] = []
+        self.assertEqual(sheet_sync.use_scores_sheet("hello there", keys, say=said.append), 1)
+        self.assertEqual(keys.read_text(encoding="utf-8"), before)
+        self.assertTrue(said[0].startswith("STOPPED"))
+
+    def test_use_scores_sheet_with_a_sheet_the_key_cannot_reach_says_fail(self):
+        srv = self.server()
+        keys = self.keys_file(srv, self.MAIN, "")
+        said: list[str] = []
+        self.assertEqual(sheet_sync.use_scores_sheet("unreachable-sheet-id-0123456789abc", keys, say=said.append, sleep=lambda s: None), 1)
+        self.assertTrue(any(l.startswith("FAIL") for l in said))
 
 
 class NothingLeaks(Base):
