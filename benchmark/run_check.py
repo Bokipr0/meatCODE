@@ -39,9 +39,7 @@ from .answer_record import doi_from_url
 from .oracle_adapter import CORPUS_PIN_FILE, PARTIAL_EXCLUDED, PARTIAL_PAPERS
 
 PASS, WARN, FAIL = "pass", "warn", "FAIL"
-DEFAULT_CELLS = ("sonnet-5-5:low,sonnet-5-5:high,opus-5-5:low,opus-5-5:high,gpt-6.2-sol:low,gpt-6.2-sol:high,"
-                 "gemini-4-carbon:low,gemini-4-carbon:high,gemini-4-hydrogen:low,gemini-4-hydrogen:high,"
-                 "oracle:classic-full,oracle:classic-partial,oracle:graph")
+DEFAULT_CELLS = run_pilot.RUN1_CELLS         # D60: the 12 cells of run 1 (Gemini Carbon high is cut; it stays defined and runnable with --cells)
 VOLATILE_SETTINGS = frozenset({"timings", "source_ids_in_event", "source_ids_in_report", "source_ids_in_order"})   # differ per answer by nature
 MIN_ANSWER_CHARS = 200
 Check = dict[str, Any]
@@ -294,7 +292,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--answers", required=True, help="a run folder (with answers.jsonl) or an answers.jsonl file")
     ap.add_argument("--questions", required=True, help="private JSONL of {id, ...}: the questions of the plan")
     ap.add_argument("--question-ids", help="comma list: only these questions are in the plan (default: every question in the file)")
-    ap.add_argument("--cells", default=DEFAULT_CELLS, help="the cells of the plan, as for run_pilot (default: the 13 cells of run 1)")
+    ap.add_argument("--cells", default=DEFAULT_CELLS, help="the cells of the plan, as for run_pilot (default: the 12 cells of run 1, D60)")
     ap.add_argument("--repetitions", type=int, default=3)
     ap.add_argument("--manifest", help="private manifest JSON of the partial corpus (for its hash and the held-back DOIs)")
     ap.add_argument("--out", help="where to write run_check.json (default: next to the answers)")

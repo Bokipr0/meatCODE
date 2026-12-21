@@ -115,6 +115,21 @@ def plan_run(questions: list[dict[str, str]], cells: list[Any], run_id: str,
     return plan
 
 
+# D60 (Lior, 21 Dec): run 1 is 12 cells, 180 answers. Gemini Carbon high is CUT from it (28% of the model-answer cost, and Google has no search cap, D23). The cell stays
+# defined and runnable (`--cells ...,gemini-4-carbon:high`); only the run 1 list leaves it out.
+RUN1_CELLS = ("sonnet-5-5:low,sonnet-5-5:high,opus-5-5:low,opus-5-5:high,gpt-6.2-sol:low,gpt-6.2-sol:high,"
+              "gemini-4-carbon:low,gemini-4-hydrogen:low,gemini-4-hydrogen:high,"
+              "oracle:classic-full,oracle:classic-partial,oracle:graph")
+NOT_IN_RUN_1 = {"models:google:gemini-4-carbon:high": "Gemini Carbon high not run in run 1 (D60)"}
+
+
+def not_in_run_1(cell_ids: Any) -> list[str]:
+    """The D60 wording for the cells cut from run 1, said only when `cell_ids` ARE the run 1 cells (a smoke test, a one-cell trial or a run that adds the cut
+    cell back is not told it is missing something)."""
+    ids = {str(c) for c in cell_ids}
+    return list(NOT_IN_RUN_1.values()) if ids == {c.cell for c in parse_cells(RUN1_CELLS)} else []
+
+
 def file_sha256(path: Optional[str]) -> Optional[str]:
     """sha256 of a file's bytes, or None when there is no such file (a dry run with the built-in sample questions has no file)."""
     try:
