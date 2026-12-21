@@ -181,7 +181,7 @@ class PlanTests(Case):
         self.assertAlmostEqual(with_refs["judge_usd_per_answer_assumed"], 45 * per_call, places=3)
         self.assertAlmostEqual(with_refs["references_usd"], full_run.REFERENCES_ASSUMED_CALLS * per_call, delta=0.01)
         self.assertGreater(with_refs["references_usd"], 0.1)
-        self.assertAlmostEqual(with_refs["total_usd"], with_refs["answers_usd"] + with_refs["judge_usd"] + with_refs["references_usd"], delta=0.02)
+        self.assertAlmostEqual(with_refs["total_usd"], with_refs["answers_usd"] + with_refs["judge_usd"] + with_refs["references_usd"] + with_refs["condenser_usd"], delta=0.02)
         self.assertAlmostEqual(est["judge_usd"], est["judge_usd_per_answer_assumed"] * 8, delta=0.01)
         per = 34 * (4000 * 0.20 + 1500 * 0.60) / 1e6                                       # 34 calls (three passes) at the judge's price per million tokens
         self.assertAlmostEqual(est["judge_usd_per_answer_assumed"], per, places=3)
