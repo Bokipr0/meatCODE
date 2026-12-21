@@ -411,15 +411,10 @@ class ConnectTests(Base):
         self.assertFalse(any("Google" in d for _, _, d in lc.checks))
 
     def test_a_model_the_list_no_longer_offers_is_a_failure(self):
+        from unittest import mock
         from benchmark.fakes import FakeDeepInfraServer
-        with FakeDeepInfraServer(mode="catalog_missing") as fake, contextlib.ExitStack() as stack:
-            client_cls = judge_mod.DeepInfraClient
-            orig = connect.FakeDeepInfraServer
-            connect.FakeDeepInfraServer = lambda *a, **k: fake
-            try:
-                checks = connect.check_calibration_lane("deepseek-v4.1-flash-1214", False, stack)
-            finally:
-                connect.FakeDeepInfraServer = orig
+        with mock.patch.object(connect, "FakeDeepInfraServer", lambda: FakeDeepInfraServer(mode="catalog_missing")), contextlib.ExitStack() as stack:
+            checks = connect.check_calibration_lane("deepseek-v4.1-flash-1214", False, stack)
         self.assertEqual(checks[0][:2], ("model", connect.FAIL))
         self.assertIn("not in DeepInfra's model list", checks[0][2])
 
