@@ -165,32 +165,55 @@ class Setup:
 COUNTED_STATUSES = ("ok", "truncated")      # a smoke answer that was cut off still tells the plan its cost, time and search queries (lower bounds); a failed one tells nothing
 
 
+def live_smoke_reports() -> list[tuple[Path, dict[str, Any]]]:
+    """Every readable LIVE smoke report under data/benchmark/runs, newest first: (path, report)."""
+    found = []
+    for f in glob.glob(str(REPO / "data" / "benchmark" / "runs" / "*" / "smoke_report.json")):
+        try:
+            data = json.loads(Path(f).read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("mode") == "live":
+                found.append((Path(f).stat().st_mtime, Path(f), data))
+        except (OSError, ValueError):
+            continue
+    return [(path, data) for _, path, data in sorted(found, key=lambda t: -t[0])]
+
+
 def read_smoke_report(spec: str) -> tuple[Optional[dict[str, Any]], Optional[Path], str]:
     """-> (the report or None, its path, why there is none). `spec`: `none` (no measurement), `auto` (the newest LIVE smoke report under
-    data/benchmark/runs), the path of a smoke_report.json, or the smoke run's folder."""
+    data/benchmark/runs THAT HAS CELLS: a judge-only or sheet-only smoke run has none and must never blank the plan, D57), the path of a
+    smoke_report.json, or the smoke run's folder."""
     if spec == "none":
         return None, None, "assumed (no measurement)"
     if spec == "auto":
-        found = []
-        for f in glob.glob(str(REPO / "data" / "benchmark" / "runs" / "*" / "smoke_report.json")):
-            try:
-                if json.loads(Path(f).read_text(encoding="utf-8")).get("mode") == "live":
-                    found.append((Path(f).stat().st_mtime, Path(f)))
-            except (OSError, ValueError):
-                continue
-        if not found:
+        reports = live_smoke_reports()
+        if not reports:
             return None, None, "assumed (no live smoke test yet)"
-        path = max(found)[1]
-    else:
-        path = Path(spec)
-        if path.is_dir():                                       # the smoke test's run FOLDER is accepted: its report is inside
-            path = path / "smoke_report.json"
+        path, data = next(((p, d) for p, d in reports if d.get("cells")), reports[0])         # no report with cells at all: the newest live one, as before
+        return data, path, ""
+    path = Path(spec)
+    if path.is_dir():                                           # the smoke test's run FOLDER is accepted: its report is inside
+        path = path / "smoke_report.json"
     try:
         return json.loads(Path(path).read_text(encoding="utf-8")), Path(path), ""
     except OSError as exc:
         return None, Path(path), "assumed (smoke report not found or unreadable: %s; give the smoke_report.json file or the smoke run's folder)" % type(exc).__name__
     except ValueError as exc:
         return None, Path(path), "assumed (smoke report unreadable: %s)" % type(exc).__name__
+
+
+def latest_host_check() -> dict[str, Any]:
+    """D57: the judge host's check from the newest LIVE smoke report that has one, and its 32-calls-at-once test from the newest that has that
+    (they can be different runs: a judge-only smoke run records the host and the parallel test, a full one records the host and a scored answer)."""
+    host: dict[str, Any] = {}
+    parallel: dict[str, Any] = {}
+    for _, data in live_smoke_reports():
+        check = (((data.get("stages") or {}).get("judge") or {}).get("data") or {}).get("host_check") or {}
+        if isinstance(check, dict) and check:
+            host = host or check
+            parallel = parallel or (check.get("parallel") or {})
+        if host and parallel:
+            break
+    return {**host, "parallel": parallel} if host and parallel else host
 
 
 def load_latencies(spec: str) -> tuple[dict[str, float], str]:
@@ -239,8 +262,9 @@ def load_measured(spec: str) -> Measured:
     lat = host.get("latency_s_mean")
     searches = {str(c.get("cell")): int((c.get("facts") or {}).get("searches") or 0) for c in data.get("cells", [])
                 if ":google:" in str(c.get("cell")) and isinstance((c.get("facts") or {}).get("searches"), int) and (c.get("facts") or {}).get("status", "ok") in COUNTED_STATUSES}
+    host_check = latest_host_check() if spec == "auto" else (((stages.get("judge") or {}).get("data") or {}).get("host_check") or {})
     return Measured(cells, float(usd) if ok else 0.0, int(calls) if ok else 0, float(lat) if isinstance(lat, (int, float)) and lat > 0 else 0.0, searches,
-                    ((stages.get("judge") or {}).get("data") or {}).get("host_check") or {}, src, truncated)
+                    host_check, src, truncated)
 
 
 # ------------------------------------------------------------------------------------------------------------------------- stages
