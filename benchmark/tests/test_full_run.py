@@ -656,6 +656,36 @@ def connect_check_fail():
     return lc
 
 
+class CalibrationGridTests(Case):
+    """D82: the plan says a calibration cell is not a ranked cell, and run 1's own plan says it stays 12 cells / 180 answers."""
+    CAL = "calibration:deepinfra:synthetic-judge-model:high"
+
+    def cells(self, *ids):
+        from types import SimpleNamespace
+        return [SimpleNamespace(cell=i) for i in ids]
+
+    def test_without_a_calibration_cell_the_grid_line_is_the_old_one(self):
+        self.assertEqual(full_run.grid_lines(self.cells("models:a:x:low", "models:b:y:low"), 5, 3, 30), ["  2 cells x 5 questions x 3 repetitions = 30 answers"])
+        self.assertEqual(full_run.calibration_ids_of(self.cells("models:a:x:low")), [])
+
+    def test_with_one_the_grid_line_counts_it_apart_and_a_second_line_explains_it(self):
+        lines = full_run.grid_lines(self.cells("models:a:x:low", self.CAL), 5, 3, 30)
+        self.assertEqual(lines[0], "  2 cells (1 ranked + 1 calibration, not ranked) x 5 questions x 3 repetitions = 30 answers")
+        self.assertIn(self.CAL, lines[1])
+        self.assertIn("self-judging", lines[1])
+        self.assertIn("never ranked", lines[1])
+        self.assertIn("run 1 stays 12 cells / 180 answers", lines[1])
+        self.assertEqual(full_run.calibration_ids_of(self.cells("models:a:x:low", self.CAL)), [self.CAL])
+
+    def test_run_1s_default_plan_says_it_stays_12_cells_and_a_smaller_plan_does_not(self):
+        rc, out, err = run(["plan", "--manifest", "", "--latency-from", "none"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("(run 1 stays 12 cells / 180 answers; the calibration cell is reported separately and is never ranked; the judge model's calibration cell, D82, is a separate run)", out)
+        self.assertEqual(out.count("run 1 stays 12 cells"), 1)
+        rc, out, err = run(self.args("plan"))
+        self.assertNotIn("run 1 stays 12 cells", out)
+
+
 class StageTests(Case):
     def test_answers_then_check_then_score_then_report_each_work_alone_and_the_answers_resume(self):
         self.assertEqual(run(self.args("answers"))[0], 0)
