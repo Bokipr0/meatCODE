@@ -143,10 +143,10 @@ class AnswerRecord:
 
 
 def sent_system_text(vendor: str, system_text: Optional[str]) -> str:
-    """The system / instruction text the adapter really sends: unchanged for the model vendors; the MeatCODE adapter sends the persona stripped
-    (`benchmark.system_extra`, and its echo `system_extra_sha256` is the hash of that stripped text)."""
-    text = system_text or ""
-    return text.strip() if vendor == "meatcode" else text
+    """The text the prompt hash is taken of: the shared system text without leading and trailing whitespace, for EVERY vendor (BM trial of 21 Dec: the MeatCODE adapter sends the
+    persona stripped and its echo `system_extra_sha256` is the hash of that text, while the model adapters send the file text as it is, so the two hashes of one prompt differed
+    by a trailing newline). One hash per prompt across all cells; the hash of the file's exact bytes is `system_prompt_file_sha256` in run.json. `vendor` is kept for callers."""
+    return (system_text or "").strip()
 
 
 def seal(rec: AnswerRecord, *, question_text: str, system_text: Optional[str]) -> AnswerRecord:

@@ -376,7 +376,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     budget = lanes_mod.Budget(args.max_cost)
     store.update_run_record(run_id=args.run_id, mode="live" if args.live else "dry", session={
         "started_at": answer_store.now_iso(), "answers_planned": len(plan), "concurrency": "one after another" if serial else "lanes",
-        "system_prompt_sha256": sha256_text(system_text) if system_text else None,            # D59: the shared prompt as read (the per-answer `prompt_sha256` is of what was SENT)
+        "system_prompt_sha256": sha256_text(system_text.strip()) if system_text and system_text.strip() else None,    # D59: the shared prompt stripped: the same hash as every answer's `prompt_sha256`
         "system_prompt_file_sha256": file_sha256(args.system_file), "questions_file_sha256": file_sha256(args.questions),
         "oracle_lanes": "not used" if serial else ("graph apart from the classic cells" if args.split_oracle else "one lane for all three MeatCODE cells"),
         "lanes": {lane: len(tasks) for lane, tasks in lane_plan.items()}, "max_parallel_lanes": max_parallel, "spend_cap_usd": args.max_cost,

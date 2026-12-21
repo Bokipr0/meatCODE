@@ -356,18 +356,18 @@ class SealTests(unittest.TestCase):
 
     def test_seal_hashes_what_was_sent_counts_what_came_back_and_names_the_tool(self):
         rec = answer_record.seal(self.record(), question_text="Why is a roast brown?", system_text="Shared prompt text. ")
-        self.assertEqual(rec.prompt_sha256, sha("Shared prompt text. "))                    # the exact text: a trailing space is part of it
+        self.assertEqual(rec.prompt_sha256, sha("Shared prompt text."))                     # one hash per prompt: whitespace at either end is not part of it (21 Dec: BM trial)
         self.assertEqual(rec.question_sha256, sha("Why is a roast brown?"))
         self.assertEqual((rec.tool_version, rec.citation_count, rec.source_count), ("web_search_20250305", 2, 3))
         self.assertNotIn("Why is a roast brown", json.dumps(rec.to_json()))                 # hashes, never the text
         self.assertNotIn("Shared prompt text", json.dumps(rec.to_json()))
 
-    def test_no_prompt_sent_means_an_empty_prompt_hash_and_the_meatcode_persona_is_hashed_stripped(self):
+    def test_no_prompt_sent_means_an_empty_prompt_hash_and_every_vendor_hashes_the_stripped_text(self):
         self.assertEqual(answer_record.seal(self.record(), question_text="q", system_text=None).prompt_sha256, "")
         self.assertEqual(answer_record.seal(self.record(), question_text="q", system_text="").prompt_sha256, "")
-        mc = answer_record.seal(self.record(vendor="meatcode"), question_text="q", system_text="  persona\n")
-        self.assertEqual(mc.prompt_sha256, sha("persona"))                                   # what the Oracle adapter sends (and echoes the hash of)
-        self.assertEqual(answer_record.seal(self.record(vendor="google"), question_text="q", system_text="  persona\n").prompt_sha256, sha("  persona\n"))
+        self.assertEqual(answer_record.seal(self.record(), question_text="q", system_text="  \n ").prompt_sha256, "")      # nothing but whitespace is no prompt
+        hashes = {v: answer_record.seal(self.record(vendor=v), question_text="q", system_text="  persona\n").prompt_sha256 for v in ("meatcode", "google", "anthropic", "openai")}
+        self.assertEqual(set(hashes.values()), {sha("persona")})                              # the same prompt gives the same hash in every cell (the Oracle adapter echoes this one)
 
     def test_the_tool_version_falls_back_to_the_tool_name_and_then_to_empty(self):
         self.assertEqual(answer_record.seal(self.record(settings={"tool": "web_search (Responses API)"}), question_text="q", system_text=None).tool_version, "web_search (Responses API)")
@@ -399,19 +399,19 @@ class SealTests(unittest.TestCase):
                 self.assertEqual(r["citation_count"], len(r["citations"]))
                 self.assertEqual(r["source_count"], len(r["sources"]))
                 self.assertTrue(r["tool_version"] or r["vendor"] == "meatcode", r["vendor"])
-                want = sha("A shared prompt with a trailing line.") if r["vendor"] == "meatcode" else sha("A shared prompt with a trailing line.\n")
-                self.assertEqual(r["prompt_sha256"], want, r["vendor"])
+                self.assertEqual(r["prompt_sha256"], sha("A shared prompt with a trailing line."), r["vendor"])               # one hash in all four vendors, trailing newline not counted
                 sent = None
                 for path in r["raw_paths"]:
                     if path.endswith("request.json"):
                         req = json.loads(Path(path).read_text(encoding="utf-8"))
                         sent = req.get("system") or req.get("instructions") or req.get("system_instruction") or (req.get("benchmark") or {}).get("system_extra")
                 if sent is not None:                                                         # the model vendors' request files hold the text itself
-                    self.assertEqual(sha(sent), r["prompt_sha256"], r["vendor"])
+                    self.assertEqual(sha(sent.strip()), r["prompt_sha256"], r["vendor"])
             session = json.loads((out / "run.json").read_text(encoding="utf-8"))["sessions"][-1]
             self.assertEqual(session["system_prompt_file_sha256"], hashlib.sha256(sysf.read_bytes()).hexdigest())
             self.assertEqual(session["questions_file_sha256"], hashlib.sha256(qf.read_bytes()).hexdigest())
-            self.assertEqual(session["system_prompt_sha256"], sha("A shared prompt with a trailing line.\n"))
+            self.assertEqual(session["system_prompt_sha256"], sha("A shared prompt with a trailing line."))
+            self.assertNotEqual(session["system_prompt_file_sha256"], session["system_prompt_sha256"])                  # the file's exact bytes keep their own hash
             self.assertNotIn("A shared prompt", (out / "run.json").read_text(encoding="utf-8"))
 
 
@@ -478,6 +478,8 @@ class TracePayloadTests(unittest.TestCase):
         meta = tracing.trace_metadata(ctx)
         self.assertNotIn("question_class", meta)
         self.assertEqual(meta["prompt_sha256"], sha("P"))                                   # the Oracle adapter sends the stripped persona
+        ctx.vendor = "anthropic"
+        self.assertEqual(tracing.trace_metadata(ctx)["prompt_sha256"], sha("P"))              # and the model cells carry the same hash of the same prompt
 
 
 class PydanticNoiseTests(unittest.TestCase):
