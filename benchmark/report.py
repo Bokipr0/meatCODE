@@ -90,7 +90,21 @@ CONDENSING_LABEL = "classic Oracle + keyword condensing (benchmark adapter, not 
 PRODUCT_RETRIEVAL_FINDING = "the product as it is returns 0 papers on 5 of 5 long questions (cut 0.40, whole-question query)"        # a documented finding of the free probe of 21 Dec, not judged
 
 
-def corpus_evidence_caveat(check: Optional[dict[str, Any]]) -> list[str]:
+def frozen_terms_sentence(condenser: Any) -> str:
+    """D73: the report's plain words when the classic cells searched with keyword terms FROZEN from an earlier prompt draft (run.json's condenser block: `frozen`, `frozen_from`,
+    `selection`, `selection_history` as counts only). "" when the terms were made in this run (or there is no block). Never a term, never a question."""
+    if not isinstance(condenser, dict) or condenser.get("frozen") is not True or not str(condenser.get("frozen_from") or "").strip():
+        return ""
+    hist = condenser.get("selection_history") if isinstance(condenser.get("selection_history"), dict) else {}
+    steps = []
+    for st in hist.get("steps") or []:
+        rows = st.get("rows") if isinstance(st, dict) and isinstance(st.get("rows"), dict) else {}
+        steps.append("%s (papers found on full pool / 172 listed, per question: %s)" % (st.get("step"), ", ".join("%s %s/%s" % (q, v[0], v[1]) for q, v in rows.items() if isinstance(v, (list, tuple)) and len(v) == 2)))
+    return ("The keyword terms were FROZEN before the run from an earlier prompt draft (%s), so no model call made keywords in this run: %s. Counts of papers found, per draft (gate %s)"
+            "%s: %s." % (condenser.get("frozen_from"), str(condenser.get("selection") or "").rstrip(". "), hist.get("gate", "?"), "" if steps else " not recorded", "; ".join(steps) or "none"))
+
+
+def corpus_evidence_caveat(check: Optional[dict[str, Any]], condenser: Any = None) -> list[str]:
     """What the report says FIRST about the classic MeatCODE cells' corpus evidence, from the run check's retrieval counts.
     D68 (Lior, 21 Dec; every classic answer was asked with keyword condensing): the label, the documented finding (said once, not judged) and, per question, any answer that
     STILL has no retrieved source (the gate stays 0.40). D66 wording (an earlier decision, kept for a run without the condenser): N of M answers had no corpus evidence.
@@ -111,9 +125,10 @@ def corpus_evidence_caveat(check: Optional[dict[str, Any]]) -> list[str]:
             failed.append("%s: %d answer(s) reported grounded=false (retrieval raised an error)" % (cell_label(cell), int(d["retrieval_failed"])))
     out = []
     if condensed:
-        out.append("**The classic MeatCODE cells are \"%s\".** One cheap model call condenses each question to keywords (once per question, shared by the repetitions and both classic cells); the "
-                   "retrieval, the 0.40 gate and the passages are the product's, and the answering model still gets the ORIGINAL question. Documented finding (a free probe of 21 Dec, "
-                   "not part of the scores and not judged): %s. The keywords are in `run.json` (private)." % (CONDENSING_LABEL, PRODUCT_RETRIEVAL_FINDING))
+        frozen = frozen_terms_sentence(condenser)
+        made = frozen or "One cheap model call condenses each question to keywords (once per question, shared by the repetitions and both classic cells)."
+        out.append("**The classic MeatCODE cells are \"%s\".** %s The retrieval, the 0.40 gate and the passages are the product's, and the answering model still gets the ORIGINAL "
+                   "question. Documented finding (a free probe of 21 Dec, not part of the scores and not judged): %s. The keywords are in `run.json` (private)." % (CONDENSING_LABEL, made, PRODUCT_RETRIEVAL_FINDING))
         if per_question:
             out.append("**Still no corpus evidence after keyword condensing:** %s. Those answers are the model's own, with the persona and no corpus evidence; an answerable question "
                        "listed here is a retrieval miss of the product's gate (0.40), not a model failure. The graph cell is the grounded MeatCODE cell there." % "; ".join(per_question))
@@ -126,13 +141,13 @@ def corpus_evidence_caveat(check: Optional[dict[str, Any]]) -> list[str]:
     return out
 
 
-def caveats(results: dict[str, Any], check: Optional[dict[str, Any]], judge_model: Optional[str]) -> list[str]:
+def caveats(results: dict[str, Any], check: Optional[dict[str, Any]], judge_model: Optional[str], condenser: Any = None) -> list[str]:
     summary, stats = results.get("summary", {}), results.get("stats", {})
     cells = list(summary.get("cells", {}))
     out: list[str] = []
     if results.get("mode") == "dry":
         out.append("**THIS IS A DRY RUN.** The answers and the judge were synthetic: none of the numbers below mean anything.")
-    out.extend(corpus_evidence_caveat(check))
+    out.extend(corpus_evidence_caveat(check, condenser))
     out.append("Every quality number is the judge's reading (%s), not a person's: there is no human check and no answer key in this run. The scores say how the "
                "judge reads the answers, and the judge can be wrong in ways that favour some answer styles (see the probes, when they were run)." % (judge_model or "one judge model"))
     out.append("The shared prompt and the weights are drafts until they are frozen (weights version `%s`, hash `%s`)." % (
@@ -422,7 +437,7 @@ def build_report(results: dict[str, Any], check: Optional[dict[str, Any]] = None
         facts.append("- Answers were asked in %d provider lanes at the same time (see Speed and cost); latencies were measured that way." % len((run_sessions(run_record)[-1].get("lanes") or {})))
     if pin:
         facts.append("- Partial list pinned at the start of the run: manifest hash `%s…`, %s papers listed, %s held back" % (str(pin.get("manifest_sha256"))[:16], pin.get("papers"), pin.get("excluded_papers")))
-    out += ["## Run", ""] + facts + ["", "## Read this first", ""] + ["- " + c for c in caveats(results, check, judge_model)] + [""]
+    out += ["## Run", ""] + facts + ["", "## Read this first", ""] + ["- " + c for c in caveats(results, check, judge_model, run_record.get("condenser") if isinstance(run_record, dict) else None)] + [""]
     out += ["## Test 1: all parameters weigh the same", "", ranking(results, 1), "", "## Test 2: Daniel's weights", "", ranking(results, 2), "",
             "### Rank changes between the two tests", "", rank_changes(results), ""]
     eff = effort_table(results)

@@ -318,6 +318,31 @@ class CorpusEvidenceTests(unittest.TestCase):
         self.assertIn("**Still no corpus evidence after keyword condensing:** MeatCODE classic, full pool: inv-19 (3 answers); MeatCODE classic, 172 listed papers: inv-19 (3 answers), inv-42 (2 answers)", out[1])
         self.assertIn("a retrieval miss of the product's gate (0.40)", out[1])
 
+    FROZEN = {"frozen": True, "frozen_from": "draft 3", "selection": "terms frozen from an earlier prompt draft, selected by retrieval counts and titles before the run, no answer read; the question-words filter and the run code are the current ones",
+              "selection_history": {"gate": 0.4, "steps": [{"step": "draft 1", "rows": {"inv-02": [4, 3], "inv-03": [0, 0]}}, {"step": "option b", "rows": {"inv-02": [6, 6], "inv-03": [6, 6]}}]}}
+
+    def test_frozen_terms_are_said_in_plain_words_with_the_selection_counts_and_no_model_call_claim_remains(self):          # D73
+        doc = self.doc({self.FULL: self.cond(0), self.PART: self.cond(0)}, "pass")
+        out = report.corpus_evidence_caveat(doc, self.FROZEN)
+        self.assertEqual(len(out), 1)
+        self.assertIn("FROZEN before the run from an earlier prompt draft (draft 3), so no model call made keywords in this run", out[0])
+        self.assertIn("selected by retrieval counts and titles before the run, no answer read", out[0])
+        self.assertIn("draft 1 (papers found on full pool / 172 listed, per question: inv-02 4/3, inv-03 0/0); option b (papers found on full pool / 172 listed, per question: inv-02 6/6, inv-03 6/6)", out[0])
+        self.assertIn("(gate 0.4)", out[0])
+        self.assertNotIn("One cheap model call condenses", out[0])
+        self.assertIn("ORIGINAL question", out[0])
+        self.assertIn('"classic Oracle + keyword condensing (benchmark adapter, not the product)"', out[0])
+        text = report.build_report(results(), doc, None, None, None, None, now="2026-12-21 09:00 UTC", run_record={"condenser": self.FROZEN})
+        self.assertIn("FROZEN before the run", text.split("## Read this first")[1].split("\n- ")[1])
+
+    def test_terms_made_in_the_run_or_a_block_that_is_not_frozen_keep_the_one_call_wording(self):                           # D73
+        doc = self.doc({self.FULL: self.cond(0), self.PART: self.cond(0)}, "pass")
+        for block in (None, {}, {"frozen": False}, {"frozen": True}, {"frozen": True, "frozen_from": "  "}, "not a dict"):
+            out = report.corpus_evidence_caveat(doc, block)
+            self.assertIn("One cheap model call condenses each question", out[0], block)
+            self.assertNotIn("FROZEN", out[0])
+        self.assertEqual(report.frozen_terms_sentence({"frozen": True, "frozen_from": "x"}).count("not recorded"), 1)       # no history: said so, no crash
+
     def test_a_cell_asked_without_condensing_keeps_the_d66_wording(self):                                               # one classic cell not condensed: not a condensed run
         out = report.corpus_evidence_caveat(self.doc({self.FULL: self.cond(15), self.PART: self.cond(15, condensed=0)}))
         self.assertEqual(len(out), 1)
