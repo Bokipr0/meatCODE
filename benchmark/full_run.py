@@ -334,8 +334,8 @@ def load_measured(spec: str) -> Measured:
                 taken[name] = taken.get(name, 0) + 1
                 if facts.get("status") == "truncated":
                     truncated.append(cell)
-                if ":google:" in cell and isinstance(facts.get("searches"), int):
-                    searches[cell] = int(facts["searches"])
+            if cell not in searches and ":google:" in cell and isinstance(facts.get("searches"), int) and facts.get("status", "ok") in COUNTED_STATUSES:
+                searches[cell] = int(facts["searches"])
         judge = ((data.get("projection") or {}).get("judge") or {})
         if usd is None and isinstance(judge.get("judge_usd_one_answer"), (int, float)) and judge["judge_usd_one_answer"] > 0 \
                 and isinstance(judge.get("judge_calls_one_answer"), int) and judge["judge_calls_one_answer"] > 0:
