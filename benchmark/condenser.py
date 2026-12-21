@@ -14,8 +14,9 @@ What is fixed here:
   * nothing silent: when the call fails or the reply is unusable the caller gets `CondenserError`, never the raw question as a fallback.
   * the keywords stay in the run folder (cache file and the raw request). What goes into an answer record or a trace is hashes and counts only.
 
-The words the model used that are NOT in the question (standard synonyms, plurals, abbreviation expansions) are listed in the cache file for the person
-who reads the titles; they are reported, never used to drop a term (D35 style: checks beside the result, not a gate).
+Every word of every term must occur in the question (BM session, 21 Dec: words in no paper carry the largest idf weight in the relevance gate, so the model's
+added synonyms, spelling variants and abbreviation expansions shrink every paper's coverage): the prompt says so and a code filter enforces it after the call. The
+dropped words and terms are kept in the cache file and in run.json, so the filter is auditable; the model's own list is kept beside the kept one.
 """
 from __future__ import annotations
 
@@ -40,7 +41,9 @@ MAX_ATTEMPTS = 3
 PRICES_USD_PER_MTOK = {"claude-haiku-5-5": (0.10, 0.50)}
 SCHEMA = 1
 ASK_MIN, ASK_MAX = 6, 10            # what the prompt asks for (D68)
-ACCEPT_MIN, ACCEPT_MAX = 4, 12      # what is accepted without a second ask
+ACCEPT_MIN, ACCEPT_MAX = 4, 12      # what is accepted without a second ask (the model's own list, before the filter)
+KEPT_MIN = 3                        # fewest terms left after the filter that count as a usable list
+FILTER = "every word of every term must occur in the question (up to plural and -ing/-ed forms); other words are dropped and recorded (v1)"
 MAX_TERM_CHARS = 60
 CACHE_SUBDIR = "condenser"
 
@@ -53,9 +56,9 @@ SYSTEM_PROMPT = (
     "\n"
     "Rules:\n"
     "1. Give 6 to 10 terms. A term is one word or a short phrase of at most two words. All terms together use at most 12 different words.\n"
-    "2. Name each idea once: never give two terms for the same idea (no synonym, plural, spelling variant or spelled-out abbreviation next to the term "
-    "it stands for). Take the form of the word most likely to be written in a paper's title or abstract; use the question's own word unless an abbreviation "
-    "or an unusual spelling would hide it, and then give the standard full name or the abbreviation instead.\n"
+    "2. Use only words that appear in the question (a plural or an -ing or -ed form of such a word is fine). Do NOT add synonyms, spelling variants, "
+    "abbreviations or spelled-out abbreviations: a program checks your list against the question and removes every word that is not in it. Name each idea "
+    "once: never give two terms for the same idea.\n"
     "3. Use only ideas that the question itself names. If the question names a technique, a material and a property, those are your terms. Do not add a "
     "mechanism, reaction, process, compound, method, material or species that the question does not name, even if it is closely related and even if you "
     "know it matters: nothing from your own knowledge of the subject.\n"
@@ -78,7 +81,7 @@ def sha256_text(text: str) -> str:
 def prompt_sha256() -> str:
     """The hash of the generic prompt (system text plus user template plus the settings that shape the reply)."""
     return sha256_text(json.dumps({"system": SYSTEM_PROMPT, "user": USER_TEMPLATE, "effort": EFFORT, "max_tokens": MAX_TOKENS,
-                                   "thinking": "disabled", "sampling": "not set"}, sort_keys=True))
+                                   "thinking": "disabled", "sampling": "not set", "filter": FILTER}, sort_keys=True))
 
 
 _WORD = re.compile(r"[a-z0-9]+(?:[-/'.][a-z0-9]+)*")
@@ -119,23 +122,49 @@ def parse_reply(text: str) -> list[str]:
     return clean_terms(data["terms"])
 
 
-def _stem(word: str) -> str:
-    for suffix in ("ies", "es", "s"):
-        if word.endswith(suffix) and len(word) > len(suffix) + 2:
-            return word[:-len(suffix)] + ("y" if suffix == "ies" else "")
-    return word
+def _forms(word: str) -> set[str]:
+    """The word and its plausible base forms (plural, -ing, -ed): two words match when their forms meet. Close to what the search's English stemming does, and
+    deliberately plain: a British spelling ('flavour' for 'flavor') or a synonym does not match."""
+    out = {word}
+    for suffix, add in (("ies", "y"), ("es", ""), ("s", ""), ("ing", ""), ("ing", "e"), ("ed", ""), ("ed", "e")):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            out.add(word[:-len(suffix)] + add)
+    return out
 
 
-def words_not_in_question(terms: list[str], question: str) -> list[str]:
-    """The words of the terms that are not (up to a plural) words of the question: the synonyms and expansions the model added, for the reader of the titles."""
-    have = {_stem(w) for w in _WORD.findall(question.lower())}
-    have |= {_stem(p) for w in _WORD.findall(question.lower()) for p in re.split(r"[-/'.]", w) if p}
-    extra: list[str] = []
+def question_forms(question: str) -> set[str]:
+    """All forms of every word of the question, and of the parts of its hyphenated words."""
+    forms: set[str] = set()
+    for word in _WORD.findall(question.lower()):
+        forms |= _forms(word)
+        for part in re.split(r"[-/'.]", word):
+            if part:
+                forms |= _forms(part)
+    return forms
+
+
+def filter_to_question(terms: list[str], question: str) -> tuple[list[str], list[str], list[str]]:
+    """(kept terms, dropped words, terms dropped whole). A word stays when it is a word of the question (up to plural, -ing and -ed), or when it is hyphenated and
+    every part is. A term loses its words that do not stay; a term left with no word disappears; a repeat after the filter is dropped. The dropped words are the
+    synonyms, spelling variants, abbreviation expansions and added ideas of the model: reported for the reader, never silently used."""
+    have = question_forms(question)
+    kept: list[str] = []
+    dropped_words: list[str] = []
+    dropped_terms: list[str] = []
     for term in terms:
+        stay = []
         for word in _WORD.findall(term):
-            if _stem(word) not in have and word not in extra:
-                extra.append(word)
-    return extra
+            parts = [p for p in re.split(r"[-/'.]", word) if p]
+            if _forms(word) & have or (parts and all(_forms(p) & have for p in parts)):
+                stay.append(word)
+            elif word not in dropped_words:
+                dropped_words.append(word)
+        text = " ".join(stay)
+        if not text:
+            dropped_terms.append(term)
+        elif text not in kept:
+            kept.append(text)
+    return kept, dropped_words, dropped_terms
 
 
 def query_text(terms: list[str]) -> str:
@@ -160,13 +189,14 @@ class Condensed:
     prompt_sha256: str
     cost_usd: float
     from_cache: bool
-    new_words: tuple[str, ...] = ()
+    dropped_words: tuple[str, ...] = ()
     usage: dict = field(default_factory=dict)
 
     def record_fields(self) -> dict[str, Any]:
         """What may travel in an answer record or a trace: hashes, counts, the model and the shared cost. No term."""
         return {"keyword_condensing": True, "condenser_model": self.model, "condenser_prompt_sha256": self.prompt_sha256,
                 "retrieval_query_sha256": self.query_sha256, "retrieval_terms_n": len(self.terms), "retrieval_query_words": len(self.query.split()),
+                "retrieval_terms_dropped_words_n": len(self.dropped_words),
                 "condenser_cost_usd_shared": self.cost_usd}
 
 
@@ -204,7 +234,7 @@ class Condenser:
         if not terms:
             raise CondenserError(f"the saved condenser result of {question_id} has no terms")
         return Condensed(question_id, terms, query_text(list(terms)), sha256_text(query_text(list(terms))), self.model, data["prompt_sha256"],
-                         float(data.get("cost_usd") or 0.0), True, tuple(data.get("words_not_in_question") or ()), dict(data.get("usage") or {}))
+                         float(data.get("cost_usd") or 0.0), True, tuple(data.get("dropped_words") or ()), dict(data.get("usage") or {}))
 
     def _write(self, question_id: str, payload: dict[str, Any]) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -265,36 +295,41 @@ class Condenser:
                 return hit
             t0 = self._clock()
             text, usage, stop, returned, attempts = self._ask(question)
-            terms = self._accepted(text)
-            if terms is None:                              # outside 4..12 terms or unusable: one more ask that restates the count, never a silent pass
-                text2, usage2, stop, returned, attempts2 = self._ask(question, f"\n\n(Give between {ASK_MIN} and {ASK_MAX} terms.)")
+            got = self._accepted(text, question)
+            if got is None:                                # unusable count, or too few terms left after the filter: one more ask that restates the rules, never a silent pass
+                text2, usage2, stop, returned, attempts2 = self._ask(question, f"\n\n(Give between {ASK_MIN} and {ASK_MAX} terms, using only words of the question.)")
                 usage = {k: usage.get(k, 0) + usage2.get(k, 0) for k in ("input_tokens", "output_tokens")}
                 attempts += attempts2
-                terms = self._accepted(text2)
-                if terms is None:
-                    raise CondenserError(f"the condenser did not return between {ACCEPT_MIN} and {ACCEPT_MAX} usable terms for {question_id} in two asks")
+                got = self._accepted(text2, question)
+                if got is None:
+                    raise CondenserError(f"the condenser did not return between {ACCEPT_MIN} and {ACCEPT_MAX} terms with at least {KEPT_MIN} left after the question-words filter for {question_id} in two asks")
                 text = text2
+            raw_terms, terms, dropped_words, dropped_terms = got
             latency = round(self._clock() - t0, 3)
             cost = cost_usd(self.model, usage)
             qtext = query_text(terms)
-            extra = words_not_in_question(terms, question)
             payload = {"schema": SCHEMA, "question_id": question_id, "question_sha256": qsha, "question_chars": len(question), "model": self.model,
-                       "model_returned": returned, "effort": EFFORT, "prompt_sha256": prompt_sha256(), "terms": terms, "query": qtext,
-                       "query_sha256": sha256_text(qtext), "n_terms": len(terms), "words_not_in_question": extra, "usage": usage, "cost_usd": cost,
+                       "model_returned": returned, "effort": EFFORT, "prompt_sha256": prompt_sha256(), "filter": FILTER, "terms_raw": raw_terms, "terms": terms,
+                       "dropped_words": dropped_words, "dropped_terms": dropped_terms, "query": qtext,
+                       "query_sha256": sha256_text(qtext), "n_terms": len(terms), "usage": usage, "cost_usd": cost,
                        "stop_reason": stop, "attempts": attempts, "latency_s": latency, "reply_sha256": sha256_text(text),
                        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
             self._write(question_id, payload)
-            hit = Condensed(question_id, tuple(terms), qtext, payload["query_sha256"], self.model, payload["prompt_sha256"], cost, False, tuple(extra), usage)
+            hit = Condensed(question_id, tuple(terms), qtext, payload["query_sha256"], self.model, payload["prompt_sha256"], cost, False, tuple(dropped_words), usage)
             self._done[question_id] = hit
             return hit
 
     @staticmethod
-    def _accepted(text: str) -> Optional[list[str]]:
+    def _accepted(text: str, question: str) -> Optional[tuple[list[str], list[str], list[str], list[str]]]:
+        """(the model's terms, the terms kept by the question-words filter, the dropped words, the terms dropped whole), or None when the list is unusable."""
         try:
-            terms = parse_reply(text)
+            raw = parse_reply(text)
         except CondenserError:
             return None
-        return terms[:ASK_MAX + 2] if ACCEPT_MIN <= len(terms) <= ACCEPT_MAX else None
+        if not ACCEPT_MIN <= len(raw) <= ACCEPT_MAX:
+            return None
+        kept, dropped_words, dropped_terms = filter_to_question(raw[:ASK_MAX + 2], question)
+        return (raw, kept, dropped_words, dropped_terms) if len(kept) >= KEPT_MIN else None
 
     # ---- for run.json -----------------------------------------------------------------------------------------------
     def summary(self, with_terms: bool = False) -> dict[str, Any]:
@@ -308,15 +343,18 @@ class Condenser:
                     d = json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     continue
-                one = {"query_sha256": d.get("query_sha256"), "terms_n": d.get("n_terms"), "new_words_n": len(d.get("words_not_in_question") or []),
+                one = {"query_sha256": d.get("query_sha256"), "terms_n": d.get("n_terms"), "dropped_words_n": len(d.get("dropped_words") or []),
                        "cost_usd": d.get("cost_usd"), "attempts": d.get("attempts")}
                 if with_terms:
                     one["terms"] = list(d.get("terms") or [])
+                    one["terms_raw"] = list(d.get("terms_raw") or [])
+                    one["dropped_words"] = list(d.get("dropped_words") or [])
+                    one["dropped_terms"] = list(d.get("dropped_terms") or [])
                 per[str(d.get("question_id"))] = one
                 total += float(d.get("cost_usd") or 0.0)
         return {"condenser": "keyword condensing before the classic retrieval (benchmark adapter, not the product)", "model": self.model, "effort": EFFORT,
                 "thinking": "disabled", "sampling": "not set (rejected on these models); repeatability = one call per question, cached",
-                "prompt_sha256": prompt_sha256(), "questions": per, "cost_usd": round(total, 8)}
+                "prompt_sha256": prompt_sha256(), "filter": FILTER, "questions": per, "cost_usd": round(total, 8)}
 
 
 # ---------------------------------------------------------------------------------------------------------------- command line
@@ -358,8 +396,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             row = json.loads(line)
             got = cond.terms_for(str(row["id"]), str(row["text"]))
             made, reused = (made, reused + 1) if got.from_cache else (made + 1, reused)
-            print("%s · %d terms, %d words, %d word(s) not in the question, %s · query sha256 %s" % (
-                row["id"], len(got.terms), len(got.query.split()), len(got.new_words), "reused" if got.from_cache else "made $%.5f" % got.cost_usd, got.query_sha256[:12]))
+            print("%s · %d terms, %d words, %d word(s) dropped by the question-words filter, %s · query sha256 %s" % (
+                row["id"], len(got.terms), len(got.query.split()), len(got.dropped_words), "reused" if got.from_cache else "made $%.5f" % got.cost_usd, got.query_sha256[:12]))
     except CondenserError as exc:
         sys.stderr.write("STOPPED: %s\n" % exc)
         return 2
