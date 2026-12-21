@@ -370,6 +370,21 @@ def results_with_calibration():
     return r
 
 
+class QuoteCheckReportTests(unittest.TestCase):                                                  # D83: the normaliser version and the shared-quote count
+    def test_the_judge_section_names_the_normaliser_version_and_counts_the_shared_quote_marks(self):
+        r = results()
+        r["stats"]["quote_normaliser"] = [2]
+        r["stats"]["flags_by_cell"] = {FULL: {"shared_quote": 3}, PARTIAL: {"shared_quote": 1}, GRAPH: {}}
+        text = report.judge_section(r, "some/Judge-1")
+        self.assertIn("| quote problems | 3 |", text)
+        self.assertIn("(normaliser version; 1 = case, spacing, quotes; 2 = also markdown marks) | 2 |", text)
+        self.assertIn("where one quote proves two different items (a mark only, no score changes) | 4 |", text)
+        self.assertLess(text.index("quote problems"), text.index("normaliser version"))
+        old = report.judge_section(results(), "some/Judge-1")                                    # a results file from before D83 shows neither row
+        self.assertNotIn("normaliser version", old)
+        self.assertNotIn("one quote proves two", old)
+
+
 class CalibrationReportTests(unittest.TestCase):                                                         # D82
     def test_the_label_names_the_judge_model_cell_as_a_calibration_cell(self):
         self.assertEqual(report.cell_label(CAL), "deepseek-v4.1-flash-1214 (high) [calibration]")

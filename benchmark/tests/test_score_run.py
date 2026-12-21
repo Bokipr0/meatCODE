@@ -190,6 +190,24 @@ class SummaryTests(Case):
         self.assertEqual((got["c2"]["marked"], got["c2"]["quote_not_found_mean_share"]), (0, None))
         self.assertEqual(got["c1"]["marked"], 3)
 
+    def test_the_shared_quote_mark_is_counted_per_cell_and_named_in_the_printed_marks(self):             # D83 (iii)
+        rows = [{"trace_id": "a", "cell": "c1", "recipe_status": {"QN-B5": "scored", "QL-B5": "scored"}, "flags": {"QN-B5": {"shared_quote": 2}, "QL-B5": {}}},
+                {"trace_id": "b", "cell": "c1", "recipe_status": {"QN-B5": "scored"}, "flags": {"QN-B5": {"shared_quote": 1}}}]
+        got = score_run.flag_counts(rows)
+        self.assertEqual((got["c1"]["shared_quote"], got["c1"]["marked"], got["c1"]["recipe_scores"]), (2, 2, 3))      # recipe scores carrying the mark, not passes
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            score_run.print_flags(got)
+        self.assertIn("one quote for two items 2", buf.getvalue())
+
+    def test_the_stats_carry_the_quote_normaliser_version_of_the_judge_rows(self):                    # D83 (i)
+        from benchmark import judge as judge_mod
+        st = score_run.run_stats([], [], [{"status": "ok", "quote_problems": [], "quote_normaliser": 2}, {"status": "ok", "quote_problems": []}])
+        self.assertEqual(st["quote_normaliser"], [1, 2])                                                # a row written before D83 counts as version 1
+        self.assertEqual(score_run.run_stats([], [], [{"status": "ok", "quote_problems": [], "quote_normaliser": 2}])["quote_normaliser"], [2])
+        self.assertEqual(score_run.run_stats([], [], [])["quote_normaliser"], [judge_mod.QUOTE_NORMALISER_VERSION])
+
     def test_an_st_s6_group_adds_one_score_and_its_own_marks_to_the_cell(self):
         cons = [{"cell": "c1", "status": "scored", "flags": {"two_pass": True}}, {"cell": "c1", "status": "failed", "flags": {"two_pass": True}}]
         got = score_run.flag_counts([], cons)

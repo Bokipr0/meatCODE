@@ -422,6 +422,32 @@ FLAGS = refs(("d1", "Detail one of the person.", "detail"), ("d2", "Detail two o
              ("t1", "blood note", "term"), ("t2", "MC", "term"), ("t3", "zorblat", "term"), ("t4", "plinth", "term"))
 
 
+class SharedQuoteMarkTests(unittest.TestCase):                                                    # D83 (iii): flag only, never a score change
+    @staticmethod
+    def verdicts(*rows):
+        return {"items": [{"id": i, "verdict": v, "quote": q} for i, v, q in rows], "note": "n"}
+
+    def test_one_quote_proving_two_yes_items_is_marked_per_pass_and_changes_no_score_on_the_two_reference_recipes(self):
+        for param, ref, ids in (("QN-B5", POOL, ("c1", "c2")), ("QL-B5", FLAGS, ("d1", "d2"))):
+            shared = self.verdicts((ids[0], "yes", "The same sentence is quoted here."), (ids[1], "yes", "**The same** sentence is quoted here."))
+            own = self.verdicts((ids[0], "yes", "One sentence is quoted here."), (ids[1], "yes", "A different sentence is quoted there."))
+            kw = {"pool": ref} if param == "QN-B5" else {"persona_flags": ref}
+            a, _ = run(param, inputs(**kw), {param: shared})
+            b, _ = run(param, inputs(**kw), {param: own})
+            self.assertEqual(a.flags.get("shared_quote"), 3, param)                              # the mark counts the passes (three), and normalises the marks
+            self.assertNotIn("shared_quote", b.flags)
+            self.assertEqual((a.score, a.graded), (b.score, b.graded), param)                    # the score is exactly what it is without the mark
+
+    def test_a_no_verdict_a_single_item_and_every_other_recipe_are_never_marked(self):
+        res, _ = run("QN-B5", inputs(pool=POOL), {"QN-B5": self.verdicts(("c1", "yes", "Same sentence quoted twice."), ("c2", "no", "Same sentence quoted twice."))})
+        self.assertNotIn("shared_quote", res.flags)
+        res, _ = run("QN-B5", inputs(pool=POOL), {"QN-B5": self.verdicts(("c1", "yes", "Only one item here."), ("c2", "yes", ""))})
+        self.assertNotIn("shared_quote", res.flags)
+        res, _ = run("QL-B2", inputs(), {"QL-B2": self.verdicts(("c1", "yes", "Same sentence quoted twice."), ("c2", "yes", "Same sentence quoted twice."))})
+        self.assertNotIn("shared_quote", res.flags)
+        self.assertEqual(R.SHARED_QUOTE_PARAMS, ("QL-B5", "QN-B5"))
+
+
 class PooledPointRecipeTests(unittest.TestCase):
     def test_qn_s1_is_a_weighted_count_over_the_claim_points(self):
         res, judge = run("QN-S1", inputs(pool=POOL), {"QN-S1": items(("k1", "yes"), ("k2", "partly"), ("k3", "no"))})
