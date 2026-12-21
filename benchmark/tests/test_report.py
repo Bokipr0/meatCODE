@@ -241,6 +241,34 @@ class ReportTests(unittest.TestCase):
         self.assertIn("Run integrity (the run check was not run)", text)
 
 
+class CutCellTests(unittest.TestCase):
+    """D60: Gemini Carbon high is not part of run 1. The report says so where the cells are listed; no table, rank or integrity line treats it as a hole."""
+    WORDING = "Gemini Carbon high not run in run 1 (D60)"
+
+    def doc(self):
+        d = check_doc()
+        d["checks"].append({"name": report.CUT_CELLS_CHECK, "level": "pass", "detail": "note: %s (the cell stays defined: add it with --cells)" % self.WORDING})
+        return d
+
+    def test_the_wording_comes_out_of_the_run_check_note_exactly(self):
+        self.assertEqual(report.cells_cut_note(self.doc()), self.WORDING)
+        self.assertEqual(report.cells_cut_note(check_doc()), "")
+        self.assertEqual(report.cells_cut_note(None), "")
+
+    def test_the_run_facts_and_the_not_measured_list_carry_the_wording(self):
+        text = report.build_report(results(), self.doc(), None, None, None, None, now="2026-12-21 09:00 UTC")
+        facts = text.split("## Run")[1].split("## Read this first")[0]
+        self.assertIn("- Cells: 5 · questions: inv-02, inv-03 · repetitions: 3 · " + self.WORDING, facts)
+        self.assertIn("- " + self.WORDING + ".", text.split("## Not measured")[1])
+        self.assertIn("| pass | cells cut from run 1 (note) |", text)                                  # shown in the integrity table as a pass, not a warning
+
+    def test_a_report_without_the_note_says_nothing_about_run_1_and_has_no_hole(self):
+        text = report.build_report(results(), check_doc(), None, None, None, None, now="2026-12-21 09:00 UTC")
+        self.assertNotIn("not run in run 1", text)
+        self.assertNotIn("carbon", text.lower())
+        self.assertIn("- Cells: 5 · questions: inv-02, inv-03 · repetitions: 3\n", text)
+
+
 class CommandTests(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp())
