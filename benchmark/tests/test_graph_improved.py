@@ -1,0 +1,205 @@
+# Last updated: 2026-12-21 23:29 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): tests for the improved local graph cell (graph_improved.py), on fakes only
+"""Run:  /usr/local/bin/python3 benchmark/tests/test_graph_improved.py   (from anywhere). No network, no database, no key."""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import test_graph_local as TG
+from benchmark import evidence_cards as EC
+from benchmark import graph_improved as GI
+from benchmark import graph_local as G
+from benchmark.fakes import FakeAnthropicClient, message, text_block
+
+QUESTION = TG.QUESTION
+PERSONA = "PERSONA-MARKER: a synthetic persona.\n\nHOW TO ANSWER\n- Be brief.\n\nTHIS PERSON'S OWN WORDS (their definitions, never evidence)\n- \"widget\": a synthetic term.\n- \"gizmo\": another.\n\nEND WITH YOUR OWN NOTE\n- A note.\n"
+LABEL_REPLY = '{"label": "complementary", "reason": "different matrices, no contradiction"}'
+ANSWER = "Short answer. [195] and [874, 999]\n\nMODEL NOTE\nA note."
+
+
+def book():
+    rows = {195: {"study_type": "experimental", "year": 2024, "journal": "J1", "main_claim": "Claim one.", "matrix": ["Pork analogue"], "method": ["GC-MS"]},
+            874: {"study_type": "review", "year": 2020, "journal": "J2", "main_claim": "Claim two.", "matrix": [], "method": []}}
+    return EC.CardBook.from_json(EC.book_to_json(rows))
+
+
+def label_msg(text=LABEL_REPLY, **kw):
+    return message([text_block(text)], input_tokens=kw.get("input_tokens", 3000), output_tokens=kw.get("output_tokens", 100))
+
+
+def answer_msg(text=ANSWER):
+    return message([text_block(text)], input_tokens=24071, output_tokens=3929)
+
+
+class HelperTests(unittest.TestCase):
+    def test_the_cell_has_its_own_id_and_validates_like_the_plain_cell(self):
+        c = GI.ImprovedGraphCell()
+        self.assertEqual((c.cell, c.kind), ("meatcode:meatcode:graph-improved:high", "graph-improved"))
+        c.validate()
+        self.assertEqual(G.GraphLocalCell().cell, "meatcode:meatcode:graph-curated:high")          # the plain cell is unchanged
+        with self.assertRaises(ValueError):
+            GI.ImprovedGraphCell(level="ultra").validate()
+
+    def test_the_own_words_section_is_found_by_its_heading_and_taken_word_for_word_up_to_the_blank_line(self):
+        block = GI.own_words_block(PERSONA)
+        self.assertEqual(block, "THIS PERSON'S OWN WORDS (their definitions, never evidence)\n- \"widget\": a synthetic term.\n- \"gizmo\": another.")
+        self.assertEqual(GI.own_words_block("HOW TO ANSWER\n- x\n"), "")
+        self.assertEqual(GI.own_words_block(""), "")
+        self.assertEqual(GI.own_words_block(None), "")
+
+    def test_a_label_reply_must_be_json_with_an_allowed_label(self):
+        self.assertEqual(GI.parse_label('Here: {"label": "Agree", "reason": "same result"} thanks'), ("agree", "same result"))
+        for bad in ("no json here", '{"label": "maybe"}', '{"label": ', '{"reason": "x"}', '{"label": "single study"}'):
+            with self.assertRaises(G.GraphError):
+                GI.parse_label(bad)
+
+    def test_the_user_turn_has_the_evidence_first_then_the_overview_then_the_own_words_and_the_question_last(self):
+        papers = [{"id": 195, "title": "Paper one", "year": 2024, "passages": ["First passage."]}, {"id": 874, "title": "Paper two", "year": None, "passages": ["Second.", "Third."]}]
+        cards = [book().card_for(p) for p in papers]
+        text = GI.compose(papers, cards, [{"name": "E", "text": "entity text"}], [{"source": "A", "target": "B", "text": "rel text"}],
+                          EC.overview_block(cards, "agree"), GI.own_words_block(PERSONA), QUESTION)
+        order = ["<documents>", "[195] Paper one (2024)", "Study card: primary experimental study", "  - First passage.", "</documents>", "<graph_leads>", "EVIDENCE OVERVIEW",
+                 "THIS PERSON'S OWN WORDS", "QUESTION\n" + QUESTION]
+        pos = [text.index(s) for s in order]
+        self.assertEqual(pos, sorted(pos))
+        self.assertTrue(text.endswith("QUESTION\n" + QUESTION))
+        self.assertIn("[874] Paper two\n  Study card: review.", text)
+        self.assertEqual(text.count("<document>"), 2)
+        self.assertIn("never evidence and never a source", text)
+        no_own = GI.compose(papers, cards, [], [], "OVERVIEW", "", QUESTION)
+        self.assertNotIn("RESTATED FROM YOUR INSTRUCTIONS", no_own)
+
+
+class AdapterTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+
+    def adapter(self, responses, retr=None, sleep=lambda s: None, bk=None):
+        client = FakeAnthropicClient(responses)
+        return GI.ImprovedGraphAdapter(retr or TG.retriever()[0], TG.resolver(), client, GI.ImprovedGraphCell(), self.tmp / "raw", book=bk or book(),
+                                       condenser=TG.FakeCondenser(), sleep=sleep), client
+
+    def test_two_requests_go_out_the_label_call_then_the_answer_and_the_answer_sees_cards_overview_own_words_and_question(self):
+        ad, client = self.adapter([label_msg(), answer_msg()])
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text=PERSONA, repetition=2)
+        lab, ans = client.messages.requests
+        self.assertEqual((lab["system"], lab["model"], lab["output_config"], lab["max_tokens"]), (GI.LABEL_SYSTEM, "claude-sonnet-5-5", {"effort": "low"}, GI.LABEL_MAX_TOKENS))
+        self.assertIn("QUESTION\n" + QUESTION, lab["messages"][0]["content"])
+        self.assertNotIn("tools", lab)
+        self.assertEqual(ans["system"], PERSONA.strip())                                                  # the shared persona goes out unchanged, so its hash is every cell's
+        self.assertEqual((ans["model"], ans["output_config"], ans["max_tokens"]), ("claude-sonnet-5-5", {"effort": "high"}, 16000))
+        content = ans["messages"][0]["content"]
+        self.assertIn("Study card: primary experimental study (2024, J1).", content)
+        self.assertIn("Study card: study details not recorded.", content)                                 # paper 275 is not in the table
+        self.assertIn("Agreement across the papers: complementary (different matrices, no contradiction).", content)
+        self.assertIn("Evidence tier: moderate.", content)
+        self.assertLess(content.index("EVIDENCE OVERVIEW"), content.index("THIS PERSON'S OWN WORDS"))
+        self.assertTrue(content.endswith("QUESTION\n" + QUESTION))
+        self.assertEqual((rec.cell_id, rec.status, rec.repetition, rec.level), ("meatcode:meatcode:graph-improved:high", "ok", 2, "high"))
+
+    def test_the_record_adds_the_label_call_to_the_cost_and_says_what_the_cell_did_in_its_settings(self):
+        ad, _ = self.adapter([label_msg(), answer_msg()])
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text=PERSONA)
+        self.assertEqual(rec.cost_usd["total"], round(0.087432 + 0.007, 6))
+        self.assertEqual(rec.usage, {"input_tokens": 24071, "output_tokens": 3929})                       # the answer's own usage; the label call is in the cost
+        imp = rec.settings["improved"]
+        self.assertEqual((imp["agreement_label"], imp["evidence_tier"], imp["label_call"], imp["retry_step"], imp["own_words_found"]), ("complementary", "moderate", True, False, True))
+        self.assertEqual(imp["card_table_sha256"], book().sha256)
+        self.assertEqual((imp["overview"]["papers"], imp["overview"]["not_recorded"]), (3, 1))
+        self.assertEqual(rec.settings["cell"], "graph-improved")
+        self.assertEqual(rec.settings["source_ids_in_order"], [195, 874, 275])
+        self.assertEqual([s.cited for s in rec.sources], [True, True, False])
+        self.assertTrue(any("D94" in n for n in rec.notes))
+        self.assertTrue(any("details not recorded" in n for n in rec.notes))
+        self.assertNotIn("hs-spme", json.dumps(rec.settings))
+
+    def test_one_paper_is_a_single_study_by_count_and_makes_no_label_call(self):
+        store = TG.FakeStore(chunks=[TG.chunk("c1", "SAFE found more compounds.")])
+        ad, client = self.adapter([answer_msg("Answer [195].")], retr=TG.retriever(store)[0])
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text=PERSONA)
+        self.assertEqual(len(client.messages.requests), 1)
+        self.assertEqual((rec.settings["improved"]["agreement_label"], rec.settings["improved"]["evidence_tier"], rec.settings["improved"]["label_call"]), ("single study", "limited", False))
+        self.assertEqual(rec.cost_usd["total"], 0.087432)
+
+    def test_no_retrieved_paper_is_very_uncertain_and_still_makes_no_label_call(self):
+        ad, client = self.adapter([answer_msg("Nothing found.")], retr=TG.retriever(TG.FakeStore(), TG.FakeTools())[0])
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text=PERSONA)
+        self.assertEqual(len(client.messages.requests), 1)
+        self.assertEqual((rec.settings["improved"]["agreement_label"], rec.settings["improved"]["evidence_tier"]), ("no papers", "very uncertain"))
+        self.assertIn("Evidence tier: very uncertain.", client.messages.requests[0]["messages"][0]["content"])
+
+    def test_a_label_reply_that_is_not_json_marks_the_answer_failed_and_the_answer_request_is_never_sent(self):
+        ad, client = self.adapter([label_msg("I think they agree.")])
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text=PERSONA)
+        self.assertEqual(rec.status, "failed")
+        self.assertIn("Evidence preparation failed: GraphError", rec.errors[0])
+        self.assertEqual(len(client.messages.requests), 1)
+
+    def test_a_label_call_that_errors_is_retried_when_transient_and_fails_the_answer_otherwise(self):
+        class Overloaded(Exception):
+            status_code = 529
+        slept = []
+        ad, client = self.adapter([Overloaded("busy"), label_msg(), answer_msg()], sleep=slept.append)
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text=PERSONA)
+        self.assertEqual((rec.status, slept, len(client.messages.requests)), ("ok", [2.0], 3))
+        ad, client = self.adapter([RuntimeError("bad request")])
+        rec = ad.answer(run_id="r2", question_id="q1", question_text=QUESTION, system_text=PERSONA)
+        self.assertEqual((rec.status, len(client.messages.requests)), ("failed", 1))
+        self.assertIn("RuntimeError", rec.errors[0])
+
+    def test_there_is_no_code_check_and_no_retry_inside_the_answer_step_a_long_answer_is_sent_back_as_it_is(self):
+        long = "One. Two. Three. Four. Five. Six. Seven. [195]"
+        ad, client = self.adapter([label_msg(), answer_msg(long)])
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text=PERSONA)
+        self.assertEqual((rec.status, rec.answer_text, len(client.messages.requests)), ("ok", long, 2))
+
+    def test_a_persona_without_an_own_words_section_is_noted_and_nothing_is_restated(self):
+        ad, client = self.adapter([label_msg(), answer_msg()])
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text="PERSONA-MARKER only.")
+        self.assertFalse(rec.settings["improved"]["own_words_found"])
+        self.assertNotIn("RESTATED FROM YOUR INSTRUCTIONS", client.messages.requests[1]["messages"][0]["content"])
+        self.assertTrue(any("no section of the person's own words" in n for n in rec.notes))
+
+    def test_a_synthetic_paper_gets_the_not_recorded_card_even_if_its_id_were_in_the_table(self):
+        store = TG.FakeStore(chunks=[TG.chunk("c1", "SAFE", fp="doi-" + "d" * 20 + ".txt")])
+        ad, client = self.adapter([answer_msg("Answer [900001].")], retr=TG.retriever(store)[0])
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text=PERSONA)
+        self.assertIn("Study card: study details not recorded.", client.messages.requests[0]["messages"][0]["content"])
+        self.assertEqual(rec.settings["retrieval"]["papers_not_in_corpus_table"], 1)
+
+    def test_a_condenser_failure_still_sends_nothing(self):
+        retr, store = TG.retriever()
+        ad = GI.ImprovedGraphAdapter(retr, TG.resolver(), FakeAnthropicClient([]), GI.ImprovedGraphCell(), self.tmp / "raw", book=book(),
+                                     condenser=TG.FakeCondenser(error=TG.CondenserError("no terms")))
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION)
+        self.assertEqual((rec.status, ad.client.messages.requests, store.calls), ("failed", [], []))
+
+    def test_the_scorer_reads_the_record_like_any_meatcode_record(self):
+        from benchmark import score_run
+        ad, _ = self.adapter([label_msg(), answer_msg()])
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text=PERSONA).to_json()
+        self.assertEqual([v.id for v in score_run.source_views(rec)], ["195", "874", "275"])
+
+    def test_the_plain_adapter_is_unchanged_by_the_hooks_it_sends_one_request_and_no_overview(self):
+        client = FakeAnthropicClient([answer_msg()])
+        plain = G.GraphLocalAdapter(TG.retriever()[0], TG.resolver(), client, G.GraphLocalCell(), self.tmp / "raw2", condenser=TG.FakeCondenser())
+        rec = plain.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text=PERSONA)
+        self.assertEqual((rec.cell_id, rec.cost_usd["total"], len(client.messages.requests)), ("meatcode:meatcode:graph-curated:high", 0.087432, 1))
+        self.assertNotIn("EVIDENCE OVERVIEW", client.messages.requests[0]["messages"][0]["content"])
+        self.assertNotIn("improved", rec.settings)
+
+
+class HygieneTests(unittest.TestCase):
+    def test_the_module_holds_no_address_key_or_persona_wording(self):
+        text = Path(GI.__file__).read_text(encoding="utf-8")
+        for bad in ("postgres://", "postgresql://", "sk-", "neon.tech", "blood note", "tallow", "senior R&D"):
+            self.assertNotIn(bad, text)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
