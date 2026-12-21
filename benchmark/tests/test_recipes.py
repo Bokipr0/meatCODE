@@ -915,6 +915,12 @@ class CitationsPerRetrievedTests(unittest.TestCase):
         self.assertIn("nothing to cite", res.reason)
         self.assertEqual(judge.calls, [])
 
+    def test_a_vendor_that_lists_only_the_cited_pages_is_not_applicable_never_100(self):
+        res = R.run_recipe(StubJudge({}), R.RECIPES["QN-S4"], inputs(sources_cited_only=True), "run")       # the default answer cites both of its sources
+        self.assertEqual((res.status, res.score), ("na", None))
+        self.assertIn("only the pages the answer cites", res.reason)
+        self.assertEqual(R.CITED_ONLY_VENDORS, ("google",))
+
     def test_a_question_the_corpus_does_not_cover_is_not_applicable_even_when_sources_came_back(self):
         for qtype in ("TRAP", "GAP"):
             res = R.run_recipe(StubJudge({}), R.RECIPES["QN-S4"], inputs(qtype=qtype, answer="The corpus does not cover this.", sources=self.srcs("1", "2")), "run")

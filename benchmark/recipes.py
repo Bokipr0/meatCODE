@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 18:12 UTC · Claude (Sonnet 5.5, advisory) · D80: QN-S4 is a code recipe, the share of the retrieved sources the answer cites (per-source counts in the note) · earlier 2026-12-20 20:21 UTC · Claude (Sonnet 5.5, advisory 2) · D51: docstring says three passes · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: shared text first, three passes, flags, pass_agreement, graded values · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, references agent) · NEW: 7 recipes that consume the frozen references of benchmark/references.py (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), the frozen question parts of QL-S2, new optional AnswerInputs fields, `unscorable` (never 0) for a missing reference; all earlier recipes and tests unchanged · earlier 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · NEW: the scoring recipes of the 22 reference-free parameters (judge prompts DRAFT, code checks, the arithmetic, the judge's note); tested on a stub and a fake judge only
+# Last updated: 2026-12-21 18:16 UTC · Claude (Sonnet 5.5, advisory) · D80: QN-S4 is a code recipe, the share of the retrieved sources the answer cites (per-source counts in the note); N/A where the vendor lists only the cited pages (Google) · earlier 2026-12-20 20:21 UTC · Claude (Sonnet 5.5, advisory 2) · D51: docstring says three passes · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: shared text first, three passes, flags, pass_agreement, graded values · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, references agent) · NEW: 7 recipes that consume the frozen references of benchmark/references.py (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), the frozen question parts of QL-S2, new optional AnswerInputs fields, `unscorable` (never 0) for a missing reference; all earlier recipes and tests unchanged · earlier 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · NEW: the scoring recipes of the 22 reference-free parameters (judge prompts DRAFT, code checks, the arithmetic, the judge's note); tested on a stub and a fake judge only
 """From one answer to the 0-100 scores of the parameters that need no answer key (WP4). Brief 6C.5 and 6D.4, the workbook's "Scoring method"
 tab (recipes A, B, F and the pass/fail rows), decisions D18, D24, D27, D33, D35, D37.
 
@@ -93,6 +93,7 @@ class AnswerInputs:
     pool: Optional[tuple[RefItem, ...]] = None               # the frozen pool: kind "claim" (QN-S1) and kind "condition" (QN-B5)
     persona_flags: Optional[tuple[RefItem, ...]] = None      # frozen persona flags: kind "detail" (QL-B5) and kind "term" (ST-S5)
     must_not_include: Optional[tuple[RefItem, ...]] = None   # the question's must-not-include list from a private file (QN-B3)
+    sources_cited_only: bool = False        # D80: the vendor's source list holds only the pages the answer cites (Google), so a retrieved-but-uncited source cannot be seen (QN-S4: N/A)
 
     @property
     def answerable(self) -> bool:
@@ -424,6 +425,7 @@ def code_citation_format(inp: AnswerInputs) -> RecipeResult:
 
 
 MAX_COUNTS_SHOWN = 30
+CITED_ONLY_VENDORS = ("google",)          # D80: their API lists only the cited pages as sources (google_adapter.py), so "cited of retrieved" would be 100 by construction
 
 
 def citation_counts(inp: AnswerInputs) -> list[int]:
@@ -446,7 +448,10 @@ def citation_counts(inp: AnswerInputs) -> list[int]:
 
 def code_citations_per_retrieved(inp: AnswerInputs) -> RecipeResult:
     """QN-S4 (D80): of the sources retrieved for the answer, the share the answer cites at least once. No judge. Nothing retrieved: N/A (there is nothing to
-    cite; QN-S3 already scores an empty list). A source the answer cites twice counts once; the counts per source are in the note, never scored."""
+    cite; QN-S3 already scores an empty list). A vendor whose API lists only the pages the answer cites (Google, `CITED_ONLY_VENDORS`): N/A, because every listed
+    source is cited by construction. A source the answer cites twice counts once; the counts per source are in the note, never scored."""
+    if inp.sources_cited_only:
+        return RecipeResult("QN-S4", "na", None, "the vendor lists only the pages the answer cites, so a retrieved source that was not cited cannot be seen")
     n = len(inp.sources)
     if n == 0:
         return RecipeResult("QN-S4", "na", None, "no source was retrieved for this answer, so there is nothing to cite (QN-S3 scores an empty list)")
