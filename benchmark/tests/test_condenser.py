@@ -1,0 +1,443 @@
+# Last updated: 2026-12-21 14:20 UTC · Claude (Sonnet 5.5, advisory) · NEW (D68): tests of the keyword condenser, the rig patch and the adapter hooks
+"""Run:  /usr/local/bin/python3 -B -m unittest benchmark.tests.test_condenser   (from the repo root)
+
+The condenser (benchmark/condenser.py), the local rig's patch (benchmark/tools/rig_condense.py) and the Oracle adapter's use of both, on fakes only:
+no network, no key, no cost. All text is synthetic."""
+import importlib.util
+import json
+import sys
+import tempfile
+import threading
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from benchmark import condenser as cd
+from benchmark.fakes import FAKE_TERMS, FakeAnthropicClient, FakeAPIError, FakeOracleServer, condenser_message
+from benchmark.oracle_adapter import OracleAdapter, OracleCell, OracleClient
+
+TOKEN = "t" * 40
+QUESTION = "How does a synthetic zorbylene-7 change thiol release in heated ribose cysteine model systems?"
+TERMS = ["zorbylene-7", "thiol release", "ribose", "cysteine", "model system", "maillard"]
+
+
+def load_rig():
+    spec = importlib.util.spec_from_file_location("rig_condense_under_test", Path(__file__).resolve().parents[1] / "tools" / "rig_condense.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def client_returning(*replies):
+    return FakeAnthropicClient(responses=[r if isinstance(r, (dict, Exception)) else condenser_message(r) for r in replies])
+
+
+class CondenserCase(unittest.TestCase):
+    def condenser(self, *replies, **kw):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        client = client_returning(*replies)
+        c = cd.Condenser(client, tmp, sleep=lambda s: None, **kw)
+        c.tmp, c.fake = tmp, client
+        return c
+
+
+class CleaningTests(unittest.TestCase):
+    def test_a_term_can_never_negate_phrase_or_group(self):
+        self.assertEqual(cd.clean_term('-"Off-Flavor" (beef)!'), "off-flavor beef")
+        self.assertEqual(cd.clean_term("  Thiol   Release "), "thiol release")
+        self.assertEqual(cd.clean_term("2-methyl-3-furanthiol"), "2-methyl-3-furanthiol")
+        self.assertEqual(len(cd.clean_term("a" * 200)), cd.MAX_TERM_CHARS)
+
+    def test_terms_are_distinct_and_a_bare_operator_word_is_not_a_term(self):
+        self.assertEqual(cd.clean_terms(["Ribose", "ribose", "OR", "and", "", None, "cysteine"]), ["ribose", "cysteine"])
+        self.assertEqual(cd.clean_terms("not a list"), [])
+
+    def test_the_reply_is_read_from_the_first_json_object_and_nothing_else_passes(self):
+        self.assertEqual(cd.parse_reply('Here: {"terms": ["A", "b"]} done'), ["a", "b"])
+        for bad in ("no json at all", "{not json}", '{"other": []}', '{"terms": "x"}', "["):
+            with self.assertRaises(cd.CondenserError):
+                cd.parse_reply(bad)
+
+    def test_the_words_the_model_added_are_listed_for_the_reader_and_a_plural_is_not_one(self):
+        extra = cd.words_not_in_question(["thiol", "thiols release", "volatile sulfur", "model system"], "How do thiols form in a model system?")
+        self.assertEqual(extra, ["volatile", "sulfur"])
+
+    def test_the_prompt_is_generic_and_its_hash_follows_its_text(self):
+        self.assertNotIn(QUESTION.split()[2].lower(), cd.SYSTEM_PROMPT.lower().split())
+        before = cd.prompt_sha256()
+        with mock.patch.object(cd, "SYSTEM_PROMPT", cd.SYSTEM_PROMPT + " "):
+            self.assertNotEqual(cd.prompt_sha256(), before)
+        self.assertEqual(cd.prompt_sha256(), before)
+
+    def test_cost_is_the_haiku_price_on_the_reported_tokens(self):
+        self.assertAlmostEqual(cd.cost_usd("claude-haiku-5-5", {"input_tokens": 420, "output_tokens": 60}), (420 * 0.10 + 60 * 0.50) / 1e6, places=9)
+        self.assertEqual(cd.cost_usd("unknown", {"input_tokens": 1}), 0.0)
+
+
+class CondenserTests(CondenserCase):
+    def test_one_call_per_question_with_the_pinned_settings_and_nothing_else_in_the_request(self):
+        c = self.condenser(TERMS)
+        got = c.terms_for("q1", QUESTION)
+        (req,) = c.fake.messages.requests
+        self.assertEqual((req["model"], req["output_config"], req["thinking"], req["system"]), ("claude-haiku-5-5", {"effort": "low"}, {"type": "disabled"}, cd.SYSTEM_PROMPT))
+        self.assertEqual(req["messages"], [{"role": "user", "content": "QUESTION:\n" + QUESTION}])
+        self.assertTrue({"temperature", "top_p", "top_k", "tools"}.isdisjoint(req))           # the current models reject sampling parameters
+        self.assertEqual(got.terms, tuple(TERMS))
+        self.assertEqual(got.query, " ".join(TERMS))
+        self.assertFalse(got.from_cache)
+        self.assertAlmostEqual(got.cost_usd, (420 * 0.10 + 60 * 0.50) / 1e6, places=9)
+
+    def test_the_second_ask_and_a_resumed_run_use_the_saved_result_not_a_new_call(self):
+        c = self.condenser(TERMS)
+        first = c.terms_for("q1", QUESTION)
+        again = c.terms_for("q1", QUESTION)
+        resumed = cd.Condenser(FakeAnthropicClient(responses=[]), c.tmp).terms_for("q1", QUESTION)       # an empty fake: any call would raise IndexError
+        self.assertEqual(len(c.fake.messages.requests), 1)
+        self.assertEqual((again.terms, resumed.terms, resumed.from_cache), (first.terms, first.terms, True))
+        saved = json.loads((c.tmp / "condenser" / "q1.json").read_text(encoding="utf-8"))
+        self.assertEqual((saved["terms"], saved["query_sha256"], saved["n_terms"], saved["model"], saved["prompt_sha256"]),
+                         (TERMS, first.query_sha256, 6, "claude-haiku-5-5", cd.prompt_sha256()))
+        self.assertIn("maillard", saved["words_not_in_question"])
+
+    def test_two_threads_asking_the_same_question_make_one_call(self):
+        c = self.condenser(TERMS)
+        out = []
+        threads = [threading.Thread(target=lambda: out.append(c.terms_for("q1", QUESTION).terms)) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(len(c.fake.messages.requests), 1)
+        self.assertEqual(out, [tuple(TERMS)] * 4)
+
+    def test_a_run_folder_never_mixes_questions_prompts_or_models(self):
+        c = self.condenser(TERMS)
+        c.terms_for("q1", QUESTION)
+        with self.assertRaises(cd.CondenserError):
+            cd.Condenser(FakeAnthropicClient(responses=[]), c.tmp).terms_for("q1", QUESTION + " changed")
+        with mock.patch.object(cd, "SYSTEM_PROMPT", cd.SYSTEM_PROMPT + " more"), self.assertRaises(cd.CondenserError):
+            cd.Condenser(FakeAnthropicClient(responses=[]), c.tmp).terms_for("q1", QUESTION)
+        with mock.patch.dict(cd.PRICES_USD_PER_MTOK, {"claude-other": (1.0, 1.0)}), self.assertRaises(cd.CondenserError):
+            cd.Condenser(FakeAnthropicClient(responses=[]), c.tmp, model="claude-other").terms_for("q1", QUESTION)
+
+    def test_too_few_terms_get_one_more_ask_and_two_bad_asks_fail_without_a_file(self):
+        c = self.condenser(["a", "b"], TERMS)
+        self.assertEqual(c.terms_for("q1", QUESTION).terms, tuple(TERMS))
+        self.assertEqual(len(c.fake.messages.requests), 2)
+        self.assertIn("between 6 and 10", c.fake.messages.requests[1]["messages"][0]["content"])
+        saved = json.loads((c.tmp / "condenser" / "q1.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["attempts"], 2)
+        self.assertAlmostEqual(saved["cost_usd"], 2 * (420 * 0.10 + 60 * 0.50) / 1e6, places=9)      # both asks are paid
+        c2 = self.condenser(["a", "b"], ["c"])
+        with self.assertRaises(cd.CondenserError) as ctx:
+            c2.terms_for("q2", QUESTION)
+        self.assertFalse((c2.tmp / "condenser" / "q2.json").exists())
+        self.assertNotIn("zorbylene", str(ctx.exception))
+
+    def test_a_transient_error_is_retried_a_hard_one_stops_and_neither_message_holds_the_question(self):
+        c = self.condenser(FakeAPIError(529), TERMS)
+        self.assertEqual(c.terms_for("q1", QUESTION).terms, tuple(TERMS))
+        c2 = self.condenser(FakeAPIError(400, "bad request about zorbylene-7"))
+        with self.assertRaises(cd.CondenserError) as ctx:
+            c2.terms_for("q1", QUESTION)
+        self.assertIn("HTTP 400", str(ctx.exception))
+        self.assertNotIn("zorbylene", str(ctx.exception))
+        self.assertEqual(len(c2.fake.messages.requests), 1)
+
+    def test_a_cut_off_or_refused_reply_is_an_error_never_a_partial_list(self):
+        for stop in ("max_tokens", "refusal"):
+            msg = condenser_message(TERMS)
+            msg["stop_reason"] = stop
+            with self.assertRaises(cd.CondenserError):
+                self.condenser(msg).terms_for("q1", QUESTION)
+
+    def test_an_empty_question_is_refused_before_any_call(self):
+        c = self.condenser(TERMS)
+        with self.assertRaises(cd.CondenserError):
+            c.terms_for("q1", "   ")
+        self.assertEqual(c.fake.messages.requests, [])
+
+    def test_what_may_travel_in_a_record_or_a_trace_holds_no_term(self):
+        got = self.condenser(TERMS).terms_for("q1", QUESTION)
+        text = json.dumps(got.record_fields())
+        for term in TERMS:
+            self.assertNotIn(term, text)
+        self.assertEqual(got.record_fields()["retrieval_terms_n"], 6)
+
+    def test_the_summary_is_hash_only_unless_terms_are_asked_for_and_adds_up_the_cost(self):
+        c = self.condenser(TERMS, FAKE_TERMS)
+        c.terms_for("q1", QUESTION)
+        c.terms_for("q2", "A second synthetic question about lipid oxidation volatiles?")
+        plain, full = c.summary(), c.summary(with_terms=True)
+        self.assertNotIn("zorbylene", json.dumps(plain))
+        self.assertNotIn("terms", plain["questions"]["q1"])
+        self.assertEqual(full["questions"]["q1"]["terms"], TERMS)
+        self.assertEqual((plain["model"], plain["effort"], plain["prompt_sha256"]), ("claude-haiku-5-5", "low", cd.prompt_sha256()))
+        self.assertAlmostEqual(plain["cost_usd"], 2 * (420 * 0.10 + 60 * 0.50) / 1e6, places=9)
+
+
+class FakeServer:
+    """A stand-in for the checked-out dev server module and its oracle_benchmark module, recording what the retrieval was asked."""
+
+    def __init__(self):
+        self.calls = []
+        ob = types.SimpleNamespace()
+
+        def envelope(body, route):          # the real envelope's strictness on stray fields
+            stray = sorted(set(body) - {"question", "benchmark"})
+            if stray:
+                raise ValueError("Benchmark requests take only 'question' and 'benchmark'.")
+            extra = sorted(set(body["benchmark"]) - {"cell", "run_id", "system_extra", "consensus"})
+            if extra:
+                raise ValueError("Unknown benchmark field: %s." % ", ".join(extra))
+            return {"cell": body["benchmark"]["cell"], "run_id": body["benchmark"]["run_id"]}
+
+        ob.envelope = envelope
+        ob.corpus_report = lambda cell, manifest=None: {"corpus": {"corpus_id": cell}}
+        self.oracle_benchmark = ob
+        self.passages = []
+
+        def with_full_text(rows, asked):
+            self.passages.append(asked)
+            return rows
+
+        self._with_full_text = with_full_text
+
+        def retrieve(question, limit=6):
+            self.calls.append(("full", question))
+            return self._with_full_text([{"id": 1}], question), False
+
+        def retrieve_in(question, ids, limit=6):
+            self.calls.append(("partial", question))
+            return self._with_full_text([{"id": 2}], question), False
+
+        self._retrieve_sources, self._retrieve_sources_in = retrieve, retrieve_in
+
+
+def request(question=QUESTION, terms=None, cell="classic-full"):
+    bm = {"cell": cell, "run_id": "r1", "system_extra": "", "consensus": False}
+    if terms is not None:
+        bm["retrieval_terms"] = terms
+    return {"question": question, "benchmark": bm}
+
+
+class RigPatchTests(unittest.TestCase):
+    def setUp(self):
+        self.rig = load_rig()
+        self.srv = FakeServer()
+        self.rig.install(self.srv)
+
+    def run_request(self, body, route="classic", retrieve="_retrieve_sources"):
+        env = self.srv.oracle_benchmark.envelope(body, route)
+        question = body["question"].strip()
+        out = getattr(self.srv, retrieve)(question, [1, 2]) if retrieve == "_retrieve_sources_in" else getattr(self.srv, retrieve)(question)
+        return env, out, self.srv.oracle_benchmark.corpus_report(env["cell"])
+
+    def test_a_request_with_terms_is_searched_with_the_terms_and_its_passages_are_picked_with_the_question(self):
+        env, _, report = self.run_request(request(terms=TERMS))
+        self.assertEqual(self.srv.calls, [("full", " ".join(TERMS))])
+        self.assertEqual(self.srv.passages, [QUESTION])
+        self.assertEqual(report["retrieval"], {"keyword_condensing": True, "query_sha256": self.rig.sha256_text(" ".join(TERMS)), "terms_n": 6, "query_words": 8})
+        self.assertNotIn("zorbylene", json.dumps(report))
+
+    def test_the_partial_pool_is_searched_the_same_way(self):
+        self.run_request(request(terms=TERMS, cell="classic-partial"), retrieve="_retrieve_sources_in")
+        self.assertEqual(self.srv.calls, [("partial", " ".join(TERMS))])
+        self.assertEqual(self.srv.passages, [QUESTION])
+
+    def test_a_request_without_terms_goes_through_the_untouched_path_and_reports_nothing_extra(self):
+        _, _, report = self.run_request(request())
+        self.assertEqual(self.srv.calls, [("full", QUESTION)])
+        self.assertEqual(self.srv.passages, [QUESTION])
+        self.assertNotIn("retrieval", report)
+
+    def test_the_terms_of_one_request_never_reach_the_next_on_the_same_thread(self):
+        self.run_request(request(terms=TERMS))
+        _, _, report = self.run_request(request())
+        self.assertEqual(self.srv.calls[-1], ("full", QUESTION))
+        self.assertNotIn("retrieval", report)
+
+    def test_a_retrieval_for_another_question_is_not_touched(self):
+        self.srv.oracle_benchmark.envelope(request(terms=TERMS), "classic")
+        self.srv._retrieve_sources("a different question")
+        self.assertEqual(self.srv.calls, [("full", "a different question")])
+
+    def test_two_requests_at_once_each_use_their_own_terms(self):
+        barrier = threading.Barrier(2)
+        errors = []
+
+        def one(name):
+            try:
+                body = request(question=f"question {name}", terms=[f"term {name}", "shared", "words", "here", "four", "five"])
+                self.srv.oracle_benchmark.envelope(body, "classic")
+                barrier.wait(timeout=5)
+                self.srv._retrieve_sources(f"question {name}")
+            except Exception as exc:                # noqa: BLE001
+                errors.append(exc)
+        threads = [threading.Thread(target=one, args=(n,)) for n in ("a", "b")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(q for _, q in self.srv.calls), ["term a shared words here four five", "term b shared words here four five"])
+
+    def test_bad_terms_are_refused_with_a_message_that_holds_no_term(self):
+        for bad in ("not a list", [], ["x"] * 13, [5], [""], ["a" * 61], ['has "quote"'], ["(group)"], ["-negated"], ["a:b"], ["a | b"]):
+            with self.assertRaises(ValueError) as ctx:
+                self.srv.oracle_benchmark.envelope(request(terms=bad), "classic")
+            self.assertNotIn("quote", str(ctx.exception))
+
+    def test_the_graph_route_does_not_take_terms_and_a_stray_top_level_field_is_still_refused(self):
+        with self.assertRaises(ValueError):
+            self.srv.oracle_benchmark.envelope(request(terms=TERMS, cell="graph"), "graph")
+        body = request()
+        body["retrieval_terms"] = TERMS
+        with self.assertRaises(ValueError):
+            self.srv.oracle_benchmark.envelope(body, "classic")
+
+    def test_a_server_without_what_the_patch_wraps_is_refused_not_started_unpatched(self):
+        for name in ("_retrieve_sources", "_retrieve_sources_in", "_with_full_text", "oracle_benchmark"):
+            srv = FakeServer()
+            delattr(srv, name)
+            with self.assertRaises(RuntimeError) as ctx:
+                load_rig().install(srv)
+            self.assertIn("refusing to start", str(ctx.exception))
+
+    def test_installing_twice_wraps_once(self):
+        self.assertTrue(self.rig.install(self.srv)["again"])
+        self.run_request(request(terms=TERMS))
+        self.assertEqual(self.srv.calls, [("full", " ".join(TERMS))])
+
+    def test_oracle_local_serve_installs_the_patch_before_it_listens(self):
+        text = (Path(__file__).resolve().parents[1] / "tools" / "oracle_local.py").read_text(encoding="utf-8")
+        self.assertLess(text.index("rig_condense.install(s)"), text.index("ThreadingHTTPServer(("))
+
+
+class AdapterTests(CondenserCase):
+    def serve(self, **kw):
+        server = FakeOracleServer(token=TOKEN, **kw)
+        server.__enter__()
+        self.addCleanup(server.__exit__, None, None, None)
+        return server
+
+    def adapter(self, server, kind="classic-full", condenser=None):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        return OracleAdapter(OracleClient(server.url, TOKEN), OracleCell(kind=kind), tmp / "raw", sleep=lambda s: None, condenser=condenser)
+
+    def ask(self, ad, rep=1, qid="q1"):
+        return ad.answer(run_id="bm-test", question_id=qid, question_text=QUESTION, system_text="PERSONA", repetition=rep)
+
+    def test_a_classic_answer_sends_the_terms_keeps_them_in_the_record_and_only_hashes_in_the_settings(self):
+        server = self.serve()
+        c = self.condenser(TERMS)
+        rec = self.ask(self.adapter(server, condenser=c))
+        (post,) = [p for p in server.requests if p["method"] == "POST"]
+        self.assertEqual(post["body"]["benchmark"]["retrieval_terms"], TERMS)
+        self.assertEqual(post["body"]["question"], QUESTION)                       # the model still gets the original question
+        self.assertEqual((rec.status, rec.errors), ("ok", []))
+        self.assertEqual(rec.retrieval_terms, TERMS)
+        s = rec.settings
+        self.assertEqual((s["keyword_condensing"], s["condenser_model"], s["retrieval_terms_n"], s["retrieval_terms_echo_ok"]), (True, "claude-haiku-5-5", 6, True))
+        self.assertEqual(s["retrieval_query_sha256"], cd.sha256_text(" ".join(TERMS)))
+        for term in TERMS:
+            self.assertNotIn(term, json.dumps(s))
+
+    def test_both_classic_cells_and_all_repetitions_share_one_condenser_call_and_the_graph_cell_gets_none(self):
+        server = self.serve()
+        c = self.condenser(TERMS)
+        full, part, graph = (self.adapter(server, k, c) for k in ("classic-full", "classic-partial", "graph"))
+        recs = [self.ask(ad, rep) for rep in (1, 2, 3) for ad in (full, part)]
+        grec = self.ask(graph)
+        self.assertEqual(len(c.fake.messages.requests), 1)
+        self.assertEqual({tuple(r.retrieval_terms) for r in recs}, {tuple(TERMS)})
+        gpost = [p for p in server.requests if p["method"] == "POST" and p["body"]["benchmark"]["cell"] == "graph"][0]
+        self.assertNotIn("retrieval_terms", gpost["body"]["benchmark"])
+        self.assertNotIn("keyword_condensing", grec.settings)
+        self.assertEqual(grec.retrieval_terms, [])
+
+    def test_a_server_that_does_not_echo_the_query_hash_makes_the_answer_an_error(self):
+        for mode in ("terms_not_echoed", "terms_wrong_hash"):
+            rec = self.ask(self.adapter(self.serve(mode=mode), condenser=self.condenser(TERMS)))
+            self.assertFalse(rec.settings["retrieval_terms_echo_ok"], mode)
+            self.assertTrue(any("keyword query that was sent" in e for e in rec.errors), mode)
+
+    def test_a_rig_without_the_patch_answers_400_and_the_answer_is_failed_not_ungrounded(self):
+        rec = self.ask(self.adapter(self.serve(mode="unpatched"), condenser=self.condenser(TERMS)))
+        self.assertEqual(rec.status, "failed")
+        self.assertTrue(any("HTTP 400" in e and "retrieval_terms" in e for e in rec.errors))
+
+    def test_a_condenser_failure_sends_nothing_and_never_falls_back_to_the_long_question(self):
+        server = self.serve()
+        rec = self.ask(self.adapter(server, condenser=self.condenser(FakeAPIError(400))))
+        self.assertEqual(rec.status, "failed")
+        self.assertTrue(any("Keyword condensing failed" in e and "was not sent" in e for e in rec.errors))
+        self.assertEqual([p for p in server.requests if p["method"] == "POST"], [])
+
+    def test_without_a_condenser_nothing_changes_and_a_report_that_claims_keywords_is_an_error(self):
+        server = self.serve()
+        rec = self.ask(self.adapter(server))
+        (post,) = [p for p in server.requests if p["method"] == "POST"]
+        self.assertNotIn("retrieval_terms", post["body"]["benchmark"])
+        self.assertEqual((rec.status, rec.errors, rec.retrieval_terms), ("ok", [], []))
+        self.assertNotIn("retrieval_terms_echo_ok", rec.settings)
+
+    def test_the_no_sources_note_says_the_search_used_the_keywords(self):
+        rec = self.ask(self.adapter(self.serve(mode="no_sources"), condenser=self.condenser(TERMS)))
+        self.assertTrue(any("searching with the condensed keywords" in n for n in rec.notes))
+        plain = self.ask(self.adapter(self.serve(mode="no_sources")))
+        self.assertTrue(any("found nothing): the answer is the model's own" in n for n in plain.notes))
+
+    def test_the_raw_request_file_keeps_the_terms_for_the_reader(self):
+        server = self.serve()
+        ad = self.adapter(server, condenser=self.condenser(TERMS))
+        rec = self.ask(ad)
+        saved = json.loads(Path(next(p for p in rec.raw_paths if p.endswith(".request.json"))).read_text(encoding="utf-8"))
+        self.assertEqual(saved["benchmark"]["retrieval_terms"], TERMS)
+
+
+class PilotTests(unittest.TestCase):
+    def test_build_condenser_only_for_runs_with_a_classic_cell_and_never_the_real_client_in_a_dry_run(self):
+        from benchmark import run_pilot
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        self.assertIsNone(run_pilot.build_condenser(run_pilot.parse_cells("oracle:graph,sonnet-5-5:low"), tmp, False))
+        dry = run_pilot.build_condenser(run_pilot.parse_cells("oracle:classic-full"), tmp, False)
+        self.assertIsInstance(dry.client, FakeAnthropicClient)
+
+    def test_a_live_run_without_a_key_stops_and_names_the_variable(self):
+        from benchmark import run_pilot
+        with mock.patch.dict("os.environ", {}, clear=True), self.assertRaises(run_pilot.VendorError) as ctx:
+            run_pilot.build_condenser(run_pilot.parse_cells("oracle:classic-partial"), Path(tempfile.mkdtemp()), True)
+        self.assertIn("ANTHROPIC_API_KEY", str(ctx.exception))
+
+    def test_a_live_run_reuses_the_runs_own_anthropic_client(self):
+        from benchmark import run_pilot
+        shared = FakeAnthropicClient(responses=[])
+        got = run_pilot.build_condenser(run_pilot.parse_cells("oracle:classic-full,sonnet-5-5:low"), Path(tempfile.mkdtemp()), True, shared)
+        self.assertIs(got.client, shared)
+
+    def test_a_dry_run_of_a_classic_cell_writes_the_condenser_files_and_the_terms_into_the_answers(self):
+        import contextlib
+        import io
+        from benchmark.run_pilot import main as pilot_main
+        with tempfile.TemporaryDirectory() as d:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = pilot_main(["--cells", "oracle:classic-full,oracle:classic-partial,oracle:graph", "--no-langfuse", "--out", d, "--run-id", "tc1", "--repetitions", "3"])
+            rows = [json.loads(line) for line in (Path(d) / "answers.jsonl").read_text(encoding="utf-8").splitlines()]
+            files = sorted(p.name for p in (Path(d) / "condenser").iterdir())
+        self.assertEqual(code, 0)
+        self.assertEqual(len(rows), 2 * 3 * 3)
+        self.assertEqual(files, ["sample-q1.json", "sample-q2.json"])                                    # one file per question, not per answer or cell
+        classic = [r for r in rows if "classic" in r["cell_id"]]
+        self.assertTrue(classic and all(r["retrieval_terms"] == list(FAKE_TERMS) and r["status"] == "ok" for r in classic))
+        self.assertTrue(all(r["retrieval_terms"] == [] for r in rows if "graph" in r["cell_id"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
