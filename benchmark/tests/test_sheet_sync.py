@@ -209,6 +209,41 @@ class Client(Base):
         self.assertFalse(c.ensure_tab("t-answers", sheet_sync.ANSWER_HEADER))
         self.assertEqual(srv.calls("write"), before)                     # the header is not written again, nothing is clobbered
 
+    def test_an_older_tab_with_a_shorter_header_gets_the_new_header_cells_and_its_rows_stay(self):              # D59
+        srv = self.server()
+        c = self.client(srv)
+        old = ["a", "b", "c"]
+        c.ensure_tab("t-old", old)
+        c.append("t-old", [["1", "2", "3"], ["4", "5", "6"]])
+        self.assertFalse(c.ensure_tab("t-old", old + ["d", "e"]))                       # not created: it existed
+        self.assertEqual(srv.tabs["t-old"], [["a", "b", "c", "d", "e"], ["1", "2", "3"], ["4", "5", "6"]])   # header widened, data rows untouched
+        writes = srv.calls("write")
+        self.assertFalse(c.ensure_tab("t-old", old + ["d", "e"]))
+        self.assertEqual(srv.calls("write"), writes)                                    # nothing to widen the second time
+
+    def test_a_tab_whose_header_is_not_the_old_prefix_is_never_overwritten(self):
+        srv = self.server()
+        c = self.client(srv)
+        c.ensure_tab("t-mine", ["x", "y"])
+        c.append("t-mine", [["1", "2"]])
+        before = srv.calls("write")
+        c.ensure_tab("t-mine", ["a", "b", "c"])
+        self.assertEqual(srv.tabs["t-mine"], [["x", "y"], ["1", "2"]])
+        self.assertEqual(srv.calls("write"), before)
+        c.ensure_tab("t-same", ["a", "b"])
+        before = srv.calls("write")
+        c.ensure_tab("t-same", ["a"])                                                   # a LONGER tab header than the wanted one: left alone
+        self.assertEqual((srv.tabs["t-same"], srv.calls("write")), ([["a", "b"]], before))
+
+    def test_the_answers_tab_of_an_earlier_run_is_widened_by_the_real_header_pair(self):
+        srv = self.server()
+        c = self.client(srv)
+        c.ensure_tab("r-answers", Rows.OLD_HEADER)
+        c.append("r-answers", [["row"] + [""] * 18])
+        c.ensure_tab("r-answers", sheet_sync.ANSWER_HEADER)
+        self.assertEqual(srv.tabs["r-answers"][0], sheet_sync.ANSWER_HEADER)
+        self.assertEqual(len(srv.tabs["r-answers"]), 2)
+
     def test_values_are_sent_raw_so_an_answer_starting_with_an_equals_sign_stays_text(self):
         srv = self.server()
         c = self.client(srv)
@@ -292,6 +327,31 @@ class Rows(unittest.TestCase):
         self.assertEqual(h["search queries"], "thiols in beef\nheme and flavour")
         self.assertEqual((h["searches logged / billed"], h["seconds"], h["cost USD"], h["tokens in"], h["tokens out"]), ("2 / 2", 12.3, 0.0753, 1000, 500))
 
+    OLD_HEADER = ["delivered (UTC)", "lane", "cell", "question id", "rep", "status", "question", "answer", "model's note", "sources",
+                  "source list (* = cited)", "search queries", "searches logged / billed", "seconds", "cost USD", "tokens in", "tokens out",
+                  "flags", "trace id"]
+
+    def test_the_new_columns_are_appended_at_the_right_end_and_fit_the_grid_of_a_new_tab(self):                       # D59
+        self.assertEqual(sheet_sync.ANSWER_HEADER[:len(self.OLD_HEADER)], self.OLD_HEADER)                           # the 19 old columns did not move
+        self.assertEqual(sheet_sync.ANSWER_HEADER[len(self.OLD_HEADER):],
+                         ["thinking tokens", "cached tokens read", "tool version", "citations", "prompt hash (first 12)"])
+        self.assertLessEqual(len(sheet_sync.ANSWER_HEADER), 26)                                                      # a new tab has 26 columns, A to Z
+        base = sheet_sync.answer_row(rec(3))
+        self.assertEqual(len(base), len(sheet_sync.ANSWER_HEADER))
+        self.assertEqual(base[:len(self.OLD_HEADER)], sheet_sync.answer_row(rec(3))[:len(self.OLD_HEADER)])
+
+    def test_the_new_cells_show_thinking_and_cached_tokens_the_tool_version_the_citations_and_the_prompt_hash(self):      # D59
+        r = rec(3)
+        r.update({"schema_version": 3, "usage": {"input_tokens": 1000, "output_tokens": 500, "thought_tokens": 8786, "cache_read_input_tokens": 0},
+                  "tool_version": "web_search_20250305", "citation_count": 4, "prompt_sha256": "ab" * 32})
+        h = dict(zip(sheet_sync.ANSWER_HEADER, sheet_sync.answer_row(r)))
+        self.assertEqual((h["thinking tokens"], h["cached tokens read"], h["tool version"], h["citations"], h["prompt hash (first 12)"]),
+                         (8786, 0, "web_search_20250305", 4, "ab" * 6))
+        self.assertEqual((h["tokens in"], h["tokens out"]), (1000, 500))                                             # nothing was folded into the old columns
+        old = dict(zip(sheet_sync.ANSWER_HEADER, sheet_sync.answer_row(rec(4))))
+        self.assertEqual((old["thinking tokens"], old["cached tokens read"], old["tool version"], old["prompt hash (first 12)"]), ("", "", "", ""))   # blank: not reported
+        self.assertEqual(old["citations"], len(rec(4).get("citations") or []))                                       # a schema 2 line: counted from the list
+
     def test_a_cut_off_answer_carries_a_flag_with_the_number_of_asks(self):                      # D56
         row = dict(zip(sheet_sync.ANSWER_HEADER, sheet_sync.answer_row(rec(1, status="truncated", asks=2))))
         self.assertEqual(row["status"], "truncated")
@@ -345,6 +405,23 @@ class Board(unittest.TestCase):
         self.assertEqual(rows["B"][1:5], [2, 1, 0, 1])                    # a refusal is an answer
         self.assertEqual(rows["total"][1:7], [6, 2, 1, 3, 20.0, 0.75])
         self.assertEqual(rows["A"][8], "running")
+
+    def test_the_total_row_has_a_state_and_only_the_spacer_and_footer_rows_have_none(self):                 # D59 (BM-folder audit: blanks in the state column)
+        b = sheet_sync.LaneBoard("r1", "live", {"A": [1] * 2, "B": [1] * 1})
+        rows = b.rows("now")
+        self.assertEqual([r[-1] for r in rows[1:3]], ["waiting", "waiting"])
+        self.assertEqual(next(r for r in rows if r and r[0] == "total")[8], "waiting")
+        b.note("A", "ok", 1.0, 0.1, "t1")
+        self.assertEqual(next(r for r in b.rows("now") if r and r[0] == "total")[8], "running")
+        b.note("A", "ok", 1.0, 0.1, "t2")
+        b.note("B", "ok", 1.0, 0.1, "t3")
+        b.finish({"lanes": {"A": {}, "B": {}}})
+        rows = b.rows("now")
+        self.assertEqual(next(r for r in rows if r and r[0] == "total")[8], "done")
+        blanks = [r for r in rows[1:] if len(r) < 9 or r[8] == ""]
+        self.assertEqual(len(blanks), 2)                                                              # the empty spacer row and the `run ... updated` footer: by design
+        b.lanes["B"]["state"] = "stopped (breaker)"
+        self.assertEqual(next(r for r in b.rows("now") if r and r[0] == "total")[8], "stopped or mixed")
 
     def test_a_cut_off_answer_counts_as_done_after_its_second_try_and_as_open_before(self):    # D56
         b = sheet_sync.LaneBoard("r1", "live", {"A": [1] * 2})
