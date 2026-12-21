@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import random
@@ -38,6 +39,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import answer_store, google_adapter, judge as judge_mod, lanes as lanes_mod, openai_adapter, sheet_sync
+from .answer_record import seal, sha256_text
 from .anthropic_adapter import ARM, VENDOR, AnthropicCell, AnthropicSearchAdapter, cost_usd, settings_for
 from .fakes import FakeAnthropicClient, FakeGoogleServer, FakeOpenAIServer, FakeOracleServer, sample_message
 from .google_adapter import GoogleAdapter, GoogleCell
@@ -111,6 +113,14 @@ def plan_run(questions: list[dict[str, str]], cells: list[Any], run_id: str,
         random.Random(f"{run_id}|rep{rep}").shuffle(pairs)
         plan += [(q, c, rep) for q, c in pairs if trace_of(c, q["id"], rep) not in done]
     return plan
+
+
+def file_sha256(path: Optional[str]) -> Optional[str]:
+    """sha256 of a file's bytes, or None when there is no such file (a dry run with the built-in sample questions has no file)."""
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest() if path else None
+    except OSError:
+        return None
 
 
 def estimate(cell: Any) -> float:
@@ -351,6 +361,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     budget = lanes_mod.Budget(args.max_cost)
     store.update_run_record(run_id=args.run_id, mode="live" if args.live else "dry", session={
         "started_at": answer_store.now_iso(), "answers_planned": len(plan), "concurrency": "one after another" if serial else "lanes",
+        "system_prompt_sha256": sha256_text(system_text) if system_text else None,            # D59: the shared prompt as read (the per-answer `prompt_sha256` is of what was SENT)
+        "system_prompt_file_sha256": file_sha256(args.system_file), "questions_file_sha256": file_sha256(args.questions),
         "oracle_lanes": "not used" if serial else ("graph apart from the classic cells" if args.split_oracle else "one lane for all three MeatCODE cells"),
         "lanes": {lane: len(tasks) for lane, tasks in lane_plan.items()}, "max_parallel_lanes": max_parallel, "spend_cap_usd": args.max_cost,
         "note": "" if serial else "latencies were measured with the lanes running at the same time"})
@@ -364,7 +376,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         q, c, rep = task
         rec = adapters[c.cell].answer(run_id=args.run_id, question_id=q["id"], question_text=q["text"], system_text=system_text, repetition=rep)
         rec.asks = ask_log.record(rec.trace_id, rec.status)   # the number of asks is recorded in the answer line itself
-        return rec
+        return seal(rec, question_text=q["text"], system_text=system_text)    # D59: hashes of what was sent, tool version, citation and source counts
 
     def cut_off_again(rec: Any) -> bool:                      # D56: asked once more at the same cap; after that it counts as the answer
         return getattr(rec, "status", None) == "truncated" and ask_log.may_re_ask(rec.trace_id)
@@ -384,7 +396,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         ctx = AnswerContext(run_id=args.run_id, cell=c.cell, arm=arm, vendor=vendor,
                             model=c.model, level=c.level, question_id=q["id"], trace_id=rec.trace_id, repetition=rep,
                             settings=settings_of(c),
-                            question_text=q["text"], system_text=system_text or "")
+                            question_text=q["text"], system_text=system_text or "", question_class=str(q.get("class") or ""))
         with tracer.answer(ctx) as handle:
             if not mine:                                    # the leak check asks whether a model's web search reached our own site
                 rec.leak_flags = check_record(rec, deny)

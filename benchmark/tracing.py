@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
-from .answer_record import AnswerRecord, sha256_text
+from .answer_record import AnswerRecord, sent_system_text, sha256_text, usage_extras
 from .answer_store import AnswerStore
 
 
@@ -42,6 +42,25 @@ class AnswerContext:
     question_text: str = ""
     system_text: str = ""
     repetition: int = 1
+    question_class: str = ""        # D59: the question's class (answerable / trap), a label, never text
+
+
+def usage_details(usage: dict[str, Any]) -> dict[str, int]:
+    """Input and output as before; reasoning / thought tokens, cached tokens and the total under their own keys, only for what the vendor reported. Nothing is
+    folded into output (how Langfuse prices them is not confirmed); the cost stays the record's own `cost_usd`."""
+    out = {"input": int((usage or {}).get("input_tokens", 0)), "output": int((usage or {}).get("output_tokens", 0))}
+    out.update(usage_extras(usage or {}))
+    return out
+
+
+def trace_metadata(ctx: "AnswerContext") -> dict[str, Any]:
+    """Trace-level metadata: ids, hashes and labels only (text policy `hashes`, D10, D45)."""
+    sent = sent_system_text(ctx.vendor, ctx.system_text)
+    meta: dict[str, Any] = {"cell": ctx.cell, "question_id": ctx.question_id, "model": ctx.model, "repetition": ctx.repetition,
+                            "question_sha256": sha256_text(ctx.question_text), "prompt_sha256": sha256_text(sent) if sent else ""}
+    if ctx.question_class:
+        meta["question_class"] = ctx.question_class
+    return meta
 
 
 class AnswerHandle:
@@ -138,7 +157,7 @@ class LangfuseTracer:
                 session_id=ctx.run_id,
                 tags=[ctx.arm, ctx.vendor, f"level:{ctx.level}", f"rep:{ctx.repetition}"],
                 trace_name=f"{ctx.cell}|{ctx.question_id}|rep{ctx.repetition}",
-                metadata={"cell": ctx.cell, "question_id": ctx.question_id, "model": ctx.model, "repetition": ctx.repetition},
+                metadata=trace_metadata(ctx),
             ))
             root = stack.enter_context(self._lf.start_as_current_observation(
                 trace_context={"trace_id": ctx.trace_id}, name="answer", as_type="span",
@@ -170,16 +189,19 @@ class LangfuseTracer:
                     metadata={"query_index": q.index, "n_results": q.n_results, "error_code": q.error_code,
                               "caller": q.caller}) as tool:
                 tool.update(output=self._sources_out(rec, q.index))
-        u = rec.usage
         gen.update(
             output=self._text(rec.answer_text),
-            usage_details={"input": int(u.get("input_tokens", 0)), "output": int(u.get("output_tokens", 0))},
+            usage_details=usage_details(rec.usage),
             cost_details=dict(rec.cost_usd) or None,
             metadata={"status": rec.status, "stop_reason": rec.stop_reason, "segments": rec.segments,
                       "attempts": rec.attempts, "latency_s": rec.latency_s,
                       "search_count_logged": rec.search_count_logged, "search_count_billed": rec.search_count_billed,
                       "zero_search": rec.zero_search, "leak_flags": len(rec.leak_flags), "notes": rec.notes,
-                      "model_returned": rec.model_returned, "raw_sha256": rec.raw_sha256},
+                      "model_returned": rec.model_returned, "raw_sha256": rec.raw_sha256,
+                      # D59: what the answer was asked and with which tool, as hashes, versions and counts (never text)
+                      "prompt_sha256": rec.prompt_sha256, "question_sha256": rec.question_sha256, "tool_version": rec.tool_version,
+                      "citation_count": rec.citation_count, "source_count": rec.source_count, "asks": rec.asks, "schema_version": rec.schema_version},
+            **({"model": rec.model_returned} if rec.model_returned else {}),                  # the generation says which model ANSWERED, not only which was asked for
             level="ERROR" if rec.status in ("failed", "truncated") else None,
             status_message="; ".join(rec.errors)[:300] or None)
         if root is not None:
