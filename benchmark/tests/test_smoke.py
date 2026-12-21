@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 12-cell defaults, default_cells, class copy · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: per-question Carbon high lane in the store check (41 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: 32 calls at once test (41 tests) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: host check, shared prefix, marks (40 tests) · earlier 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: citation form test for links already in the text · earlier 2026-12-20 16:37 UTC · Claude (Sonnet 5.5, advisory 2) · lane counts after the Carbon split (D50): 7 lanes, 8 with --split-oracle · earlier 2026-12-20 16:33 UTC · Claude (Sonnet 5.5, advisory) · D50: citation-form tests follow benchmark/cite_view · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · live-sheet check test (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage tests (D44) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · tests of the judge-cost projection · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · tests for the citation-form check · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
+# Last updated: 2026-12-21 23:41 UTC · Claude (Sonnet 5.5, advisory 2) · D94: run 1 is 13 cells (counts follow) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 12-cell defaults, default_cells, class copy · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: per-question Carbon high lane in the store check (41 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: 32 calls at once test (41 tests) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: host check, shared prefix, marks (40 tests) · earlier 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: citation form test for links already in the text · earlier 2026-12-20 16:37 UTC · Claude (Sonnet 5.5, advisory 2) · lane counts after the Carbon split (D50): 7 lanes, 8 with --split-oracle · earlier 2026-12-20 16:33 UTC · Claude (Sonnet 5.5, advisory) · D50: citation-form tests follow benchmark/cite_view · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · live-sheet check test (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · store stage tests (D44) · earlier 2026-12-20 11:33 UTC · Claude (Sonnet 5.5, advisory) · tests of the judge-cost projection · earlier 2026-12-20 10:47 UTC · Claude (Sonnet 5.5, advisory) · tests for the citation-form check · earlier 2026-12-20 10:38 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/smoke.py (the one-question smoke test on every adapter)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_smoke.py   (from anywhere)"""
 import contextlib
 import io
@@ -229,24 +229,24 @@ class StoreStageTests(Case):
         return out, json.loads((out / "smoke_report.json").read_text(encoding="utf-8")), stdout
 
     def cells(self):
-        return [c for c in run_pilot.parse_cells(smoke.DEFAULT_CELLS + ",gemini-4-carbon:high")]            # 13: the cut Carbon high cell keeps its per-question lane covered
+        return [c for c in run_pilot.parse_cells(smoke.DEFAULT_CELLS + ",gemini-4-carbon:high")]            # 14 since D94: the 13 cells of run 1 plus the cut Carbon high cell, which keeps its per-question lane covered
 
     def test_the_dry_smoke_run_passes_every_store_check_and_projects_the_time(self):
         out, report, stdout = self.dry()
         st = report["stages"]["store"]
         self.assertEqual({c["level"] for c in st["checks"]}, {"pass"}, st["checks"])
-        self.assertEqual(st["data"]["answers"], 13)
+        self.assertEqual(st["data"]["answers"], 14)
         want = sorted(k if k != "google:gemini-4-carbon:high" else k + ":inv-x" for k in smoke.lanes_mod.lane_layout(self.cells()))      # D57: Carbon high is one lane per question
         self.assertEqual(sorted(st["data"]["by_lane"]), want)
         self.assertTrue((out / "answers.sqlite").is_file())
         t = report["projection"]["time"]
-        self.assertEqual((len(t["lanes"]), t["limit_min"]), (6 + 7, 120))      # D57: Carbon high is one lane per question (D90: the plan of the full run has 7 questions)
+        self.assertEqual((len(t["lanes"]), t["limit_min"]), (7 + 7, 120))      # D57: Carbon high is one lane per question (D90: the plan of the full run has 7 questions); 7 whole lanes since D94 (the local graph lane)
         self.assertIn("Answers stage projected from this one question", stdout)
 
     def test_together_mode_asks_every_cell_in_one_call_with_all_lanes(self):
         out, report, stdout = self.dry("--mode", "together")
         self.assertEqual({c["level"] for c in report["stages"]["store"]["checks"]}, {"pass"})
-        self.assertEqual(len(report["stages"]["store"]["data"]["by_lane"]), 7)
+        self.assertEqual(len(report["stages"]["store"]["data"]["by_lane"]), 8)
         self.assertTrue((out / "smoke_all.log").is_file())
         self.assertFalse((out / "smoke_anthropic.log").exists())
         self.assertEqual(len(json.loads((out / "run.json").read_text(encoding="utf-8"))["sessions"]), 1)    # ONE call
@@ -254,7 +254,7 @@ class StoreStageTests(Case):
     def test_split_oracle_is_followed_through(self):
         out, report, _ = self.dry("--mode", "together", "--split-oracle")
         self.assertEqual({c["level"] for c in report["stages"]["store"]["checks"]}, {"pass"})
-        self.assertEqual(len(report["stages"]["store"]["data"]["by_lane"]), 8)
+        self.assertEqual(len(report["stages"]["store"]["data"]["by_lane"]), 9)
 
     def run_store(self, out):
         return smoke.store_stage(out, "bm-smoke-t", "inv-x", self.cells(), False)
@@ -302,9 +302,9 @@ class StoreStageTests(Case):
         checks = self.run_store(out)[0]
         self.assertNotIn("live sheet", [n for n, _, _ in checks])                     # no sheet in the run: no line about it
         rec = json.loads((out / "run.json").read_text(encoding="utf-8"))
-        for sheet, want in (({"rows_pushed": 13, "rows_pending": 0, "stopped": ""}, smoke.PASS),
-                            ({"rows_pushed": 9, "rows_pending": 4, "stopped": ""}, smoke.WARN),
-                            ({"rows_pushed": 13, "rows_pending": 0, "stopped": "server"}, smoke.WARN),
+        for sheet, want in (({"rows_pushed": 14, "rows_pending": 0, "stopped": ""}, smoke.PASS),
+                            ({"rows_pushed": 10, "rows_pending": 4, "stopped": ""}, smoke.WARN),
+                            ({"rows_pushed": 14, "rows_pending": 0, "stopped": "server"}, smoke.WARN),
                             ({"rows_pushed": 5, "rows_pending": 0, "stopped": ""}, smoke.WARN)):
             rec["sessions"][-1]["sheet"] = sheet
             (out / "run.json").write_text(json.dumps(rec), encoding="utf-8")
@@ -316,8 +316,8 @@ class StoreStageTests(Case):
         cells = self.cells()
         reports = [smoke.CellReport(c.cell, "x", [], {"latency_s": 30.0}) for c in cells]
         t = smoke.project_time(reports, cells, 5, 3)
-        self.assertEqual((t["source"], t["cells_measured"], t["fits"]), ("measured", 13, True))
-        self.assertAlmostEqual(t["serial_s"], 195 * 30.0)
+        self.assertEqual((t["source"], t["cells_measured"], t["fits"]), ("measured", 14, True))
+        self.assertAlmostEqual(t["serial_s"], 210 * 30.0)
         slow = smoke.project_time([smoke.CellReport(c.cell, "x", [], {"latency_s": 600.0}) for c in cells], cells, 5, 3)
         self.assertFalse(slow["fits"])
         self.assertEqual(smoke.project_time([], cells, 5, 3)["source"], "assumed")
@@ -329,26 +329,26 @@ class MainTests(Case):
         f.write_text(json.dumps({"id": "inv-x", "text": MARKER, "class": "answerable"}) + "\n", encoding="utf-8")
         return str(f)
 
-    def test_the_dry_run_covers_the_12_cells_of_run_1_the_judge_and_the_recipes_and_leaks_no_question_text(self):
+    def test_the_dry_run_covers_the_13_cells_of_run_1_the_judge_and_the_recipes_and_leaks_no_question_text(self):
         out = self.d / "out"
         rc, stdout, stderr = quiet(["--out", str(out), "--run-id", "bm-smoke-t", "--questions", self.questions(), "--question-id", "inv-x", "--score"])
         self.assertEqual((rc, stderr), (0, ""), stdout)
         report = json.loads((out / "smoke_report.json").read_text(encoding="utf-8"))
-        self.assertEqual((report["mode"], report["question_id"], len(report["cells"])), ("dry", "inv-x", 12))
+        self.assertEqual((report["mode"], report["question_id"], len(report["cells"])), ("dry", "inv-x", 13))
         self.assertNotEqual(report["verdict"], smoke.FAIL)
         self.assertEqual({c["family"] for c in report["cells"]}, set(smoke.FAMILIES))
         self.assertEqual(set(report["stages"]), {"judge", "recipes", "store"})        # the store stage is the answer module checked (D44)
         self.assertEqual(report["stages"]["recipes"]["data"]["cell_scored"].split(":")[0], "models")
-        self.assertEqual(report["projection"]["full_run_answers"], 252)                 # D90: 12 cells x 7 questions x 3 repetitions
+        self.assertEqual(report["projection"]["full_run_answers"], 273)                 # D90, D94: 13 cells x 7 questions x 3 repetitions
         jp = report["projection"]["judge"]                                           # the judge cost of the full run, from the one scored answer
         self.assertGreater(jp["judge_calls_one_answer"], 15)
-        self.assertEqual(jp["answers"], 252)
-        self.assertAlmostEqual(jp["judge_usd_full_run"], round(jp["judge_usd_one_answer"] * 252, 2), delta=0.02)
+        self.assertEqual(jp["answers"], 273)
+        self.assertAlmostEqual(jp["judge_usd_full_run"], round(jp["judge_usd_one_answer"] * 273, 2), delta=0.02)
         self.assertEqual(jp["old_estimate_usd"], 7.0)
         self.assertIn("Judge cost projected from the one scored answer (DRY RUN", stdout)
         for text in (json.dumps(report), stdout):
             self.assertNotIn(MARKER, text)
-        self.assertEqual(len((out / "answers.jsonl").read_text(encoding="utf-8").splitlines()), 12)
+        self.assertEqual(len((out / "answers.jsonl").read_text(encoding="utf-8").splitlines()), 13)
         self.assertTrue(all((out / ("smoke_%s.log" % f)).exists() for f in smoke.FAMILIES))
 
     def test_the_default_cells_are_run_1s_and_a_live_test_without_the_oracle_leaves_the_meatcode_cells_out(self):      # smoke test 3 / D60
@@ -358,10 +358,11 @@ class MainTests(Case):
         present.write_text("x", encoding="utf-8")
         self.assertEqual(smoke.default_cells(False, absent), smoke.DEFAULT_CELLS)                      # dry: the fake servers cover the three cells
         self.assertEqual(smoke.default_cells(True, present), smoke.DEFAULT_CELLS)                      # live with the local Oracle's run file
-        nine = smoke.default_cells(True, absent)
-        self.assertEqual(len(nine.split(",")), 9)
-        self.assertFalse(any(s.startswith("oracle:") for s in nine.split(",")))
-        self.assertIn("gemini-4-hydrogen:high", nine)
+        ten = smoke.default_cells(True, absent)
+        self.assertEqual(len(ten.split(",")), 10)                                                       # D94: the 13 cells minus the three server cells; the local graph cell needs no Oracle
+        self.assertFalse(any(s.startswith("oracle:") for s in ten.split(",")))
+        self.assertIn("gemini-4-hydrogen:high", ten)
+        self.assertIn("local:graph-improved:high", ten)
         self.assertEqual(smoke.default_cells(True, absent, ["oracle", "judge"]), smoke.DEFAULT_CELLS)   # asked for by name
 
     def test_a_cells_argument_is_used_as_given_and_carbon_high_still_runs(self):
