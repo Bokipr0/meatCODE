@@ -554,6 +554,7 @@ def stage_preflight(s: Setup) -> int:
                 notes.append("the provenance proof is not clean (a warning, or it could not run): read it above before the run")
         else:
             notes.append("dry run: the provenance proof of the MeatCODE cells is not run (it reads Render, GitHub and Neon); the live preflight runs it")
+    frozen: Optional[dict[str, Any]] = None
     if has_classic(s.cells):                                    # D73: the classic cells' keyword terms: frozen (no model call), unusable (the run would stop), or made fresh
         frozen, frozen_problem = frozen_terms(s.out)
         if frozen_problem:
@@ -608,7 +609,7 @@ def stage_preflight(s: Setup) -> int:
         notes.append("no judge host check yet: the latest live smoke test has none (run python3 -m benchmark.smoke --live --confirm-spend --score again, or only --only judge)")
     for n in notes:
         print("  note    " + n)
-    est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model, s.use_references, s.measured)
+    est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model, s.use_references, s.measured, condenser_frozen=frozen is not None)
     print("  cost projection: answers about $%.2f + judge about $%.2f%s = about $%.2f for %d answers" % (
         est["answers_usd"], est["judge_usd"], (" + references about $%.2f" % est["references_usd"]) if s.use_references else "", est["total_usd"], s.grid))
     if problems:

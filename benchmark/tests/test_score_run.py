@@ -95,6 +95,27 @@ class InputTests(Case):
         noted = dict(rec, answer_text=text + "\n\nMODEL NOTE\nA note the judge must not read.")
         self.assertNotIn("A note the judge", score_run.inputs_for(noted, {"text": "q"}, "AP", "", ()).answer)   # the note is still cut off
 
+    def test_qn_s4_reads_the_retrieved_sources_of_each_cell_and_is_na_for_the_vendor_that_lists_only_cited_pages(self):       # D80 (Lior, 21 Dec)
+        from benchmark import recipes
+        sources = [{"url": "https://example.org/a", "title": "A"}, {"url": "https://example.org/b", "title": "B"}, {"url": "https://example.org/c", "title": "C"}]
+        base = {"status": "ok", "trace_id": "t", "settings": {}, "sources": sources, "citations": []}
+        q = {"text": "q"}
+
+        def qn_s4(rec):
+            return recipes.code_citations_per_retrieved(score_run.inputs_for(rec, q, "AP", "", ()))
+
+        anthropic = dict(base, arm="models", vendor="anthropic", answer_text="A claim [2]. Another claim [2].")
+        res = qn_s4(anthropic)
+        self.assertEqual((res.status, round(res.score, 1), res.units), ("scored", 33.3, 3))                 # one of three retrieved sources is cited
+        google = dict(base, arm="models", vendor="google", answer_text="A claim [2].")
+        self.assertFalse(score_run.inputs_for(anthropic, q, "AP", "", ()).sources_cited_only)
+        self.assertTrue(score_run.inputs_for(google, q, "AP", "", ()).sources_cited_only)
+        self.assertEqual((qn_s4(google).status, qn_s4(google).score), ("na", None))
+        classic = dict(base, arm="meatcode", vendor="meatcode", answer_text="A claim [101]. Another [103].", settings={"source_ids_in_order": [101, 102, 103]})
+        self.assertAlmostEqual(qn_s4(classic).score, 100.0 * 2 / 3)
+        none = dict(classic, sources=[], settings={"source_ids_in_order": []})
+        self.assertEqual((qn_s4(none).status, qn_s4(none).score), ("na", None))
+
     def test_a_citation_to_a_meatcode_source_id_resolves_in_st_b4(self):
         rec = {"answer_text": "A claim [101] and another [205].", "sources": [{"url": "u1", "title": "t"}, {"url": "u2", "title": "t"}],
                "settings": {"source_ids_in_order": [101, 205]}, "trace_id": "t"}

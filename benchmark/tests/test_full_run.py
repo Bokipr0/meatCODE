@@ -528,6 +528,70 @@ class PreflightTests(Case):
         self.assertNotIn("manifest", out)
 
 
+class FrozenTermsTests(Case):
+    """D73: the classic cells' keyword terms may be frozen into the run folder before the run; the plan and the preflight say so and price the condenser at 0."""
+    def freeze_manifest(self, **over):
+        from benchmark import condenser
+        d = self.out / condenser.CACHE_SUBDIR
+        d.mkdir(parents=True, exist_ok=True)
+        m = {"schema": 1, "frozen": True, "frozen_from": "draft 3", "filter_sha256": condenser.filter_sha256(), "questions": ["sample-q1", "sample-q2"],
+             "selection": "selected by retrieval counts and titles before the run, no answer read",
+             "selection_history": {"gate": 60.0, "steps": [{"step": "draft 1", "rows": {"sample-q1": [0, 3], "sample-q2": [2, 5]}}]}}
+        m.update(over)
+        (d / condenser.FROZEN_MANIFEST).write_text(json.dumps(m), encoding="utf-8")
+
+    def test_a_frozen_run_folder_costs_nothing_in_the_condenser_and_the_plan_says_so_with_the_history_as_counts(self):
+        s = full_run.Setup(full_run.build_parser().parse_args(self.args("plan")))
+        self.assertGreater(full_run.estimates(s.cells, 2, 2, s.judge_model)["condenser_usd"], 0)
+        frozen = full_run.estimates(s.cells, 2, 2, s.judge_model, condenser_frozen=True)
+        self.assertEqual((frozen["condenser_usd"], frozen["condenser_frozen"]), (0.0, True))
+        self.assertAlmostEqual(frozen["total_usd"], frozen["answers_usd"] + frozen["judge_usd"], delta=0.02)
+        self.assertFalse(full_run.estimates([c for c in s.cells if ":classic-" not in c.cell], 2, 2, s.judge_model, condenser_frozen=True)["condenser_frozen"])   # no classic cell: nothing to freeze
+        self.freeze_manifest()
+        rc, out, err = run(self.args("plan"))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("FROZEN from draft 3", out)
+        self.assertIn("No model call, condenser cost 0", out)
+        self.assertIn("selection history, draft 1 (gate 60.0; rows full/partial): sample-q1 0/3, sample-q2 2/5", out)
+        self.assertNotIn("NOT FROZEN", out)
+        self.assertNotIn(MARKER, out + err)
+
+    def test_a_plan_without_frozen_terms_says_so_and_a_model_only_plan_says_nothing(self):
+        rc, out, err = run(self.args("plan"))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("NOT FROZEN", out)
+        rc, out, err = run(self.args("plan", cells="sonnet-5-5:low"))
+        self.assertNotIn("FROZEN", out)
+
+    def test_a_bad_frozen_manifest_fails_the_plan_and_the_preflight(self):
+        self.freeze_manifest(filter_sha256="0" * 64)                            # made with another version of the question-words filter
+        rc, out, err = run(self.args("plan"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("PROBLEM with the frozen keyword terms", out)
+        rc, out, err = run(self.args("preflight"), env={"PATH": os.environ.get("PATH", "")})
+        self.assertIn("FAILED  keyword terms:", out)
+        self.assertIn("the frozen keyword terms of the run folder are unusable", out)
+
+    def test_the_preflight_says_frozen_or_notes_that_a_live_run_would_make_fresh_terms(self):
+        self.freeze_manifest()
+        rc, out, err = run(self.args("preflight"), env={"PATH": os.environ.get("PATH", "")})
+        self.assertIn("ok      keyword terms frozen from draft 3 (2 question(s); no model call, cost 0)", out)
+        self.assertNotIn("NOT frozen", out)
+        shutil.rmtree(self.out)
+        rc, out, err = run(self.args("preflight"), env={"PATH": os.environ.get("PATH", "")})              # dry: no note (nothing would be called)
+        self.assertNotIn("NOT frozen", out)
+        s = full_run.Setup(full_run.build_parser().parse_args(self.args("preflight", "--live", "--confirm-spend", "--no-langfuse", "--sheet", "off")))
+        self.assertTrue(s.live)
+        with mock.patch.object(full_run.connect_mod, "check_lanes", return_value=[]), mock.patch.object(run_pilot, "env_report", return_value=[]), \
+                mock.patch.object(full_run, "load_run_env", return_value={"BENCHMARK_ORACLE_URL": "http://127.0.0.1:9", "BENCHMARK_TOKEN": "t"}), \
+                mock.patch.object(full_run, "oracle_preflight", return_value={"commit": "ab" * 20, "answer_model": "m", "graph_source": "g", "graph_papers": 3}), \
+                mock.patch.object(full_run, "provenance_call", return_value=(0, "")), mock.patch.object(full_run, "load_keys_file", return_value=[]):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                full_run.stage_preflight(s)
+        self.assertIn("keyword terms are NOT frozen in this run folder", buf.getvalue())
+
+
 class StageTests(Case):
     def test_answers_then_check_then_score_then_report_each_work_alone_and_the_answers_resume(self):
         self.assertEqual(run(self.args("answers"))[0], 0)
