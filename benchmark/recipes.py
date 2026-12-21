@@ -95,6 +95,20 @@ class AnswerInputs:
     must_not_include: Optional[tuple[RefItem, ...]] = None   # the question's must-not-include list from a private file (QN-B3)
     sources_cited_only: bool = False        # D80: the vendor's source list holds only the pages the answer cites (Google), so a retrieved-but-uncited source cannot be seen (QN-S4: N/A)
 
+    def __post_init__(self) -> None:
+        """Audit 21 Dec 2026: one source is one id. A record whose id list names the same source twice (a graph reply can return a document through two
+        nodes) gave QN-S3 two items with one id (counted 2 units, 1 verdict: the pair scored half) and made QN-S4 count a source that can never be cited.
+        The first row of each id stays; a source with no id is kept as it is. Answers whose ids are already unique are not touched."""
+        seen: set[str] = set()
+        kept = []
+        for s in self.sources:
+            if s.id and s.id in seen:
+                continue
+            seen.add(s.id)
+            kept.append(s)
+        if len(kept) != len(self.sources):
+            object.__setattr__(self, "sources", tuple(kept))
+
     @property
     def answerable(self) -> bool:
         return self.qtype not in NOT_COVERED_TYPES
@@ -170,33 +184,59 @@ def first_section(answer: str) -> str:
     return ""
 
 
-_NUM_CITE = re.compile(r"\[(\d+(?:\s*[,;]\s*\d+)*)\]")
+_CITE_DASH = r"[-–—]"                                    # hyphen, en dash, em dash
+_CITE_ONE = r"\d+(?:\s*%s\s*\d+)?" % _CITE_DASH                   # 3 or 3-5
+_NUM_CITE = re.compile(r"\[\s*(%s(?:\s*[,;]\s*%s)*)\s*\]" % (_CITE_ONE, _CITE_ONE))      # [3]  [3, 5]  [3-5]  [ 3 ]  [1, 3-5]
 _MD_LINK = re.compile(r"\[[^\]]+\]\((https?://[^)\s]+)\)")
 _BARE_URL = re.compile(r"https?://[^\s)\]>\"']+")
+MAX_CITE_RANGE = 30                                                # [3-5] means 3, 4, 5; a "range" wider than this, or past 999, is a year span, not a citation
 
 
 def _norm_url(url: str) -> str:
     return re.sub(r"^https?://(www\.)?", "", url.strip().lower()).split("#")[0].rstrip("/.,;")
 
 
+def _cite_numbers(body: str) -> list[str]:
+    """The source numbers inside one [..] marker: '3' -> ['3'], '3, 5' -> ['3', '5'], '3-5' -> ['3', '4', '5']. A range that cannot be one
+    ([2020-2022], [5-3], [1-400]) gives nothing: it is not a citation. Audit 21 Dec 2026."""
+    out: list[str] = []
+    for part in re.split(r"[,;]", body):
+        ends = re.split(_CITE_DASH, part)
+        if len(ends) == 1:
+            out.append(part.strip())
+            continue
+        lo, hi = int(ends[0]), int(ends[1])
+        if 1 <= lo < hi <= 999 and hi - lo <= MAX_CITE_RANGE:
+            out += [str(n) for n in range(lo, hi + 1)]
+    return out
+
+
 def citations_in(answer: str) -> list[str]:
-    """Every citation marker the answer carries: numbers from [3] or [3, 5], and urls from links or bare addresses."""
+    """Every citation marker the answer carries: numbers from [3], [3, 5] or [3-5], and urls from links or bare addresses."""
     found: list[str] = []
     for m in _NUM_CITE.finditer(answer):
-        found += [n.strip() for n in re.split(r"[,;]", m.group(1))]
+        found += _cite_numbers(m.group(1))
     urls = [m.group(1) for m in _MD_LINK.finditer(answer)]
     stripped = _MD_LINK.sub(" ", answer)
     urls += _BARE_URL.findall(stripped)
     return found + ["url:" + _norm_url(u) for u in urls]
 
 
+# A quote opens after a space or an opening bracket and closes before a space or a mark, so an inch mark (12" skillet, 3" of water) opens nothing, and a
+# quote never runs over a line break. Audit 21 Dec 2026: two inch marks used to swallow the sentences between them as a "quote" (ST-B3 = 0).
+_QUOTE_STRAIGHT = re.compile(r"(?<![\w\"])\"(?=[^\s\"])([^\"\n]+?)(?<=[^\s\"])\"(?!\w)")
+_QUOTE_CURLY = re.compile(r"“([^”\n]+)”")
+
+
 def quoted_spans(answer: str, min_words: int = 4) -> list[str]:
-    spans = re.findall(r"“([^”]+)”|\"([^\"]+)\"", answer)
-    return [a or b for a, b in spans if len((a or b).split()) >= min_words]
+    spans = _QUOTE_CURLY.findall(answer) + _QUOTE_STRAIGHT.findall(answer)
+    return [s for s in spans if len(s.split()) >= min_words]
 
 
 def longest_shared_run(answer: str, source: str) -> int:
-    """Length in words of the longest run of words the answer copies from the source (case and punctuation ignored)."""
+    """Length in words of the longest run of words the answer copies from the source (case and punctuation ignored). A run is measured only from
+    its start (the word before it differs), so repetitive text costs about as much as ordinary text (audit 21 Dec 2026: 1,600 repetitive words
+    used to take longer than 20 s); the result is the same as before."""
     tok = lambda t: re.findall(r"[a-z0-9]+(?:[-'][a-z0-9]+)*", t.lower())
     a, s = tok(answer), tok(source)
     if not a or not s:
@@ -207,6 +247,8 @@ def longest_shared_run(answer: str, source: str) -> int:
     best = 0
     for i, w in enumerate(a):
         for j in index.get(w, ()):
+            if i > 0 and j > 0 and a[i - 1] == s[j - 1]:        # not the start of a run: the run that starts one word earlier is at least as long
+                continue
             k = 0
             while i + k < len(a) and j + k < len(s) and a[i + k] == s[j + k]:
                 k += 1
@@ -643,9 +685,14 @@ def _listed_kind(field: str, kind: str) -> Callable[[AnswerInputs], list[tuple[s
 
 
 def _term_in(term: str, text: str) -> bool:
-    """Code finds which flagged terms appear in the answer (whole words, case ignored)."""
-    t = term.strip()
-    return bool(t) and re.search(r"(?<!\w)" + re.escape(t) + r"(?!\w)", text, re.I) is not None
+    """Code finds which flagged terms appear in the answer (whole words, case ignored). Audit 21 Dec 2026: the words of a term may be joined by any
+    space, line break or hyphen, and the last word may be a plural ("blood notes", "blood-note"); before, only the exact spelling counted and a miss
+    scored 0 without a judge call."""
+    words = [w for w in re.split(r"[\s\-‐‑–]+", term.strip()) if w]
+    if not words:
+        return False
+    body = r"[\s\-‐‑–]+".join(re.escape(w) for w in words)
+    return re.search(r"(?<!\w)" + body + r"(?:e?s)?(?!\w)", text, re.I) is not None
 
 
 _POOL_NEEDS = "the frozen pool of key points (python3 -m benchmark.references build-pool)"
