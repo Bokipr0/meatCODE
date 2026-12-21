@@ -30,6 +30,7 @@ from urllib.parse import urlsplit
 from .answer_record import (AnswerRecord, Citation, Source, cell_id, doi_from_url, domain_of, sha256_text, trace_id_for,
                             trace_seed)
 from .anthropic_adapter import PRICES_USD_PER_MTOK, cost_usd
+from .condenser import CondenserError
 
 ARM = "meatcode"
 VENDOR = "meatcode"
@@ -194,8 +195,9 @@ def _cited_ids(text: str) -> set[int]:
 
 class OracleAdapter:
     def __init__(self, client: OracleClient, cell: OracleCell, raw_dir: Path,
-                 sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic):
+                 sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic, condenser: Optional[Any] = None):
         cell.validate()
+        self.condenser = condenser      # D68: a benchmark.condenser.Condenser for the two classic cells (None: the question is searched as it is)
         self.client, self.cell, self.raw_dir = client, cell, Path(raw_dir)
         self._sleep, self._clock = sleep, clock
         self.pin_path = self.raw_dir.parent / CORPUS_PIN_FILE    # beside the run's answers: a resumed run is checked against its own start
@@ -221,6 +223,17 @@ class OracleAdapter:
         headers = {"X-KG-Session": secrets.token_urlsafe(32)} if cell.kind == "graph" else {}   # blank session every time
         rec = AnswerRecord(run_id=run_id, cell_id=cell.cell, arm=ARM, vendor=VENDOR, model_requested=cell.model, level=cell.level,
                            question_id=question_id, trace_id=trace_id, started_at=started, repetition=repetition)
+        if self.condenser is not None and cell.kind in ("classic-full", "classic-partial"):
+            try:                      # D68: one cached call per question; the terms replace the question only as the SEARCH text, the model still gets the question
+                cond = self.condenser.terms_for(question_id, question_text)
+            except CondenserError as exc:      # never a silent fallback to the long question: the answer is marked failed and nothing is sent
+                rec.status = "failed"
+                rec.errors.append(f"Keyword condensing failed, so this question was not sent to the Oracle: {exc}")
+                return rec
+            body["benchmark"]["retrieval_terms"] = list(cond.terms)
+            rec.settings.update(cond.record_fields())            # hashes and counts only: the settings reach Langfuse
+            rec.retrieval_terms = list(cond.terms)               # the terms go to answers.jsonl only
+            t0 = self._clock()                                   # the one-off condenser call is not part of the answer's latency
         paths: list[str] = []
         hashes: list[str] = []
         p, h = self._save(f"{trace_id}.request.json", json.dumps(body, ensure_ascii=False, indent=1))   # no token, no header
@@ -361,8 +374,8 @@ class OracleAdapter:
                             grounded=report.get("grounded"), used_fallback=report.get("used_fallback"),
                             persona_sha256=sha256_text(persona), report_schema=report.get("schema"))
         if report.get("used_fallback") is True and not rec.sources:      # trial of 21 Dec: the classic path found no source for a question (strict match and the looser fallback both empty)
-            rec.notes.append("Retrieval returned no sources for this question (the strict match and the looser fallback both found nothing): the answer is the model's own, "
-                             "with the persona and no corpus evidence.")
+            rec.notes.append("Retrieval returned no sources for this question (the strict match and the looser fallback both found nothing%s): the answer is the model's own, "
+                             "with the persona and no corpus evidence." % (", searching with the condensed keywords" if rec.settings.get("keyword_condensing") else ""))
         usage = {"input_tokens": sum(c.get("input_tokens") or 0 for c in calls), "output_tokens": sum(c.get("output_tokens") or 0 for c in calls)}
         rec.usage = usage
         rec.settings["timings"] = report.get("timings")          # the record has no timing field: they go with the settings
@@ -391,6 +404,7 @@ class OracleAdapter:
         if report.get("cell") != self.cell.kind:
             rec.errors.append("The report names a different cell than the one asked.")
         self._check_corpus(rec, report)
+        self._check_retrieval(rec, report)
         echo = report.get("echo") or {}
         if (echo.get("history_turns"), echo.get("memory"), echo.get("files"), echo.get("guided")) != (0, False, 0, False):
             rec.errors.append("The server's echo shows history, memory, files or a guided turn: this is not a blank session.")
@@ -437,6 +451,20 @@ class OracleAdapter:
             rec.errors.append("The passage text of source(s) %s does not match the hashes in the same report; the report cannot be trusted." % ", ".join(str(b) for b in bad))
         elif by_id and have_text == 0 and any(s.get("passage_sha256") for s in by_id.values()):
             rec.notes.append("The server report has passage hashes but no passage text (a server without the passages patch): the source-text recipes cannot run.")
+
+    def _check_retrieval(self, rec: AnswerRecord, report: dict[str, Any]) -> None:
+        """D68: the rig's report must echo the hash of the keyword query this runner sent, so an answer is never taken for a keyword search when the
+        server searched with something else (or with the question as it is). Without condensing, the report must not claim keywords either."""
+        shown = report.get("retrieval") if isinstance(report.get("retrieval"), dict) else None
+        want = rec.settings.get("retrieval_query_sha256")
+        if want is None:
+            if shown and shown.get("keyword_condensing"):
+                rec.errors.append("The server's report says it searched with keywords, but this runner sent none.")
+            return
+        ok = bool(shown) and shown.get("keyword_condensing") is True and shown.get("query_sha256") == want
+        rec.settings["retrieval_terms_echo_ok"] = ok
+        if not ok:
+            rec.errors.append("The server's report does not show the keyword query that was sent (missing or a different hash): the retrieval may have searched with something else.")
 
     def _check_corpus(self, rec: AnswerRecord, report: dict[str, Any]) -> None:
         """M3: the classic cells say which pool they answered from. A wrong pool, other counts, or a manifest that changed during the run fails
