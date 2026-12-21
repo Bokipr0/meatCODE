@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · D69: condenser_message, FAKE_TERMS, the fake rig's retrieval echo and the unpatched/terms_not_echoed/terms_wrong_hash modes · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · graph_detail mode (the graph reply has answer_detail) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · no_sources mode (classic reply with an empty source list and used_fallback) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: the fake sheet has a column grid and refuses what Google refuses · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: the fake sheet answers GET values · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: FakeDeepInfraServer modes bad_json_once and truncated_once · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · FakeGoogleSheetsServer and fake_service_account for the live-sheet tests (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · fake models listing and GET handler for the connect checks (D44) · earlier 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · the Oracle fake sends passages, pdf_access and pdf_license per source as the live server does (modes no_passages, passages_bad, passages_short) · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · the Oracle fake reports `corpus` for the classic cells (M3) and has the modes no_list (503), wrong_pool, corpus_wrong, corpus_drift, corpus_missing · earlier 2026-12-20 10:30 UTC · Claude (Sonnet 5.5, advisory) · schema_reply(): a generic judge reply that satisfies any recipe schema (used by the dry run of benchmark/smoke.py) · earlier 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · the judge fake can return scripted replies (`reply=`) · earlier 2026-12-19 23:41 UTC: judge fake defaults to the V4.1 Flash checkpoint · earlier 2026-12-19 23:18 UTC: Oracle fake reports effort/max_tokens (wrong_effort, wrong_cap modes), judge fake reports reasoning tokens (ignores_effort mode) · earlier 2026-12-19 23:11 UTC: FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
+# Last updated: 2026-12-21 22:11 UTC · Claude (Sonnet 5.5, advisory) · D86: FakeGoogleSheetsServer.second_sheet (two sheets on one fake) · earlier 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · D69: condenser_message, FAKE_TERMS, the fake rig's retrieval echo and the unpatched/terms_not_echoed/terms_wrong_hash modes · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · graph_detail mode (the graph reply has answer_detail) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · no_sources mode (classic reply with an empty source list and used_fallback) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: the fake sheet has a column grid and refuses what Google refuses · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: the fake sheet answers GET values · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: FakeDeepInfraServer modes bad_json_once and truncated_once · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · FakeGoogleSheetsServer and fake_service_account for the live-sheet tests (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · fake models listing and GET handler for the connect checks (D44) · earlier 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · the Oracle fake sends passages, pdf_access and pdf_license per source as the live server does (modes no_passages, passages_bad, passages_short) · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · the Oracle fake reports `corpus` for the classic cells (M3) and has the modes no_list (503), wrong_pool, corpus_wrong, corpus_drift, corpus_missing · earlier 2026-12-20 10:30 UTC · Claude (Sonnet 5.5, advisory) · schema_reply(): a generic judge reply that satisfies any recipe schema (used by the dry run of benchmark/smoke.py) · earlier 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · the judge fake can return scripted replies (`reply=`) · earlier 2026-12-19 23:41 UTC: judge fake defaults to the V4.1 Flash checkpoint · earlier 2026-12-19 23:18 UTC: Oracle fake reports effort/max_tokens (wrong_effort, wrong_cap modes), judge fake reports reasoning tokens (ignores_effort mode) · earlier 2026-12-19 23:11 UTC: FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
 """A stand-in for `anthropic.Anthropic` that replays canned responses in the shape of
 `Message.model_dump(mode="json")`. All text is synthetic (example.org); nothing here is a real answer."""
 from __future__ import annotations
@@ -756,6 +756,7 @@ class FakeGoogleSheetsServer:
         self.mode, self.public_key = mode, public_key
         self.sheet_id = sheet_id or self.SHEET_ID
         self.tabs: dict[str, list[list[Any]]] = {}
+        self._extra: dict[str, Any] = {}                     # D86: further sheets this one fake also serves (`second_sheet`), each with its own tabs
         self.cols: dict[str, int] = {}                       # D62: the grid width of each tab (26 unless the tab was made wider): a write beyond it is refused, as by Google
         self.requests: list[dict[str, Any]] = []
         self.tokens_issued = 0
@@ -856,7 +857,26 @@ class FakeGoogleSheetsServer:
             raise ValueError(text)
         return m.group(1).replace("''", "'"), m.group(2)
 
+    def second_sheet(self, sheet_id: str) -> Any:
+        """D86: serve one more sheet (its own tabs and grid widths) next to this fake's own, under the same sign-in and the same mode: the routing of the score
+        stage between the Judge sheet and the results sheet is tested against two sheets that cannot see each other's tabs. -> an object with `.sheet_id`, `.tabs`, `.cols`."""
+        import types
+        extra = types.SimpleNamespace(sheet_id=sheet_id, tabs={}, cols={})
+        self._extra[sheet_id] = extra
+        return extra
+
     def _sheets(self, method: str, path: str, query: dict[str, list[str]], body: dict[str, Any], auth: str) -> tuple[int, Any, dict[str, str]]:
+        for sid, extra in self._extra.items():                       # a call for a further sheet runs the same code on that sheet's own tabs
+            if path.startswith("/v4/spreadsheets/" + sid):
+                own = (self.tabs, self.cols, self.sheet_id)
+                self.tabs, self.cols, self.sheet_id = extra.tabs, extra.cols, sid
+                try:
+                    return self._sheets_of_one(method, path, query, body, auth)
+                finally:
+                    self.tabs, self.cols, self.sheet_id = own
+        return self._sheets_of_one(method, path, query, body, auth)
+
+    def _sheets_of_one(self, method: str, path: str, query: dict[str, list[str]], body: dict[str, Any], auth: str) -> tuple[int, Any, dict[str, str]]:
         prefix = "/v4/spreadsheets/" + self.sheet_id
         token_no = int(auth.rsplit("-", 1)[-1]) if auth.startswith("Bearer fake-token-") and auth.rsplit("-", 1)[-1].isdigit() else -1
         if token_no < 0 or token_no < self.reject_tokens_below:
