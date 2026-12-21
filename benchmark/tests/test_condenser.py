@@ -440,5 +440,41 @@ class PilotTests(unittest.TestCase):
         self.assertTrue(all(r["retrieval_terms"] == [] for r in rows if "graph" in r["cell_id"]))
 
 
+class MakeCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        self.qfile = self.tmp / "q.jsonl"
+        self.qfile.write_text(json.dumps({"id": "q1", "text": QUESTION}) + "\n" + json.dumps({"id": "q2", "text": "A second synthetic question?"}) + "\n", encoding="utf-8")
+
+    def run_make(self, key="k" * 20, extra=()):
+        import contextlib
+        import io
+        out, err = io.StringIO(), io.StringIO()
+        fake = FakeAnthropicClient(factory=lambda: condenser_message(TERMS))
+        env = {"ANTHROPIC_API_KEY": key} if key else {}
+        with mock.patch.dict("os.environ", env, clear=True), mock.patch("anthropic.Anthropic", lambda **kw: fake), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cd.main(["make", "--questions", str(self.qfile), "--run-dir", str(self.tmp / "run"), *extra])
+        return code, out.getvalue(), err.getvalue(), fake
+
+    def test_make_writes_one_file_per_question_prints_no_term_and_a_second_run_reuses_them(self):
+        code, out, err, fake = self.run_make()
+        self.assertEqual((code, err, len(fake.messages.requests)), (0, "", 2))
+        self.assertEqual(sorted(p.name for p in (self.tmp / "run" / "condenser").iterdir()), ["q1.json", "q2.json"])
+        for term in TERMS:
+            self.assertNotIn(term, out)
+        self.assertIn("2 made, 0 reused", out)
+        code2, out2, err2, fake2 = self.run_make()
+        self.assertEqual((code2, len(fake2.messages.requests)), (0, 0))
+        self.assertIn("0 made, 2 reused", out2)
+
+    def test_make_without_a_key_stops_before_any_call(self):
+        code, out, err, fake = self.run_make(key=None)
+        self.assertEqual(code, 2)
+        self.assertIn("ANTHROPIC_API_KEY", err)
+        self.assertEqual(fake.messages.requests, [])
+
+
 if __name__ == "__main__":
     unittest.main()
