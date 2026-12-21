@@ -243,6 +243,26 @@ def read_smoke_report(spec: str) -> tuple[Optional[dict[str, Any]], Optional[Pat
         return None, Path(path), "assumed (smoke report unreadable: %s)" % type(exc).__name__
 
 
+def smoke_reports(spec: str) -> tuple[list[tuple[Path, dict[str, Any]]], str]:
+    """-> ([(path, report), ...] newest first, why there is none). `auto` gives EVERY live smoke report that has cells, so the plan can take each
+    cell from the newest smoke run that measured it (the models smoke run and the Oracle trial are different runs: the nine model cells from one,
+    the three MeatCODE cells from the other); no report has cells at all: the newest live one. A named report or folder is read alone, never mixed."""
+    if spec == "auto":
+        reports = live_smoke_reports()
+        if not reports:
+            return [], "assumed (no live smoke test yet)"
+        return ([(p, d) for p, d in reports if d.get("cells")] or reports[:1]), ""
+    data, path, why = read_smoke_report(spec)
+    return ([(path, data)] if data is not None and path is not None else []), why
+
+
+def source_names(taken: dict[str, int]) -> str:
+    """The smoke runs a plan's figures come from: one folder by its name, several with how many cells each supplied."""
+    if len(taken) <= 1:
+        return next(iter(taken), "")
+    return ", ".join("%s (%d cell%s)" % (name, n, "" if n == 1 else "s") for name, n in taken.items())
+
+
 def latest_host_check() -> dict[str, Any]:
     """D57: the judge host's check from the newest LIVE smoke report that has one, and its 32-calls-at-once test from the newest that has that
     (they can be different runs: a judge-only smoke run records the host and the parallel test, a full one records the host and a scored answer)."""
@@ -261,11 +281,20 @@ def latest_host_check() -> dict[str, Any]:
 def load_latencies(spec: str) -> tuple[dict[str, float], str]:
     """-> ({cell id: seconds}, where they come from). The smoke test asks every cell once, family by family, so each figure is one sample without
     contention."""
-    data, path, why = read_smoke_report(spec)
-    if data is None or path is None:
+    reports, why = smoke_reports(spec)
+    if not reports:
         return {}, why
-    out = {str(c.get("cell")): float((c.get("facts") or {}).get("latency_s") or 0.0) for c in data.get("cells", []) if (c.get("facts") or {}).get("latency_s")}
-    return out, ("measured by the smoke test %s" % path.parent.name) if out else "assumed (the smoke report has no latencies)"
+    out: dict[str, float] = {}
+    taken: dict[str, int] = {}
+    for path, data in reports:                                   # newest first: a cell keeps the figure of the newest smoke run that measured it
+        for c in data.get("cells", []):
+            cell = str(c.get("cell"))
+            if cell not in out and (c.get("facts") or {}).get("latency_s"):
+                out[cell] = float((c.get("facts") or {}).get("latency_s") or 0.0)
+                taken[path.parent.name] = taken.get(path.parent.name, 0) + 1
+    if not out:
+        return {}, "assumed (the smoke report has no latencies)"
+    return out, "measured by the smoke test%s %s" % ("" if len(taken) == 1 else "s", source_names(taken))
 
 
 @dataclass
@@ -283,27 +312,46 @@ class Measured:
 
 
 def load_measured(spec: str) -> Measured:
-    data, path, why = read_smoke_report(spec)
-    if data is None or path is None:
+    reports, why = smoke_reports(spec)
+    if not reports:
         return Measured(source=why)
     cells: dict[str, float] = {}
     truncated: list[str] = []
-    for c in data.get("cells", []):
-        facts = c.get("facts") or {}
-        cost = facts.get("cost_usd")
-        if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost > 0 and facts.get("status", "ok") in COUNTED_STATUSES:
-            cells[str(c.get("cell"))] = float(cost)                  # a cut-off answer was paid for in full up to the cut: counted, and said to be a lower bound
-            if facts.get("status") == "truncated":
-                truncated.append(str(c.get("cell")))
-    judge = ((data.get("projection") or {}).get("judge") or {})
-    usd, calls = judge.get("judge_usd_one_answer"), judge.get("judge_calls_one_answer")
-    ok = isinstance(usd, (int, float)) and usd > 0 and isinstance(calls, int) and calls > 0
-    src = "measured by the smoke test %s (one answer per cell)" % path.parent.name if (cells or ok) else "assumed (the smoke report has no costs)"
-    stages = data.get("stages") or {}
-    host = ((stages.get("recipes") or {}).get("data") or {}).get("judge_host") or {}
-    lat = host.get("latency_s_mean")
-    searches = {str(c.get("cell")): int((c.get("facts") or {}).get("searches") or 0) for c in data.get("cells", [])
-                if ":google:" in str(c.get("cell")) and isinstance((c.get("facts") or {}).get("searches"), int) and (c.get("facts") or {}).get("status", "ok") in COUNTED_STATUSES}
+    searches: dict[str, int] = {}
+    taken: dict[str, int] = {}                                   # smoke folder -> how many cells it supplied
+    usd: Any = None
+    calls: Any = None
+    lat: Any = None
+    judge_from = ""
+    for path, data in reports:                                   # newest first: each cell, and the judge figures, come from the newest smoke run that has them
+        name = path.parent.name
+        for c in data.get("cells", []):
+            facts = c.get("facts") or {}
+            cell = str(c.get("cell"))
+            cost = facts.get("cost_usd")
+            if cell not in cells and isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost > 0 and facts.get("status", "ok") in COUNTED_STATUSES:
+                cells[cell] = float(cost)                        # a cut-off answer was paid for in full up to the cut: counted, and said to be a lower bound
+                taken[name] = taken.get(name, 0) + 1
+                if facts.get("status") == "truncated":
+                    truncated.append(cell)
+                if ":google:" in cell and isinstance(facts.get("searches"), int):
+                    searches[cell] = int(facts["searches"])
+        judge = ((data.get("projection") or {}).get("judge") or {})
+        if usd is None and isinstance(judge.get("judge_usd_one_answer"), (int, float)) and judge["judge_usd_one_answer"] > 0 \
+                and isinstance(judge.get("judge_calls_one_answer"), int) and judge["judge_calls_one_answer"] > 0:
+            usd, calls, judge_from = judge["judge_usd_one_answer"], judge["judge_calls_one_answer"], name
+        host = (((data.get("stages") or {}).get("recipes") or {}).get("data") or {}).get("judge_host") or {}
+        if lat is None and isinstance(host.get("latency_s_mean"), (int, float)) and host["latency_s_mean"] > 0:
+            lat = host["latency_s_mean"]
+    ok = usd is not None
+    if cells or ok:
+        src = "measured by the smoke test%s %s (one answer per cell%s)" % (
+            "" if len(taken) <= 1 else "s", source_names(taken) if taken else judge_from, "" if len(taken) <= 1 else ", each cell from the newest smoke test that has it")
+        if ok and taken and judge_from not in taken:
+            src += "; judge figures from %s" % judge_from
+    else:
+        src = "assumed (the smoke report has no costs)"
+    stages = reports[0][1].get("stages") or {}
     host_check = latest_host_check() if spec == "auto" else (((stages.get("judge") or {}).get("data") or {}).get("host_check") or {})
     return Measured(cells, float(usd) if ok else 0.0, int(calls) if ok else 0, float(lat) if isinstance(lat, (int, float)) and lat > 0 else 0.0, searches,
                     host_check, src, truncated)
