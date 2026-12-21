@@ -136,12 +136,12 @@ class ExtractTests(unittest.TestCase):
     def test_the_cap_stops_the_run_before_the_call_that_could_pass_it_and_the_rest_are_not_reached(self):
         req = CB.extraction_request(CB.select_passages(self.papers()[1]))
         cap = CB.worst_case_usd(req) * 1.5                                                  # room for one call's worst case, not for two
-        client = FakeAnthropicClient([reply("Ten trained panellists", "in triplicate"), reply(None), reply(None)])
+        client = FakeAnthropicClient([reply("Ten trained panellists", "in triplicate", i=1200, o=900), reply(None), reply(None)])   # a call that costs about its worst case
         rep = CB.extract_all(self.papers(), client, self.progress, cap=cap, workers=1)
         self.assertTrue(rep.stopped_by_cap)
         self.assertLessEqual(rep.spent_usd, cap)
         self.assertEqual((rep.asked, len(client.messages.requests)), (1, 1))
-        self.assertEqual(rep.not_reached, [2])
+        self.assertEqual(sorted(rep.not_reached), [2, 3])                                   # paper 2 could not be afforded; paper 3 was behind it
         self.assertNotIn(2, CB.load_progress(self.progress))                               # not marked as looked at: a later run asks it
 
     def test_a_failed_call_is_recorded_charged_at_the_expected_cost_and_asked_again_next_time(self):
