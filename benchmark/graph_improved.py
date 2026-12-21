@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:28 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): the improved local graph cell (answer-step changes only), a variant of graph_local
+# Last updated: 2026-12-21 23:36 UTC · Claude (Sonnet 5.5, advisory 2) · card table path/loader and an injectable labeller for dry runs · earlier 2026-12-21 23:28 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): the improved local graph cell (answer-step changes only), a variant of graph_local
 """D94 (Lior, 21 Dec): the IMPROVED local graph cell, the 13th cell of run 1. It changes the answer step only. Retrieval, the graph, the keyword terms, the
 reranker, the model, the effort level and the shared persona prompt are exactly those of the plain local cell (`graph_local`, D87); the persona goes out
 unchanged as the system prompt, so its hash is the same as every other cell's.
@@ -22,12 +22,16 @@ from __future__ import annotations
 
 import json
 import re
+import os
 from dataclasses import dataclass
-from typing import Any, Optional, Sequence
+from pathlib import Path
+from typing import Any, Callable, Optional, Sequence
 
 from . import evidence_cards as EC
 from .graph_local import (DEFAULT_MODEL, GraphError, GraphLocalAdapter, GraphLocalCell, Prepared, Retrieval, cost_usd, group_by_paper, _clip)
 
+ENV_CARDS_FILE = "BENCHMARK_CARDS_FILE"          # optional: the card table to use instead of the default file (a path, not a secret)
+DEFAULT_CARDS_FILE = "benchmark/private/graph/cards/evidence_cards_v1.json"
 VARIANT = "graph-improved"                      # the cell id is meatcode:meatcode:graph-improved:<level>
 ESTIMATE_USD = 0.12                             # per answer: the plain cell's 0.09 plus the longer evidence block and the label call (a planning figure, to be measured)
 LABEL_MAX_TOKENS = 1500
@@ -42,6 +46,24 @@ OWN_WORDS_HEAD = re.compile(r"^[A-Z][A-Z' ]*\bOWN WORDS\b")
 @dataclass(frozen=True)
 class ImprovedGraphCell(GraphLocalCell):
     kind: str = VARIANT
+
+
+def cards_path(environ: Optional[dict[str, str]] = None) -> Path:
+    """Where the card table is: the file named by BENCHMARK_CARDS_FILE, else the default under benchmark/private/graph/cards/ (relative to the repository root)."""
+    env = os.environ if environ is None else environ
+    named = (env.get(ENV_CARDS_FILE) or "").strip()
+    return Path(named) if named else Path(__file__).resolve().parents[1] / DEFAULT_CARDS_FILE
+
+
+def load_book(environ: Optional[dict[str, str]] = None) -> EC.CardBook:
+    """The card table of the run, or a GraphError that names the file (never a silent run without cards)."""
+    path = cards_path(environ)
+    try:
+        return EC.CardBook.load(path)
+    except FileNotFoundError:
+        raise GraphError("the card table %s is missing: build it with python3 -m benchmark.cards_build --mode table" % path) from None
+    except (ValueError, KeyError) as exc:
+        raise GraphError("the card table %s cannot be read: %s" % (path, exc)) from None
 
 
 def own_words_block(system_text: str) -> str:
@@ -110,9 +132,11 @@ def compose(papers: Sequence[dict], cards: Sequence[EC.Card], entities: Sequence
 class ImprovedGraphAdapter(GraphLocalAdapter):
     """The plain local graph adapter with a different answer step (see the module text). `book` is the card table; its hash is recorded in every answer."""
 
-    def __init__(self, retriever, resolver, client, cell: ImprovedGraphCell, raw_dir, *, book: EC.CardBook, condenser: Optional[Any] = None, **kw):
+    def __init__(self, retriever, resolver, client, cell: ImprovedGraphCell, raw_dir, *, book: EC.CardBook, condenser: Optional[Any] = None,
+                 labeller: Optional[Callable[[str, Sequence[dict], Sequence[EC.Card]], tuple[str, str, Optional[dict]]]] = None, **kw):
+        """`labeller` (dry runs and tests) replaces the label model call: (question, papers, cards) -> (label, reason, cost or None)."""
         super().__init__(retriever, resolver, client, cell, raw_dir, condenser=condenser, **kw)
-        self.book = book
+        self.book, self.labeller = book, labeller
 
     def _label(self, question_text: str, papers: Sequence[dict], cards: Sequence[EC.Card]) -> tuple[str, str, Optional[dict]]:
         """(label, reason, cost) for the papers: no papers and one paper are decided by count; two or more need the model call."""
@@ -120,6 +144,8 @@ class ImprovedGraphAdapter(GraphLocalAdapter):
             return "no papers", "", None
         if len(papers) == 1:
             return "single study", "", None
+        if self.labeller is not None:
+            return self.labeller(question_text, papers, cards)
         req = {"model": self.cell.model, "max_tokens": LABEL_MAX_TOKENS, "system": LABEL_SYSTEM, "output_config": {"effort": "low"},
                "messages": [{"role": "user", "content": label_prompt(question_text, papers, cards)}]}
         dump, _ = self._ask(req)
