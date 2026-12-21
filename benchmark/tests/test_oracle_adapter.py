@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 run.json condenser block test · earlier 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · D69: the live-run test injects a fake condenser · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · graph answer + detail tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · no-sources note tests (both facts needed) · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: schema 3 · earlier 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · PassageTests: passages stored per source and checked against their hashes · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · source_ids_in_order is kept for the scorer · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · M3 tests: corpus report stored and checked (pool, counts, manifest pin, drift, missing), no_list answers 503 · earlier 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · effort/cap verification tests · earlier 2026-12-19 22:53 UTC: repetition tests (D33) · earlier 22:34 UTC: tests for the runner-side adapter of the MeatCODE Oracle cells (benchmark/oracle_adapter.py); a fake local Oracle (benchmark/fakes.py), no network, no cost
+# Last updated: 2026-12-21 23:14 UTC · Claude (Sonnet 5.5, advisory) · D92: graph replies with numbered paper references · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 run.json condenser block test · earlier 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · D69: the live-run test injects a fake condenser · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · graph answer + detail tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · no-sources note tests (both facts needed) · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: schema 3 · earlier 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · PassageTests: passages stored per source and checked against their hashes · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · source_ids_in_order is kept for the scorer · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · M3 tests: corpus report stored and checked (pool, counts, manifest pin, drift, missing), no_list answers 503 · earlier 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · effort/cap verification tests · earlier 2026-12-19 22:53 UTC: repetition tests (D33) · earlier 22:34 UTC: tests for the runner-side adapter of the MeatCODE Oracle cells (benchmark/oracle_adapter.py); a fake local Oracle (benchmark/fakes.py), no network, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_oracle_adapter.py   (from anywhere)"""
 import contextlib
 import io
@@ -16,7 +16,7 @@ from benchmark.answer_record import sha256_text
 from unittest import mock
 
 from benchmark.condenser import Condenser
-from benchmark.fakes import FAKE_PASSAGES, FakeCondenserClient, FakeOracleServer
+from benchmark.fakes import FAKE_PASSAGES, GRAPH_PAPER_TEXTS, FakeCondenserClient, FakeOracleServer
 from benchmark.oracle_adapter import (OracleAdapter, OracleCell, OracleClient, OracleError, _cited_ids, _safe_run_id,
                                       load_run_env, preflight)
 from benchmark.run_pilot import main as pilot_main, parse_cells
@@ -165,6 +165,36 @@ class GraphTests(Case):
         for s in sessions:
             self.assertTrue(re.fullmatch(r"[a-zA-Z0-9_-]{30,100}", s))
         self.assertEqual(sorted(posts[0]["body"]), ["benchmark", "question"])
+
+    def test_a_reply_without_references_counts_nothing_as_cited_and_says_so(self):
+        rec = self.ask(self.adapter(self.serve(), "graph"))
+        self.assertEqual((rec.citations, [s.cited for s in rec.sources]), ([], [False, False]))
+        self.assertEqual(rec.settings["citation_style"], "entities")
+        self.assertTrue(any("graph concepts, not papers" in n for n in rec.notes))
+
+    def test_numbered_paper_references_are_the_sources_and_the_numbers_in_the_answer_are_the_citations(self):       # D92
+        rec = self.ask(self.adapter(self.serve(mode="graph_papers"), "graph"))
+        self.assertEqual((rec.status, rec.errors), ("ok", []))
+        self.assertEqual([s.title for s in rec.sources], ["Synthetic paper A", "Synthetic paper B", "(document not in the corpus table) doi-cdcdcdcd"])
+        self.assertEqual(rec.settings["source_ids_in_order"], [195, 874, 900001])
+        self.assertEqual([s.cited for s in rec.sources], [True, True, True])
+        self.assertEqual(len(rec.citations), 3)
+        self.assertEqual((rec.sources[0].doi, rec.sources[0].url), ("10.1234/synthetic.a", "https://doi.org/10.1234/synthetic.a"))
+        self.assertEqual((rec.sources[2].doi, rec.sources[2].url), (None, "meatcode://source/900001"))     # a document the corpus table does not hold
+        self.assertEqual((rec.settings["citation_style"], rec.settings["references_n"], rec.settings["references_synthetic_n"],
+                          rec.settings["references_cited_n"], rec.settings["references_not_retrieved_n"]), ("papers", 3, 1, 3, 1))
+        self.assertFalse(any("best-effort" in n for n in rec.notes))
+        self.assertTrue(any("3 of 3 listed papers are cited" in n and "1 of them are documents the corpus table does not hold" in n for n in rec.notes), rec.notes)
+        self.assertTrue(any("never shown" in n and "4242" in n for n in rec.notes), rec.notes)
+
+    def test_the_excerpts_the_model_read_are_stored_on_their_papers_and_checked_against_their_hashes(self):
+        rec = self.ask(self.adapter(self.serve(mode="graph_papers"), "graph"))
+        self.assertEqual([s.passages for s in rec.sources], [list(GRAPH_PAPER_TEXTS[195]), [], list(GRAPH_PAPER_TEXTS[900001])])
+        self.assertTrue(all(len(s.passage_sha256) == len(s.passages) for s in rec.sources))
+        bad = self.ask(self.adapter(self.serve(mode="graph_papers_bad"), "graph"))
+        self.assertEqual(bad.status, "failed")
+        self.assertTrue(any("does not match the hashes" in e and "195" in e for e in bad.errors), bad.errors)
+        self.assertEqual(bad.sources[0].passages, [])                                 # nothing of a text nobody can vouch for is stored
 
     def test_a_clarifying_question_is_not_an_answer(self):
         rec = self.ask(self.adapter(self.serve(mode="graph_ask"), "graph"))
