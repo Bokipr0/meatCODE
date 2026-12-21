@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 22:24 UTC · Claude (Sonnet 5.5, advisory 2) · test for the n/a searches line (57 tests) · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory 2) · D73 two tests of the frozen label in the retrieval check (56 tests) · earlier 2026-12-21 14:01 UTC · Claude (Sonnet 5.5, advisory 2) · D69: the per-question dropped-words count varies between questions and is no drift · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing and per-question tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance tests; retrieval tests; volatile-settings test · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: 2 tests of the cut-off rule (37 tests) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: held-back tests (a note) · earlier 2026-12-20 11:19 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/run_check.py (grid, settings, model drift, Oracle commit/persona/pin/manifest, held-back DOIs, leaks, readings, exit codes)
+# Last updated: 2026-12-21 23:41 UTC · Claude (Sonnet 5.5, advisory 2) · D94: 13 cells, ImprovedCellCheckTests (5 tests) · earlier 2026-12-21 22:24 UTC · Claude (Sonnet 5.5, advisory 2) · test for the n/a searches line (57 tests) · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory 2) · D73 two tests of the frozen label in the retrieval check (56 tests) · earlier 2026-12-21 14:01 UTC · Claude (Sonnet 5.5, advisory 2) · D69: the per-question dropped-words count varies between questions and is no drift · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing and per-question tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance tests; retrieval tests; volatile-settings test · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: 2 tests of the cut-off rule (37 tests) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: held-back tests (a note) · earlier 2026-12-20 11:19 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/run_check.py (grid, settings, model drift, Oracle commit/persona/pin/manifest, held-back DOIs, leaks, readings, exit codes)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_run_check.py   (from anywhere)"""
 import contextlib
 import copy
@@ -602,12 +602,12 @@ class CutCellTests(Case):
             run_pilot.main(["--out", str(d), "--run-id", "r1", "--cells", run_pilot.RUN1_CELLS, "--repetitions", "1", "--no-langfuse"])
         return d
 
-    def test_the_default_cells_are_the_twelve_of_run_1_and_carbon_high_is_not_one_of_them(self):
+    def test_the_default_cells_are_the_thirteen_of_run_1_and_carbon_high_is_not_one_of_them(self):      # D94: the 12 of D60 plus the improved local graph cell
         ids = [c.cell for c in run_pilot.parse_cells(run_check.DEFAULT_CELLS)]
-        self.assertEqual(len(ids), 12)
+        self.assertEqual(len(ids), 13)
         self.assertNotIn("models:google:gemini-4-carbon:high", ids)
         self.assertEqual(run_check.DEFAULT_CELLS, run_pilot.RUN1_CELLS)
-        self.assertEqual(len(run_pilot.parse_cells(run_check.DEFAULT_CELLS + ",gemini-4-carbon:high")), 13)        # the cell stays defined and runnable
+        self.assertEqual(len(run_pilot.parse_cells(run_check.DEFAULT_CELLS + ",gemini-4-carbon:high")), 14)        # the cell stays defined and runnable
 
     def test_a_complete_run_1_passes_with_the_note_and_no_hole(self):
         d = self.run1()
@@ -615,11 +615,11 @@ class CutCellTests(Case):
         self.assertEqual(rc, 0, out)
         res = json.loads((d / "run_check.json").read_text(encoding="utf-8"))
         self.assertEqual(self.level(res, "grid"), "pass")
-        self.assertIn("all 24 planned answers", self.detail(res, "grid"))                                # 12 cells x 2 questions x 1 repetition
+        self.assertIn("all 26 planned answers", self.detail(res, "grid"))                                # 13 cells x 2 questions x 1 repetition
         self.assertEqual(self.level(res, self.NOTE), "pass")                                              # a note: never a warning, never a gate
         self.assertIn(self.WORDING, self.detail(res, self.NOTE))
         self.assertNotEqual(res["verdict"], "FAIL")
-        self.assertEqual(len(res["plan"]["cells"]), 12)
+        self.assertEqual(len(res["plan"]["cells"]), 13)
         self.assertNotIn("carbon:high", json.dumps(res["readings"]))
         self.assertIn(self.WORDING, out)
 
@@ -641,6 +641,43 @@ class CutCellTests(Case):
         res = json.loads((d / "run_check.json").read_text(encoding="utf-8"))
         self.assertNotIn(self.NOTE, [c["name"] for c in res["checks"]])
         self.assertEqual(self.level(res, "grid"), "FAIL")                                                 # asked for, so a missing Carbon high IS a hole
+
+
+class ImprovedCellCheckTests(unittest.TestCase):
+    """D94: the local graph cells are not server cells (no server commit, no server persona hash); the improved cell has its own check."""
+
+    def rec(self, cell="meatcode:meatcode:graph-improved:high", sha="a" * 64, retry=False, extracted=True, status="ok", improved=True):
+        settings = {"improved": {"card_table_sha256": sha, "retry_step": retry, "sample_extraction_done": extracted}} if improved else {}
+        return {"cell_id": cell, "status": status, "settings": settings, "sources": []}
+
+    def test_local_graph_cells_do_not_count_as_server_answers_in_the_oracle_checks(self):
+        server = {"meatcode:meatcode:graph:high": [{"cell_id": "meatcode:meatcode:graph:high", "status": "ok", "settings": {"server_commit": "abc123def456", "persona_sha256": "p" * 64}, "sources": []}]}
+        both = dict(server, **{"meatcode:meatcode:graph-improved:high": [self.rec()], "meatcode:meatcode:graph-curated:high": [self.rec("meatcode:meatcode:graph-curated:high")]})
+        names = {c["name"]: c["level"] for c in run_check.check_oracle(both, Path("/nonexistent"), None)}
+        self.assertEqual(names["oracle: server commit"], "pass")
+        self.assertEqual(names["oracle: persona"], "pass")
+        self.assertTrue(run_check.is_local_graph("meatcode:meatcode:graph-improved:high"))
+        self.assertTrue(run_check.is_local_graph("meatcode:meatcode:graph-curated:high"))
+        self.assertFalse(run_check.is_local_graph("meatcode:meatcode:graph:high"))
+
+    def test_no_improved_cell_no_check(self):
+        self.assertEqual(run_check.check_improved({"meatcode:meatcode:graph:high": [self.rec("meatcode:meatcode:graph:high", improved=False)]}), [])
+
+    def test_one_card_table_and_no_retry_passes(self):
+        out = run_check.check_improved({"meatcode:meatcode:graph-improved:high": [self.rec(), self.rec()]})
+        self.assertEqual([(c["name"], c["level"]) for c in out], [("improved cell: card table and steps", "pass")])
+        self.assertIn("one card table (hash aaaaaaaaaaaa) in all 2 answers", out[0]["detail"])
+
+    def test_two_card_tables_a_retry_step_or_a_missing_record_fail(self):
+        for recs, text in (([self.rec(), self.rec(sha="b" * 64)], "2 different card tables"), ([self.rec(retry=True)], "report a retry step"), ([self.rec(improved=False)], "carry no improved-cell record")):
+            out = run_check.check_improved({"meatcode:meatcode:graph-improved:high": recs})
+            self.assertEqual(out[0]["level"], "FAIL")
+            self.assertIn(text, out[0]["detail"])
+
+    def test_a_table_without_the_extraction_is_a_warning_and_a_failed_answer_is_not_counted(self):
+        out = run_check.check_improved({"meatcode:meatcode:graph-improved:high": [self.rec(extracted=False), self.rec(status="failed", improved=False)]})
+        self.assertEqual([(c["name"], c["level"]) for c in out], [("improved cell: card table and steps", "pass"), ("improved cell: sample quotes", "warn")])
+        self.assertIn("1 of 1 answers", out[1]["detail"])
 
 
 if __name__ == "__main__":
