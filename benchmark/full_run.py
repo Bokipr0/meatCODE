@@ -38,7 +38,7 @@ from typing import Any, Iterable, Optional
 from . import judge as judge_mod
 from . import condenser as condenser_mod
 from . import report as report_mod
-from . import connect as connect_mod, lanes as lanes_mod, model_note, probes as probes_mod, references as refs_mod, run_check, run_pilot, score_run, sheet_sync
+from . import calibration as calibration_mod, connect as connect_mod, lanes as lanes_mod, model_note, probes as probes_mod, references as refs_mod, run_check, run_pilot, score_run, sheet_sync
 from .oracle_adapter import (OracleClient, OracleError, OracleCell, load_run_env, parse_env_text, preflight as oracle_preflight)
 from .fakes import FakeOracleServer
 
@@ -134,6 +134,21 @@ def judge_calls_per_answer(references: bool) -> int:
 
 def has_classic(cells: Iterable[Any]) -> bool:
     return any(isinstance(c, OracleCell) and ":classic-" in c.cell for c in cells)
+
+
+def calibration_ids_of(cells: Iterable[Any]) -> list[str]:
+    return [c.cell for c in cells if calibration_mod.is_calibration(c.cell)]
+
+
+def grid_lines(cells: list[Any], n_questions: int, repetitions: int, grid: int) -> list[str]:
+    """The plan's grid line, and (D82) the note that a calibration cell is not a ranked cell. Without a calibration cell the wording is the one of run 1's plan."""
+    cal = calibration_ids_of(cells)
+    ranked = len(cells) - len(cal)
+    if not cal:
+        return ["  %d cells x %d questions x %d repetitions = %d answers" % (len(cells), n_questions, repetitions, grid)]
+    return ["  %d cells (%d ranked + %d calibration, not ranked) x %d questions x %d repetitions = %d answers" % (len(cells), ranked, len(cal), n_questions, repetitions, grid),
+            "  calibration cell%s: %s. The judge model answers too and the same judge scores its answers (self-judging); it is reported in its own section and never ranked; %s." % (
+                "" if len(cal) == 1 else "s", ", ".join(cal), calibration_mod.RUN_NOTE)]
 
 
 def frozen_terms(out: Path) -> tuple[Optional[dict[str, Any]], str]:
@@ -392,7 +407,8 @@ def stage_plan(s: Setup) -> int:
     frozen, frozen_problem = frozen_terms(s.out) if has_classic(s.cells) else (None, "")
     est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model, s.use_references, s.measured, condenser_frozen=frozen is not None)
     print("PLAN · run %s · %s · out %s" % (s.run_id, "LIVE" if s.live else "DRY (fakes, nothing is spent)", s.out))
-    print("  %d cells x %d questions x %d repetitions = %d answers" % (len(s.cells), len(s.questions), s.repetitions, s.grid))
+    for line in grid_lines(s.cells, len(s.questions), s.repetitions, s.grid):
+        print(line)
     print("  questions: %s" % ", ".join(str(q["id"]) for q in s.questions))
     print("  cells:")
     for c in s.cells:
@@ -400,6 +416,8 @@ def stage_plan(s: Setup) -> int:
                                                     else "the smoke test's real cost" if c.cell in est["measured_cells"] else "assumed sizes"))
     for note in run_pilot.not_in_run_1([c.cell for c in s.cells]):           # D60: say it where the cells are listed
         print("    (%s; the cell stays defined: add it with --cells)" % note)
+    if {c.cell for c in s.cells} == {c.cell for c in run_pilot.parse_cells(run_pilot.RUN1_CELLS)}:
+        print("    (%s; the judge model's calibration cell, D82, is a separate run)" % calibration_mod.RUN_NOTE)       # D82: run 1's own plan says it stays as it is
     judge_how = ("the smoke test's real cost per judge call x %d calls an answer" % judge_calls_per_answer(s.use_references) if est["judge_cost_source"] == "measured"
                  else "assumed %d calls and %d tokens in / %d out per answer at the judge's price; python3 -m benchmark.smoke --score prints the real projection" % (
                      judge_calls_per_answer(s.use_references), JUDGE_ASSUMED["tokens_in"], JUDGE_ASSUMED["tokens_out"]))
