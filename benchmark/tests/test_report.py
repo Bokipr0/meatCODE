@@ -269,6 +269,41 @@ class CutCellTests(unittest.TestCase):
         self.assertIn("- Cells: 5 · questions: inv-02, inv-03 · repetitions: 3\n", text)
 
 
+class CorpusEvidenceTests(unittest.TestCase):
+    """D66 (Lior, 21 Dec): the classic MeatCODE cells run as the product is. When their retrieval found nothing the report says so FIRST, per cell, with the counts."""
+    FULL, PART = "meatcode:meatcode:classic-full:high", "meatcode:meatcode:classic-partial:high"
+
+    def doc(self, by_cell, level="warn"):
+        d = check_doc()
+        d["checks"].append({"name": report.RETRIEVAL_CHECK, "level": level, "detail": "x", "data": {"by_cell": by_cell}})
+        return d
+
+    def counts(self, empty, fell, answers=15, failed=0):
+        return {"answers": answers, "no_sources": empty, "used_fallback": fell, "retrieval_failed": failed}
+
+    def test_the_caveat_names_each_classic_cell_with_its_counts_and_says_what_the_cells_then_measure(self):
+        text = report.build_report(results(), self.doc({self.FULL: self.counts(15, 15), self.PART: self.counts(12, 11)}), None, None, None, None, now="2026-12-21 09:00 UTC")
+        first = text.split("## Read this first")[1].split("\n- ")[1]                      # the FIRST caveat
+        self.assertTrue(first.startswith("**No corpus evidence in the classic MeatCODE cells.**"), first[:120])
+        self.assertIn("MeatCODE classic, full pool: 15 of 15 answers had no corpus evidence (empty sources, used_fallback true on 15)", first)
+        self.assertIn("MeatCODE classic, 172 listed papers: 12 of 15 answers had no corpus evidence (empty sources, used_fallback true on 11)", first)
+        self.assertIn("cannot show what the corpus adds; the graph cell is the grounded MeatCODE cell", first)
+
+    def test_nothing_is_said_when_every_classic_answer_had_a_source_and_a_dry_run_note_still_comes_first(self):
+        text = report.build_report(results(), self.doc({self.FULL: self.counts(0, 0)}, "pass"), None, None, None, None, now="2026-12-21 09:00 UTC")
+        self.assertNotIn("No corpus evidence", text)
+        self.assertEqual(report.corpus_evidence_caveat(None), [])
+        both = report.caveats({**results(), "mode": "dry"}, self.doc({self.FULL: self.counts(2, 2)}), None)
+        self.assertTrue(both[0].startswith("**THIS IS A DRY RUN.**"))
+        self.assertTrue(both[1].startswith("**No corpus evidence"))
+
+    def test_a_retrieval_error_is_a_separate_caveat(self):
+        out = report.corpus_evidence_caveat(self.doc({self.FULL: self.counts(0, 0, failed=3)}, "FAIL"))
+        self.assertEqual(len(out), 1)
+        self.assertIn("MeatCODE classic, full pool: 3 answer(s) reported grounded=false", out[0])
+        self.assertTrue(out[0].startswith("**Retrieval errors"))
+
+
 class CommandTests(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp())
