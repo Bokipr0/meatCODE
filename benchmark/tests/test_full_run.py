@@ -173,7 +173,7 @@ class PlanTests(Case):
         s = full_run.Setup(ns)
         est = full_run.estimates(s.cells, 2, 2, s.judge_model)
         self.assertEqual(est["answers"], 8)
-        self.assertAlmostEqual(est["total_usd"], est["answers_usd"] + est["judge_usd"], delta=0.02)
+        self.assertAlmostEqual(est["total_usd"], est["answers_usd"] + est["judge_usd"] + est["condenser_usd"], delta=0.02)
         self.assertEqual(est["references_usd"], 0.0)                                       # the keyless core builds no references
         per_call = (4000 * 0.20 + 1500 * 0.60) / 1e6
         with_refs = full_run.estimates(s.cells, 2, 2, s.judge_model, references=True)
@@ -881,6 +881,21 @@ class MeasuredCostTests(Case):
         self.assertEqual(m.source, "measured by the smoke test bm-oracle-trial (one answer per cell)")
         self.assertEqual(from_, "measured by the smoke test bm-oracle-trial")
         self.assertNotIn("models:anthropic:claude-sonnet-5-5:low", lat)
+
+    def test_the_keyword_condenser_is_counted_once_per_question_in_the_total_and_only_with_a_classic_cell(self):       # D68
+        classic = run_pilot.parse_cells("oracle:classic-full,oracle:classic-partial,oracle:graph")
+        est = full_run.estimates(classic, 5, 3, "deepseek-ai/DeepSeek-V4.1-Flash-1214", references=False)
+        self.assertEqual(est["condenser_usd"], 0.05)                                       # 5 questions x 0.01: per question, not per answer (45 answers) and not per classic cell
+        base = full_run.estimates(classic, 5, 3, "deepseek-ai/DeepSeek-V4.1-Flash-1214", references=False)
+        self.assertAlmostEqual(est["total_usd"], est["answers_usd"] + est["judge_usd"] + est["references_usd"] + 0.05, places=1)
+        graph_only = full_run.estimates(run_pilot.parse_cells("oracle:graph,sonnet-5-5:low"), 5, 3, "deepseek-ai/DeepSeek-V4.1-Flash-1214")
+        self.assertEqual(graph_only["condenser_usd"], 0.0)
+        self.assertEqual(base["condenser_usd"], full_run.estimates(classic, 5, 3, "deepseek-ai/DeepSeek-V4.1-Flash-1214")["condenser_usd"])
+        rc, out, err = run(self.args("plan", cells="oracle:classic-full,oracle:classic-partial,sonnet-5-5:low", reps="3"))        # the plan names it once
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(out.count("keyword condensing for the two classic MeatCODE cells (D68): one call per question, 2 questions, about $0.02 in all"), 1)
+        rc, out, err = run(self.args("plan", cells="sonnet-5-5:low"))
+        self.assertNotIn("keyword condensing", out)
 
     def test_the_plan_prints_every_run_its_figures_come_from(self):
         with self.auto_runs([("bm-smoke-models", self.MODELS_RUN, 600), ("bm-oracle-trial", self.ORACLE_RUN, 10)]):
