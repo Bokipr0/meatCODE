@@ -366,6 +366,19 @@ class CalibrationCellTests(Case):
         self.assertEqual(res["ranks"]["test1"], {"models:anthropic:claude-sonnet-5-5:low": 1})
         self.assertIn(self.CAL + " [calibration]", out)                                                                # the printed table says so
 
+    def test_a_run_of_a_calibration_cell_alone_has_no_order_to_compare_and_says_so(self):                         # the calibration run is one cell
+        run, q, w = self.make_run(reps=1, cells="gpt-6.2-sol:low")
+        rows = self.lines(run / "answers.jsonl")
+        for r in rows:
+            r["cell_id"] = self.CAL
+        (run / "answers.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        rc, out, err = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "4"])
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertIn("no ranked cell in this run (calibration cell(s) only), so there is no order to compare", out)
+        self.assertNotIn("NOT the same in all four views", out)
+        res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))["summary"]
+        self.assertEqual((res["calibration_cells"], res["ranks"]["test1"]), ([self.CAL], {}))
+
     def test_a_record_flag_alone_marks_the_cell_for_a_stored_run(self):
         run, q, w = self.make_run(reps=1)
         rows = self.lines(run / "answers.jsonl")

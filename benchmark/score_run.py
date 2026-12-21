@@ -369,7 +369,9 @@ def print_views(result: dict[str, Any]) -> None:
         v = c.get("views") or {}
         print("%-40s %-22s %-22s %-22s %-22s" % (cell + (calibration_mod.LABEL_SUFFIX if c.get("calibration") else ""), _fmt_index(c["test1"]), _fmt_index(c["test2"]), _fmt_index((v.get("graded") or {}).get("test2")),
                                                   _fmt_index((v.get("without_pass_fail") or {}).get("test2"))))
-    if order["same_order_in_all_views"]:
+    if not order["cells_compared"]:                      # D82: only calibration cell(s) in this run: no ranked cell, nothing to order
+        print("order of the cells: no ranked cell in this run (calibration cell(s) only), so there is no order to compare")
+    elif order["same_order_in_all_views"]:
         print("order of the cells: the same in all four views (%d cells compared)" % order["cells_compared"])
     else:
         print("order of the cells: NOT the same in all four views; ranks that differ (cell: test1/test2/graded/without pass-fail): %s" % "; ".join(

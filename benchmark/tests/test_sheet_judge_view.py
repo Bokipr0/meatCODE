@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory) · D81: the references tab goes to the scores sheet · earlier 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: the no-recipe word is tested with a patched list; QN-S4 now has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: tests of the parameters and by-cell tabs, tab-count expectations · earlier 2026-12-21 14:02 UTC · Claude (Sonnet 5.5, advisory 2) · D69: dry-pilot question texts have at least three distinct longer words (the condenser filter needs three kept terms) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing column test · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab counts test · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · NEW (D62): the sheet shows what the judge read and decided (43 tests)
+# Last updated: 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory) · D82: tests for the cells-tab calibration and frozen-from columns · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory) · D81: the references tab goes to the scores sheet · earlier 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: the no-recipe word is tested with a patched list; QN-S4 now has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: tests of the parameters and by-cell tabs, tab-count expectations · earlier 2026-12-21 14:02 UTC · Claude (Sonnet 5.5, advisory 2) · D69: dry-pilot question texts have at least three distinct longer words (the condenser filter needs three kept terms) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing column test · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab counts test · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · NEW (D62): the sheet shows what the judge read and decided (43 tests)
 """Run:  python3 -m unittest benchmark.tests.test_sheet_judge_view   (from the repo root). Synthetic text only; the fake Google, no network, no spend.
 
 D62 (Lior, 21 Dec): the live sheet shows the judge's side of every answer: the question type, the answer as the judge reads it (with its [n] markers), a
@@ -522,6 +522,45 @@ class JudgeTabs(ts.Base):
         cond = [dict(a, settings=dict(a["settings"], keyword_condensing=True)) for a in answers if ":classic-" in a["cell_id"]]
         by2 = {r[0]: dict(zip(sheet_sync.CELLS_HEADER, r)) for r in sheet_sync.cell_rows(cond, [], None)}
         self.assertEqual((by2[full]["keyword condensing (answers)"], by2[part]["keyword condensing (answers)"]), (5, 1))       # counted for every classic answer, failed ones included: it says how they were asked
+
+    def test_the_cells_tab_marks_the_calibration_cell_and_names_the_draft_the_keywords_were_frozen_from(self):      # D82 (Lior, 21 Dec)
+        full, graph, sonnet = "meatcode:meatcode:classic-full:high", "meatcode:meatcode:graph:high", "models:anthropic:claude-sonnet-5-5:low"
+        cal = "calibration:deepinfra:deepseek-v4.1-flash-1214:high"
+
+        def ans(cell, n, **kw):
+            rec = {"cell_id": cell, "trace_id": "%s-%d" % (cell, n), "status": "ok", "sources": [], "latency_s": 2.0, "cost_usd": {"total": 0.01}, "settings": {}, "arm": cell.split(":")[0]}
+            rec.update(kw)
+            return rec
+        answers = [ans(full, 1, settings={"condenser_frozen_from": "draft-3"}), ans(full, 2, settings={"condenser_frozen_from": "draft-3"}), ans(graph, 1), ans(sonnet, 1, zero_search=True),
+                   ans(cal, 1, zero_search=False, settings={"calibration": True}), ans(cal, 2, zero_search=False, settings={"calibration": True})]
+        by = {r[0]: dict(zip(sheet_sync.CELLS_HEADER, r)) for r in sheet_sync.cell_rows(answers, [], None)}
+        self.assertEqual(sheet_sync.CELLS_HEADER[-2:], ["keyword terms frozen from", "calibration"])
+        self.assertEqual([by[c]["calibration"] for c in (full, graph, sonnet, cal)], ["no", "no", "no", "yes"])
+        self.assertEqual([by[c]["keyword terms frozen from"] for c in (full, graph, sonnet, cal)], ["draft-3", "n/a", "n/a", "n/a"])
+        self.assertEqual((by[cal]["answers with zero searches"], by[cal]["zero-search rate %"]), ("n/a", "n/a"))        # no search tool by design, so no zero-search rate
+        self.assertEqual((by[sonnet]["answers with zero searches"], by[sonnet]["zero-search rate %"]), (1, 100.0))      # a searching model cell is counted as before
+        self.assertEqual(by[cal]["answers"], 2)
+        self.assertEqual(list(by)[-1], cal)                                                                              # shown last, beside the ranked cells
+        fresh = {r[0]: dict(zip(sheet_sync.CELLS_HEADER, r)) for r in sheet_sync.cell_rows([ans(full, 1)], [], None)}
+        self.assertEqual(fresh[full]["keyword terms frozen from"], "not frozen")                                          # terms made in this run
+        two = {r[0]: dict(zip(sheet_sync.CELLS_HEADER, r)) for r in sheet_sync.cell_rows([ans(full, 1, settings={"condenser_frozen_from": "draft-2"}), answers[0]], [], None)}
+        self.assertEqual(two[full]["keyword terms frozen from"], "draft-2; draft-3")
+
+    def test_the_calibration_cell_is_named_by_results_json_or_by_the_cell_id_even_without_the_answer_flag(self):
+        plain = {"cell_id": "models:x:y:low", "trace_id": "t1", "status": "ok", "latency_s": 1.0, "cost_usd": {"total": 0.0}, "settings": {}}
+        other = {"cell_id": "models:x:z:low", "trace_id": "t2", "status": "ok", "latency_s": 1.0, "cost_usd": {"total": 0.0}, "settings": {}}
+        by = {r[0]: dict(zip(sheet_sync.CELLS_HEADER, r)) for r in sheet_sync.cell_rows([plain, other], [], {"summary": {"calibration_cells": ["models:x:y:low"]}})}
+        self.assertEqual((by["models:x:y:low"]["calibration"], by["models:x:z:low"]["calibration"]), ("yes", "no"))
+        by = {r[0]: dict(zip(sheet_sync.CELLS_HEADER, r)) for r in sheet_sync.cell_rows([plain, other], [], {"summary": {"cells": {"models:x:z:low": {"calibration": True}}}})}
+        self.assertEqual((by["models:x:y:low"]["calibration"], by["models:x:z:low"]["calibration"]), ("no", "yes"))
+        by = {r[0]: dict(zip(sheet_sync.CELLS_HEADER, r)) for r in sheet_sync.cell_rows([dict(plain, cell_id="calibration:a:b:high")], [], None)}
+        self.assertEqual(by["calibration:a:b:high"]["calibration"], "yes")
+
+    def test_the_answers_tab_says_n_a_for_the_zero_search_column_of_the_calibration_cell(self):
+        self.assertEqual(sheet_sync.zero_search_text({"arm": "calibration", "zero_search": False}), "n/a")
+        self.assertEqual(sheet_sync.zero_search_text({"arm": "meatcode"}), "n/a")
+        self.assertEqual(sheet_sync.zero_search_text({"arm": "models", "zero_search": True}), "YES")
+        self.assertEqual(sheet_sync.zero_search_text({"arm": "models", "zero_search": False}), "no")
 
     def test_the_three_tabs_are_filled_beside_the_scores_with_the_note_row_and_never_doubled(self):
         srv = self.server()
