@@ -55,7 +55,7 @@ def db_ident(dsn: str) -> tuple[str, str]:
     except ValueError:
         return "", ""
     host = (parts.hostname or "").replace("-pooler", "")
-    return host, (parts.path or "").lstrip("/")
+    return (host, (parts.path or "").lstrip("/")) if host else ("", "")
 
 
 def url_ident(url: str) -> tuple[str, str]:
