@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 21:20 UTC · Claude (Sonnet 5.5, advisory) · D82: cells tab columns `keyword terms frozen from` and `calibration`; the calibration cell shows n/a for searches · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory) · D81: a second sheet for the score stage (BENCHMARK_SCORES_SHEET_ID): scores_config_from_env, scores_sheet_state, check_scores, use-scores-sheet · earlier 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: NO_RECIPE_YET is empty, QN-S4 has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: parameters and by-cell tabs (every parameter score per answer and per cell) with the judge tabs · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 cells tab: keyword condensing (answers) column · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab: answers with no corpus evidence and used_fallback (classic cells) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 lane-tab notes rows (LaneBoard notes) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: judge columns on the answers tab, answers sorted, grid widening, references / judge-setup / cells tabs, per-pass score columns · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: five columns appended, widen_header, lanes total state · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: CUT OFF flag in the answers tab; lane board counts it as done after the re-ask · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: tab <run id>-judge-comparison (sync_judge_comparison, push_judge_comparison) · earlier 2026-12-20 16:22 UTC · Claude (Sonnet 5.5, advisory 2) · the guided setup also finds a key downloaded up to 30 minutes before the window opened (run it again after downloading) · earlier 2026-12-20 15:58 UTC · Claude (Sonnet 5.5, advisory 2) · guided one-time setup (`sheet_sync setup`, setup_sheet.command): installs the downloaded service-account key, saves the sheet address from the clipboard, checks · earlier 2026-12-20 15:49 UTC · Claude (Sonnet 5.5, advisory 2) · the lanes tab is cleared when a session starts, so a later session of the same run (split run) leaves no stale lane rows · earlier 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · an OAuth-client file given as the key is named as the wrong credential (D47b follow-up) · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): a third tab `<run id>-scores`, filled once the score stage has finished (score_rows, sync_scores, push_scores; sync rebuilds it) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
+# Last updated: 2026-12-21 22:11 UTC · Claude (Sonnet 5.5, advisory) · D86: the results sheet gets only the parameters and cells tabs (RESULTS_TABS, route()); every other tab goes to the Judge sheet · earlier 2026-12-21 21:20 UTC · Claude (Sonnet 5.5, advisory) · D82: cells tab columns `keyword terms frozen from` and `calibration`; the calibration cell shows n/a for searches · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory) · D81: a second sheet for the score stage (BENCHMARK_SCORES_SHEET_ID): scores_config_from_env, scores_sheet_state, check_scores, use-scores-sheet · earlier 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: NO_RECIPE_YET is empty, QN-S4 has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: parameters and by-cell tabs (every parameter score per answer and per cell) with the judge tabs · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 cells tab: keyword condensing (answers) column · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab: answers with no corpus evidence and used_fallback (classic cells) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 lane-tab notes rows (LaneBoard notes) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: judge columns on the answers tab, answers sorted, grid widening, references / judge-setup / cells tabs, per-pass score columns · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: five columns appended, widen_header, lanes total state · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: CUT OFF flag in the answers tab; lane board counts it as done after the re-ask · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: tab <run id>-judge-comparison (sync_judge_comparison, push_judge_comparison) · earlier 2026-12-20 16:22 UTC · Claude (Sonnet 5.5, advisory 2) · the guided setup also finds a key downloaded up to 30 minutes before the window opened (run it again after downloading) · earlier 2026-12-20 15:58 UTC · Claude (Sonnet 5.5, advisory 2) · guided one-time setup (`sheet_sync setup`, setup_sheet.command): installs the downloaded service-account key, saves the sheet address from the clipboard, checks · earlier 2026-12-20 15:49 UTC · Claude (Sonnet 5.5, advisory 2) · the lanes tab is cleared when a session starts, so a later session of the same run (split run) leaves no stale lane rows · earlier 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · an OAuth-client file given as the key is named as the wrong credential (D47b follow-up) · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): a third tab `<run id>-scores`, filled once the score stage has finished (score_rows, sync_scores, push_scores; sync rebuilds it) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
 """The live Google Sheet (D46): every answer appears as a row within seconds of being delivered, a second tab shows each lane's progress.
 D47(b): a third tab shows the scores once the score stage has finished.
 
@@ -28,10 +28,12 @@ of the judge: model, effort, passes, token limits, recipes, weights version, pro
 entries; D64: with the full text, a note row says who may see the sheet; BENCHMARK_SHEET_REFERENCE_TEXT=0 leaves the text out).
 What is NOT sent: the shared prompt (persona), raw vendor JSON, keys, the Oracle's token or address.
 
-A SECOND SHEET for the score stage (D81, Lior 21 Dec: "scores go to the new sheet, the rest stays"): when BENCHMARK_SCORES_SHEET_ID is set, the scores tab, the
-parameters, by-cell, judge-setup, cells and references tabs and the judge-comparison tab go to THAT sheet (the same key file, so it must be shared with the
-service account too); the answers, lanes, cells-of-the-run and notes stay in BENCHMARK_SHEET_ID. Unset: everything goes to the one sheet, as before.
-`python3 -m benchmark.sheet_sync use-scores-sheet <address or id>` saves it in the keys file (the id is never printed).
+TWO SHEETS (D81, narrowed by D86, Lior 21 Dec). The JUDGE sheet (BENCHMARK_SHEET_ID) receives everything of a run except two tabs: the answers, lanes, scores, by-cell,
+judge-setup, references and judge-comparison tabs. The RESULTS sheet (BENCHMARK_SCORES_SHEET_ID, the same key file, so it must be shared with the service account too)
+receives ONLY `<run id>-parameters` and `<run id>-cells` (`RESULTS_TABS`). The routing is in ONE place, `route()`: a tab goes to the results sheet only if its kind is
+named in RESULTS_TABS, so a tab added later goes to the Judge sheet by default and can never slip into the results sheet. The answers tab and the lanes tab are written by
+the live sheet and by `sync_run`, which never see the results client. BENCHMARK_SCORES_SHEET_ID unset (or the same sheet): everything goes to the one sheet, as before.
+`python3 -m benchmark.sheet_sync use-scores-sheet <address or id>` saves the results sheet in the keys file (the id is never printed).
 
 Where the secrets are: the sheet id (BENCHMARK_SHEET_ID, a long id or the whole sheet address) and the path of the service-account key file
 (BENCHMARK_SHEET_KEY_FILE, default benchmark/private/google_sheets_key.json) are read from the environment; the key file lives under private/,
@@ -84,6 +86,13 @@ REQUEST_BYTES = 2_000_000
 STATE_FILE = "sheet_state.json"
 RESORT_WAIT_S = 240.0                                    # D62: how long close() waits for the sorted rewrite of the answers tab
 FATAL = {"config", "bad_key", "forbidden", "not_found"}          # retrying cannot help; stop pushing and say why
+RESULTS_TABS = ("parameters", "cells")                 # D86 (Lior, 21 Dec): the ONLY tab kinds the results sheet (BENCHMARK_SCORES_SHEET_ID) receives; every other tab goes to the Judge sheet
+
+
+def route(kind: str, judge_client: Any, results_client: Any = None) -> Any:
+    """D86: THE place that decides which sheet a tab goes to: the results client for the kinds in RESULTS_TABS (when there is one), the Judge client for every other kind.
+    A tab kind that is not listed above can therefore never reach the results sheet."""
+    return results_client if (results_client is not None and kind in RESULTS_TABS) else judge_client
 
 ANSWER_HEADER = ["delivered (UTC)", "lane", "cell", "question id", "rep", "status", "question", "answer", "model's note", "sources",
                  "source list (* = cited)", "search queries", "searches logged / billed", "seconds", "cost USD", "tokens in", "tokens out",
@@ -1025,9 +1034,10 @@ def sync_run(client: SheetClient, run_dir: Path, questions: Optional[dict[str, s
     return {"rows": len(items)}
 
 
-def sync_scores(client: SheetClient, run_dir: Path, scoring_dir: Optional[Path] = None) -> dict[str, Any]:
+def sync_scores(client: SheetClient, run_dir: Path, scoring_dir: Optional[Path] = None, results_client: Optional[SheetClient] = None) -> dict[str, Any]:
     """D47b: (re)fill the `<run id>-scores` tab from the run's scoring/scores.jsonl and consistency.jsonl: the tab is created if needed, cleared below
-    its header and refilled, so a second call never doubles a row. Nothing scored yet: no tab is created and `rows` is 0. Safe to run any time."""
+    its header and refilled, so a second call never doubles a row. Nothing scored yet: no tab is created and `rows` is 0. Safe to run any time.
+    D86: `client` is the Judge sheet (the scores tab and every other tab but two); `results_client` (the results sheet, if there is a separate one) gets only RESULTS_TABS."""
     run_dir = Path(run_dir)
     src = Path(scoring_dir) if scoring_dir else run_dir / "scoring"
     items = score_rows(answer_store.read_jsonl(src / "scores.jsonl"), answer_store.read_jsonl(src / "consistency.jsonl"))
@@ -1039,7 +1049,7 @@ def sync_scores(client: SheetClient, run_dir: Path, scoring_dir: Optional[Path] 
     for chunk in chunks_by_size(items):
         client.append(tab, [row for _, row in chunk])
     run_id = tab[:-len("-scores")]
-    return {"rows": len(items), "tab": tab, "judge_tabs": sync_judge_tabs(client, run_dir, src, run_id)}      # D62: setup, cells, references
+    return {"rows": len(items), "tab": tab, "judge_tabs": sync_judge_tabs(client, run_dir, src, run_id, results_client=results_client)}      # D62: setup, cells, references
 
 
 def sync_judge_comparison(client: SheetClient, run_dir: Path, rows: list[list[Any]]) -> dict[str, Any]:
@@ -1068,7 +1078,7 @@ def push_judge_comparison(mode: str, *, live: bool, run_dir: Path, rows: list[li
     run_dir = Path(run_dir)
     info: dict[str, Any] = {"comparison_tab": "", "rows_sent": 0, "stopped": ""}
     try:
-        cfg = scores_config_from_env(env)
+        cfg = config_from_env(env)                                  # D86: the judge-comparison tab is a Judge sheet tab, never a results sheet tab
         if cfg is None:
             if mode == "on":
                 raise SheetError("config", "--sheet on needs %s (the sheet's id or address) in the environment." % ENV_ID)
@@ -1099,25 +1109,34 @@ def push_scores(mode: str, *, live: bool, run_dir: Path, complete: bool = True, 
     run_dir = Path(run_dir)
     info: dict[str, Any] = {"scores_tab": "", "rows_sent": 0, "stopped": ""}
     try:
-        cfg = scores_config_from_env(env)
+        cfg = config_from_env(env)                                  # D86: the Judge sheet: the scores tab and every tab but the results ones
         if cfg is None:
             if mode == "on":
                 raise SheetError("config", "--sheet on needs %s (the sheet's id or address) in the environment." % ENV_ID)
             return None
+        rcfg = scores_config_from_env(env) if scores_sheet_state(env) == "separate" else None        # D86: the results sheet gets RESULTS_TABS only
         if not complete:
             info["stopped"] = "incomplete"
             say("  scores tab not filled: scoring stopped before it was complete. Run the score stage again, then it is filled "
                 "(or send what exists with: python3 -m benchmark.sheet_sync sync <run folder> --only scores).")
         else:
-            done = sync_scores(SheetClient(cfg, ServiceAccountAuth(cfg), sleep=sleep), run_dir)
+            results_client = SheetClient(rcfg, ServiceAccountAuth(rcfg), sleep=sleep) if rcfg is not None else None
+            done = sync_scores(SheetClient(cfg, ServiceAccountAuth(cfg), sleep=sleep), run_dir, results_client=results_client)
             info.update(scores_tab=done["tab"], rows_sent=done["rows"])
-            where = "the separate scores sheet" if scores_sheet_state(env) == "separate" else "the live sheet"
-            if where != "the live sheet":
+            if results_client is not None:
                 info["scores_sheet"] = "separate"                                              # D81: only the word, never the id
-            say("  scores tab: %d row(s) sent to %s" % (done["rows"], where) if done["rows"] else "  scores tab: nothing to send (no scored answer yet)")
+                info["results_tabs"] = list(RESULTS_TABS)                                       # D86: the tab kinds that went to the results sheet (words only)
+            say("  scores tab: %d row(s) sent to the live sheet" % done["rows"] if done["rows"] else "  scores tab: nothing to send (no scored answer yet)")
             if done.get("judge_tabs"):                                                          # D62: the counts only, never a row
                 info["judge_tabs"] = done["judge_tabs"]
                 say("  judge tabs: " + ", ".join("%s %s" % (k, v) for k, v in done["judge_tabs"].items()))
+                if results_client is not None:
+                    say("  results sheet (separate): %s" % ", ".join("%s %s" % (k, done["judge_tabs"][k]) for k in RESULTS_TABS if k in done["judge_tabs"]))
+                    bad = [k for k in RESULTS_TABS if str(done["judge_tabs"].get(k, "")).startswith("not filled")]
+                    if bad:
+                        info["stopped"] = "results_sheet"
+                        say("  RESULTS SHEET TABS NOT FILLED (%s): the other tabs are in the live sheet; once the results sheet works, send them with: "
+                            "python3 -m benchmark.sheet_sync sync <run folder> --only scores" % ", ".join(bad))
     except SheetError as exc:
         info["stopped"] = exc.kind
         say("  SCORES TAB NOT FILLED (%s): %s The scores are safe in scoring/scores.jsonl; once the sheet works, send them with: "
@@ -1596,10 +1615,11 @@ def fill_tab(client: SheetClient, tab: str, header: list[str], rows: list[list[A
 
 
 def sync_judge_tabs(client: SheetClient, run_dir: Path, src: Path, run_id: str, *, references_text: Optional[bool] = None,
-                    env: Optional[dict[str, str]] = None) -> dict[str, Any]:
+                    env: Optional[dict[str, str]] = None, results_client: Optional[SheetClient] = None) -> dict[str, Any]:
     """D62: (re)fill the judge-setup, cells and references tabs from the scoring folder `src` (judge_setup.json, scores.jsonl, results.json and the frozen
     references folder the setup names). A tab with nothing to show is not made. -> {tab kind: rows, or "not filled (reason)"}. A sheet error here is
-    reported in the result and never touches the scores tab."""
+    reported in the result and never touches the scores tab. D86: each tab goes where `route` says (the parameters and cells tabs to `results_client` when there is one,
+    every other tab to `client`); a fatal error on one sheet stops the tabs of that sheet only."""
     run_dir, src = Path(run_dir), Path(src)
     setup = _read_json(src / "judge_setup.json")
     answers = answer_store.latest_rows(answer_store.read_jsonl(answer_store.answers_path(run_dir)))
@@ -1623,14 +1643,19 @@ def sync_judge_tabs(client: SheetClient, run_dir: Path, src: Path, run_id: str, 
         if rows:
             jobs.append(("references", REFERENCE_HEADER, rows + ([["note", REFERENCE_NOTE]] if with_text else [])))
     out: dict[str, Any] = {}
+    dead: dict[int, str] = {}                                  # a sheet that gave a fatal error (id of its client -> the reason): its later tabs are not tried
     for kind, header, rows in jobs:
+        target = route(kind, client, results_client)
+        if id(target) in dead:
+            out[kind] = "not filled (%s)" % dead[id(target)]
+            continue
         try:
-            fill_tab(client, tab_name(run_id, kind), header, rows)
+            fill_tab(target, tab_name(run_id, kind), header, rows)
             out[kind] = len(rows)
         except SheetError as exc:
             out[kind] = "not filled (%s)" % exc.kind
             if exc.kind in FATAL:
-                break
+                dead[id(target)] = exc.kind
     return out
 
 
@@ -1742,22 +1767,21 @@ def main(argv: Optional[list[str]] = None) -> int:
             print("%-5s %s: %s" % second)
         return 1 if "FAIL" in (level, second[0] if second else "") else 0
     try:
-        cfg = config_from_env(env)
-        scfg = scores_config_from_env(env)                              # D81: the same sheet unless BENCHMARK_SCORES_SHEET_ID is set
-        need_main = args.only in (None, "answers")
-        if (need_main and cfg is None) or (not need_main and scfg is None):
-            print("STOPPED: %s is not set." % (ENV_ID if need_main else "%s (or %s)" % (ENV_SCORES_ID, ENV_ID)))
+        cfg = config_from_env(env)                                      # D86: the Judge sheet: answers, scores and every tab but the two results ones
+        if cfg is None:
+            print("STOPPED: %s is not set." % ENV_ID)
             return 2
+        scfg = scores_config_from_env(env) if scores_sheet_state(env) == "separate" else None      # D86: the results sheet, only for RESULTS_TABS
         run = Path(args.run)
         folder = run.parent if run.is_file() else run
-        client = SheetClient(cfg, ServiceAccountAuth(cfg)) if cfg is not None else None
-        sclient = SheetClient(scfg, ServiceAccountAuth(scfg)) if scfg is not None else client
+        client = SheetClient(cfg, ServiceAccountAuth(cfg))
+        sclient = SheetClient(scfg, ServiceAccountAuth(scfg)) if scfg is not None else None
         texts, qtypes, order = _read_question_meta(args.questions)
         text_switch = None if not args.references_text else args.references_text == "on"
         if args.only in (None, "answers"):
             print("sent %d row(s) to the answers tab" % sync_run(client, folder, texts, qtypes, order)["rows"])
         if args.only in (None, "scores"):
-            done = sync_scores(sclient, folder)
+            done = sync_scores(client, folder, results_client=sclient)
             if done["rows"]:
                 print("sent %d row(s) to the scores tab" % done["rows"])
                 for kind, n in (done.get("judge_tabs") or {}).items():
@@ -1772,7 +1796,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 print("STOPPED: no frozen references folder (give --references-dir, or score the run first so its judge setup names one).")
                 return 1
             qids = list(texts) or list(judge_setup.get("question_sha256") or {})
-            done = sync_references(sclient, folder, Path(refs_dir), qids, with_text=text_switch,
+            done = sync_references(client, folder, Path(refs_dir), qids, with_text=text_switch,
                                    must_not_path=Path(args.must_not_include) if args.must_not_include else None)
             print("sent %d row(s) to the references tab" % done["rows"] if done["rows"] else "STOPPED: no frozen reference found for those questions.")
     except SheetError as exc:
