@@ -490,7 +490,7 @@ def stage_plan(s: Setup) -> int:
     cap = float(s.args.max_cost)
     print("  judge spend cap $%.2f against the estimate $%.2f%s" % (cap, est["judge_usd"], "" if cap >= est["judge_usd"] * 1.25 else
                                                                   ": BELOW 1.25 x the estimate, so the stage may stop before the last answers (--max-cost sets another)"))
-    return 0
+    return 1 if frozen_problem else 0
 
 
 def stage_preflight(s: Setup) -> int:
@@ -554,6 +554,16 @@ def stage_preflight(s: Setup) -> int:
                 notes.append("the provenance proof is not clean (a warning, or it could not run): read it above before the run")
         else:
             notes.append("dry run: the provenance proof of the MeatCODE cells is not run (it reads Render, GitHub and Neon); the live preflight runs it")
+    if has_classic(s.cells):                                    # D73: the classic cells' keyword terms: frozen (no model call), unusable (the run would stop), or made fresh
+        frozen, frozen_problem = frozen_terms(s.out)
+        if frozen_problem:
+            print("  FAILED  keyword terms: %s" % frozen_problem)
+            problems.append("the frozen keyword terms of the run folder are unusable")
+        elif frozen is not None:
+            print("  ok      keyword terms frozen from %s (%d question(s); no model call, cost 0)" % (frozen.get("frozen_from"), len(frozen.get("questions") or [])))
+            notes.append(frozen_lines(frozen)[0])
+        elif s.live:
+            notes.append("keyword terms are NOT frozen in this run folder: the answers stage would make fresh terms with one model call per question (not repeatable between runs); freeze them first (run_full.command does)")
     if any(":classic-partial" in c.cell for c in s.cells):
         if s.manifest_path and Path(s.manifest_path).is_file():
             try:
