@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32 workers, fall-back to 16 at the first HTTP 429 (pool_run pace), 429 counts in results and summary · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: cut-off answers scored and counted per cell with a caveat · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: flags and per-cell counts, host stats, comparison views, judge cap 18 USD, first attempts in the cost · earlier 2026-12-20 16:36 UTC · Claude (Sonnet 5.5, advisory 2) · inputs_for reads the answer with the [n] citation markers (cite_view.marked_text, built by advisory, asked for in D50 hand-off) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · references wired: --references-dir and --must-not-include load and verify the frozen files, kinds derived, reference_hashes in results.json · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40: no source text goes to the judge by default (--source-texts switches the stored classic excerpts on) · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · source_views uses the stored passages of the classic MeatCODE cells as source text · earlier 2026-12-20 10:50 UTC · Claude (Sonnet 5.5, advisory) · NEW: the score-run, one command from a run's answers.jsonl through the recipes (judge worker pool, judge.jsonl, scores.jsonl, ST-S6 per question and cell) to the Test 1 / Test 2 report of scoring.summarise
+# Last updated: 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: per-pass scores and units in scores.jsonl; judge_setup.json beside the scores · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32 workers, fall-back to 16 at the first HTTP 429 (pool_run pace), 429 counts in results and summary · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: cut-off answers scored and counted per cell with a caveat · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: flags and per-cell counts, host stats, comparison views, judge cap 18 USD, first attempts in the cost · earlier 2026-12-20 16:36 UTC · Claude (Sonnet 5.5, advisory 2) · inputs_for reads the answer with the [n] citation markers (cite_view.marked_text, built by advisory, asked for in D50 hand-off) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · references wired: --references-dir and --must-not-include load and verify the frozen files, kinds derived, reference_hashes in results.json · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40: no source text goes to the judge by default (--source-texts switches the stored classic excerpts on) · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · source_views uses the stored passages of the classic MeatCODE cells as source text · earlier 2026-12-20 10:50 UTC · Claude (Sonnet 5.5, advisory) · NEW: the score-run, one command from a run's answers.jsonl through the recipes (judge worker pool, judge.jsonl, scores.jsonl, ST-S6 per question and cell) to the Test 1 / Test 2 report of scoring.summarise
 """Score a whole run: every answer through the recipes, every (question, cell) through ST-S6, then the index of every cell.
 
     python3 -m benchmark.score_run --answers data/benchmark/runs/<run> --questions <private questions file> --weights <private weights json> \\
@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import math
 import sys
@@ -33,6 +34,7 @@ import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
+from urllib.parse import urlsplit
 
 from . import answer_store, cite_view, judge as judge_mod, model_note, recipes, references as refs_mod, scoring
 from .answer_store import latest_rows, read_jsonl      # the one reader of the answers (D44)
@@ -106,6 +108,45 @@ def load_all_references(ref_dir: Path, questions: dict[str, dict[str, Any]], per
     return loaded, kinds, {qid: l.hashes for qid, l in loaded.items()}
 
 
+SETUP_FILE = "judge_setup.json"
+CODE_FILES = ("recipes.py", "judge.py", "cite_view.py", "score_run.py", "scoring.py", "references.py", "model_note.py")
+
+
+def file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def judge_setup(cfg: judge_mod.JudgeConfig, *, run_id: str, workers: int, table: Optional[scoring.WeightTable], questions_path: Path,
+                questions: dict[str, dict[str, Any]], persona: str, persona_path: Optional[Path], banned: tuple[str, ...], rules: list[str],
+                references: list[str], ref_hashes: dict[str, Any], references_dir: Optional[Path], must_not_path: Optional[Path], source_texts: bool,
+                types: dict[str, tuple[str, Optional[str]]]) -> dict[str, Any]:
+    """D62: everything that fixes what the judge did, for the sheet's judge-setup tab and for the record: the pinned model and how it was asked, the
+    passes, the recipe set (and a hash of the code that holds the prompts), the weights version, the persona prompt, the questions file and each
+    question by hash, the banned labels (count and hash), what source text the judge sees, and where the frozen references live. HASHES AND NAMES ONLY:
+    no question text, persona text, banned label or answer is in it. Written once at the start of every scoring call (the same inputs give the same
+    file apart from the time)."""
+    here = Path(__file__).resolve().parent
+    return {
+        "run_id": run_id, "written_at": answer_store.now_iso(),
+        "judge": {**cfg.settings(), "host": urlsplit(cfg.base_url).hostname or "", "config_sha256": cfg.sha256(), "reask": cfg.reask,
+                  "max_attempts": cfg.max_attempts, "timeout_s": cfg.timeout_s},
+        "passes": {"count": len(judge_mod.ORDERS), "orders": list(judge_mod.ORDERS)},
+        "workers": workers,
+        "recipes": recipes.describe(),
+        "weights": {"version": table.version, "sha256": table.sha256} if table is not None else None,
+        "persona": {"file": persona_path.name if persona_path else "", "sha256": judge_mod.sha256_text(persona) if persona else ""},
+        "questions_file": {"name": questions_path.name, "sha256": file_sha256(questions_path) if questions_path.is_file() else ""},
+        "question_sha256": {qid: judge_mod.sha256_text(str(q.get("text") or "")) for qid, q in questions.items()},
+        "question_types": {qid: list(t) for qid, t in types.items()},
+        "banned_labels": {"count": len(banned), "sha256": judge_mod.sha256_text("\n".join(banned)) if banned else ""},
+        "source_text_to_judge": "stored excerpts of the classic MeatCODE cells" if source_texts else "none (D40)",
+        "answer_form": "cite_view.marked_text, then model_note.body (the [n] markers; the model's own note is cut off)",
+        "rules_in_prompt": list(rules), "references": list(references), "reference_hashes": ref_hashes,
+        "references_dir": str(references_dir.resolve()) if references_dir else "", "must_not_include_file": str(must_not_path.resolve()) if must_not_path else "",
+        "code_sha256": {name: file_sha256(here / name)[:12] for name in CODE_FILES if (here / name).is_file()},
+    }
+
+
 # ------------------------------------------------------------------------------------------------------------------------ one unit
 def score_one(judge: judge_mod.Judge, rec: dict[str, Any], inp: recipes.AnswerInputs, qtype: str, run_id: str,
               include_references: bool = False) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -119,7 +160,25 @@ def score_one(judge: judge_mod.Judge, rec: dict[str, Any], inp: recipes.AnswerIn
     records = [j for r in res.results for j in r.judge_records]
     return ({**base, "scores": res.scores, "unscorable": res.unscorable, "recipe_status": {r.param: r.status for r in res.results},
              "notes": res.notes, "checks": res.checks, "graded_scores": res.graded, "flags": res.flags,
+             "pass_scores": pass_scores_of(res.results), "units": {r.param: r.units for r in res.results if r.units},
              "judge_cost_usd": judge_cost(records)}, [j.to_json() for j in records])
+
+
+def pass_scores_of(results: Iterable[Any]) -> dict[str, list[Optional[float]]]:
+    """D62: each judged recipe's score per judge pass, indexed by pass number (pass 1 first); None where a pass gave no usable reply or no score. The
+    recipe's own score is the mean of the passes that came back ok, so a None here is a pass that did not count. A recipe the code scored without a judge
+    call (a code recipe, or nothing to list) has no entry: its score is the whole story."""
+    out: dict[str, list[Optional[float]]] = {}
+    for r in results:
+        if not r.judge_records:
+            continue
+        ok_scores = iter(r.pass_scores)
+        by_pass: dict[int, Optional[float]] = {}
+        for rec in r.judge_records:
+            if rec.status == "ok" and rec.verdicts is not None:
+                by_pass[rec.pass_no] = next(ok_scores, None)
+        out[r.param] = [by_pass.get(n) for n in range(1, max(rec.pass_no for rec in r.judge_records) + 1)]
+    return out
 
 
 def score_group(judge: judge_mod.Judge, qid: str, cell: str, question: str, texts: list[str], run_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -469,6 +528,15 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     with contextlib.ExitStack() as stack:
         cfg = judge_mod.JudgeConfig().validate()
+        try:                                                                         # D62: the judge's setup, for the sheet and the record (hashes and names only)
+            (out_dir / SETUP_FILE).write_text(json.dumps(judge_setup(
+                cfg, run_id=run_id, workers=args.workers, table=table, questions_path=Path(args.questions), questions=questions, persona=persona,
+                persona_path=Path(args.system_file) if args.system_file else None, banned=banned, rules=rules, references=references, ref_hashes=ref_hashes,
+                references_dir=Path(args.references_dir) if args.references_dir else None,
+                must_not_path=Path(args.must_not_include) if args.must_not_include else None, source_texts=args.source_texts, types=types),
+                indent=1, default=str), encoding="utf-8")
+        except (OSError, ValueError, TypeError):                                     # a courtesy file: scoring never stops for it
+            pass
         try:
             if args.live:
                 client, sleep = judge_mod.DeepInfraClient(judge_mod.api_key_from_env()), time.sleep

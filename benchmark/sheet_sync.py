@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: five columns appended, widen_header, lanes total state · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: CUT OFF flag in the answers tab; lane board counts it as done after the re-ask · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: tab <run id>-judge-comparison (sync_judge_comparison, push_judge_comparison) · earlier 2026-12-20 16:22 UTC · Claude (Sonnet 5.5, advisory 2) · the guided setup also finds a key downloaded up to 30 minutes before the window opened (run it again after downloading) · earlier 2026-12-20 15:58 UTC · Claude (Sonnet 5.5, advisory 2) · guided one-time setup (`sheet_sync setup`, setup_sheet.command): installs the downloaded service-account key, saves the sheet address from the clipboard, checks · earlier 2026-12-20 15:49 UTC · Claude (Sonnet 5.5, advisory 2) · the lanes tab is cleared when a session starts, so a later session of the same run (split run) leaves no stale lane rows · earlier 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · an OAuth-client file given as the key is named as the wrong credential (D47b follow-up) · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): a third tab `<run id>-scores`, filled once the score stage has finished (score_rows, sync_scores, push_scores; sync rebuilds it) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
+# Last updated: 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: judge columns on the answers tab, answers sorted, grid widening, references / judge-setup / cells tabs, per-pass score columns · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: five columns appended, widen_header, lanes total state · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: CUT OFF flag in the answers tab; lane board counts it as done after the re-ask · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: tab <run id>-judge-comparison (sync_judge_comparison, push_judge_comparison) · earlier 2026-12-20 16:22 UTC · Claude (Sonnet 5.5, advisory 2) · the guided setup also finds a key downloaded up to 30 minutes before the window opened (run it again after downloading) · earlier 2026-12-20 15:58 UTC · Claude (Sonnet 5.5, advisory 2) · guided one-time setup (`sheet_sync setup`, setup_sheet.command): installs the downloaded service-account key, saves the sheet address from the clipboard, checks · earlier 2026-12-20 15:49 UTC · Claude (Sonnet 5.5, advisory 2) · the lanes tab is cleared when a session starts, so a later session of the same run (split run) leaves no stale lane rows · earlier 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · an OAuth-client file given as the key is named as the wrong credential (D47b follow-up) · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): a third tab `<run id>-scores`, filled once the score stage has finished (score_rows, sync_scores, push_scores; sync rebuilds it) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
 """The live Google Sheet (D46): every answer appears as a row within seconds of being delivered, a second tab shows each lane's progress.
 D47(b): a third tab shows the scores once the score stage has finished.
 
@@ -18,6 +18,14 @@ What goes where (three tabs per run, named `<run id>-answers`, `<run id>-lanes` 
               judge failed), why there is no score, the judge's note, trace id; then one ST-S6 row per question and cell. It is written ONCE, as
               the last step of `full_run score` (or by `sync`), from scoring/scores.jsonl and consistency.jsonl, so it is complete or absent:
               nothing is scored live per answer. The tab is cleared and refilled each time, so a second push never doubles a row.
+D62 (Lior, 21 Dec: the sheet should show what the JUDGE saw and decided): the answers tab has eleven more columns at the right end (question type, the
+answer as the judge reads it with its [n] markers, how many markers and which sources they cite, the model name the vendor returned, the stop reason, a
+zero-search flag, the re-asks, the settings, the word counts) and its source list is numbered with the same [n]; the tab is rewritten SORTED when the
+answers stage ends (question, cell, repetition) and by `sync`. The scores tab has the per-pass scores, the graded value, the units judged, the marks and the
+agreement of the passes. Three more tabs, written with the scores (the end of the score stage) or by `sync`: `<run id>-judge-setup` (one row per setting
+of the judge: model, effort, passes, token limits, recipes, weights version, prompt, question and file hashes), `<run id>-cells` (one row per cell) and
+`<run id>-references` (one row per frozen reference item: the pooled key points and conditions, the persona flags, the question parts, the must-not-include
+entries; D64: with the full text, a note row says who may see the sheet; BENCHMARK_SHEET_REFERENCE_TEXT=0 leaves the text out).
 What is NOT sent: the shared prompt (persona), raw vendor JSON, keys, the Oracle's token or address.
 
 Where the secrets are: the sheet id (BENCHMARK_SHEET_ID, a long id or the whole sheet address) and the path of the service-account key file
@@ -51,7 +59,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import quote, urlencode, urlsplit
 
-from . import answer_record, answer_store, model_note
+from . import answer_record, answer_store, cite_view, model_note
 from .redact import redact
 from .vendor_http import LOOPBACK, VendorError, VendorHTTP, error_text
 
@@ -68,15 +76,38 @@ CELL_LIMIT = 49_000
 CUT_MARK = " ... [cut here, the full text is in answers.jsonl]"
 REQUEST_BYTES = 2_000_000
 STATE_FILE = "sheet_state.json"
+RESORT_WAIT_S = 240.0                                    # D62: how long close() waits for the sorted rewrite of the answers tab
 FATAL = {"config", "bad_key", "forbidden", "not_found"}          # retrying cannot help; stop pushing and say why
 
 ANSWER_HEADER = ["delivered (UTC)", "lane", "cell", "question id", "rep", "status", "question", "answer", "model's note", "sources",
                  "source list (* = cited)", "search queries", "searches logged / billed", "seconds", "cost USD", "tokens in", "tokens out",
                  "flags", "trace id",
                  # D59: appended at the RIGHT end, so a tab written before keeps its columns where they were (ensure_tab adds the new header cells)
-                 "thinking tokens", "cached tokens read", "tool version", "citations", "prompt hash (first 12)"]
+                 "thinking tokens", "cached tokens read", "tool version", "citations", "prompt hash (first 12)",
+                 # D62: what the judge reads and what the vendor reported, appended again at the right end. The "answer" column above is the raw text; the
+                 # judge reads the next one (the [n] markers put in, the model's own note cut off), and the source list above carries the same numbers.
+                 "question type", "answer as the judge reads it ([n] markers)", "markers", "sources cited ([n])", "model returned", "stop reason",
+                 "zero searches", "re-asks", "settings", "answer words", "note words"]
 LANE_HEADER = ["lane", "planned", "answered", "failed", "left", "avg seconds", "cost USD", "last answer (UTC)", "state"]
-SCORE_HEADER = ["cell", "question id", "rep", "parameter", "score", "verdict", "why there is no score", "judge's note", "trace id"]
+SCORE_HEADER = ["cell", "question id", "rep", "parameter", "score", "verdict", "why there is no score", "judge's note", "trace id",
+                # D62: appended at the right end: what each of the judge's passes said, and how far they agreed
+                "question type", "recipe shape", "pass 1 (forward)", "pass 2 (reversed)", "pass 3 (shuffled)", "graded %", "units judged", "flags",
+                "agreement of the passes"]
+REFERENCE_HEADER = ["question id", "kind", "item id", "used by", "text", "words", "weight", "cells behind it", "stable", "file hash (first 12)"]
+SETUP_HEADER = ["setting", "value", "note"]
+CELLS_HEADER = ["cell", "answers", "scored answers", "cut off", "re-asked", "answers with zero searches", "zero-search rate %", "mean seconds", "cost USD", "Test 1 index",
+                "Test 2 index", "graded view (Test 2)", "without pass/fail (Test 2)", "rank Test 1", "rank Test 2", "parameters with a score",
+                "parameters N/A", "parameters not scorable", "judge marks (answer-parameters)"]
+DEFAULT_GRID_COLUMNS = 26                                # a new tab of Google Sheets has columns A to Z; D62: the answers tab is wider, so a tab is made wide enough
+CLASS_TYPES = {"answerable": "AP", "trap": "TRAP"}       # the same map as score_run.CLASS_TYPES (a test keeps them equal; score_run is not imported here)
+VENDOR_ORDER = ("meatcode", "anthropic", "openai", "google")                       # D62: the order of the cells in a sorted tab: MeatCODE first, then the models
+MODEL_ORDER = ("classic-full", "classic-partial", "graph", "sonnet", "opus", "gpt", "carbon", "hydrogen", "helium")
+LEVEL_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+SETTINGS_SKIP = {"persona_sha256", "report_schema"}
+SETTINGS_TEXTY = ("persona", "system", "prompt", "instruction")     # a setting with one of these in its name could hold prompt text: never shown
+SETTINGS_MAX_CHARS = 60
+REFERENCE_TEXT_ENV = "BENCHMARK_SHEET_REFERENCE_TEXT"     # D62: "1" puts the frozen reference TEXT into the references tab (off until Lior decides)
+KIND_RECIPE = {"claim": "QN-S1", "condition": "QN-B5", "detail": "QL-B5", "term": "ST-S5", "part": "QL-S2", "must_not_include": "QN-B3"}
 JUDGE_COMPARISON_HEADER = ["measure", "judge A", "judge B"]      # D53: the Flash-versus-Pro table of smoke test 2 (numbers only), a display copy
 VERDICT_WORDS = {"scored": "scored", "na": "N/A (nothing to score)", "unscorable": "not scorable", "failed": "judge failed", "error": "error"}
 GROUP_REP = "all reps"                                   # the ST-S6 row of a question and cell covers every repetition
@@ -231,6 +262,15 @@ def a1(tab: str, cell: str = "A1") -> str:
     return "'%s'!%s" % (tab.replace("'", "''"), cell)
 
 
+def col_letter(n: int) -> str:
+    """1 -> A, 26 -> Z, 27 -> AA, 35 -> AI."""
+    out = ""
+    while n > 0:
+        n, r = divmod(n - 1, 26)
+        out = chr(65 + r) + out
+    return out
+
+
 def tab_name(run_id: str, kind: str) -> str:
     return (re.sub(r"[\[\]*?:/\\]", "-", run_id)[:90] or "run") + "-" + kind
 
@@ -299,6 +339,20 @@ class SheetClient:
         meta = self._call("GET", self._base + "?fields=sheets.properties(sheetId,title)")
         return {str(s["properties"]["title"]): int(s["properties"]["sheetId"]) for s in meta.get("sheets", [])}
 
+    def grid(self, title: str) -> tuple[int, int]:
+        """-> (the tab's sheet id, its number of columns); (-1, 0) when the tab does not exist."""
+        meta = self._call("GET", self._base + "?fields=sheets.properties(sheetId,title,gridProperties(columnCount))")
+        for sh in meta.get("sheets", []):
+            if str(sh["properties"]["title"]) == title:
+                return int(sh["properties"]["sheetId"]), int((sh["properties"].get("gridProperties") or {}).get("columnCount") or DEFAULT_GRID_COLUMNS)
+        return -1, 0
+
+    def ensure_columns(self, title: str, needed: int) -> None:
+        """D62: widen a tab's grid to `needed` columns (an answers tab made before the columns were added has 26)."""
+        sid, have = self.grid(title)
+        if sid >= 0 and have < needed:
+            self._call("POST", self._base + ":batchUpdate", {"requests": [{"appendDimension": {"sheetId": sid, "dimension": "COLUMNS", "length": needed - have}}]})
+
     def check(self) -> str:
         """Free: proves the key is accepted and the sheet is reachable. Returns the number of tabs as text (never the title)."""
         return "%d tab(s)" % len(self.tabs())
@@ -309,7 +363,7 @@ class SheetClient:
             self.widen_header(title, header)
             return False
         reply = self._call("POST", self._base + ":batchUpdate", {"requests": [
-            {"addSheet": {"properties": {"title": title, "gridProperties": {"frozenRowCount": 1}}}}]})
+            {"addSheet": {"properties": {"title": title, "gridProperties": {"frozenRowCount": 1, "columnCount": max(DEFAULT_GRID_COLUMNS, len(header))}}}}]})
         sid = reply["replies"][0]["addSheet"]["properties"]["sheetId"]
         self._call("POST", self._base + ":batchUpdate", {"requests": [
             {"repeatCell": {"range": {"sheetId": sid, "startRowIndex": 0, "endRowIndex": 1},
@@ -325,6 +379,7 @@ class SheetClient:
         reply = self._call("GET", self._base + "/values/%s" % quote(a1(title, "A1:AZ1"), safe=""))
         have = (reply.get("values") or [[]])[0]
         if have and len(have) < len(header) and list(have) == list(header[:len(have)]):
+            self.ensure_columns(title, len(header))                  # D62: the new header may be wider than the tab's grid
             self.write(title, [header])
             return True
         return False
@@ -338,7 +393,8 @@ class SheetClient:
                    {"values": rows})
 
     def clear_below_header(self, tab: str) -> None:
-        self._call("POST", self._base + "/values/%s:clear" % quote(a1(tab, "A2:Z"), safe=""), {})
+        _, cols = self.grid(tab)                                      # D62: clear to the tab's real width, so a column beyond Z is cleared too
+        self._call("POST", self._base + "/values/%s:clear" % quote(a1(tab, "A2:%s" % col_letter(max(cols, DEFAULT_GRID_COLUMNS))), safe=""), {})
 
 
 # ==================================================================================================================== the rows
@@ -351,11 +407,42 @@ def _cell(value: Any) -> Any:
     return text if len(text) <= CELL_LIMIT else text[:CELL_LIMIT - len(CUT_MARK)] + CUT_MARK
 
 
-def answer_row(rec: dict[str, Any], *, lane: str = "", question: str = "", at: str = "") -> list[Any]:
+def judge_view(rec: dict[str, Any]) -> str:
+    """D62: the answer exactly as the judge reads it (score_run.inputs_for): the [n] markers put in at the cited spans, the model's own note cut off.
+    A record the view cannot be made for falls back to the answer without its note: a row is never lost for it."""
+    try:
+        return model_note.body(cite_view.marked_text(rec))
+    except Exception:
+        return model_note.body(str(rec.get("answer_text") or ""))
+
+
+def settings_text(settings: Any) -> str:
+    """D62: the settings an answer was asked with as one short line: every setting that is a short word or number, as `name=value`."""
+    if not isinstance(settings, dict):
+        return ""
+    parts = []
+    for name, value in settings.items():
+        if name in SETTINGS_SKIP or any(w in str(name).lower() for w in SETTINGS_TEXTY) or value is None or isinstance(value, (dict, list, tuple)):
+            continue
+        text = str(value)
+        if len(text) <= SETTINGS_MAX_CHARS:
+            parts.append("%s=%s" % (str(name).replace("_", " "), text))
+    return "; ".join(parts)
+
+
+def zero_search_text(rec: dict[str, Any]) -> str:
+    """D62: YES when a search-capable cell answered without one search (the answer then rests on the model alone); n/a for the MeatCODE cells."""
+    if rec.get("arm") == "meatcode":
+        return "n/a"
+    return "YES" if rec.get("zero_search") else "no"
+
+
+def answer_row(rec: dict[str, Any], *, lane: str = "", question: str = "", at: str = "", qtype: str = "") -> list[Any]:
     text = rec.get("answer_text") or ""
     sources = rec.get("sources") or []
-    listing = "\n".join("%s%s: %s" % ("* " if s.get("cited") else "", s.get("title") or s.get("domain") or "", s.get("url") or "")
-                        for s in sources if isinstance(s, dict))
+    numbers = cite_view.source_numbers(rec)                 # D62: the number each source carries in the judge's view: [n] before the title
+    listing = "\n".join("[%s] %s%s: %s" % (numbers[i], "* " if s.get("cited") else "", s.get("title") or s.get("domain") or "", s.get("url") or "")
+                        for i, s in enumerate(sources) if isinstance(s, dict))
     queries = "\n".join(str(q.get("query") if isinstance(q, dict) else q) for q in (rec.get("queries") or []))
     usage, cost = rec.get("usage") or {}, rec.get("cost_usd") or {}
     flags = ["LEAK %s" % (f if isinstance(f, str) else json.dumps(f, sort_keys=True)) for f in (rec.get("leak_flags") or [])]
@@ -372,7 +459,65 @@ def answer_row(rec: dict[str, Any], *, lane: str = "", question: str = "", at: s
     row += [extras.get("reasoning", ""), extras.get("cache_read_input", ""), rec.get("tool_version") or "",
             rec["citation_count"] if "citation_count" in rec else len(rec.get("citations") or []),
             (rec.get("prompt_sha256") or "")[:12]]
+    judged = judge_view(rec)                                # D62
+    cited_n = ", ".join(cite_view.cited_numbers(judged, numbers))
+    if not cited_n and cite_view.link_count(judged):                      # cited by the links the model wrote (OpenAI): no [n] marker for the judge
+        cited_n = "none: %d link(s) in the text, no [n]" % cite_view.link_count(judged)
+    row += [qtype, judged, cite_view.marker_count(judged), cited_n, rec.get("model_returned") or "",
+            rec.get("stop_reason") or "", zero_search_text(rec), max(0, int(rec.get("asks") or 1) - 1), settings_text(rec.get("settings")),
+            model_note.words(model_note.body(text)), model_note.words(model_note.note_of(text))]
     return [_cell(v) for v in row]
+
+
+# ======================================================================================================== D62: sorted answers, question types
+def _natural(text: Any) -> tuple[Any, ...]:
+    return tuple((0, int(part)) if part.isdigit() else (1, part) for part in re.split(r"(\d+)", str(text)) if part != "")
+
+
+def cell_rank(cell_id: str) -> tuple[Any, ...]:
+    """The place of a cell in a sorted tab: the MeatCODE cells first (classic full, classic partial, graph), then the models in the order of the plan
+    (Sonnet, Opus, GPT, Gemini Carbon, Hydrogen), low before high. A cell the lists do not know goes after the known ones, in name order."""
+    parts = str(cell_id).split(":")
+    vendor, model, level = (parts[1] if len(parts) > 1 else ""), (parts[2] if len(parts) > 2 else str(cell_id)), (parts[3] if len(parts) > 3 else "")
+    return (VENDOR_ORDER.index(vendor) if vendor in VENDOR_ORDER else len(VENDOR_ORDER),
+            next((i for i, name in enumerate(MODEL_ORDER) if name in model), len(MODEL_ORDER)), model,
+            LEVEL_ORDER.index(level) if level in LEVEL_ORDER else len(LEVEL_ORDER), str(cell_id))
+
+
+def answer_sort_key(rec: dict[str, Any], order: Optional[list[str]] = None) -> tuple[Any, ...]:
+    """question (the questions file's order when given, else the ids in natural order), then cell, then repetition, then the time it was asked."""
+    qid = str(rec.get("question_id"))
+    known = list(order or [])
+    q = (known.index(qid), ()) if qid in known else (len(known), _natural(qid))
+    return (q, cell_rank(str(rec.get("cell_id"))), _rep_order(rec.get("repetition")), str(rec.get("started_at")))
+
+
+def question_types(rows: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """{question id: "AP" or "AP / MECH"} from the questions file's rows (`types` [primary, secondary], else `class`: answerable -> AP, trap -> TRAP; the
+    same rule as score_run.load_types). A row with neither has no type here: the cell stays blank rather than guess."""
+    out: dict[str, str] = {}
+    for qid, row in rows.items():
+        given = row.get("types")
+        if given:
+            out[str(qid)] = " / ".join(str(t) for t in list(given)[:2] if t)
+        elif row.get("class"):
+            out[str(qid)] = CLASS_TYPES.get(str(row["class"]).lower(), "AP")
+    return out
+
+
+def answer_items(rows: list[dict[str, Any]], *, lane_of: Optional[dict[str, str]] = None, questions: Optional[dict[str, str]] = None,
+                 qtypes: Optional[dict[str, str]] = None, order: Optional[list[str]] = None, at_of: Optional[dict[str, str]] = None
+                 ) -> list[tuple[str, list[Any]]]:
+    """[(row key, row)] for the answers tab, SORTED (D62): question, cell, repetition. `at_of` holds the time each row was delivered, when the live sheet
+    knew it (the state file); a row it does not know gets the time the answer was asked."""
+    lane_of, questions, qtypes, at_of = lane_of or {}, questions or {}, qtypes or {}, at_of or {}
+    out = []
+    for r in sorted(rows, key=lambda r: answer_sort_key(r, order)):
+        key = row_key(r)
+        qid = str(r.get("question_id"))
+        out.append((key, answer_row(r, lane=lane_of.get(str(r.get("trace_id")), ""), question=questions.get(qid, ""),
+                                    at=at_of.get(key) or str(r.get("started_at") or ""), qtype=qtypes.get(qid, ""))))
+    return out
 
 
 def row_key(rec: dict[str, Any]) -> str:
@@ -407,6 +552,63 @@ def _rep_order(rep: Any) -> int:
         return 0
 
 
+PASS_COLUMNS = 3                                           # D51: three judge passes (forward, reversed, shuffled)
+
+
+def recipe_shape(param: str) -> str:
+    try:
+        from . import recipes
+        return str(recipes.RECIPES[param].shape)
+    except Exception:
+        return ""
+
+
+def pass_cells(passes: Any) -> list[Any]:
+    """D62: the score of each judge pass (a pass that gave no usable reply, or no score, is blank)."""
+    got = list(passes) if isinstance(passes, list) else []
+    return [_number(got[i]) if i < len(got) else "" for i in range(PASS_COLUMNS)]
+
+
+def flags_text(flags: Any) -> str:
+    """D62: the marks on one score (`single_pass`, `retried 2`, `quote_not_found 12%`, ...) as one line. They never change the score (D35)."""
+    if not isinstance(flags, dict):
+        return ""
+    out = []
+    for name, value in flags.items():
+        if value is True:
+            out.append(str(name))
+        elif name == "quote_not_found" and isinstance(value, (int, float)) and not isinstance(value, bool):
+            out.append("quote_not_found %d%%" % round(100 * value))
+        elif value not in (None, False, 0):
+            out.append("%s %s" % (name, value))
+    return "; ".join(out)
+
+
+def agreement_text(agreement: Any) -> str:
+    """D62: how far the passes of one recipe agreed, in words. Numbers only: no unit text is shown (a found unit is named by a quote of the answer)."""
+    if not isinstance(agreement, dict) or not agreement:
+        return ""
+    bits = []
+    if agreement.get("passes") is not None:
+        bits.append("%s pass(es)" % agreement["passes"])
+    if agreement.get("units_in_all") is not None:
+        bits.append("%s unit(s) in every pass: %s agree, %s two of three, %s no majority" % (
+            agreement["units_in_all"], agreement.get("all_agree", 0), agreement.get("majority", 0), agreement.get("no_majority", 0)))
+    if agreement.get("unit_counts"):
+        bits.append("units found per pass %s" % "/".join(str(x) for x in agreement["unit_counts"]))
+    if agreement.get("share_found_in_all") is not None:
+        bits.append("%d%% found in all passes" % round(100 * float(agreement["share_found_in_all"])))
+    if agreement.get("mean_abs_diff") is not None:
+        bits.append("mean verdict gap %s" % agreement["mean_abs_diff"])
+    if agreement.get("score_spread") is not None:
+        bits.append("score spread %s" % agreement["score_spread"])
+    if agreement.get("flipped"):
+        bits.append("%d flipped" % len(agreement["flipped"]))
+    if not bits:                                              # an agreement of another shape (the references, ST-S6): its plain numbers
+        bits = ["%s %s" % (k, v) for k, v in agreement.items() if isinstance(v, (int, float, str)) and not isinstance(v, bool)]
+    return "; ".join(bits)
+
+
 def score_rows(score_lines: list[dict[str, Any]], consistency_lines: list[dict[str, Any]]) -> list[tuple[str, list[Any]]]:
     """-> [(row key, row)] for the scores tab (D47b), sorted by question, cell, repetition and the recipe order, the ST-S6 row of a question and
     cell after its answers. One row per answer and parameter from scores.jsonl (the LAST line of an answer wins, as everywhere: a re-scored
@@ -421,14 +623,21 @@ def score_rows(score_lines: list[dict[str, Any]], consistency_lines: list[dict[s
         cell, qid, rep = str(r.get("cell") or ""), str(r.get("question_id") or ""), r.get("repetition", "")
         at = (qid, cell, _rep_order(rep))
         if "error" in r:                                   # a recipe raised: the whole answer has one row that says so
-            keyed["%s|(all)" % trace] = (at + (0,), [cell, qid, rep, "(all)", "", VERDICT_WORDS["error"], redact(str(r["error"])), "", trace])
+            keyed["%s|(all)" % trace] = (at + (0,), [cell, qid, rep, "(all)", "", VERDICT_WORDS["error"], redact(str(r["error"])), "", trace,
+                                                     r.get("qtype") or ""])
             continue
         scores, unscorable, notes = r.get("scores") or {}, r.get("unscorable") or {}, r.get("notes") or {}
         status = r.get("recipe_status") or {}
+        passes, agree, marks = r.get("pass_scores") or {}, (r.get("checks") or {}).get("pass_agreement") or {}, r.get("flags") or {}
+        graded, units = r.get("graded_scores") or {}, r.get("units") or {}
         for n, param in enumerate(dict.fromkeys([*status, *scores, *unscorable])):
             state = status.get(param) or ("unscorable" if param in unscorable else "scored" if scores.get(param) is not None else "na")
             keyed["%s|%s" % (trace, param)] = (at + (n,), [cell, qid, rep, param, _number(scores.get(param)), VERDICT_WORDS.get(state, state),
-                                                          redact(str(unscorable.get(param) or "")), redact(str(notes.get(param) or "")), trace])
+                                                          redact(str(unscorable.get(param) or "")), redact(str(notes.get(param) or "")), trace,
+                                                          r.get("qtype") or "", recipe_shape(param), *pass_cells(passes.get(param)),
+                                                          _number(graded.get(param)), units.get(param, ""), flags_text(marks.get(param)),
+                                                          agreement_text(agree.get(param))])
+    qtype_of = {str(r.get("question_id")): str(r.get("qtype") or "") for r in latest.values()}
     groups: dict[tuple[str, str], dict[str, Any]] = {}
     for r in consistency_lines:
         if r.get("cell") is not None and r.get("question_id") is not None:
@@ -436,8 +645,36 @@ def score_rows(score_lines: list[dict[str, Any]], consistency_lines: list[dict[s
     for (cell, qid), r in groups.items():
         state = str(r.get("status") or "")
         keyed["ST-S6|%s|%s" % (cell, qid)] = ((qid, cell, 10_000, 0), [cell, qid, GROUP_REP, "ST-S6", _number(r.get("score")), VERDICT_WORDS.get(state, state),
-                                                                       redact(str(r.get("reason") or "")), redact(str(r.get("note") or "")), ""])
+                                                                       redact(str(r.get("reason") or "")), redact(str(r.get("note") or "")), "",
+                                                                       qtype_of.get(qid, ""), "per question and cell", *pass_cells(None), "", "",
+                                                                       flags_text(r.get("flags")), agreement_text(r.get("agreement"))])
     return [(key, [_cell(v) for v in row]) for key, (_, row) in sorted(keyed.items(), key=lambda kv: kv[1][0])]
+
+
+def read_state(run_dir: Path, id_hash: str) -> tuple[set[str], dict[str, str]]:
+    """The small state file of the live sheet: the keys of the rows already sent and (D62) the time each was delivered. A file written for another sheet
+    (another id hash) counts as empty."""
+    try:
+        st = json.loads((Path(run_dir) / STATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set(), {}
+    if not isinstance(st, dict) or st.get("sheet") != id_hash or not isinstance(st.get("pushed"), list):
+        return set(), {}
+    at = st.get("at")
+    return {str(k) for k in st["pushed"]}, ({str(k): str(v) for k, v in at.items()} if isinstance(at, dict) else {})
+
+
+def write_state(run_dir: Path, id_hash: str, pushed: Any, at_of: dict[str, str]) -> None:
+    try:
+        run_dir = Path(run_dir)
+        run_dir.mkdir(parents=True, exist_ok=True)
+        tmp = run_dir / (STATE_FILE + ".tmp")
+        keys = sorted(pushed)
+        tmp.write_text(json.dumps({"sheet": id_hash, "updated_at": answer_store.now_iso(), "pushed": keys,
+                                   "at": {k: at_of[k] for k in keys if k in at_of}}), encoding="utf-8")
+        os.replace(tmp, run_dir / STATE_FILE)
+    except OSError:
+        pass
 
 
 class LaneBoard:
@@ -499,10 +736,14 @@ class SheetPusher:
 
     def __init__(self, client: SheetClient, run_id: str, run_dir: Path, *, mode: str, questions: Optional[dict[str, str]],
                  lane_plan: dict[str, list[Any]], interval: float = 5.0, max_failures: int = 5, say: Callable[[str], None] = print,
-                 notes: Optional[list[str]] = None):
+                 notes: Optional[list[str]] = None, qtypes: Optional[dict[str, str]] = None, order: Optional[list[str]] = None):
         self.client, self.run_id, self.run_dir = client, run_id, Path(run_dir)
         self.answers_tab, self.lanes_tab = tab_name(run_id, "answers"), tab_name(run_id, "lanes")
         self.questions = dict(questions or {})
+        self.qtypes, self.order = dict(qtypes or {}), list(order or [])       # D62: the question types, and the questions' own order for the sorted tab
+        self.at_of: dict[str, str] = {}                                        # D62: when each row was delivered (kept in the state file, so a sort keeps it)
+        self.resorted = False
+        self._resorting = False
         self.interval, self.max_failures, self._say = interval, max_failures, say
         self.board = LaneBoard(run_id, mode, lane_plan, notes)
         self._q: "queue.Queue[tuple[str, Any]]" = queue.Queue()
@@ -554,13 +795,15 @@ class SheetPusher:
             self._q.put(("finish", summary))                       # the board is changed by the pusher thread only
             self._q.put(("stop", None))
             self._thread.join(timeout)
+            if self._thread.is_alive() and self._resorting:         # D62: the sorted rewrite of the answers tab is under way: let it finish
+                self._thread.join(RESORT_WAIT_S)
         self._summary_done = True
         return self.summary()
 
     def summary(self) -> dict[str, Any]:
         return {"enabled": True, "answers_tab": self.answers_tab, "lanes_tab": self.lanes_tab, "rows_pushed": self.rows_pushed,
                 "rows_pending": len(self._pending) + self._q.qsize(), "failed_calls": self.failed_calls, "build_errors": self.build_errors,
-                "dropped_after_stop": self.dropped, "stopped": self.stopped}
+                "dropped_after_stop": self.dropped, "stopped": self.stopped, "sorted": self.resorted}
 
     # ---------------------------------------------------------------- the thread
     def _loop(self) -> None:
@@ -588,6 +831,8 @@ class SheetPusher:
             self._flush()
             if closing and not self.stopped and (self._pending or self.board.dirty) and self._last_exc is not None:
                 self._stop(self._last_exc)                         # rows are left behind: say so, with the way to send them later
+            if closing and not self.stopped:
+                self._resort()                                     # D62: the end of the answers stage: the tab is rewritten SORTED
             if self.stopped or closing:
                 return                                             # the rows are in answers.jsonl either way
 
@@ -604,7 +849,9 @@ class SheetPusher:
             key = row_key(rec)
             self.board.note(lane, str(rec.get("status")), wall_s, float((rec.get("cost_usd") or {}).get("total") or 0.0), at, pass_no)
             if key not in self.pushed:
-                self._pending.append((key, answer_row(rec, lane=lane, question=self.questions.get(str(rec.get("question_id")), ""), at=at)))
+                qid = str(rec.get("question_id"))
+                self._pending.append((key, answer_row(rec, lane=lane, question=self.questions.get(qid, ""), at=at, qtype=self.qtypes.get(qid, ""))))
+                self.at_of[key] = at
         except Exception:
             self.build_errors += 1
 
@@ -628,6 +875,26 @@ class SheetPusher:
             if exc.kind in FATAL or self.failures >= self.max_failures:
                 self._stop(exc)
 
+    def _resort(self) -> None:
+        """D62 (Lior, 21 Dec: the answers tab was in delivery order, not sorted): when the answers stage ends, the tab is rewritten from answers.jsonl in the
+        order question, cell (MeatCODE cells first, then the models, low before high), repetition. During the run it stays in delivery order (that is what
+        a live view is for). The same rewrite also runs after a resumed or split session, so the tab is sorted whatever the last session was. A failure
+        leaves the tab as it was (every row is in it, in delivery order) and is said once; it never touches an answer."""
+        self._resorting = True
+        try:
+            have = {str(r.get("trace_id")) for r in answer_store.latest_rows(answer_store.read_jsonl(answer_store.answers_path(self.run_dir)))}
+            if not have or not {k.split("|", 1)[0] for k in self.pushed} <= have:
+                return                                             # answers.jsonl cannot rebuild what the sheet holds: the tab stays as it is
+            sync_run(self.client, self.run_dir, self.questions, self.qtypes, self.order)
+            self.resorted = True
+        except SheetError as exc:
+            self._say("  live sheet: the answers tab could not be sorted (%s: %s) It stays in delivery order; sort it later with: "
+                      "python3 -m benchmark.sheet_sync sync <run folder>" % (exc.kind, exc.message))
+        except Exception:
+            self.build_errors += 1
+        finally:
+            self._resorting = False
+
     def _stop(self, exc: SheetError) -> None:
         self.stopped, self.stopped_text = exc.kind, exc.message
         self._say("  LIVE SHEET STOPPED (%s): %s The answers are safe in answers.jsonl; once it works again, send what is missing with: "
@@ -635,26 +902,16 @@ class SheetPusher:
 
     # ---------------------------------------------------------------- the small state file (in the run folder, never published)
     def _load_state(self) -> None:
-        try:
-            st = json.loads((self.run_dir / STATE_FILE).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        if isinstance(st, dict) and st.get("sheet") == self._id_hash and isinstance(st.get("pushed"), list):
-            self.pushed = {str(k) for k in st["pushed"]}
+        self.pushed, self.at_of = read_state(self.run_dir, self._id_hash)
 
     def _save_state(self) -> None:
-        try:
-            self.run_dir.mkdir(parents=True, exist_ok=True)
-            tmp = self.run_dir / (STATE_FILE + ".tmp")
-            tmp.write_text(json.dumps({"sheet": self._id_hash, "updated_at": answer_store.now_iso(), "pushed": sorted(self.pushed)}), encoding="utf-8")
-            os.replace(tmp, self.run_dir / STATE_FILE)
-        except OSError:
-            pass
+        write_state(self.run_dir, self._id_hash, self.pushed, self.at_of)
 
 
 def open_for_run(mode: str, *, live: bool, run_id: str, run_dir: Path, questions: Optional[dict[str, str]], lane_plan: dict[str, list[Any]],
                  say: Callable[[str], None] = print, env: Optional[dict[str, str]] = None, sleep: Callable[[float], None] = time.sleep,
-                 interval: float = 5.0, notes: Optional[list[str]] = None) -> Optional[SheetPusher]:
+                 interval: float = 5.0, notes: Optional[list[str]] = None, qtypes: Optional[dict[str, str]] = None,
+                 order: Optional[list[str]] = None) -> Optional[SheetPusher]:
     """`off` -> None. `auto` -> a pusher only for a live run with a sheet configured (a dry run never writes to the real sheet).
     `on` -> a pusher whatever the run is; raises SheetError when it cannot start. In `auto` a sheet that cannot start is reported and the run goes on."""
     if mode == "off" or (mode == "auto" and not live):
@@ -666,7 +923,7 @@ def open_for_run(mode: str, *, live: bool, run_id: str, run_dir: Path, questions
                 raise SheetError("config", "--sheet on needs %s (the sheet's id or address) in the environment." % ENV_ID)
             return None
         pusher = SheetPusher(SheetClient(cfg, ServiceAccountAuth(cfg), sleep=sleep), run_id, run_dir, mode="live" if live else "dry",
-                             questions=questions, lane_plan=lane_plan, interval=interval, say=say, notes=notes)
+                             questions=questions, lane_plan=lane_plan, interval=interval, say=say, notes=notes, qtypes=qtypes, order=order)
     except SheetError as exc:
         if mode == "on":
             raise
@@ -697,8 +954,10 @@ def _run_id(rows: list[dict[str, Any]], run_dir: Path) -> str:
     return str(rows[0].get("run_id")) if rows else Path(run_dir).name
 
 
-def sync_run(client: SheetClient, run_dir: Path, questions: Optional[dict[str, str]] = None) -> dict[str, int]:
-    """Rebuild the answers tab of a run from answers.jsonl (the latest line of every answer), then record what was sent. Safe to run any time."""
+def sync_run(client: SheetClient, run_dir: Path, questions: Optional[dict[str, str]] = None, qtypes: Optional[dict[str, str]] = None,
+             order: Optional[list[str]] = None) -> dict[str, int]:
+    """Rebuild the answers tab of a run from answers.jsonl (the latest line of every answer), SORTED (D62: question, cell, repetition), then record what
+    was sent. Safe to run any time. The delivery time of a row is the one the live sheet noted (state file), else the time the answer was asked."""
     run_dir = Path(run_dir)
     rows = answer_store.latest_rows(answer_store.read_jsonl(answer_store.answers_path(run_dir)))
     run_id = _run_id(rows, run_dir)
@@ -710,17 +969,14 @@ def sync_run(client: SheetClient, run_dir: Path, questions: Optional[dict[str, s
     except Exception:
         pass
     tab = tab_name(run_id, "answers")
+    id_hash = hashlib.sha256(client.cfg.sheet_id.encode()).hexdigest()[:12]
+    _, at_of = read_state(run_dir, id_hash)
     client.ensure_tab(tab, ANSWER_HEADER)
     client.clear_below_header(tab)
-    items = [(row_key(r), answer_row(r, lane=lane_of.get(str(r.get("trace_id")), ""), question=(questions or {}).get(str(r.get("question_id")), ""),
-                                     at=str(r.get("started_at") or ""))) for r in sorted(rows, key=lambda r: str(r.get("started_at")))]
+    items = answer_items(rows, lane_of=lane_of, questions=questions, qtypes=qtypes, order=order, at_of=at_of)
     for chunk in chunks_by_size(items):
         client.append(tab, [row for _, row in chunk])
-    try:
-        (run_dir / STATE_FILE).write_text(json.dumps({"sheet": hashlib.sha256(client.cfg.sheet_id.encode()).hexdigest()[:12],
-                                                      "updated_at": answer_store.now_iso(), "pushed": sorted(k for k, _ in items)}), encoding="utf-8")
-    except OSError:
-        pass
+    write_state(run_dir, id_hash, [k for k, _ in items], at_of)
     return {"rows": len(items)}
 
 
@@ -737,7 +993,8 @@ def sync_scores(client: SheetClient, run_dir: Path, scoring_dir: Optional[Path] 
     client.clear_below_header(tab)
     for chunk in chunks_by_size(items):
         client.append(tab, [row for _, row in chunk])
-    return {"rows": len(items), "tab": tab}
+    run_id = tab[:-len("-scores")]
+    return {"rows": len(items), "tab": tab, "judge_tabs": sync_judge_tabs(client, run_dir, src, run_id)}      # D62: setup, cells, references
 
 
 def sync_judge_comparison(client: SheetClient, run_dir: Path, rows: list[list[Any]]) -> dict[str, Any]:
@@ -810,6 +1067,9 @@ def push_scores(mode: str, *, live: bool, run_dir: Path, complete: bool = True, 
             done = sync_scores(SheetClient(cfg, ServiceAccountAuth(cfg), sleep=sleep), run_dir)
             info.update(scores_tab=done["tab"], rows_sent=done["rows"])
             say("  scores tab: %d row(s) sent to the live sheet" % done["rows"] if done["rows"] else "  scores tab: nothing to send (no scored answer yet)")
+            if done.get("judge_tabs"):                                                          # D62: the counts only, never a row
+                info["judge_tabs"] = done["judge_tabs"]
+                say("  judge tabs: " + ", ".join("%s %s" % (k, v) for k, v in done["judge_tabs"].items()))
     except SheetError as exc:
         info["stopped"] = exc.kind
         say("  SCORES TAB NOT FILLED (%s): %s The scores are safe in scoring/scores.jsonl; once the sheet works, send them with: "
@@ -999,6 +1259,222 @@ def setup(*, downloads: Path, keys_file: Path, key_dest: Path, ask: Callable[[st
     return 0
 
 
+# ======================================================================================================== D62: the judge's tabs
+REFERENCE_NOTE = "contains answer-key-like reference text: share this sheet only with people who may see it"
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def references_text_on(env: Optional[dict[str, str]] = None) -> bool:
+    """D64 (Lior, 21 Dec): the references tab carries the full reference text. BENCHMARK_SHEET_REFERENCE_TEXT=0 (or off, no, false) leaves it out."""
+    env = os.environ if env is None else env
+    return str(env.get(REFERENCE_TEXT_ENV, "1")).strip().lower() not in ("0", "off", "no", "false")
+
+
+def setup_rows(setup: dict[str, Any]) -> list[list[Any]]:
+    """The judge-setup tab: one row per setting of the judge, from scoring/judge_setup.json (written by score_run: names and hashes only, no question,
+    persona or answer text). [setting, value, note]."""
+    j, passes = setup.get("judge") or {}, setup.get("passes") or {}
+    weights, persona, qfile, banned = setup.get("weights") or {}, setup.get("persona") or {}, setup.get("questions_file") or {}, setup.get("banned_labels") or {}
+    short = lambda h: str(h or "")[:12]          # noqa: E731
+    rows: list[list[Any]] = [
+        ["run id", setup.get("run_id", ""), ""],
+        ["written (UTC)", setup.get("written_at", ""), "the setup file is written at the start of every scoring call"],
+        ["judge model", j.get("model", ""), "pinned: a dated checkpoint, so it stays fixed (D35)"],
+        ["judge host", j.get("host", ""), ""],
+        ["reasoning effort", j.get("reasoning_effort", ""), ""],
+        ["temperature", j.get("temperature", ""), "as sent; a reasoning model may ignore it"],
+        ["structured output", j.get("structured", ""), ""],
+        ["max tokens per call", j.get("max_tokens", ""), "the reasoning and the JSON reply together"],
+        ["re-ask an invalid or cut-off reply", "yes, once, with a larger budget" if j.get("reask") else "no", "D51; the discarded first attempt is paid for and counted"],
+        ["attempts per call", j.get("max_attempts", ""), "network failures only"],
+        ["timeout per call (s)", j.get("timeout_s", ""), ""],
+        ["judge settings hash (first 12)", short(j.get("config_sha256")), "what the judge IS, without how it is called"],
+        ["passes per recipe", passes.get("count", ""), ", ".join(str(o) for o in passes.get("orders") or [])],
+        ["answers judged at once", setup.get("workers", ""), "drops to 16 for the rest of the stage at the first HTTP 429 (D57)"],
+        ["weights version", weights.get("version", "") if weights else "no weights file given: no index", ""],
+        ["weights hash (first 12)", short(weights.get("sha256")) if weights else "", ""],
+        ["persona prompt file", persona.get("file", ""), "the shared prompt; some recipes grade the answer against it"],
+        ["persona prompt hash (first 12)", short(persona.get("sha256")), "the same hash as `prompt hash` in the answers tab for the model cells"],
+        ["questions file", qfile.get("name", ""), ""],
+        ["questions file hash (first 12)", short(qfile.get("sha256")), ""],
+        ["banned labels", banned.get("count", ""), "hash %s" % short(banned.get("sha256")) if banned.get("sha256") else ""],
+        ["source text to the judge", setup.get("source_text_to_judge", ""), "the judge sees the source titles and the [n] markers, not the pages"],
+        ["answer form the judge reads", setup.get("answer_form", ""), ""],
+        ["prompt rules in the prompt", ", ".join(setup.get("rules_in_prompt") or []), ""],
+        ["references used", ", ".join(setup.get("references") or []) or "none", ""],
+    ]
+    for kind, sha in sorted((setup.get("reference_hashes") or {}).items()) if isinstance(setup.get("reference_hashes"), dict) else []:
+        if isinstance(sha, str):
+            rows.append(["reference hash (first 12) %s" % kind, short(sha), ""])
+    types, hashes = setup.get("question_types") or {}, setup.get("question_sha256") or {}
+    for qid in sorted(hashes, key=_natural):
+        rows.append(["question %s" % qid, " / ".join(str(t) for t in types.get(qid) or [] if t), "hash %s" % short(hashes[qid])])
+    for r in setup.get("recipes") or []:
+        rows.append(["recipe %s" % r.get("param", ""), "%s%s" % (r.get("shape", ""), "" if r.get("judge") else " (code, no judge call)"),
+                     "unit: %s; reference: %s" % (r.get("unit", ""), r.get("reference") or "none")])
+    for name, sha in sorted((setup.get("code_sha256") or {}).items()):
+        rows.append(["code hash %s" % name, short(sha), "the prompts and the arithmetic live in recipes.py and judge.py" if name == "recipes.py" else ""])
+    return [[_cell(v) for v in row] for row in rows]
+
+
+def cell_rows(answers: list[dict[str, Any]], score_lines: list[dict[str, Any]], results: Optional[dict[str, Any]]) -> list[list[Any]]:
+    """The cells tab: one row per cell. From the latest line of every answer (counts, seconds, cost, cut-off, re-asked, zero-search), the latest line of
+    every score (what was scored and not scorable, the judge's marks) and results.json (the indices, the two comparison views, the ranks)."""
+    summary = (results or {}).get("summary") or {}
+    scells, ranks = summary.get("cells") or {}, summary.get("ranks") or {}
+    stats: dict[str, dict[str, Any]] = {}
+    for a in answers:
+        d = stats.setdefault(str(a.get("cell_id")), {"n": 0, "cut": 0, "re": 0, "search": 0, "zero": 0, "secs": 0.0, "cost": 0.0})
+        d["n"] += 1
+        d["cut"] += 1 if a.get("status") == "truncated" else 0
+        d["re"] += 1 if int(a.get("asks") or 1) > 1 else 0
+        if a.get("arm") != "meatcode":
+            d["search"] += 1
+            d["zero"] += 1 if a.get("zero_search") else 0
+        d["secs"] += float(a.get("latency_s") or 0.0)
+        d["cost"] += float((a.get("cost_usd") or {}).get("total") or 0.0)
+    latest = {str(r["trace_id"]): r for r in score_lines if r.get("trace_id")}
+    scored: dict[str, int] = {}
+    unscorable: dict[str, set[str]] = {}
+    marks: dict[str, dict[str, int]] = {}
+    for r in latest.values():
+        cell = str(r.get("cell"))
+        if "error" in r:
+            continue
+        scored[cell] = scored.get(cell, 0) + 1
+        unscorable.setdefault(cell, set()).update(str(p) for p in (r.get("unscorable") or {}))
+        for per_param in (r.get("flags") or {}).values():
+            for name, value in (per_param or {}).items():
+                if value not in (None, False, 0):
+                    marks.setdefault(cell, {})[name] = marks.setdefault(cell, {}).get(name, 0) + 1
+    rows = []
+    for cell in sorted(set(stats) | set(scells) | set(scored), key=cell_rank):
+        d = stats.get(cell) or {}
+        sc = scells.get(cell) or {}
+        params = sc.get("parameters") or {}
+        view = lambda name: (((sc.get("views") or {}).get(name) or {}).get("test2") or {}).get("index")      # noqa: E731
+        rows.append([cell, d.get("n", ""), scored.get(cell, ""), d.get("cut", ""), d.get("re", ""),
+                     d.get("zero", "") if d.get("search") else "n/a", round(100.0 * d["zero"] / d["search"], 1) if d.get("search") else "n/a",
+                     round(d["secs"] / d["n"], 1) if d.get("n") else "", round(d.get("cost", 0.0), 4) if d else "",
+                     _number((sc.get("test1") or {}).get("index")), _number((sc.get("test2") or {}).get("index")),
+                     _number(view("graded")), _number(view("without_pass_fail")),
+                     (ranks.get("test1") or {}).get(cell, ""), (ranks.get("test2") or {}).get(cell, ""),
+                     sum(1 for v in params.values() if v.get("scored")) if params else "",
+                     sum(1 for v in params.values() if not v.get("scored") and v.get("na")) if params else "",
+                     len(unscorable.get(cell, ())) if cell in scored else "",
+                     "; ".join("%s %d" % (k, v) for k, v in sorted((marks.get(cell) or {}).items()))])
+    return [[_cell(v) for v in row] for row in rows]
+
+
+def reference_rows(refs_dir: Path, question_ids: list[str], *, with_text: bool, must_not_path: Optional[Path] = None) -> list[list[Any]]:
+    """The references tab: one row per frozen reference item of the run's questions (benchmark/references.py): the pooled key points and conditions, the
+    persona details and terms, the question parts and, when the private list is given, the must-not-include entries. Each file is verified (its stored
+    hash) before it is shown; one that was changed after it was frozen is named and its items are NOT shown. With `with_text` False the text cell says
+    (hidden). [question id, kind, item id, used by, text, words, weight, cells behind it, stable, file hash]."""
+    from . import references as refs
+    wanted = set(question_ids)
+    rows: list[list[Any]] = []
+    for qid in sorted(wanted, key=_natural):
+        for kind, key in ((refs.KIND_POOL, "points"), (refs.KIND_PERSONA, "items"), (refs.KIND_LISTS, "parts")):
+            path = refs.default_path(refs_dir, kind, qid)
+            if not path.is_file():
+                continue
+            try:
+                doc = refs.load_frozen(path, kind=kind)
+            except refs.ReferenceFileError:
+                rows.append([qid, kind, "", "", "(this file was changed after it was frozen: its items are not shown)", "", "", "", "", ""])
+                continue
+            for it in doc.get(key) or []:
+                text = str(it.get("text") or "")
+                item_kind = str(it.get("kind") or ("part" if kind == refs.KIND_LISTS else ""))
+                cells = it.get("cells") if isinstance(it.get("cells"), list) else None
+                rows.append([qid, item_kind, it.get("id", ""), KIND_RECIPE.get(item_kind, ""), redact(text) if with_text else "(hidden)", len(text.split()),
+                             it.get("weight", ""), it.get("n_cells", len(cells) if cells is not None else ""),
+                             "" if it.get("stable") is None else ("yes" if it.get("stable") else "no"), str(doc.get("sha256") or "")[:12]])
+    if must_not_path:
+        try:
+            lists, sha = refs.load_must_not_include(must_not_path)
+        except refs.ReferenceFileError:
+            lists, sha = {}, ""
+        for qid in sorted((q for q in lists if q in wanted), key=_natural):
+            for it in lists[qid]:
+                rows.append([qid, "must_not_include", it.id, "QN-B3", redact(it.text) if with_text else "(hidden)", len(it.text.split()), it.weight, "", "", sha[:12]])
+    return [[_cell(v) for v in row] for row in rows]
+
+
+def fill_tab(client: SheetClient, tab: str, header: list[str], rows: list[list[Any]]) -> None:
+    """Create the tab if needed, clear it below its header and refill it, so a second call never doubles a row."""
+    client.ensure_tab(tab, header)
+    client.clear_below_header(tab)
+    for chunk in chunks_by_size([(str(i), row) for i, row in enumerate(rows)]):
+        client.append(tab, [row for _, row in chunk])
+
+
+def sync_judge_tabs(client: SheetClient, run_dir: Path, src: Path, run_id: str, *, references_text: Optional[bool] = None,
+                    env: Optional[dict[str, str]] = None) -> dict[str, Any]:
+    """D62: (re)fill the judge-setup, cells and references tabs from the scoring folder `src` (judge_setup.json, scores.jsonl, results.json and the frozen
+    references folder the setup names). A tab with nothing to show is not made. -> {tab kind: rows, or "not filled (reason)"}. A sheet error here is
+    reported in the result and never touches the scores tab."""
+    run_dir, src = Path(run_dir), Path(src)
+    setup = _read_json(src / "judge_setup.json")
+    answers = answer_store.latest_rows(answer_store.read_jsonl(answer_store.answers_path(run_dir)))
+    jobs: list[tuple[str, list[str], list[list[Any]]]] = []
+    if setup:
+        jobs.append(("judge-setup", SETUP_HEADER, setup_rows(setup)))
+    cells = cell_rows(answers, answer_store.read_jsonl(src / "scores.jsonl"), _read_json(src / "results.json"))
+    if cells:
+        jobs.append(("cells", CELLS_HEADER, cells))
+    refs_dir = str(setup.get("references_dir") or "")
+    if refs_dir and Path(refs_dir).is_dir():
+        with_text = references_text_on(env) if references_text is None else references_text
+        must_not = Path(str(setup["must_not_include_file"])) if setup.get("must_not_include_file") and Path(str(setup["must_not_include_file"])).is_file() else None
+        rows = reference_rows(Path(refs_dir), list((setup.get("question_sha256") or {})), with_text=with_text, must_not_path=must_not)
+        if rows:
+            jobs.append(("references", REFERENCE_HEADER, rows + ([["note", REFERENCE_NOTE]] if with_text else [])))
+    out: dict[str, Any] = {}
+    for kind, header, rows in jobs:
+        try:
+            fill_tab(client, tab_name(run_id, kind), header, rows)
+            out[kind] = len(rows)
+        except SheetError as exc:
+            out[kind] = "not filled (%s)" % exc.kind
+            if exc.kind in FATAL:
+                break
+    return out
+
+
+def sync_references(client: SheetClient, run_dir: Path, references_dir: Path, question_ids: list[str], *, with_text: Optional[bool] = None,
+                    must_not_path: Optional[Path] = None, env: Optional[dict[str, str]] = None) -> dict[str, Any]:
+    """D62: (re)fill just the `<run id>-references` tab from a frozen references folder (the end of the references stage, or `sync --only references`)."""
+    run_dir = Path(run_dir)
+    on = references_text_on(env) if with_text is None else with_text
+    rows = reference_rows(Path(references_dir), question_ids, with_text=on, must_not_path=must_not_path)
+    if not rows:
+        return {"rows": 0, "tab": ""}
+    tab = tab_name(_run_id(answer_store.latest_rows(answer_store.read_jsonl(answer_store.answers_path(run_dir))), run_dir), "references")
+    fill_tab(client, tab, REFERENCE_HEADER, rows + ([["note", REFERENCE_NOTE]] if on else []))
+    return {"rows": len(rows), "tab": tab}
+
+
+def _read_question_meta(path: Optional[str]) -> tuple[dict[str, str], dict[str, str], list[str]]:
+    """The questions file -> ({id: text}, {id: type}, the ids in the file's order)."""
+    if not path:
+        return {}, {}, []
+    rows: dict[str, dict[str, Any]] = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            q = json.loads(line)
+            rows[str(q.get("id"))] = q
+    return {qid: str(q.get("text") or "") for qid, q in rows.items()}, question_types(rows), list(rows)
+
+
 def _read_questions(path: Optional[str]) -> dict[str, str]:
     if not path:
         return {}
@@ -1028,7 +1504,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_sync = sub.add_parser("sync", help="rebuild the answers tab of a run from its answers.jsonl, and its scores tab from scoring/ when there are scores")
     p_sync.add_argument("run", help="the run folder (data/benchmark/runs/<run id>) or its answers.jsonl")
     p_sync.add_argument("--questions", help="the private questions file: adds the question text column")
-    p_sync.add_argument("--only", choices=("answers", "scores"), help="rebuild just that tab (default: the answers tab, and the scores tab if the run has scores)")
+    p_sync.add_argument("--only", choices=("answers", "scores", "references"),
+                        help="rebuild just that tab (default: the answers tab, and the scores tab with the judge-setup, cells and references tabs if the run has scores)")
+    p_sync.add_argument("--references-dir", help="with --only references: the frozen references folder (default: the one the judge setup names)")
+    p_sync.add_argument("--must-not-include", help="with --only references: the private must-not-include list (adds its entries)")
+    p_sync.add_argument("--references-text", choices=("on", "off"), help="the full reference text in the references tab (default on, D64; %s=0 switches it off)" % REFERENCE_TEXT_ENV)
     p_sync.add_argument("--keys-file")
     p_setup = sub.add_parser("setup", help="guided one-time setup: opens the Google pages, installs the downloaded key, saves the sheet address, checks")
     p_setup.add_argument("--downloads", default=str(Path.home() / "Downloads"), help="where the browser saves the key file")
@@ -1055,15 +1535,29 @@ def main(argv: Optional[list[str]] = None) -> int:
         run = Path(args.run)
         folder = run.parent if run.is_file() else run
         client = SheetClient(cfg, ServiceAccountAuth(cfg))
-        if args.only != "scores":
-            print("sent %d row(s) to the answers tab" % sync_run(client, folder, _read_questions(args.questions))["rows"])
-        if args.only != "answers":
-            sent = sync_scores(client, folder)["rows"]
-            if sent:
-                print("sent %d row(s) to the scores tab" % sent)
+        texts, qtypes, order = _read_question_meta(args.questions)
+        text_switch = None if not args.references_text else args.references_text == "on"
+        if args.only in (None, "answers"):
+            print("sent %d row(s) to the answers tab" % sync_run(client, folder, texts, qtypes, order)["rows"])
+        if args.only in (None, "scores"):
+            done = sync_scores(client, folder)
+            if done["rows"]:
+                print("sent %d row(s) to the scores tab" % done["rows"])
+                for kind, n in (done.get("judge_tabs") or {}).items():
+                    print("%s tab: %s" % (kind, n))
             elif args.only == "scores":
                 print("STOPPED: no scores found (scoring/scores.jsonl in the run folder is missing or empty).")
                 return 1
+        if args.only == "references":
+            judge_setup = _read_json(folder / "scoring" / "judge_setup.json")
+            refs_dir = args.references_dir or str(judge_setup.get("references_dir") or "")
+            if not refs_dir or not Path(refs_dir).is_dir():
+                print("STOPPED: no frozen references folder (give --references-dir, or score the run first so its judge setup names one).")
+                return 1
+            qids = list(texts) or list(judge_setup.get("question_sha256") or {})
+            done = sync_references(client, folder, Path(refs_dir), qids, with_text=text_switch,
+                                   must_not_path=Path(args.must_not_include) if args.must_not_include else None)
+            print("sent %d row(s) to the references tab" % done["rows"] if done["rows"] else "STOPPED: no frozen reference found for those questions.")
     except SheetError as exc:
         print("STOPPED (%s): %s" % (exc.kind, exc.message))
         return 1

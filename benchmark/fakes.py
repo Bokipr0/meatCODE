@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: the fake sheet answers GET values · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: FakeDeepInfraServer modes bad_json_once and truncated_once · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · FakeGoogleSheetsServer and fake_service_account for the live-sheet tests (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · fake models listing and GET handler for the connect checks (D44) · earlier 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · the Oracle fake sends passages, pdf_access and pdf_license per source as the live server does (modes no_passages, passages_bad, passages_short) · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · the Oracle fake reports `corpus` for the classic cells (M3) and has the modes no_list (503), wrong_pool, corpus_wrong, corpus_drift, corpus_missing · earlier 2026-12-20 10:30 UTC · Claude (Sonnet 5.5, advisory) · schema_reply(): a generic judge reply that satisfies any recipe schema (used by the dry run of benchmark/smoke.py) · earlier 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · the judge fake can return scripted replies (`reply=`) · earlier 2026-12-19 23:41 UTC: judge fake defaults to the V4.1 Flash checkpoint · earlier 2026-12-19 23:18 UTC: Oracle fake reports effort/max_tokens (wrong_effort, wrong_cap modes), judge fake reports reasoning tokens (ignores_effort mode) · earlier 2026-12-19 23:11 UTC: FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
+# Last updated: 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: the fake sheet has a column grid and refuses what Google refuses · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: the fake sheet answers GET values · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: FakeDeepInfraServer modes bad_json_once and truncated_once · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · FakeGoogleSheetsServer and fake_service_account for the live-sheet tests (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · fake models listing and GET handler for the connect checks (D44) · earlier 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · the Oracle fake sends passages, pdf_access and pdf_license per source as the live server does (modes no_passages, passages_bad, passages_short) · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · the Oracle fake reports `corpus` for the classic cells (M3) and has the modes no_list (503), wrong_pool, corpus_wrong, corpus_drift, corpus_missing · earlier 2026-12-20 10:30 UTC · Claude (Sonnet 5.5, advisory) · schema_reply(): a generic judge reply that satisfies any recipe schema (used by the dry run of benchmark/smoke.py) · earlier 2026-12-20 00:01 UTC · Claude (Sonnet 5.5, advisory) · the judge fake can return scripted replies (`reply=`) · earlier 2026-12-19 23:41 UTC: judge fake defaults to the V4.1 Flash checkpoint · earlier 2026-12-19 23:18 UTC: Oracle fake reports effort/max_tokens (wrong_effort, wrong_cap modes), judge fake reports reasoning tokens (ignores_effort mode) · earlier 2026-12-19 23:11 UTC: FakeOpenAIServer and FakeGoogleServer added (the two vendor APIs, synthetic) · earlier: 2026-12-19 22:56 UTC · Claude (Sonnet 5.5, advisory) · FakeDeepInfraServer added (the judge's API, synthetic) · earlier 22:34 UTC: FakeOracleServer (the local MeatCODE Oracle's benchmark path, synthetic) · earlier 2026-12-19: new: fake Anthropic client and response builders (tests and --dry-run; no network, no cost)
 """A stand-in for `anthropic.Anthropic` that replays canned responses in the shape of
 `Message.model_dump(mode="json")`. All text is synthetic (example.org); nothing here is a real answer."""
 from __future__ import annotations
@@ -671,6 +671,7 @@ class FakeGoogleSheetsServer:
         self.mode, self.public_key = mode, public_key
         self.sheet_id = sheet_id or self.SHEET_ID
         self.tabs: dict[str, list[list[Any]]] = {}
+        self.cols: dict[str, int] = {}                       # D62: the grid width of each tab (26 unless the tab was made wider): a write beyond it is refused, as by Google
         self.requests: list[dict[str, Any]] = []
         self.tokens_issued = 0
         self.reject_tokens_below = 0                         # a sheet call with an older token gets 401 (the token was revoked)
@@ -786,7 +787,8 @@ class FakeGoogleSheetsServer:
             return 429, {"error": {"message": "quota"}}, {"Retry-After": "0"}
         rest = path[len(prefix):]
         if method == "GET" and rest == "":
-            return 200, {"sheets": [{"properties": {"sheetId": i + 1, "title": t}} for i, t in enumerate(self.tabs)]}, {}
+            return 200, {"sheets": [{"properties": {"sheetId": i + 1, "title": t, "gridProperties": {"columnCount": self.cols.get(t, 26)}}}
+                                    for i, t in enumerate(self.tabs)]}, {}
         if method == "GET" and rest.startswith("/values/"):                     # D59: the first row of a tab (the header check of ensure_tab)
             tab, _ = self._range(rest[len("/values/"):])
             if tab not in self.tabs:
@@ -801,7 +803,15 @@ class FakeGoogleSheetsServer:
                     if title in self.tabs:
                         return 400, {"error": {"message": "A sheet with the name %s already exists." % title}}, {}
                     self.tabs[title] = []
+                    self.cols[title] = int((req["addSheet"]["properties"].get("gridProperties") or {}).get("columnCount") or 26)
                     replies.append({"addSheet": {"properties": {"sheetId": len(self.tabs), "title": title}}})
+                elif "appendDimension" in req:
+                    ad = req["appendDimension"]
+                    title = list(self.tabs)[int(ad["sheetId"]) - 1]
+                    if ad.get("dimension") != "COLUMNS" or int(ad.get("length", 0)) < 1:
+                        return 400, {"error": {"message": "this fake only appends columns"}}, {}
+                    self.cols[title] = self.cols.get(title, 26) + int(ad["length"])
+                    replies.append({})
                 elif "repeatCell" in req:
                     self.formats += 1
                     replies.append({})
@@ -813,6 +823,8 @@ class FakeGoogleSheetsServer:
                 tab, cell = self._range(item["range"])
                 if tab not in self.tabs or cell != "A1":
                     return 400, {"error": {"message": "Unable to parse range"}}, {}
+                if any(len(row) > self.cols.get(tab, 26) for row in item["values"]):
+                    return 400, {"error": {"message": "Range exceeds grid limits. Max columns: %d" % self.cols.get(tab, 26)}}, {}
                 for i, row in enumerate(item["values"]):
                     while len(self.tabs[tab]) <= i:
                         self.tabs[tab].append([])
@@ -824,12 +836,18 @@ class FakeGoogleSheetsServer:
                 return 400, {"error": {"message": "Unable to parse range: %s" % tab}}, {}
             if query.get("valueInputOption") != ["RAW"] or query.get("insertDataOption") != ["INSERT_ROWS"]:
                 return 400, {"error": {"message": "this fake needs RAW and INSERT_ROWS"}}, {}
+            if any(len(row) > self.cols.get(tab, 26) for row in body.get("values", [])):
+                return 400, {"error": {"message": "Range exceeds grid limits. Max columns: %d" % self.cols.get(tab, 26)}}, {}
             self.tabs[tab].extend(body.get("values", []))
             return 200, {"updates": {"updatedRows": len(body.get("values", []))}}, {}
         if rest.startswith("/values/") and rest.endswith(":clear"):
             tab, cell = self._range(rest[len("/values/"):-len(":clear")])
-            if tab not in self.tabs or cell != "A2:Z":
+            m = self._re.fullmatch(r"A2:([A-Z]{1,2})", cell)
+            width = sum((ord(ch) - 64) * 26 ** i for i, ch in enumerate(reversed(m.group(1)))) if m else 0
+            if tab not in self.tabs or not m:
                 return 400, {"error": {"message": "Unable to parse range"}}, {}
+            if width > self.cols.get(tab, 26):                                              # D62: a range beyond the grid is refused, like Google
+                return 400, {"error": {"message": "Range exceeds grid limits. Max columns: %d" % self.cols.get(tab, 26)}}, {}
             self.tabs[tab] = self.tabs[tab][:1]
             return 200, {}, {}
         return 404, {"error": {"message": "no such route"}}, {}

@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: seal after each answer, prompt and file hashes in run.json · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: asks recorded, cut-off answers re-asked once · earlier 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool is the default · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · --sheet auto|on|off: delivered answers go to the live sheet through a non-blocking queue (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · answer lanes: --lanes, --split-oracle, --max-cost, --breaker, --retry-cooldown; one writer; run record and lane events (D44) · earlier 2026-12-19 23:12 UTC · Claude (Sonnet 5.5, advisory) · the OpenAI and Google cells (gpt-6.2-sol:<level>, gemini-4-carbon:<level>, gemini-4-hydrogen:<level>) and --check-env (names of missing environment variables, never values) · earlier: 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · --repetitions N (D33: one complete round of all cells per repetition, each answer in a blank chat; the repetition is in every record and trace id) · earlier 22:34 UTC: the three MeatCODE Oracle cells can be run too (--cells oracle:classic-full,oracle:classic-partial,oracle:graph; --oracle-env; dry run uses a fake local Oracle) · earlier 2026-12-19: pilot runner for the Anthropic cells (dry-run by default; live needs --live --confirm-spend)
+# Last updated: 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: load_questions keeps class and types; the sheet gets the question types and order · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: seal after each answer, prompt and file hashes in run.json · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: asks recorded, cut-off answers re-asked once · earlier 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool is the default · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · --sheet auto|on|off: delivered answers go to the live sheet through a non-blocking queue (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · answer lanes: --lanes, --split-oracle, --max-cost, --breaker, --retry-cooldown; one writer; run record and lane events (D44) · earlier 2026-12-19 23:12 UTC · Claude (Sonnet 5.5, advisory) · the OpenAI and Google cells (gpt-6.2-sol:<level>, gemini-4-carbon:<level>, gemini-4-hydrogen:<level>) and --check-env (names of missing environment variables, never values) · earlier: 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · --repetitions N (D33: one complete round of all cells per repetition, each answer in a blank chat; the repetition is in every record and trace id) · earlier 22:34 UTC: the three MeatCODE Oracle cells can be run too (--cells oracle:classic-full,oracle:classic-partial,oracle:graph; --oracle-env; dry run uses a fake local Oracle) · earlier 2026-12-19: pilot runner for the Anthropic cells (dry-run by default; live needs --live --confirm-spend)
 """Run the Anthropic model cells on a few questions and write one AnswerRecord per answer.
 
     python3 -m benchmark.run_pilot                       # dry run: fake client, no network, no cost
@@ -90,12 +90,17 @@ def parse_cells(spec: str, **kw: Any) -> list[Any]:
     return cells
 
 
-def load_questions(path: Path) -> list[dict[str, str]]:
+def load_questions(path: Path) -> list[dict[str, Any]]:
     rows = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip():
             d = json.loads(line)
-            rows.append({"id": str(d["id"]), "text": str(d["text"])})
+            row: dict[str, Any] = {"id": str(d["id"]), "text": str(d["text"])}
+            if d.get("class"):                                  # D62: kept (they were dropped here), so the Langfuse question class and the sheet's question type are filled
+                row["class"] = str(d["class"])
+            if d.get("types"):
+                row["types"] = d["types"]
+            rows.append(row)
     return rows
 
 
@@ -436,7 +441,9 @@ def main(argv: Optional[list[str]] = None) -> int:
             sheet = sheet_sync.open_for_run(args.sheet, live=args.live, run_id=args.run_id, run_dir=out_dir,
                                             questions={str(q["id"]): str(q["text"]) for q in questions}, lane_plan=lane_plan, say=print,
                                             sleep=_SHEET_SLEEP, interval=_sheet_interval(),
-                                            notes=not_in_run_1(c.cell for c in cells))          # D60: the lanes tab says what is not in run 1
+                                            notes=not_in_run_1(c.cell for c in cells),          # D60: the lanes tab says what is not in run 1
+                                            qtypes=sheet_sync.question_types({str(q["id"]): q for q in questions}),      # D62: the question type column, the sorted tab
+                                            order=[str(q["id"]) for q in questions])
         except sheet_sync.SheetError as exc:
             sheet_error = exc
         if sheet:

@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: answer offsets from the adapters, links already in the text get no second marker · earlier 2026-12-20 16:30 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50, Lior: "normalize the citation retrieval for the model APIs"): one step between what each vendor's API returns as citations and what the judge and the code recipes read
+# Last updated: 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: source_numbers, cited_numbers, marker_count, link_count (the sheet's judge columns) · earlier 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: answer offsets from the adapters, links already in the text get no second marker · earlier 2026-12-20 16:30 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50, Lior: "normalize the citation retrieval for the model APIs"): one step between what each vendor's API returns as citations and what the judge and the code recipes read
 """Citation view: the answer as the judge and the code recipes read it.
 
 The three vendors hand back citations in three different ways:
@@ -192,3 +192,31 @@ def apply(rec: dict[str, Any]) -> dict[str, Any]:
     out["answer_text"] = marked_text(rec)
     return out
 
+
+
+def source_numbers(rec: dict[str, Any]) -> list[str]:
+    """D62: the number each source of the record carries in the text the judge reads, in the record's source order. A MeatCODE answer cites its own
+    source ids (`settings.source_ids_in_order`, for example [101]); a model's sources are numbered 1.. in the order the vendor returned them. This is
+    the numbering score_run.source_views gives the recipes (a test keeps the two equal): the sheet prints it beside each source, so a [n] marker in
+    the answer can be matched by eye."""
+    rows = rec.get("sources") or []
+    ids = (rec.get("settings") or {}).get("source_ids_in_order")
+    use = ids if isinstance(ids, list) and len(ids) == len(rows) else [i + 1 for i in range(len(rows))]
+    return [str(u) for u in use]
+
+
+def cited_numbers(text: str, numbers: list[str]) -> list[str]:
+    """D62: which of the source numbers carry at least one [n] marker in `text` (the marked answer), in source order."""
+    found = {m for m in recipes.citations_in(text) if not m.startswith("url:")}
+    return [n for n in numbers if n in found]
+
+
+def marker_count(text: str) -> int:
+    """D62: how many [n] / [n, m] markers `text` holds (a marker with two numbers counts once)."""
+    return len(recipes._NUM_CITE.findall(text or ""))
+
+
+def link_count(text: str) -> int:
+    """D62: how many links `text` carries (a markdown link or a bare address). An OpenAI answer cites by the links the model wrote itself, so the judge reads
+    NO [n] marker in it: the sheet says "links, no [n]" instead of a blank."""
+    return sum(1 for m in recipes.citations_in(text or "") if m.startswith("url:"))

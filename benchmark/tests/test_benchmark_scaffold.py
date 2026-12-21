@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: seal, trace payload and warning filter tests (42 tests) · earlier 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool pinned · earlier 2026-12-19 22:53 UTC · Claude (Sonnet 5.5, advisory) · plan and record tests for repetitions (D33) · earlier 2026-12-19: tests for the benchmark runner scaffold (no network, no cost)
+# Last updated: 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: the citations column is found by name · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: seal, trace payload and warning filter tests (42 tests) · earlier 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool pinned · earlier 2026-12-19 22:53 UTC · Claude (Sonnet 5.5, advisory) · plan and record tests for repetitions (D33) · earlier 2026-12-19: tests for the benchmark runner scaffold (no network, no cost)
 """Run:  python3 tests/test_benchmark_scaffold.py   (from the repo root or anywhere)"""
 import contextlib
 import hashlib
@@ -352,7 +352,7 @@ class SealTests(unittest.TestCase):
         from benchmark import sheet_sync
         row = sheet_sync.answer_row(old)                                                    # a schema 2 line goes through the sheet row builder as before
         self.assertEqual(len(row), len(sheet_sync.ANSWER_HEADER))
-        self.assertEqual(row[-2], len(old["citations"]))                                    # no citation_count in the line: counted from the list
+        self.assertEqual(row[sheet_sync.ANSWER_HEADER.index("citations")], len(old["citations"]))      # no citation_count in the line: counted from the list (by column name: D62 added columns at the right end)
 
     def test_seal_hashes_what_was_sent_counts_what_came_back_and_names_the_tool(self):
         rec = answer_record.seal(self.record(), question_text="Why is a roast brown?", system_text="Shared prompt text. ")

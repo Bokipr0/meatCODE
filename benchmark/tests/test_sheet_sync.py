@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: new columns, header widening, lanes total (137 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: CUT OFF flag and lane board tests (131 tests) · earlier 2026-12-20 20:33 UTC · Claude (Sonnet 5.5, advisory 2) · 2 tests of the smoke test's --sheet switch (129 tests) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: JudgeComparisonTab (127 tests) · earlier 2026-12-20 16:22 UTC · Claude (Sonnet 5.5, advisory 2) · test: a key downloaded just before the setup window opened is found · earlier 2026-12-20 15:58 UTC · Claude (Sonnet 5.5, advisory 2) · tests of the guided setup (key finding, install, keys-file edit, clipboard, full flow on the fakes) · earlier 2026-12-20 15:49 UTC · Claude (Sonnet 5.5, advisory 2) · test: a later session of the same run replaces the lane rows and adds to the answers · earlier 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · test: an OAuth-client file is named as the wrong credential · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): tests of the scores tab (rows, sync, push step, command line, full_run score wiring) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46): tests of the live Google Sheet (sign-in, client, rows, pusher, sync, connect check, run_pilot wiring) against the loopback fake
+# Last updated: 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: expectations for the new columns, tabs and sorted rebuild · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: new columns, header widening, lanes total (137 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: CUT OFF flag and lane board tests (131 tests) · earlier 2026-12-20 20:33 UTC · Claude (Sonnet 5.5, advisory 2) · 2 tests of the smoke test's --sheet switch (129 tests) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: JudgeComparisonTab (127 tests) · earlier 2026-12-20 16:22 UTC · Claude (Sonnet 5.5, advisory 2) · test: a key downloaded just before the setup window opened is found · earlier 2026-12-20 15:58 UTC · Claude (Sonnet 5.5, advisory 2) · tests of the guided setup (key finding, install, keys-file edit, clipboard, full flow on the fakes) · earlier 2026-12-20 15:49 UTC · Claude (Sonnet 5.5, advisory 2) · test: a later session of the same run replaces the lane rows and adds to the answers · earlier 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · test: an OAuth-client file is named as the wrong credential · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): tests of the scores tab (rows, sync, push step, command line, full_run score wiring) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46): tests of the live Google Sheet (sign-in, client, rows, pusher, sync, connect check, run_pilot wiring) against the loopback fake
 """Run:  /usr/local/bin/python3 benchmark/tests/test_sheet_sync.py   (from anywhere). Needs the system's `openssl` (it signs the sign-in request)."""
 import contextlib
 import io
@@ -323,7 +323,7 @@ class Rows(unittest.TestCase):
         self.assertEqual(h["answer"], "Body of answer 3.")                 # the model's own note is cut off ...
         self.assertEqual(h["model's note"], "I am fairly sure.")           # ... and has a column of its own
         self.assertEqual(h["sources"], 2)
-        self.assertEqual(h["source list (* = cited)"], "* Paper A: https://example.org/a\nPaper B: https://example.org/b")
+        self.assertEqual(h["source list (* = cited)"], "[1] * Paper A: https://example.org/a\n[2] Paper B: https://example.org/b")      # D62: numbered like the judge's view
         self.assertEqual(h["search queries"], "thiols in beef\nheme and flavour")
         self.assertEqual((h["searches logged / billed"], h["seconds"], h["cost USD"], h["tokens in"], h["tokens out"]), ("2 / 2", 12.3, 0.0753, 1000, 500))
 
@@ -333,9 +333,11 @@ class Rows(unittest.TestCase):
 
     def test_the_new_columns_are_appended_at_the_right_end_and_fit_the_grid_of_a_new_tab(self):                       # D59
         self.assertEqual(sheet_sync.ANSWER_HEADER[:len(self.OLD_HEADER)], self.OLD_HEADER)                           # the 19 old columns did not move
-        self.assertEqual(sheet_sync.ANSWER_HEADER[len(self.OLD_HEADER):],
+        self.assertEqual(sheet_sync.ANSWER_HEADER[len(self.OLD_HEADER):len(self.OLD_HEADER) + 5],
                          ["thinking tokens", "cached tokens read", "tool version", "citations", "prompt hash (first 12)"])
-        self.assertLessEqual(len(sheet_sync.ANSWER_HEADER), 26)                                                      # a new tab has 26 columns, A to Z
+        self.assertEqual(sheet_sync.ANSWER_HEADER[len(self.OLD_HEADER) + 5:],                                         # D62: eleven more, again at the right end
+                         ["question type", "answer as the judge reads it ([n] markers)", "markers", "sources cited ([n])", "model returned", "stop reason",
+                          "zero searches", "re-asks", "settings", "answer words", "note words"])
         base = sheet_sync.answer_row(rec(3))
         self.assertEqual(len(base), len(sheet_sync.ANSWER_HEADER))
         self.assertEqual(base[:len(self.OLD_HEADER)], sheet_sync.answer_row(rec(3))[:len(self.OLD_HEADER)])
@@ -648,7 +650,7 @@ class Sync(Base):
         done = sheet_sync.sync_run(self.client(srv), run, {"q1": "First?", "q2": "Second?"})
         self.assertEqual(done["rows"], 2)
         tab = srv.tabs["r1-answers"]
-        self.assertEqual([(r[1], r[3], r[5], r[6]) for r in tab[1:]], [("laneB", "q2", "ok", "Second?"), ("laneA", "q1", "ok", "First?")])
+        self.assertEqual([(r[1], r[3], r[5], r[6]) for r in tab[1:]], [("laneA", "q1", "ok", "First?"), ("laneB", "q2", "ok", "Second?")])      # D62: sorted by question
 
     def test_running_it_twice_does_not_double_the_rows_and_a_live_pusher_then_skips_them(self):
         srv = self.server()
@@ -912,10 +914,11 @@ class ScoreRows(unittest.TestCase):
     def test_one_row_per_answer_and_parameter_in_recipe_order_with_the_columns_of_the_header(self):
         items = sheet_sync.score_rows([score_line(1)], [])
         self.assertEqual([k for k, _ in items], ["t1|QN-S1", "t1|QL-B1", "t1|QN-B1", "t1|QN-S2a", "t1|QN-B3"])
-        self.assertEqual(len(sheet_sync.SCORE_HEADER), 9)
+        self.assertEqual(len(sheet_sync.SCORE_HEADER), 18)                    # D62: nine old columns and nine at the right end
         self.assertTrue(all(len(row) == len(sheet_sync.SCORE_HEADER) for _, row in items))
         by = {row[3]: row for _, row in items}
-        self.assertEqual(by["QN-S1"], ["c1", "q1", 1, "QN-S1", 66.67, "scored", "", "The answer states two of the three points.", "t1"])
+        self.assertEqual(by["QN-S1"][:9], ["c1", "q1", 1, "QN-S1", 66.67, "scored", "", "The answer states two of the three points.", "t1"])
+        self.assertEqual(sheet_sync.SCORE_HEADER[:9], ["cell", "question id", "rep", "parameter", "score", "verdict", "why there is no score", "judge's note", "trace id"])
         self.assertEqual(by["QL-B1"][4:6], ["", "N/A (nothing to score)"])
         self.assertEqual(by["QN-S2a"][4:7], ["", "not scorable", "needs source text, none given"])
         self.assertEqual(by["QN-B3"][4:7], ["", "judge failed", "no usable judge reply"])
@@ -934,7 +937,7 @@ class ScoreRows(unittest.TestCase):
     def test_an_answer_whose_recipe_raised_has_one_row_that_says_so(self):
         items = sheet_sync.score_rows([{"run_id": "r1", "trace_id": "t9", "cell": "c1", "question_id": "q9", "repetition": 2,
                                         "error": "ValueError: bad judge reply"}], [])
-        self.assertEqual(items, [("t9|(all)", ["c1", "q9", 2, "(all)", "", "error", "ValueError: bad judge reply", "", "t9"])])
+        self.assertEqual(items, [("t9|(all)", ["c1", "q9", 2, "(all)", "", "error", "ValueError: bad judge reply", "", "t9", ""])])      # D62: the question type, blank here
 
     def test_the_st_s6_row_of_a_question_and_cell_follows_its_answers_and_the_last_line_wins(self):
         lines = [score_line(1, qid="q1", rep=1), score_line(2, qid="q1", rep=2), score_line(3, qid="q2", rep=1)]
@@ -944,7 +947,8 @@ class ScoreRows(unittest.TestCase):
         self.assertEqual(keys.index("ST-S6|c1|q1"), 10)
         self.assertEqual(keys[-2:], ["t3|QN-B3", "ST-S6|c1|q2"])
         by = dict(items)
-        self.assertEqual(by["ST-S6|c1|q1"], ["c1", "q1", sheet_sync.GROUP_REP, "ST-S6", 50.0, "scored", "", "Two of four conclusions recur.", ""])
+        self.assertEqual(by["ST-S6|c1|q1"][:9], ["c1", "q1", sheet_sync.GROUP_REP, "ST-S6", 50.0, "scored", "", "Two of four conclusions recur.", ""])
+        self.assertEqual(len(by["ST-S6|c1|q1"]), len(sheet_sync.SCORE_HEADER))
         self.assertEqual(by["ST-S6|c1|q2"][4:7], ["", "not scorable", "needs at least two repetitions"])
 
     def test_rows_are_sorted_by_question_then_cell_then_repetition(self):
@@ -1001,7 +1005,7 @@ class ScoresTab(Base):
         srv = self.server()
         run = self.run_with_scores()
         done = sheet_sync.sync_scores(self.client(srv), run)
-        self.assertEqual(done, {"rows": 11, "tab": "r1-scores"})
+        self.assertEqual((done["rows"], done["tab"], sorted(done["judge_tabs"])), (11, "r1-scores", ["cells"]))        # D62: the cells tab comes with the scores
         tab = srv.tabs["r1-scores"]
         self.assertEqual(tab[0], sheet_sync.SCORE_HEADER)
         self.assertEqual(len(tab) - 1, 11)                                  # 5 parameters x 2 answers + the one ST-S6 row
@@ -1030,13 +1034,13 @@ class ScoresTab(Base):
         srv = self.server()
         run = self.run_with_scores()
         sheet_sync.sync_scores(self.client(srv), run)
-        self.assertEqual([t for t in srv.tabs], ["r1-scores"])
+        self.assertEqual([t for t in srv.tabs if t.endswith("-scores")], ["r1-scores"])
         srv2 = self.server()
         run2 = self.d / "bm-run1-x"
         (run2 / "scoring").mkdir(parents=True)
         (run2 / "scoring" / "scores.jsonl").write_text(json.dumps(score_line(1)) + "\n", encoding="utf-8")
         sheet_sync.sync_scores(self.client(srv2), run2)
-        self.assertEqual([t for t in srv2.tabs], ["bm-run1-x-scores"])
+        self.assertEqual([t for t in srv2.tabs if t.endswith("-scores")], ["bm-run1-x-scores"])
 
     def test_the_answers_tab_and_the_scores_tab_are_independent(self):
         srv = self.server()
@@ -1044,7 +1048,7 @@ class ScoresTab(Base):
         c = self.client(srv)
         sheet_sync.sync_run(c, run)
         sheet_sync.sync_scores(c, run)
-        self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-scores"])
+        self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-cells", "r1-scores"])
         self.assertEqual(len(srv.tabs["r1-answers"]) - 1, 1)
 
     # ------------------------------------------------------------------------------------------------ the last step of the score stage
@@ -1075,7 +1079,7 @@ class ScoresTab(Base):
         info = self.push("auto", True, run, srv)
         self.assertEqual((info["rows_sent"], info["scores_tab"], info["stopped"]), (11, "r1-scores", ""))
         self.assertEqual(len(srv.tabs["r1-scores"]) - 1, 11)
-        self.assertEqual(self.said, ["  scores tab: 11 row(s) sent to the live sheet"])
+        self.assertEqual(self.said, ["  scores tab: 11 row(s) sent to the live sheet", "  judge tabs: cells 2"])
         raw = (run / "run.json").read_text(encoding="utf-8")
         rec_ = json.loads(raw)["sheet_scores"]
         self.assertEqual((rec_["rows_sent"], rec_["scores_tab"], rec_["stopped"]), (11, "r1-scores", ""))
@@ -1163,13 +1167,14 @@ class ScoresTab(Base):
         self.assertEqual(rc, 0, out)
         self.assertIn("sent 1 row(s) to the answers tab", out)
         self.assertIn("sent 11 row(s) to the scores tab", out)
-        self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-scores"])
+        self.assertIn("cells tab: 2", out)
+        self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-cells", "r1-scores"])
 
     def test_sync_only_one_tab(self):
         run = self.run_with_scores()
         srv = self.server()
         rc, out = self.cli(srv, "sync", str(run), "--only", "scores")
-        self.assertEqual((rc, sorted(srv.tabs)), (0, ["r1-scores"]))
+        self.assertEqual((rc, sorted(srv.tabs)), (0, ["r1-cells", "r1-scores"]))
         self.assertNotIn("answers tab", out)
         srv2 = self.server()
         rc, out = self.cli(srv2, "sync", str(run), "--only", "answers")
@@ -1296,7 +1301,7 @@ class WithFullRun(Base):
         self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-lanes"])            # nothing about scores while the answers come in
         rc, out = self.fr("score", srv, "--sheet", "on")
         self.assertEqual(rc, 0, out)
-        self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-lanes", "r1-scores"])
+        self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-cells", "r1-judge-setup", "r1-lanes", "r1-scores"])      # D62: the judge's tabs come with the scores
         tab = srv.tabs["r1-scores"]
         self.assertEqual(tab[0], sheet_sync.SCORE_HEADER)
         scored = {json.loads(l)["trace_id"] for l in (self.out / "scoring" / "scores.jsonl").read_text().splitlines() if l.strip()}
