@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:14 UTC · Claude (Sonnet 5.5, advisory) · D92: graph replies with numbered paper references · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 run.json condenser block test · earlier 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · D69: the live-run test injects a fake condenser · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · graph answer + detail tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · no-sources note tests (both facts needed) · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: schema 3 · earlier 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · PassageTests: passages stored per source and checked against their hashes · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · source_ids_in_order is kept for the scorer · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · M3 tests: corpus report stored and checked (pool, counts, manifest pin, drift, missing), no_list answers 503 · earlier 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · effort/cap verification tests · earlier 2026-12-19 22:53 UTC: repetition tests (D33) · earlier 22:34 UTC: tests for the runner-side adapter of the MeatCODE Oracle cells (benchmark/oracle_adapter.py); a fake local Oracle (benchmark/fakes.py), no network, no cost
+# Last updated: 2026-12-21 23:32 UTC · Claude (Sonnet 5.5, advisory) · D95: the answer-contract flag · earlier 2026-12-21 23:14 UTC · Claude (Sonnet 5.5, advisory) · D92: graph replies with numbered paper references · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 run.json condenser block test · earlier 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · D69: the live-run test injects a fake condenser · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · graph answer + detail tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · no-sources note tests (both facts needed) · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: schema 3 · earlier 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · PassageTests: passages stored per source and checked against their hashes · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · source_ids_in_order is kept for the scorer · earlier 2026-12-20 10:33 UTC · Claude (Sonnet 5.5, advisory) · M3 tests: corpus report stored and checked (pool, counts, manifest pin, drift, missing), no_list answers 503 · earlier 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · effort/cap verification tests · earlier 2026-12-19 22:53 UTC: repetition tests (D33) · earlier 22:34 UTC: tests for the runner-side adapter of the MeatCODE Oracle cells (benchmark/oracle_adapter.py); a fake local Oracle (benchmark/fakes.py), no network, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_oracle_adapter.py   (from anywhere)"""
 import contextlib
 import io
@@ -184,6 +184,8 @@ class GraphTests(Case):
         self.assertEqual((rec.settings["citation_style"], rec.settings["references_n"], rec.settings["references_synthetic_n"],
                           rec.settings["references_cited_n"], rec.settings["references_not_retrieved_n"]), ("papers", 3, 1, 3, 1))
         self.assertFalse(any("best-effort" in n for n in rec.notes))
+        self.assertIs(rec.settings["answer_contract"], True)                          # D95: the fake server says its output contract was in the prompt
+        self.assertTrue(any("output contract" in n and "D95" in n for n in rec.notes), rec.notes)
         self.assertTrue(any("3 of 3 listed papers are cited" in n and "1 of them are documents the corpus table does not hold" in n for n in rec.notes), rec.notes)
         self.assertTrue(any("never shown" in n and "4242" in n for n in rec.notes), rec.notes)
 
@@ -195,6 +197,21 @@ class GraphTests(Case):
         self.assertEqual(bad.status, "failed")
         self.assertTrue(any("does not match the hashes" in e and "195" in e for e in bad.errors), bad.errors)
         self.assertEqual(bad.sources[0].passages, [])                                 # nothing of a text nobody can vouch for is stored
+
+    def test_the_contract_flag_is_recorded_only_when_the_server_says_so(self):                                # D95
+        ad = self.adapter(self.serve(), "graph")
+        def read(result):
+            rec = self.ask(ad)
+            rec.notes, rec.sources, rec.citations, rec.settings = [], [], [], {}
+            ad._read_graph(rec, json.dumps(result), PERSONA)
+            return rec
+        for value in (None, False, "yes", 1, "true"):
+            rec = read({"answer": "A claim.", "answer_contract": value} if value is not None else {"answer": "A claim."})
+            self.assertNotIn("answer_contract", rec.settings, value)                  # only the boolean true counts
+            self.assertFalse(any("output contract" in n for n in rec.notes), value)
+        rec = read({"answer": "A claim.", "answer_contract": True})
+        self.assertIs(rec.settings["answer_contract"], True)
+        self.assertEqual(sum("output contract" in n for n in rec.notes), 1)
 
     def test_only_the_papers_the_answer_names_count_as_cited_and_odd_references_are_ignored(self):
         ad = self.adapter(self.serve(), "graph")
