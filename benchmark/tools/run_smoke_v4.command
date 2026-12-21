@@ -43,6 +43,7 @@ if [ ! -f benchmark/private/run.env ]; then
   CELLS="$OTHER"
 fi
 
+export SMOKE4_CELLS="$CELLS"
 set -a; source "$KEYS"; set +a
 # The two database addresses of the graph cell: fetched here, exported for this window only, never printed or written.
 if [ -z "${BENCHMARK_GRAPH_DATABASE_URL:-}" ]; then
@@ -83,7 +84,7 @@ PYEOF
 [ $? -eq 0 ] || die "a lane check FAILED (see above): nothing was asked, nothing was spent."
 echo
 echo "=== the plan (dry run on the same cells: fake servers, no cost) ==="
-SMOKE4_CELLS="$CELLS" "$PY" -B -m benchmark.smoke --mode together --cells "$CELLS" --questions "$QFILE" --question-id "$QID" --system-file "$SYSTEM" --score --run-id "$RUN_ID-plan" --out "/tmp/$RUN_ID-plan" 2>&1 | grep -v "^ *$" | head -12
+"$PY" -B -m benchmark.smoke --mode together --cells "$CELLS" --questions "$QFILE" --question-id "$QID" --system-file "$SYSTEM" --score --run-id "$RUN_ID-plan" --out "/tmp/$RUN_ID-plan" 2>&1 | grep -v "^ *$" | head -12
 rm -rf "/tmp/$RUN_ID-plan"
 echo
 echo "This is the LIVE smoke test 4: about 1 USD for the answers, about 5 to 20 minutes. Langfuse is on (the text goes to your project)."
