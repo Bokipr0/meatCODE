@@ -62,6 +62,7 @@ PRICES = {
     "deepseek-ai/DeepSeek-V4-Flash-0731": (0.06, 0.18, 0.015),
     "deepseek-ai/DeepSeek-V4.1-Flash-1214": (0.20, 0.60, 0.006),
 }
+QUOTE_NORMALISER_VERSION = 2   # D83 (21 Dec): 1 = case, spacing, curly quotes, dashes; 2 = also markdown marks. A quote-problem count is only comparable with another of the same version.
 SCORE_OF = {"yes": 100, "partly": 50, "no": 0}
 # D51 (Lior, 20 Dec): THREE passes on everything. Pass 1 shows the items forward, pass 2 reversed, pass 3 in a seeded shuffle (for a list the judge
 # writes itself: the paragraphs read from the middle first). The first two keep their old names, so two-pass records still read.
@@ -202,6 +203,7 @@ class JudgeRecord:
     verdicts: Optional[dict[str, Any]] = None
     schema_problems: list[str] = field(default_factory=list)
     quote_problems: list[str] = field(default_factory=list)
+    quote_normaliser: int = QUOTE_NORMALISER_VERSION   # D83: which normaliser the quote check used (absent in a file written before D83 = 1)
     attempts: int = 0
     latency_s: float = 0.0
     usage: dict[str, Any] = field(default_factory=dict)
@@ -282,8 +284,17 @@ def check_schema(value: Any, schema: dict[str, Any], path: str = "$") -> list[st
 _NORM = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-", " ": " "})
 
 
+_MD_LINK = re.compile(r"!?\[([^\]\n]*)\]\([^)\s]*(?:\s+\"[^\"]*\")?\)")                      # [text](url) -> text
+_MD_LINE_START = re.compile(r"(?m)^[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|(?:[-+*\u2022]|\d{1,3}[.)])[ \t]+)")   # heading, quote, bullet or number at the start of a line
+_MD_MARKS = re.compile(r"\*+|~~|`+|(?<!\w)_+(?=\S)|(?<=\S)_+(?!\w)")                           # emphasis, strike-through, code; a snake_case underscore stays
+
+
 def _norm(text: str) -> str:
-    return re.sub(r"\s+", " ", str(text).translate(_NORM)).strip().casefold()
+    """D83: case, spacing, curly quotes and dashes, and (version 2) the markdown marks of the answer: **bold**, *italic*, `code`, [text](url), headings and list
+    markers. Applied to the answer and to the judge's quote alike, so a quote that leaves the marks out still matches. Marks only: no score reads this."""
+    t = _MD_LINK.sub(r"\1", str(text).translate(_NORM))
+    t = _MD_MARKS.sub("", _MD_LINE_START.sub("", t))
+    return re.sub(r"\s+", " ", t).strip().casefold()
 
 
 def check_quotes(answer_text: str, verdicts: dict[str, Any], *, list_key: str = "items", id_key: str = "id",
