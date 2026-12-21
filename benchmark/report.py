@@ -86,28 +86,41 @@ def check_by_name(check: Optional[dict[str, Any]], name: str) -> Optional[dict[s
 
 # ------------------------------------------------------------------------------------------------------------------------- sections
 RETRIEVAL_CHECK = "oracle: retrieval"            # the name of run_check's retrieval check (run_check.check_retrieval)
+CONDENSING_LABEL = "classic Oracle + keyword condensing (benchmark adapter, not the product)"       # D68 (Lior, 21 Dec): the label of the classic MeatCODE cells
+PRODUCT_RETRIEVAL_FINDING = "the product as it is returns 0 papers on 5 of 5 long questions (cut 0.40, whole-question query)"        # a documented finding of the free probe of 21 Dec, not judged
 
 
 def corpus_evidence_caveat(check: Optional[dict[str, Any]]) -> list[str]:
-    """D66 (Lior, 21 Dec): the classic MeatCODE cells run as the product is (retrieval gate 0.40); when their retrieval found nothing, those answers are the model's own. Said
-    first, per classic cell, from the run check's counts. Nothing is printed when every classic answer had a retrieved source."""
+    """What the report says FIRST about the classic MeatCODE cells' corpus evidence, from the run check's retrieval counts.
+    D68 (Lior, 21 Dec; every classic answer was asked with keyword condensing): the label, the documented finding (said once, not judged) and, per question, any answer that
+    STILL has no retrieved source (the gate stays 0.40). D66 wording (an earlier decision, kept for a run without the condenser): N of M answers had no corpus evidence.
+    Nothing is printed when every classic answer had a source and no condenser ran."""
     found = check_by_name(check, RETRIEVAL_CHECK)
     by = ((found or {}).get("data") or {}).get("by_cell") or {}
-    lines = []
-    failed = []
-    for cell, d in sorted(by.items()):
-        if not isinstance(d, dict):
-            continue
+    cells = [(cell, d) for cell, d in sorted(by.items()) if isinstance(d, dict)]
+    condensed = bool(cells) and all(int(d.get("answers") or 0) > 0 and int(d.get("keyword_condensing") or 0) == int(d.get("answers") or 0) for _, d in cells)
+    lines, per_question, failed = [], [], []
+    for cell, d in cells:
         empty, total, fell = int(d.get("no_sources") or 0), int(d.get("answers") or 0), int(d.get("used_fallback") or 0)
         if empty:
             lines.append("%s: %d of %d answers had no corpus evidence (empty sources, used_fallback true on %d)" % (cell_label(cell), empty, total, fell))
+            by_q = d.get("no_sources_by_question") or {}
+            if by_q:
+                per_question.append("%s: %s" % (cell_label(cell), ", ".join("%s (%d answer%s)" % (q, n, "" if n == 1 else "s") for q, n in sorted(by_q.items()))))
         if d.get("retrieval_failed"):
             failed.append("%s: %d answer(s) reported grounded=false (retrieval raised an error)" % (cell_label(cell), int(d["retrieval_failed"])))
     out = []
-    if lines:
+    if condensed:
+        out.append("**The classic MeatCODE cells are \"%s\".** One cheap model call condenses each question to keywords (once per question, shared by the repetitions and both classic cells); the "
+                   "retrieval, the 0.40 gate and the passages are the product's, and the answering model still gets the ORIGINAL question. Documented finding (a free probe of 21 Dec, "
+                   "not part of the scores and not judged): %s. The keywords are in `run.json` (private)." % (CONDENSING_LABEL, PRODUCT_RETRIEVAL_FINDING))
+        if per_question:
+            out.append("**Still no corpus evidence after keyword condensing:** %s. Those answers are the model's own, with the persona and no corpus evidence; an answerable question "
+                       "listed here is a retrieval miss of the product's gate (0.40), not a model failure. The graph cell is the grounded MeatCODE cell there." % "; ".join(per_question))
+    elif lines:
         out.append("**No corpus evidence in the classic MeatCODE cells.** %s. These cells then measure the persona plus the Oracle's answer model (Sonnet 5.5 at high) without corpus "
-                   "evidence and cannot show what the corpus adds; the graph cell is the grounded MeatCODE cell. (Run 1 asks the classic cells as the product is, retrieval gate "
-                   "0.40, no change to the Oracle: Lior's decision of 21 Dec.)" % "; ".join(lines))
+                   "evidence and cannot show what the corpus adds; the graph cell is the grounded MeatCODE cell. (Run as the product is, retrieval gate "
+                   "0.40, no keyword condensing: Lior's decision of 21 Dec, D66.)" % "; ".join(lines))
     if failed:
         out.append("**Retrieval errors in the classic MeatCODE cells:** %s. Those answers are ungrounded model answers, not Classic Oracle answers." % "; ".join(failed))
     return out
