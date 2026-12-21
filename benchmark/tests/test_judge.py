@@ -190,6 +190,9 @@ class QuoteTests(unittest.TestCase):
         v = self.items(("a", "yes", "HS-SPME found 13 of 71 compounds, see the review."), ("b", "yes", "SAFE recovered more compounds overall, which matters for the aroma fingerprint."),
                        ("c", "yes", "Test the esters first at bench scale."), ("d", "yes", "**HS-SPME** found 13 of 71 compounds"))             # a quote that keeps the marks matches too
         self.assertEqual(check_quotes(text, v), [])
+        across = self.items(("e", "yes", "Test the esters first at bench scale. Then run the SAFE extract."))                                  # a quote that runs over two list lines
+        self.assertEqual(check_quotes("1. Test the esters first at bench scale.\n2. Then run the SAFE extract.", across), [])
+        self.assertEqual(check_quotes("## Plan\n- Test the esters first at bench scale.\n- Then run the SAFE extract.", across), [])
         self.assertEqual(check_quotes(text, self.items(("x", "yes", "HS-SPME found 14 of 71 compounds."))), ["x: the quoted sentence is not in the answer"])   # still strict about words
 
     def test_the_markdown_strip_leaves_words_numbers_and_citation_markers_alone(self):

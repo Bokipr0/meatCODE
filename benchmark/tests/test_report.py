@@ -378,7 +378,7 @@ class QuoteCheckReportTests(unittest.TestCase):                                 
         text = report.judge_section(r, "some/Judge-1")
         self.assertIn("| quote problems | 3 |", text)
         self.assertIn("(normaliser version; 1 = case, spacing, quotes; 2 = also markdown marks) | 2 |", text)
-        self.assertIn("where one quote proves two different items (a mark only, no score changes) | 4 |", text)
+        self.assertIn("| recipe scores (QL-B5, QN-B5) where one quote proves two different items (a mark only, no score changes) | 4 |", text)
         self.assertLess(text.index("quote problems"), text.index("normaliser version"))
         old = report.judge_section(results(), "some/Judge-1")                                    # a results file from before D83 shows neither row
         self.assertNotIn("normaliser version", old)
