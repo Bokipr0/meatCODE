@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 14:05 UTC · Claude (Sonnet 5.5, advisory) · NEW (D68): the keyword-condensing patch of the LOCAL Oracle rig (benchmark only; nothing in server/)
+# Last updated: 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · NEW (D69): the keyword-condensing patch of the LOCAL Oracle rig (benchmark only; nothing in server/)
 """D68 (Lior, 21 Dec 2026): the classic MeatCODE cells search with a short keyword list instead of the whole long question.
 
 This file is loaded ONLY by `tools/oracle_local.py serve`, the benchmark's local Oracle rig, and it patches the checked-out dev server module IN THAT

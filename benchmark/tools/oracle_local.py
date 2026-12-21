@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · answer cap 16000 like the model cells · earlier 2026-12-19 22:34 UTC: NEW: helper of run_oracle_local.command (decision D31: the three MeatCODE Oracle cells run on Lior's Mac); stdlib only, never prints a secret value
+# Last updated: 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · D69: serve installs the keyword patch (tools/rig_condense.py) in the rig's own process · earlier 2026-12-19 23:18 UTC · Claude (Sonnet 5.5, advisory) · answer cap 16000 like the model cells · earlier 2026-12-19 22:34 UTC: NEW: helper of run_oracle_local.command (decision D31: the three MeatCODE Oracle cells run on Lior's Mac); stdlib only, never prints a secret value
 """Helper for run_oracle_local.command. Subcommands:
 
   check-neon   can this network reach the dev database (port 5432)? Exit 0 or 1.

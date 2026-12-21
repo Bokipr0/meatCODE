@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 13:55 UTC · Claude (Sonnet 5.5, advisory) · NEW (D68): keyword condensing in front of the classic MeatCODE cells' retrieval, benchmark-only
+# Last updated: 2026-12-21 13:44 UTC · Claude (Sonnet 5.5, advisory) · NEW (D69, for Lior's D68): keyword condensing in front of the classic MeatCODE cells' retrieval, benchmark-only
 """Keyword condensing for the two classic MeatCODE cells (decision D68, Lior, 21 Dec 2026). Benchmark-only: nothing here is in the product.
 
 Why: the product's classic retrieval was tuned on short labels (about 10 words). Our questions are 23 to 43 words long, the term-coverage gate (cut 0.40)
