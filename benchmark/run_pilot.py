@@ -42,7 +42,7 @@ from . import answer_store, google_adapter, judge as judge_mod, lanes as lanes_m
 from .answer_record import seal, sha256_text
 from .anthropic_adapter import ARM, VENDOR, AnthropicCell, AnthropicSearchAdapter, cost_usd, settings_for
 from .condenser import Condenser
-from .fakes import FakeAnthropicClient, FakeGoogleServer, FakeOpenAIServer, FakeOracleServer, condenser_message, sample_message
+from .fakes import FakeAnthropicClient, FakeCondenserClient, FakeGoogleServer, FakeOpenAIServer, FakeOracleServer, sample_message
 from .google_adapter import GoogleAdapter, GoogleCell
 from .openai_adapter import OpenAIAdapter, OpenAICell
 from .vendor_http import VendorError
@@ -252,7 +252,7 @@ def build_condenser(cells: list[Any], out_dir: Path, live: bool, anthropic_clien
     if not any(isinstance(c, OracleCell) and c.kind in ("classic-full", "classic-partial") for c in cells):
         return None
     if not live:
-        return Condenser(FakeAnthropicClient(factory=condenser_message), out_dir)
+        return Condenser(FakeCondenserClient(), out_dir)
     if anthropic_client is None:
         key = os.environ.get("ANTHROPIC_API_KEY")
         if not key:

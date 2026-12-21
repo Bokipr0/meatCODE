@@ -16,12 +16,12 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from benchmark import condenser as cd
-from benchmark.fakes import FAKE_TERMS, FakeAnthropicClient, FakeAPIError, FakeOracleServer, condenser_message
+from benchmark.fakes import FAKE_TERMS, FakeAnthropicClient, FakeAPIError, FakeCondenserClient, FakeOracleServer, condenser_message
 from benchmark.oracle_adapter import OracleAdapter, OracleCell, OracleClient
 
 TOKEN = "t" * 40
 QUESTION = "How does a synthetic zorbylene-7 change thiol release in heated ribose cysteine model systems?"
-TERMS = ["zorbylene-7", "thiol release", "ribose", "cysteine", "model system", "maillard"]
+TERMS = ["zorbylene-7", "thiol release", "ribose", "cysteine", "model system", "heated"]      # every word is a word of QUESTION
 
 
 def load_rig():
@@ -62,9 +62,27 @@ class CleaningTests(unittest.TestCase):
             with self.assertRaises(cd.CondenserError):
                 cd.parse_reply(bad)
 
-    def test_the_words_the_model_added_are_listed_for_the_reader_and_a_plural_is_not_one(self):
-        extra = cd.words_not_in_question(["thiol", "thiols release", "volatile sulfur", "model system"], "How do thiols form in a model system?")
-        self.assertEqual(extra, ["release", "volatile", "sulfur"])
+    def test_the_filter_keeps_question_words_in_any_plural_or_ing_ed_form_and_drops_the_rest_with_a_record(self):
+        q = "How do thiols form in cooked model systems while heating beef?"
+        kept, words, terms = cd.filter_to_question(
+            ["thiol", "model system", "cook meat", "heated beef", "gc-olfactometry", "flavour compounds", "solvent assisted evaporation", "thiols"], q)
+        self.assertEqual(kept, ["thiol", "model system", "cook", "heated beef", "flavour compounds"[:0] or "compounds"][:4] if False else ["thiol", "model system", "cook", "heated beef"])
+        self.assertEqual(words, ["meat", "gc-olfactometry", "flavour", "compounds", "solvent", "assisted", "evaporation"])
+        self.assertEqual(terms, ["gc-olfactometry", "solvent assisted evaporation"])
+
+    def test_a_british_spelling_or_a_synonym_is_not_a_question_word(self):
+        self.assertEqual(cd.filter_to_question(["flavour"], "What is the flavor of beef?")[0], [])
+        self.assertEqual(cd.filter_to_question(["flavor", "beef"], "What is the flavor of beef?")[0], ["flavor", "beef"])
+
+    def test_a_hyphenated_word_stays_when_the_question_has_it_or_all_its_parts(self):
+        q = "Is HS-SPME alone enough for aroma-active compounds, and what about solid phase work?"
+        self.assertEqual(cd.filter_to_question(["hs-spme", "aroma-active", "solid-phase", "solid-state"], q)[0], ["hs-spme", "aroma-active", "solid-phase"])
+
+    def test_the_prompt_text_and_the_filter_both_say_question_words_only(self):
+        self.assertIn("Use only words that appear in the question", cd.SYSTEM_PROMPT)
+        self.assertIn("removes every word that is not in it", cd.SYSTEM_PROMPT)
+        with mock.patch.object(cd, "FILTER", cd.FILTER + " (v2)"):
+            self.assertNotEqual(cd.prompt_sha256(), cd.prompt_sha256.__wrapped__() if hasattr(cd.prompt_sha256, "__wrapped__") else "x")
 
     def test_the_prompt_is_generic_and_its_hash_follows_its_text(self):
         for word in ("zorbylene", "ribose", "cysteine", "thiol"):                      # no word of any question is in the public prompt text

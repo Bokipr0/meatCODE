@@ -69,6 +69,24 @@ def condenser_message(terms: Optional[Any] = None, *, text: Optional[str] = None
     return message([text_block(body)], model=model, input_tokens=420, output_tokens=60)
 
 
+class FakeCondenserClient:
+    """The keyword condenser's client for a dry run (D69): answers with the first distinct longer words of the question it is shown, so the question-words filter
+    keeps them. `messages.stream(**req)` like the real SDK; the requests are kept for a test."""
+
+    def __init__(self) -> None:
+        self.messages = self
+        self.requests: list[dict[str, Any]] = []
+
+    def stream(self, **req: Any) -> "_Stream":
+        self.requests.append(copy.deepcopy(req))
+        question = str(req["messages"][0]["content"]).split("QUESTION:\n", 1)[-1].lower()
+        words: list[str] = []
+        for w in re.findall(r"[a-z]{4,}", question) + re.findall(r"[a-z]{2,3}", question):
+            if w not in words:
+                words.append(w)
+        return _Stream(condenser_message(words[:6]))
+
+
 class _Msg:
     def __init__(self, d: dict[str, Any]):
         self._d = d

@@ -16,7 +16,7 @@ from benchmark.answer_record import sha256_text
 from unittest import mock
 
 from benchmark.condenser import Condenser
-from benchmark.fakes import FAKE_PASSAGES, FakeAnthropicClient, FakeOracleServer, condenser_message
+from benchmark.fakes import FAKE_PASSAGES, FakeCondenserClient, FakeOracleServer
 from benchmark.oracle_adapter import (OracleAdapter, OracleCell, OracleClient, OracleError, _cited_ids, _safe_run_id,
                                       load_run_env, preflight)
 from benchmark.run_pilot import main as pilot_main, parse_cells
@@ -541,7 +541,7 @@ class RunPilotTests(Case):
             persona.write_text(PERSONA)
             out_dir = Path(d) / "out"
             with mock.patch("benchmark.run_pilot.build_condenser",            # D68: a live run builds the keyword condenser; here a fake one, never the real API
-                            lambda cells, out, live, client=None: Condenser(FakeAnthropicClient(factory=condenser_message), out)):
+                            lambda cells, out, live, client=None: Condenser(FakeCondenserClient(), out)):
                 code, out, err = self.run_pilot(["--live", "--confirm-spend", "--cells", "oracle:classic-full,oracle:graph", "--questions", str(questions),
                                                  "--system-file", str(persona), "--oracle-env", str(env), "--out", str(out_dir), "--no-langfuse",
                                                  "--max-answers", "2"])
