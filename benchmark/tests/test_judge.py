@@ -200,7 +200,8 @@ class QuoteTests(unittest.TestCase):
 
     def test_the_record_names_the_normaliser_that_made_its_quote_problems(self):
         from benchmark.judge import JudgeRecord, QUOTE_NORMALISER_VERSION
-        self.assertEqual(JudgeRecord().to_json()["quote_normaliser"], QUOTE_NORMALISER_VERSION)
+        rec = JudgeRecord(run_id="r", answer_trace_id="t", recipe="QL-B5", pass_no=1, order="forward", config_sha256="c", model_requested="m", started_at="now")
+        self.assertEqual(rec.to_json()["quote_normaliser"], QUOTE_NORMALISER_VERSION)
 
     def test_a_verdict_needs_its_proof_and_a_tiny_quote_is_not_proof(self):
         v = self.items(("a", "yes", ""), ("b", "partly", "  "), ("c", "no", ""), ("d", "yes", "Two"))
