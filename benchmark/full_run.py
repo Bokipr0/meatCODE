@@ -33,7 +33,7 @@ import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from . import judge as judge_mod
 from . import report as report_mod
@@ -189,7 +189,7 @@ class Setup:
         self.use_references = not args.no_references
         self.must_not_path = Path(args.must_not_include) if args.must_not_include else None
         self.judge_model = judge_mod.JudgeConfig().model
-        self.measured = load_measured(getattr(args, "latency_from", "none"))          # D50: the smoke test's real costs, when there is a live one
+        self.measured = load_measured(getattr(args, "latency_from", "none"), [c.cell for c in self.cells])          # D50: the smoke test's real costs, when there is a live one
 
     @property
     def ref_dir(self) -> Path:
@@ -278,18 +278,19 @@ def latest_host_check() -> dict[str, Any]:
     return {**host, "parallel": parallel} if host and parallel else host
 
 
-def load_latencies(spec: str) -> tuple[dict[str, float], str]:
+def load_latencies(spec: str, wanted: Optional[Iterable[str]] = None) -> tuple[dict[str, float], str]:
     """-> ({cell id: seconds}, where they come from). The smoke test asks every cell once, family by family, so each figure is one sample without
     contention."""
     reports, why = smoke_reports(spec)
     if not reports:
         return {}, why
+    want = set(wanted) if wanted is not None else set()
     out: dict[str, float] = {}
     taken: dict[str, int] = {}
     for path, data in reports:                                   # newest first: a cell keeps the figure of the newest smoke run that measured it
         for c in data.get("cells", []):
             cell = str(c.get("cell"))
-            if cell not in out and (c.get("facts") or {}).get("latency_s"):
+            if cell not in out and (wanted is None or cell in want) and (c.get("facts") or {}).get("latency_s"):
                 out[cell] = float((c.get("facts") or {}).get("latency_s") or 0.0)
                 taken[path.parent.name] = taken.get(path.parent.name, 0) + 1
     if not out:
@@ -311,10 +312,11 @@ class Measured:
     truncated_cells: list[str] = field(default_factory=list)    # cells in `cells` whose smoke answer was CUT OFF: their cost, time and queries are lower bounds
 
 
-def load_measured(spec: str) -> Measured:
+def load_measured(spec: str, wanted: Optional[Iterable[str]] = None) -> Measured:
     reports, why = smoke_reports(spec)
     if not reports:
         return Measured(source=why)
+    want = set(wanted) if wanted is not None else set()          # `wanted`: the plan's own cells; a cell nobody asked for is not taken from an older smoke run
     cells: dict[str, float] = {}
     truncated: list[str] = []
     searches: dict[str, int] = {}
@@ -328,6 +330,8 @@ def load_measured(spec: str) -> Measured:
         for c in data.get("cells", []):
             facts = c.get("facts") or {}
             cell = str(c.get("cell"))
+            if wanted is not None and cell not in want:
+                continue
             cost = facts.get("cost_usd")
             if cell not in cells and isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost > 0 and facts.get("status", "ok") in COUNTED_STATUSES:
                 cells[cell] = float(cost)                        # a cut-off answer was paid for in full up to the cut: counted, and said to be a lower bound
@@ -386,7 +390,7 @@ def stage_plan(s: Setup) -> int:
                                               "set by --answers-max-cost" if set_cap is not None else "1.5 x the answers estimate; --answers-max-cost sets another"))
     print("  judge model %s · judge spend cap for the score stage: $%.2f" % (s.judge_model, s.args.max_cost))
     serial, max_parallel = run_pilot.parse_lanes(s.args.lanes)
-    lat, lat_from = load_latencies(s.args.latency_from)
+    lat, lat_from = load_latencies(s.args.latency_from, [c.cell for c in s.cells])
     proj = lanes_mod.project(s.cells, len(s.questions), s.repetitions, max_parallel=max_parallel, latency_by_cell=lat, split_oracle=s.args.split_oracle,
                                question_ids=[str(q["id"]) for q in s.questions])
     print("  answers stage, %s:" % ("one answer after another (--lanes 1)" if serial else "one sequential lane per provider and model, lanes at the same time" +
