@@ -120,15 +120,33 @@ class RecipeResult:
 
 
 # ----------------------------------------------------------------------------------------------------------------- text helpers
-_SENT = re.compile(r"(?<=[.!?])\s+(?=[A-Z\[\(\"'])")
+# A full stop after one of these does not end a sentence ("Smith et al. [3] found", "e.g. Maillard", "HS-SPME vs. SAFE comparisons"). Audit 21 Dec 2026.
+_NOT_AN_END = "".join(r"(?<!\b%s\.)" % a for a in (r"et al", r"e\.g", r"i\.e", r"vs", r"cf", r"Fig", r"ca", r"approx", r"resp"))
+_SENT = re.compile(_NOT_AN_END + r"(?<=[.!?])\s+(?=[A-Z\[\(\"'])")
 _BLOCK_MARK = re.compile(r"^\s*(?:#{1,6}\s+|[-*•]\s+|\d+[.)]\s+)")
+_MD_HEADING = re.compile(r"^\s*#{1,6}\s+")
+_EMPHASISED = re.compile(r"^(\*\*|__|\*|_)\s*(?P<t>(?:(?!\1)[^\n])+?)\s*\1\s*:?$")     # a whole line in bold or italics: **Short answer**, **Short answer:**
+
+
+def is_heading_line(line: str) -> bool:
+    """A line that labels what follows and is not itself a sentence: a markdown heading (# Title), a whole line in bold or italics without a closing
+    full stop (**Short answer**, **Short answer:**), or a short plain label ending in a colon (Short answer:). Audit 21 Dec 2026: Claude Opus writes
+    '**Short answer**' alone in a paragraph, and the ST-B2 gate used to read that heading as the first section (1 sentence, so it always passed)."""
+    if _MD_HEADING.match(line):
+        return True
+    s = line.strip()
+    m = _EMPHASISED.match(s)
+    if m:
+        inner = m.group("t").strip()
+        return len(inner.split()) <= 12 and not re.search(r"[.!?][\"')\]”’]*$", inner)
+    return 0 < len(s.split()) <= 4 and s.endswith(":") and not re.search(r"[.!?]", s)
 
 
 def sentences(text: str) -> list[str]:
     """Sentences of the answer for counting: headings and list markers are stripped; a line is one block."""
     out: list[str] = []
     for line in text.splitlines():
-        if re.match(r"^\s*#{1,6}\s+", line):            # a heading is not a sentence
+        if is_heading_line(line):                       # a heading is not a sentence
             continue
         line = _BLOCK_MARK.sub("", line).strip()
         if line and not set(line) <= set("|-: "):
@@ -137,14 +155,18 @@ def sentences(text: str) -> list[str]:
 
 
 def first_section(answer: str) -> str:
-    """The first paragraph after the reading line (if there is one) that is not just a heading."""
+    """The first paragraph after the reading line (if there is one) that is not just a heading; heading lines at the top of a paragraph are dropped."""
     paras = [p.strip() for p in re.split(r"\n\s*\n", answer.strip()) if p.strip()]
     if paras and re.match(r"^\W*we read this as\b", paras[0], re.I):
         reading_only = len(paras[0].splitlines()) == 1
         paras = paras[1:] if reading_only else [paras[0].split("\n", 1)[1].strip()] + paras[1:]
     for p in paras:
-        if not re.match(r"^#{1,6}\s+[^\n]*$", p):
-            return re.sub(r"^#{1,6}\s+[^\n]*\n", "", p).strip()
+        lines = p.splitlines()
+        while lines and is_heading_line(lines[0]):
+            lines = lines[1:]
+        body = "\n".join(lines).strip()
+        if body:
+            return body
     return ""
 
 
