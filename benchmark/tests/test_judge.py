@@ -184,6 +184,24 @@ class QuoteTests(unittest.TestCase):
         v = self.items(("a", "yes", "Two sulfur compounds ... No odour thresholds"), ("b", "yes", "No odour thresholds ... Two sulfur compounds"))
         self.assertEqual(check_quotes(ANSWER, v), ["b: the quoted sentence is not in the answer"])
 
+    def test_markdown_marks_in_the_answer_do_not_hide_a_quote_that_is_there(self):                    # D83 (i): 35% of the rehearsal's quote problems were marks
+        text = ("## Findings\n- **HS-SPME** found 13 of 71 compounds, [see the review](https://doi.org/10.1/x_y).\n"
+                "- *SAFE* recovered `more` compounds overall, which __matters__ for the aroma fingerprint.\n1. Test the esters first at bench scale.")
+        v = self.items(("a", "yes", "HS-SPME found 13 of 71 compounds, see the review."), ("b", "yes", "SAFE recovered more compounds overall, which matters for the aroma fingerprint."),
+                       ("c", "yes", "Test the esters first at bench scale."), ("d", "yes", "**HS-SPME** found 13 of 71 compounds"))             # a quote that keeps the marks matches too
+        self.assertEqual(check_quotes(text, v), [])
+        self.assertEqual(check_quotes(text, self.items(("x", "yes", "HS-SPME found 14 of 71 compounds."))), ["x: the quoted sentence is not in the answer"])   # still strict about words
+
+    def test_the_markdown_strip_leaves_words_numbers_and_citation_markers_alone(self):
+        from benchmark.judge import _norm, QUOTE_NORMALISER_VERSION
+        self.assertEqual(QUOTE_NORMALISER_VERSION, 2)
+        self.assertEqual(_norm("Use ST_S1 and snake_case_name, 2.5 mg of hexanal [3] and [4, 5]."), "use st_s1 and snake_case_name, 2.5 mg of hexanal [3] and [4, 5].")
+        self.assertEqual(_norm("_italic_ and **bold** and ~~gone~~"), "italic and bold and gone")
+
+    def test_the_record_names_the_normaliser_that_made_its_quote_problems(self):
+        from benchmark.judge import JudgeRecord, QUOTE_NORMALISER_VERSION
+        self.assertEqual(JudgeRecord().to_json()["quote_normaliser"], QUOTE_NORMALISER_VERSION)
+
     def test_a_verdict_needs_its_proof_and_a_tiny_quote_is_not_proof(self):
         v = self.items(("a", "yes", ""), ("b", "partly", "  "), ("c", "no", ""), ("d", "yes", "Two"))
         self.assertEqual(check_quotes(ANSWER, v), ["a: verdict yes without a quoted sentence", "b: verdict partly without a quoted sentence",
