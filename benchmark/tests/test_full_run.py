@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · default-plan tests follow the question file (7 since 21 Dec); references per question · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 plan line wording (105 tests) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 the real calibration cell spec plans as one calibration cell (105 tests) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationGridTests (3 tests) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 ScoresSheetWiringTests (3 tests; 101 in the file) · earlier 2026-12-21 18:17 UTC · Claude (Sonnet 5.5, advisory 2) · D73 FrozenTermsTests (4 tests; 98 in the file) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condenser cost in the plan tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance wiring tests; per-cell merge of smoke runs (7 tests) · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32-worker plan, per-question worst case, auto-report tests, probes clamp (78 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: worst case and 32-worker plan tests (75 tests) · earlier 2026-12-20 21:03 UTC · Claude (Sonnet 5.5, advisory 2) · D55: 3 tests (cut-off cell counted and labelled, failed cell not counted, folder accepted); 71 tests · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: ThreePassPlanTests, JudgeCompareStageTests (68 tests) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: tests of the score hand-over to the sheet (the 4 mutations that survived advisory's harness), the plan's real costs, 16 workers / 43 s · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · tests for --sheet, the plan line, Langfuse on by default (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · live preflight tests patch the connect step (D44) · earlier 2026-12-20 13:45 UTC · Claude (Sonnet 5.5, advisory) · tests for the probes keys-file guard, the no-references plan totals and both reference calls failing · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 11 tests for the references, pool and probes stages, the preflight must-not check and the estimate with references · earlier 2026-12-20 11:35 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/full_run.py (live guard, keys file, plan, preflight, each stage, all, resume, no question text)
+# Last updated: 2026-12-21 23:40 UTC · Claude (Sonnet 5.5, advisory 2) · D94: default plan is 13 cells (39 x questions answers) · earlier 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · default-plan tests follow the question file (7 since 21 Dec); references per question · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 plan line wording (105 tests) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 the real calibration cell spec plans as one calibration cell (105 tests) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationGridTests (3 tests) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 ScoresSheetWiringTests (3 tests; 101 in the file) · earlier 2026-12-21 18:17 UTC · Claude (Sonnet 5.5, advisory 2) · D73 FrozenTermsTests (4 tests; 98 in the file) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condenser cost in the plan tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance wiring tests; per-cell merge of smoke runs (7 tests) · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32-worker plan, per-question worst case, auto-report tests, probes clamp (78 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: worst case and 32-worker plan tests (75 tests) · earlier 2026-12-20 21:03 UTC · Claude (Sonnet 5.5, advisory 2) · D55: 3 tests (cut-off cell counted and labelled, failed cell not counted, folder accepted); 71 tests · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: ThreePassPlanTests, JudgeCompareStageTests (68 tests) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: tests of the score hand-over to the sheet (the 4 mutations that survived advisory's harness), the plan's real costs, 16 workers / 43 s · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · tests for --sheet, the plan line, Langfuse on by default (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · live preflight tests patch the connect step (D44) · earlier 2026-12-20 13:45 UTC · Claude (Sonnet 5.5, advisory) · tests for the probes keys-file guard, the no-references plan totals and both reference calls failing · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 11 tests for the references, pool and probes stages, the preflight must-not check and the estimate with references · earlier 2026-12-20 11:35 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/full_run.py (live guard, keys file, plan, preflight, each stage, all, resume, no question text)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_full_run.py   (from anywhere)"""
 import contextlib
 import io
@@ -197,18 +197,18 @@ class PlanTests(Case):
         self.assertNotIn(MARKER, out + err)
         self.assertFalse(self.out.exists())
 
-    def test_the_default_run_is_12_cells_x_the_default_questions_x_3_repetitions(self):          # D60: Gemini Carbon high is cut from run 1; the question count follows the private file (7 since 21 Dec)
+    def test_the_default_run_is_13_cells_x_the_default_questions_x_3_repetitions(self):          # D60: Gemini Carbon high is cut from run 1; D94: the improved local graph cell is the 13th; the question count follows the private file (7 since 21 Dec)
         rc, out, err = run(["plan", "--manifest", ""])
         self.assertEqual(rc, 0, err)
-        self.assertIn("12 cells x %d questions x 3 repetitions = %d answers" % (DEFAULT_N, 36 * DEFAULT_N), out)
+        self.assertIn("13 cells x %d questions x 3 repetitions = %d answers" % (DEFAULT_N, 39 * DEFAULT_N), out)
         self.assertNotIn("models:google:gemini-4-carbon:high ", out)
         self.assertIn("Gemini Carbon high not run in run 1 (D60)", out)
-        self.assertEqual(len(full_run.Setup(full_run.build_parser().parse_args(["plan"])).cells), 12)
+        self.assertEqual(len(full_run.Setup(full_run.build_parser().parse_args(["plan"])).cells), 13)
 
     def test_the_cut_cell_is_still_defined_and_runnable_with_cells(self):                # D60
         rc, out, err = run(["plan", "--manifest", "", "--latency-from", "none", "--cells", run_check.DEFAULT_CELLS + ",gemini-4-carbon:high"])
         self.assertEqual(rc, 0, err)
-        self.assertIn("13 cells x %d questions x 3 repetitions = %d answers" % (DEFAULT_N, 39 * DEFAULT_N), out)
+        self.assertIn("14 cells x %d questions x 3 repetitions = %d answers" % (DEFAULT_N, 42 * DEFAULT_N), out)
         self.assertIn("models:google:gemini-4-carbon:high ", out)
         self.assertNotIn("not run in run 1", out)                                        # the cell is back: the plan does not say it is missing
 
@@ -329,11 +329,11 @@ class ThreePassPlanTests(Case):
             argv += ["--cells", cells]
         return run(argv)
 
-    def test_the_default_grid_is_answers_x_45_calls_at_the_assumed_43_seconds_and_32_workers(self):      # D57, D60: 12 cells; 180 answers and 8,100 requests with 5 questions, 252 and 11,340 with 7
+    def test_the_default_grid_is_answers_x_45_calls_at_the_assumed_43_seconds_and_32_workers(self):      # D57, D60, D94: 13 cells; 195 answers and 8,775 requests with 5 questions, 273 and 12,285 with 7
         rc, out, err = run(["plan", "--manifest", "", "--latency-from", "none"])
         self.assertEqual(rc, 0, err)
         self.assertIn("THREE passes on everything (forward, reversed, seeded shuffle; D51)", out)
-        answers, calls = 36 * DEFAULT_N, 36 * DEFAULT_N * 45
+        answers, calls = 39 * DEFAULT_N, 39 * DEFAULT_N * 45
         fmt = full_run.lanes_mod.fmt_duration
         self.assertIn("{:,} requests ({} answers x 45 calls)".format(calls, answers), out)
         self.assertIn("32 workers", out)
