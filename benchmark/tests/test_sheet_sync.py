@@ -1764,6 +1764,24 @@ class ScoresSheet(Base):
         for kind in ("parameters", "cells", "scores"):                                        # no separate results sheet: everything stays in the one sheet
             self.assertIs(sheet_sync.route(kind, judge, None), judge, kind)
 
+    def test_after_a_fatal_error_the_rest_of_that_sheets_tabs_are_not_tried_and_the_other_sheet_goes_on(self):      # D86
+        srv = self.server()
+        run = self.run_scored()
+        src = run / "scoring"
+        (src / "judge_setup.json").write_text(json.dumps({"x": 1}), encoding="utf-8")
+        judge, results, calls = object(), object(), []
+
+        def fill(client, tab, header, rows):
+            calls.append((tab, client))
+            if client is judge:
+                raise sheet_sync.SheetError("not_found", "no such sheet")
+        with mock.patch.object(sheet_sync, "fill_tab", fill), mock.patch.object(sheet_sync, "setup_rows", return_value=[["a", "b", "c"]]):
+            out = sheet_sync.sync_judge_tabs(judge, run, src, "r1", results_client=results)
+        self.assertEqual([t for t, c in calls if c is judge], ["r1-judge-setup"])                       # the second Judge sheet tab (by-cell) was not tried
+        self.assertEqual([t for t, c in calls if c is results], ["r1-cells", "r1-parameters"])
+        self.assertEqual((out["judge-setup"], out["by-cell"]), ("not filled (not_found)", "not filled (not_found)"))
+        self.assertTrue(isinstance(out["cells"], int) and isinstance(out["parameters"], int))
+
     def test_a_dead_sheet_stops_only_its_own_tabs(self):      # D86
         srv = self.server()
         res = srv.second_sheet(self.RESULTS)
