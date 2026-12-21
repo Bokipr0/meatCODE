@@ -1,5 +1,5 @@
 #!/bin/bash
-# Last updated: 2026-12-21 14:58 UTC · Claude (Sonnet 5.5, advisory) · NEW (D75, Lior's approval of the small live trial): double-click launcher of the 4-answer classic-cell trial with FROZEN keywords
+# Last updated: 2026-12-21 14:56 UTC · Claude (Sonnet 5.5, advisory) · NEW (D76, Lior's approval of the small live trial relayed by the BM session): double-click launcher of the 4-answer classic-cell trial with FROZEN keywords
 # ============================================================================
 # run_classic_trial.command: the small live trial of the two classic MeatCODE cells with the frozen keywords (D72/D73). It does, in this order:
 #   0. checks (free): the local Oracle is running AND loaded the keyword patch (restart run_oracle_local.command once if not), the keys file, Langfuse;
@@ -65,7 +65,7 @@ want = ["inv-02", "inv-42"]
 missing = [w for w in want if w not in rows]
 if missing:
     sys.exit("missing question(s): %s" % missing)
-open(sys.argv[2], "w", encoding="utf-8").write("".join(json.dumps({"id": w, "text": rows[w]["text"]}, ensure_ascii=False) + "\n" for w in want))
+open(sys.argv[2], "w", encoding="utf-8").write("".join(json.dumps(rows[w], ensure_ascii=False) + "\n" for w in want))
 print("trial questions: %s" % ", ".join(want))
 PYEOF
 "$PY" -B -m benchmark.condenser freeze --from "$FROZEN_FROM" --questions "$OUT/trial_questions.jsonl" --run-dir "$OUT" --label "draft 3" --history "$HISTORY" \
