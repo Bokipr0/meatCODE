@@ -41,7 +41,8 @@ from typing import Any, Optional
 from . import answer_store, google_adapter, judge as judge_mod, lanes as lanes_mod, openai_adapter, sheet_sync
 from .answer_record import seal, sha256_text
 from .anthropic_adapter import ARM, VENDOR, AnthropicCell, AnthropicSearchAdapter, cost_usd, settings_for
-from .fakes import FakeAnthropicClient, FakeGoogleServer, FakeOpenAIServer, FakeOracleServer, sample_message
+from .condenser import Condenser
+from .fakes import FakeAnthropicClient, FakeGoogleServer, FakeOpenAIServer, FakeOracleServer, condenser_message, sample_message
 from .google_adapter import GoogleAdapter, GoogleCell
 from .openai_adapter import OpenAIAdapter, OpenAICell
 from .vendor_http import VendorError
@@ -245,6 +246,22 @@ def build_vendor_clients(cells: list[Any], live: bool, stack: contextlib.ExitSta
     return client, http_clients
 
 
+def build_condenser(cells: list[Any], out_dir: Path, live: bool, anthropic_client: Any = None) -> Optional[Condenser]:
+    """D68: the keyword condenser for the two classic MeatCODE cells (None when the run has neither). One cached call per question, kept in `<run>/condenser/`.
+    Live: the run's Anthropic client when there is one, else a client built from ANTHROPIC_API_KEY (VendorError with the name when it is missing); dry: a loopback fake."""
+    if not any(isinstance(c, OracleCell) and c.kind in ("classic-full", "classic-partial") for c in cells):
+        return None
+    if not live:
+        return Condenser(FakeAnthropicClient(factory=condenser_message), out_dir)
+    if anthropic_client is None:
+        key = os.environ.get("ANTHROPIC_API_KEY")
+        if not key:
+            raise VendorError("ANTHROPIC_API_KEY is not set: the keyword condenser of the classic MeatCODE cells needs it (use the dedicated benchmark key).")
+        import anthropic  # imported only for live runs
+        anthropic_client = anthropic.Anthropic(api_key=key, max_retries=0, timeout=300.0)
+    return Condenser(anthropic_client, out_dir)
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run-id", default=datetime.now(timezone.utc).strftime("bm-pilot-%Y%m%d-%H%M"))
@@ -357,10 +374,15 @@ def main(argv: Optional[list[str]] = None) -> int:
             sys.stderr.write(f"STOPPED: {exc}\n")
             return 2
 
+    try:
+        condenser = build_condenser(cells, out_dir, args.live, client)          # D68: shared by both classic cells, cached per question in the run folder
+    except VendorError as exc:
+        sys.stderr.write(f"STOPPED: {exc}\n")
+        return 2
     adapters: dict[str, Any] = {}
     for c in cells:
         raw = out_dir / "raw"
-        adapters[c.cell] = (OracleAdapter(oracle_client, c, raw) if isinstance(c, OracleCell)
+        adapters[c.cell] = (OracleAdapter(oracle_client, c, raw, condenser=condenser) if isinstance(c, OracleCell)
                             else OpenAIAdapter(http_clients["openai"], c, raw) if isinstance(c, OpenAICell)
                             else GoogleAdapter(http_clients["google"], c, raw) if isinstance(c, GoogleCell)
                             else AnthropicSearchAdapter(client, c, raw))

@@ -216,6 +216,15 @@ def cmd_serve(a):
     import meatcode_server as s                      # the checked-out dev code, not this folder's copy
     if s.APP_ENV != "dev":
         raise Stop("The server did not start as dev (APP_ENV=%s)." % s.APP_ENV)
+    try:                                              # D68: the keyword-condensing patch of the classic cells, in THIS process only (nothing in server/ changes)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("rig_condense", Path(__file__).with_name("rig_condense.py"))
+        rig_condense = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rig_condense)
+        rig_condense.install(s)
+    except (RuntimeError, OSError, ImportError) as e:
+        raise Stop("The keyword patch could not be installed: %s" % e)
+    print("keyword patch for the classic cells installed (this rig only; the dev service and the product are unchanged)", flush=True)
     try:
         s.pg_rows("SELECT 1 AS ok", ())
     except Exception as e:
