@@ -228,6 +228,13 @@ def check_held_back(by_key: dict, manifest: Optional[dict[str, Any]]) -> list[Ch
                   {"by_cell": hits} if hits else None)]
 
 
+def check_cells_cut(plan: list[tuple[str, str, int]]) -> list[Check]:
+    """D60: when the plan IS the 12 cells of run 1, say once that Gemini Carbon high is not part of it (a note, never a hole, never a warning: it is not in the plan, so
+    the grid check never looks for it). A plan of any other cells (a smoke test, a one-cell trial, a run that adds the cut cell back) gets no such line."""
+    notes = run_pilot.not_in_run_1({c for c, _, _ in plan})
+    return [check("cells cut from run 1 (note)", PASS, "note: " + "; ".join(notes) + " (the cell stays defined: add it with --cells)")] if notes else []
+
+
 def check_content(by_key: dict) -> list[Check]:
     leaks = sorted((str(r.get("cell_id")), str(r.get("trace_id"))) for r in by_key.values() if r.get("leak_flags"))
     no_search = [str(r.get("cell_id")) for r in by_key.values() if str(r.get("cell_id")).startswith("models:") and r.get("status") == "ok" and not r.get("search_count_logged")]
@@ -281,7 +288,7 @@ def run_checks(rows: list[dict[str, Any]], plan: list[tuple[str, str, int]], run
     for rec in by_key.values():
         by_cell[str(rec.get("cell_id"))].append(rec)
     cut = frozenset(answer_store.cut_off_for_good(rows))
-    checks = (check_grid(by_key, plan, cut) + check_settings(by_cell) + check_oracle(by_cell, run_dir, manifest) + check_held_back(by_key, manifest) + check_content(by_key))
+    checks = (check_grid(by_key, plan, cut) + check_settings(by_cell) + check_oracle(by_cell, run_dir, manifest) + check_held_back(by_key, manifest) + check_cells_cut(plan) + check_content(by_key))
     levels = {c["level"] for c in checks}
     return {"verdict": FAIL if FAIL in levels else WARN if WARN in levels else PASS, "checks": checks, "readings": readings(by_cell, cut),
             "answers_in_file": len(rows), "superseded_lines": len(rows) - len(by_key)}

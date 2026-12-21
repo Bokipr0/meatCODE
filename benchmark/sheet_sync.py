@@ -443,8 +443,9 @@ def score_rows(score_lines: list[dict[str, Any]], consistency_lines: list[dict[s
 class LaneBoard:
     """The `lanes` tab: what each lane has done so far. Fed by the pusher thread only."""
 
-    def __init__(self, run_id: str, mode: str, lane_plan: dict[str, list[Any]]):
+    def __init__(self, run_id: str, mode: str, lane_plan: dict[str, list[Any]], notes: Optional[list[str]] = None):
         self.run_id, self.mode = run_id, mode
+        self.notes = [str(n) for n in (notes or []) if str(n).strip()]           # D60: run-level wording, e.g. "Gemini Carbon high not run in run 1 (D60)"
         self.lanes: dict[str, dict[str, Any]] = {lane: {"planned": len(tasks), "ok": 0, "failed": 0, "secs": 0.0, "cost": 0.0, "last": "",
                                                          "state": "waiting"} for lane, tasks in lane_plan.items()}
         self.dirty = True
