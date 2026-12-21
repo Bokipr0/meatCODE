@@ -24,6 +24,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from . import calibration as calibration_mod
+
 PARTIAL_NOTE = ("The classic MeatCODE cell on the 172 listed papers cannot see the 61 papers held back; the graph cell can (the graph holds all 233). "
                 "The 61 are about as relevant as the 172 at full-text level, so the two classic cells differ by corpus size, not by topic.")
 NO_SOURCE_TEXT = ("QN-S2a", "QN-S2b", "QN-S5", "QL-B3")      # the recipes that read the cited source's text (D40: the judge gets no source text in any cell)
@@ -38,6 +40,8 @@ def cell_label(cell_id: str) -> str:
         return {"classic-full": "MeatCODE classic, full pool", "classic-partial": "MeatCODE classic, 172 listed papers", "graph": "MeatCODE graph"}.get(kind, "MeatCODE " + kind)
     if parts[0] == "models" and len(parts) >= 4:
         return "%s (%s)" % (parts[2], parts[3])
+    if calibration_mod.is_calibration(cell_id) and len(parts) >= 4:                       # D82: the judge model answering as a calibration cell
+        return calibration_mod.label("%s (%s)" % (parts[2], parts[3]))
     return str(cell_id)
 
 
@@ -148,6 +152,11 @@ def caveats(results: dict[str, Any], check: Optional[dict[str, Any]], judge_mode
     if results.get("mode") == "dry":
         out.append("**THIS IS A DRY RUN.** The answers and the judge were synthetic: none of the numbers below mean anything.")
     out.extend(corpus_evidence_caveat(check, condenser))
+    cal = calibration_ids(results)
+    if cal:
+        out.append("**Calibration cell (not ranked): %s.** The judge model also answered as a calibration cell; its own scores include self-judging, so they say how the judge reads its own "
+                   "answers, not how it would rank among the others. It is outside the ranking, the leader comparisons, the win views and the rank changes, and has its own section below." % (
+                       ", ".join(cell_label(c) for c in cal)))
     out.append("Every quality number is the judge's reading (%s), not a person's: there is no human check and no answer key in this run. The scores say how the "
                "judge reads the answers, and the judge can be wrong in ways that favour some answer styles (see the probes, when they were run)." % (judge_model or "one judge model"))
     out.append("The shared prompt and the weights are drafts until they are frozen (weights version `%s`, hash `%s`)." % (
@@ -184,8 +193,15 @@ def caveats(results: dict[str, Any], check: Optional[dict[str, Any]], judge_mode
     return out
 
 
+def calibration_ids(results: dict[str, Any]) -> list[str]:
+    """D82: the calibration cells of a results file (the summary says; an older file without the list has none)."""
+    s = results.get("summary", {})
+    return [c for c in (s.get("calibration_cells") or []) if c in (s.get("cells") or {})]
+
+
 def ranking(results: dict[str, Any], test: int) -> str:
-    cells = results["summary"]["cells"]
+    cal = set(calibration_ids(results))
+    cells = {c: v for c, v in results["summary"]["cells"].items() if c not in cal}              # D82: a calibration cell is not in the ranking
     ranks = results["summary"].get("ranks", {}).get("test%d" % test, {})
     key = "test%d" % test
     order = sorted(cells, key=lambda c: (ranks.get(c, 10 ** 6), c))
@@ -196,7 +212,49 @@ def ranking(results: dict[str, Any], test: int) -> str:
         same = "" if c == leader else ("not separated" if overlap(t.get("interval_95"), (cells[leader].get(key) or {}).get("interval_95")) else "below")
         rows.append([ranks.get(c, "–"), cell_label(c), fmt(t.get("index")), interval(t.get("interval_95")), cells[c].get("answers"), same])
     note = "'not separated' = the 95% interval overlaps the leader's; 'below' = it does not. Neither is a pass or a fail."
+    if cal:
+        note += " Not ranked here (calibration cell, see below): %s." % ", ".join(cell_label(c) for c in sorted(cal))
     return table(["rank", "cell", "index", "95% interval", "answers", "vs leader"], rows) + "\n\n" + note
+
+
+def gap_rows(gap: dict[str, Any], marks: tuple[str, ...] = ()) -> list[list[Any]]:
+    """Rows of one calibration cell's gap table: the two indexes, then every parameter that has a number on either side. `marks` are parameter ids flagged with a dagger."""
+    rows = [["index, Test 1 (equal weights)", fmt(gap["index"]["test1"]["cell"]), fmt(gap["index"]["test1"]["others_mean"]), fmt(gap["index"]["test1"]["gap"]), gap["index"]["test1"]["others_n"]],
+            ["index, Test 2 (Daniel's weights)", fmt(gap["index"]["test2"]["cell"]), fmt(gap["index"]["test2"]["others_mean"]), fmt(gap["index"]["test2"]["gap"]), gap["index"]["test2"]["others_n"]]]
+    for pid, e in sorted(gap["parameters"].items()):
+        if e["cell"] is None and e["others_mean"] is None:
+            continue
+        rows.append([pid + (" †" if pid in marks else ""), fmt(e["cell"]), fmt(e["others_mean"]), fmt(e["gap"]), e["others_n"]])
+    return rows
+
+
+def calibration_section(results: dict[str, Any], compare: Optional[dict[str, Any]] = None, compare_label: str = "") -> str:
+    """D82: the calibration cell(s), beside the ranking and never in it: the index and interval, and per parameter the gap against the ranked cells of this run (and, when
+    `compare` is another run's results, against that run's ranked cells). Numbers and ids only. '' when the run has no calibration cell."""
+    cal = calibration_ids(results)
+    if not cal:
+        return ""
+    summary = results["summary"]
+    cells = summary["cells"]
+    out = ["_%s. Self-judged scores are not comparable with the ranked cells' scores as a ranking; the gaps below describe the self-judging, not a position._" % (
+        calibration_mod.CALIBRATION_NOTE[0].upper() + calibration_mod.CALIBRATION_NOTE[1:]), ""]
+    in_run = calibration_mod.gaps_in_run(summary)
+    other = calibration_mod.gaps_against(summary, compare["summary"]) if isinstance(compare, dict) and isinstance(compare.get("summary"), dict) else {}
+    head = ["cell", "Test 1 index", "95% interval", "Test 2 index", "95% interval", "answers"]
+    out += [table(head, [[cell_label(c), fmt((cells[c].get("test1") or {}).get("index")), interval((cells[c].get("test1") or {}).get("interval_95")),
+                          fmt((cells[c].get("test2") or {}).get("index")), interval((cells[c].get("test2") or {}).get("interval_95")), cells[c].get("answers")] for c in cal]), ""]
+    for c in cal:
+        if in_run[c]["others_n"]:
+            out += ["### %s against the %d ranked cell(s) of this run" % (cell_label(c), in_run[c]["others_n"]), "",
+                    table(["parameter", "calibration cell", "ranked cells (mean of their means)", "gap", "cells averaged"], gap_rows(in_run[c])), ""]
+        else:
+            out += ["No ranked cell in this run to compare %s with." % cell_label(c), ""]
+        if c in other and other[c]["others_n"]:
+            out += ["### %s against the %d ranked cell(s) of %s" % (cell_label(c), other[c]["others_n"], compare_label or "the other run"), "",
+                    table(["parameter", "calibration cell", "ranked cells (mean of their means)", "gap", "cells averaged"], gap_rows(other[c], calibration_mod.POOL_PARAMETERS)), "",
+                    "† %s read a pool of key points that each run builds from its own answers, so they are not like for like across two runs; the indexes include them. "
+                    "A gap is the calibration cell's mean minus the mean of the ranked cells' means; a missing number is not a zero." % " and ".join(calibration_mod.POOL_PARAMETERS), ""]
+    return "\n".join(out)
 
 
 def rank_changes(results: dict[str, Any]) -> str:
@@ -210,7 +268,7 @@ def effort_table(results: dict[str, Any]) -> str:
     cells = results["summary"]["cells"]
     rows = []
     for c in sorted(cells):
-        if not c.startswith("models:") or not c.endswith(":low"):
+        if not c.startswith("models:") or not c.endswith(":low") or c in calibration_ids(results):
             continue
         hi = c[:-3] + "high"
         if hi in cells:
@@ -222,7 +280,8 @@ def effort_table(results: dict[str, Any]) -> str:
 
 def parameter_matrix(results: dict[str, Any]) -> str:
     cells = results["summary"]["cells"]
-    order = sorted(cells)
+    cal = set(calibration_ids(results))
+    order = sorted(cells, key=lambda c: (c in cal, c))                                          # D82: the calibration cell's column comes last
     params = sorted({p for c in cells.values() for p in c.get("parameters", {})})
     rows = []
     for p in params:
@@ -420,14 +479,17 @@ def not_measured(results: dict[str, Any], check: Optional[dict[str, Any]], probe
 
 
 def build_report(results: dict[str, Any], check: Optional[dict[str, Any]] = None, preflight: Optional[dict[str, Any]] = None, pin: Optional[dict[str, Any]] = None,
-                 judge_model: Optional[str] = None, probes: Any = None, now: Optional[str] = None, run_dir: str = "", run_record: Any = None) -> str:
+                 judge_model: Optional[str] = None, probes: Any = None, now: Optional[str] = None, run_dir: str = "", run_record: Any = None,
+                 compare: Optional[dict[str, Any]] = None, compare_label: str = "") -> str:
     summary = results.get("summary", {})
     stamp = now or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     plan = (check or {}).get("plan") or {}
     out = ["# Benchmark report · run `%s`" % results.get("run_id"), "",
            "_Generated %s · mode **%s** · private: this report holds run results and stays in the run folder._" % (stamp, results.get("mode", "?")), ""]
     seen_q = sorted({q for c in summary.get("cells", {}).values() for q in (c.get("test1") or {}).get("questions", {})})
-    facts = ["- Cells: %d · questions: %s · repetitions: %s" % (len(summary.get("cells", {})), ", ".join(plan.get("questions") or seen_q) or "?", plan.get("repetitions", "?"))]
+    n_cal = len(calibration_ids(results))
+    facts = ["- Cells: %d%s · questions: %s · repetitions: %s" % (len(summary.get("cells", {})) - n_cal, (" ranked + %d calibration (not ranked)" % n_cal) if n_cal else "",
+                                                                   ", ".join(plan.get("questions") or seen_q) or "?", plan.get("repetitions", "?"))]
     if cells_cut_note(check):
         facts[0] += " · " + cells_cut_note(check)                 # D60: said where the cells are listed
     if preflight:
@@ -440,6 +502,9 @@ def build_report(results: dict[str, Any], check: Optional[dict[str, Any]] = None
     out += ["## Run", ""] + facts + ["", "## Read this first", ""] + ["- " + c for c in caveats(results, check, judge_model, run_record.get("condenser") if isinstance(run_record, dict) else None)] + [""]
     out += ["## Test 1: all parameters weigh the same", "", ranking(results, 1), "", "## Test 2: Daniel's weights", "", ranking(results, 2), "",
             "### Rank changes between the two tests", "", rank_changes(results), ""]
+    cal_text = calibration_section(results, compare, compare_label)
+    if cal_text:
+        out += ["## The calibration cell (not ranked)", "", cal_text, ""]
     eff = effort_table(results)
     if eff:
         out += ["### Low against high effort", "", eff, ""]
@@ -455,6 +520,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--run", required=True, help="the run folder (with scoring/results.json)")
     ap.add_argument("--out", help="where to write the report (default <run>/report.md)")
     ap.add_argument("--probes", help="optional probes result JSON (default: <run>/probes/probes.json when it exists)")
+    ap.add_argument("--compare-to", help="D82: another run folder (for example run 1) whose ranked cells the calibration cell is compared with, in addition to the ranked cells of this run")
     args = ap.parse_args(argv)
     run = Path(args.run)
     results = load_json(run / "scoring" / "results.json")
@@ -465,8 +531,15 @@ def main(argv: Optional[list[str]] = None) -> int:
         sys.stderr.write("STOPPED: results.json has no cell index: run score_run with --weights\n")
         return 2
     probes = load_json(Path(args.probes)) if args.probes else load_json(run / "probes" / "probes.json")        # the folder's own probes file when there is one
+    compare = None
+    if args.compare_to:
+        compare = load_json(Path(args.compare_to) / "scoring" / "results.json")
+        if not isinstance(compare, dict) or not isinstance(compare.get("summary"), dict) or not compare["summary"].get("cells"):
+            sys.stderr.write("STOPPED: no scoring/results.json with a cell index in %s (--compare-to)\n" % args.compare_to)
+            return 2
     text = build_report(results, load_json(run / "run_check.json"), load_json(run / "oracle_preflight.json"), load_json(run / "oracle_corpus_pin.json"),
-                        first_judge_model(run / "scoring" / "judge.jsonl"), probes, run_dir=str(run), run_record=load_json(run / "run.json"))
+                        first_judge_model(run / "scoring" / "judge.jsonl"), probes, run_dir=str(run), run_record=load_json(run / "run.json"),
+                        compare=compare, compare_label=("run `%s`" % compare.get("run_id")) if isinstance(compare, dict) else "")
     out = Path(args.out) if args.out else run / "report.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8")
