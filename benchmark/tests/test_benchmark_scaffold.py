@@ -1,9 +1,13 @@
 # Last updated: 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool pinned · earlier 2026-12-19 22:53 UTC · Claude (Sonnet 5.5, advisory) · plan and record tests for repetitions (D33) · earlier 2026-12-19: tests for the benchmark runner scaffold (no network, no cost)
 """Run:  python3 tests/test_benchmark_scaffold.py   (from the repo root or anywhere)"""
+import contextlib
+import hashlib
+import io
 import json
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -11,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from benchmark import fakes
 from benchmark.anthropic_adapter import (AnthropicCell, AnthropicSearchAdapter, build_request, cost_usd,
                                          parse_segments, settings_for)
+from benchmark import answer_record, anthropic_adapter, tracing
 from benchmark.answer_record import doi_from_url, domain_of, trace_id_for, trace_seed
 from benchmark.leak_check import check_record, flags_for, load_deny
 from benchmark.run_pilot import main as pilot_main, parse_cells, plan_run
@@ -299,6 +304,194 @@ class TracingTests(unittest.TestCase):
         except ImportError:
             self.skipTest("langfuse not installed")
         self.assertEqual(trace_id_for("seed-1"), Langfuse.create_trace_id(seed="seed-1"))
+
+
+def sha(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class FakeObservation:
+    def __init__(self, kw, log):
+        self.kw, self.updates = kw, []
+        log.append(self)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def update(self, **kw):
+        self.updates.append(kw)
+
+
+class FakeLangfuse:
+    def __init__(self):
+        self.obs = []
+
+    def start_as_current_observation(self, **kw):
+        return FakeObservation(kw, self.obs)
+
+
+class SealTests(unittest.TestCase):
+    """D59 (BM-folder audit of smoke test 2): the record names what was sent, by hash, and counts what came back."""
+    def record(self, vendor="anthropic", settings=None, n_cit=2, n_src=3):
+        rec = answer_record.AnswerRecord(run_id="r", cell_id="c", arm="models", vendor=vendor, model_requested="m", level="low", question_id="q1", trace_id="t", started_at="x")
+        rec.settings = settings if settings is not None else {"tool_version": "web_search_20250305", "tool": "ignored"}
+        rec.citations = [answer_record.Citation(url="u%d" % i) for i in range(n_cit)]
+        rec.sources = [answer_record.Source(url="s%d" % i) for i in range(n_src)]
+        return rec
+
+    def test_a_new_record_is_schema_3_and_an_old_line_is_still_readable(self):
+        self.assertEqual(answer_record.SCHEMA_VERSION, 3)
+        rec = self.record()
+        self.assertEqual((rec.schema_version, rec.prompt_sha256, rec.question_sha256, rec.tool_version, rec.citation_count, rec.source_count), (3, "", "", "", 0, 0))
+        old = {k: v for k, v in rec.to_json().items() if k not in ("prompt_sha256", "question_sha256", "tool_version", "citation_count", "source_count")}
+        old["schema_version"] = 2
+        from benchmark import sheet_sync
+        row = sheet_sync.answer_row(old)                                                    # a schema 2 line goes through the sheet row builder as before
+        self.assertEqual(len(row), len(sheet_sync.ANSWER_HEADER))
+        self.assertEqual(row[-2], len(old["citations"]))                                    # no citation_count in the line: counted from the list
+
+    def test_seal_hashes_what_was_sent_counts_what_came_back_and_names_the_tool(self):
+        rec = answer_record.seal(self.record(), question_text="Why is a roast brown?", system_text="Shared prompt text. ")
+        self.assertEqual(rec.prompt_sha256, sha("Shared prompt text. "))                    # the exact text: a trailing space is part of it
+        self.assertEqual(rec.question_sha256, sha("Why is a roast brown?"))
+        self.assertEqual((rec.tool_version, rec.citation_count, rec.source_count), ("web_search_20250305", 2, 3))
+        self.assertNotIn("Why is a roast brown", json.dumps(rec.to_json()))                 # hashes, never the text
+        self.assertNotIn("Shared prompt text", json.dumps(rec.to_json()))
+
+    def test_no_prompt_sent_means_an_empty_prompt_hash_and_the_meatcode_persona_is_hashed_stripped(self):
+        self.assertEqual(answer_record.seal(self.record(), question_text="q", system_text=None).prompt_sha256, "")
+        self.assertEqual(answer_record.seal(self.record(), question_text="q", system_text="").prompt_sha256, "")
+        mc = answer_record.seal(self.record(vendor="meatcode"), question_text="q", system_text="  persona\n")
+        self.assertEqual(mc.prompt_sha256, sha("persona"))                                   # what the Oracle adapter sends (and echoes the hash of)
+        self.assertEqual(answer_record.seal(self.record(vendor="google"), question_text="q", system_text="  persona\n").prompt_sha256, sha("  persona\n"))
+
+    def test_the_tool_version_falls_back_to_the_tool_name_and_then_to_empty(self):
+        self.assertEqual(answer_record.seal(self.record(settings={"tool": "web_search (Responses API)"}), question_text="q", system_text=None).tool_version, "web_search (Responses API)")
+        self.assertEqual(answer_record.seal(self.record(settings={}), question_text="q", system_text=None).tool_version, "")
+
+    def test_the_usage_extras_are_read_under_each_vendors_names_and_a_zero_stays_a_zero(self):
+        self.assertEqual(answer_record.usage_extras({"input_tokens": 5, "output_tokens": 6}), {})
+        self.assertEqual(answer_record.usage_extras({"reasoning_tokens": 264, "cached_input_tokens": 0}), {"reasoning": 264, "cache_read_input": 0})
+        self.assertEqual(answer_record.usage_extras({"thought_tokens": 20196, "total_tokens": 27060}), {"reasoning": 20196, "total": 27060})
+        self.assertEqual(answer_record.usage_extras({"cache_creation_input_tokens": 9, "cache_read_input_tokens": 7}), {"cache_creation_input": 9, "cache_read_input": 7})
+        self.assertEqual(answer_record.usage_extras({"reasoning_tokens": True, "thought_tokens": "x"}), {})      # not a count: ignored
+
+    def test_the_run_stamps_every_record_with_what_was_really_sent(self):
+        """Through run_pilot, for all four vendors: the stored hash equals the hash of the system text found in the raw request file of that answer."""
+        with tempfile.TemporaryDirectory() as d:
+            sysf, qf = Path(d) / "sys.txt", Path(d) / "q.jsonl"
+            sysf.write_text("A shared prompt with a trailing line.\n", encoding="utf-8")
+            qf.write_text(json.dumps({"id": "qa", "text": "A question text for the hash.", "class": "answerable"}) + "\n", encoding="utf-8")
+            out = Path(d) / "run"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = pilot_main(["--out", str(out), "--run-id", "t59", "--cells", "sonnet-5-5:low,gpt-6.2-sol:low,gemini-4-carbon:low,oracle:graph", "--questions", str(qf),
+                                 "--system-file", str(sysf), "--max-answers", "4", "--no-langfuse", "--lanes", "1"])
+            self.assertEqual(rc, 0)
+            rows = [json.loads(l) for l in (out / "answers.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual({r["vendor"] for r in rows}, {"anthropic", "openai", "google", "meatcode"})
+            for r in rows:
+                self.assertEqual(r["schema_version"], 3)
+                self.assertEqual(r["question_sha256"], sha("A question text for the hash."))
+                self.assertEqual(r["citation_count"], len(r["citations"]))
+                self.assertEqual(r["source_count"], len(r["sources"]))
+                self.assertTrue(r["tool_version"] or r["vendor"] == "meatcode", r["vendor"])
+                want = sha("A shared prompt with a trailing line.") if r["vendor"] == "meatcode" else sha("A shared prompt with a trailing line.\n")
+                self.assertEqual(r["prompt_sha256"], want, r["vendor"])
+                sent = None
+                for path in r["raw_paths"]:
+                    if path.endswith("request.json"):
+                        req = json.loads(Path(path).read_text(encoding="utf-8"))
+                        sent = req.get("system") or req.get("instructions") or req.get("system_instruction") or (req.get("benchmark") or {}).get("system_extra")
+                if sent is not None:                                                         # the model vendors' request files hold the text itself
+                    self.assertEqual(sha(sent), r["prompt_sha256"], r["vendor"])
+            session = json.loads((out / "run.json").read_text(encoding="utf-8"))["sessions"][-1]
+            self.assertEqual(session["system_prompt_file_sha256"], hashlib.sha256(sysf.read_bytes()).hexdigest())
+            self.assertEqual(session["questions_file_sha256"], hashlib.sha256(qf.read_bytes()).hexdigest())
+            self.assertEqual(session["system_prompt_sha256"], sha("A shared prompt with a trailing line.\n"))
+            self.assertNotIn("A shared prompt", (out / "run.json").read_text(encoding="utf-8"))
+
+
+class TracePayloadTests(unittest.TestCase):
+    """D59: what Langfuse is told about an answer, with a fake client (the text policy stays `hashes`)."""
+    def tracer(self):
+        lf = LangfuseTracer.__new__(LangfuseTracer)
+        lf.text_policy, lf.enabled, lf._lf = "hashes", True, FakeLangfuse()
+        seen = []
+
+        @contextlib.contextmanager
+        def propagate(**kw):
+            seen.append(kw)
+            yield
+        lf._propagate = propagate
+        return lf, seen
+
+    def rec(self, usage, model_returned="claude-x-returned"):
+        rec = answer_record.AnswerRecord(run_id="r1", cell_id="c", arm="models", vendor="anthropic", model_requested="claude-x", level="low", question_id="q1", trace_id="t1",
+                                         started_at="s", model_returned=model_returned, answer_text="The secret answer text.")
+        rec.usage = usage
+        rec.settings = {"tool_version": "web_search_20250305"}
+        rec.citations = [answer_record.Citation(url="u")]
+        return answer_record.seal(rec, question_text="The secret question text.", system_text="The secret prompt text.")
+
+    def run_one(self, usage, **kw):
+        lf, seen = self.tracer()
+        ctx = AnswerContext(run_id="r1", cell="c", arm="models", vendor="anthropic", model="claude-x", level="low", question_id="q1", trace_id="t1",
+                            question_text="The secret question text.", system_text="The secret prompt text.", question_class="trap")
+        with lf.answer(ctx) as h:
+            h.finish(self.rec(usage, **kw))
+        gen = next(o for o in lf._lf.obs if o.kw.get("as_type") == "generation")
+        return gen, seen, lf
+
+    def test_the_generation_carries_reasoning_cached_and_total_tokens_under_their_own_keys_and_the_model_that_answered(self):
+        gen, _, _ = self.run_one({"input_tokens": 100, "output_tokens": 50, "thought_tokens": 20196, "cache_read_input_tokens": 0, "total_tokens": 20346})
+        upd = gen.updates[-1]
+        self.assertEqual(upd["usage_details"], {"input": 100, "output": 50, "reasoning": 20196, "cache_read_input": 0, "total": 20346})
+        self.assertEqual(upd["model"], "claude-x-returned")
+        self.assertEqual(gen.kw["model"], "claude-x")                                       # opened with the requested model, updated with the returned one
+
+    def test_nothing_is_folded_into_output_and_a_vendor_without_extras_adds_none(self):
+        gen, _, _ = self.run_one({"input_tokens": 7, "output_tokens": 8})
+        self.assertEqual(gen.updates[-1]["usage_details"], {"input": 7, "output": 8})
+        self.assertEqual(tracing.usage_details({"input_tokens": 1, "output_tokens": 2, "reasoning_tokens": 99})["output"], 2)
+
+    def test_an_empty_model_returned_does_not_overwrite_the_model(self):
+        gen, _, _ = self.run_one({"input_tokens": 1, "output_tokens": 1}, model_returned="")
+        self.assertNotIn("model", gen.updates[-1])
+
+    def test_metadata_has_hashes_versions_and_counts_and_no_text_anywhere(self):
+        gen, seen, lf = self.run_one({"input_tokens": 1, "output_tokens": 1})
+        meta = gen.updates[-1]["metadata"]
+        self.assertEqual((meta["prompt_sha256"], meta["question_sha256"], meta["tool_version"], meta["citation_count"], meta["source_count"], meta["schema_version"]),
+                         (sha("The secret prompt text."), sha("The secret question text."), "web_search_20250305", 1, 0, 3))
+        trace = seen[0]["metadata"]
+        self.assertEqual((trace["prompt_sha256"], trace["question_sha256"], trace["question_class"]), (sha("The secret prompt text."), sha("The secret question text."), "trap"))
+        everything = json.dumps([o.kw for o in lf._lf.obs] + [o.updates for o in lf._lf.obs] + seen, default=str)
+        for secret in ("secret question", "secret prompt", "secret answer"):
+            self.assertNotIn(secret, everything)                                            # text policy `hashes`: ids, hashes, labels, numbers only
+
+    def test_the_trace_metadata_leaves_the_class_out_when_there_is_none(self):
+        ctx = AnswerContext(run_id="r", cell="c", arm="models", vendor="meatcode", model="m", level="l", question_id="q", trace_id="t", question_text="Q", system_text=" P ")
+        meta = tracing.trace_metadata(ctx)
+        self.assertNotIn("question_class", meta)
+        self.assertEqual(meta["prompt_sha256"], sha("P"))                                   # the Oracle adapter sends the stripped persona
+
+
+class PydanticNoiseTests(unittest.TestCase):
+    def test_only_the_serializer_warning_is_silenced_and_every_other_warning_stays(self):
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.resetwarnings()
+            warnings.simplefilter("always")
+            anthropic_adapter.quiet_pydantic_serializer_warnings()                          # the filter goes in front of the simple one above
+            warnings.warn("Pydantic serializer warnings:\n  PydanticSerializationUnexpectedValue(Expected `X` - serialized value may not be as expected)", UserWarning)
+            warnings.warn("a different UserWarning that matters", UserWarning)
+            warnings.warn("Pydantic is deprecated here", DeprecationWarning)
+        self.assertEqual(sorted(str(w.message)[:20] for w in seen), ["Pydantic is deprecat", "a different UserWarn"])
+
+    def test_the_filter_is_installed_when_the_adapter_is_imported(self):
+        self.assertTrue(any(f[0] == "ignore" and f[1] is not None and "Pydantic serializer warnings" in f[1].pattern for f in warnings.filters))
 
 
 class DryRunTests(unittest.TestCase):
