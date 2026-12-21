@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: the no-recipe word is tested with a patched list; QN-S4 now has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: tests of the parameters and by-cell tabs, tab-count expectations · earlier 2026-12-21 14:02 UTC · Claude (Sonnet 5.5, advisory 2) · D69: dry-pilot question texts have at least three distinct longer words (the condenser filter needs three kept terms) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing column test · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab counts test · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · NEW (D62): the sheet shows what the judge read and decided (43 tests)
+# Last updated: 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory) · D81: the references tab goes to the scores sheet · earlier 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: the no-recipe word is tested with a patched list; QN-S4 now has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: tests of the parameters and by-cell tabs, tab-count expectations · earlier 2026-12-21 14:02 UTC · Claude (Sonnet 5.5, advisory 2) · D69: dry-pilot question texts have at least three distinct longer words (the condenser filter needs three kept terms) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing column test · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab counts test · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · NEW (D62): the sheet shows what the judge read and decided (43 tests)
 """Run:  python3 -m unittest benchmark.tests.test_sheet_judge_view   (from the repo root). Synthetic text only; the fake Google, no network, no spend.
 
 D62 (Lior, 21 Dec): the live sheet shows the judge's side of every answer: the question type, the answer as the judge reads it (with its [n] markers), a
@@ -675,6 +675,21 @@ class JudgeTabs(ts.Base):
             rc = sheet_sync.main(["sync", str(self.d / "nothing"), "--only", "references", "--keys-file", str(keys)])
         self.assertEqual(rc, 1)
         self.assertIn("STOPPED", buf.getvalue())
+
+    def test_the_references_tab_goes_to_the_scores_sheet_when_there_is_one(self):       # D81
+        srv = self.server()
+        run = self.scored_run()
+        self.freeze_references(self.d / "refs")
+        keys = self.d / "keys.env"
+        keys.write_text("%s=%s\n%s=%s\n%s=%s\n%s=%s\n%s=%s\n" % (sheet_sync.ENV_ID, "answers-sheet-id-0123456789abcdef", sheet_sync.ENV_SCORES_ID, srv.sheet_id,
+                                                                    sheet_sync.ENV_KEY_FILE, self.key, sheet_sync.ENV_API_BASE, srv.url, sheet_sync.ENV_TOKEN_URL, srv.token_url))
+        qfile = self.d / "q.jsonl"
+        qfile.write_text(json.dumps({"id": "q1", "text": "T?", "class": "answerable"}) + "\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = sheet_sync.main(["sync", str(run), "--only", "references", "--questions", str(qfile), "--keys-file", str(keys)])
+        self.assertEqual(rc, 0, buf.getvalue())
+        self.assertIn("r1-references", srv.tabs)
 
     def test_the_whole_command_line_sync_keeps_the_answers_tab_sorted(self):
         srv = self.server()
