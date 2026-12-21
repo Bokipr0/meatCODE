@@ -174,7 +174,7 @@ def overview_block(cards: Sequence[Card], label: str, reason: str = "") -> str:
     o = overview(cards)
     tier = evidence_tier(cards, label)
     lines = ["EVIDENCE OVERVIEW (counted by rule from the papers and cards above)",
-             "- Distinct papers: %d (%d primary studies, %d reviews, %d other, %d with study details not recorded)." % (o["papers"], o["primary"], o["reviews"], o["other"], o["not_recorded"]),
+             "- Distinct papers: %d (primary studies: %d, reviews: %d, other: %d, study details not recorded: %d)." % (o["papers"], o["primary"], o["reviews"], o["other"], o["not_recorded"]),
              "- Papers on a real food or product matrix: %d; on a model system only: %d." % (o["real_food"], o["model_system"]),
              "- Agreement across the papers: %s%s" % (label, (" (" + _clean(reason)[:240] + ")") if _clean(reason) else "") + ".",
              "- Evidence tier: %s. %s" % (tier, TIER_TEXT[tier]),

@@ -106,7 +106,7 @@ class TierTests(unittest.TestCase):
     def test_every_tier_has_its_verbs_and_the_overview_block_shows_counts_label_tier_and_verbs(self):
         self.assertEqual(sorted(EC.TIER_TEXT), sorted(EC.TIERS))
         block = EC.overview_block([card(1), card(2)], "complementary", "different matrices")
-        self.assertIn("Distinct papers: 2 (2 primary studies, 0 reviews, 0 other, 0 with study details not recorded).", block)
+        self.assertIn("Distinct papers: 2 (primary studies: 2, reviews: 0, other: 0, study details not recorded: 0).", block)
         self.assertIn("Agreement across the papers: complementary (different matrices).", block)
         self.assertIn("Evidence tier: moderate. " + EC.TIER_TEXT["moderate"], block)
         self.assertTrue(block.startswith("EVIDENCE OVERVIEW"))

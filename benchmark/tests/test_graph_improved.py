@@ -67,7 +67,7 @@ class HelperTests(unittest.TestCase):
         pos = [text.index(s) for s in order]
         self.assertEqual(pos, sorted(pos))
         self.assertTrue(text.endswith("QUESTION\n" + QUESTION))
-        self.assertIn("[874] Paper two\n  Study card: review.", text)
+        self.assertIn("[874] Paper two\n  Study card: review (2020, J2).", text)
         self.assertEqual(text.count("<document>"), 2)
         self.assertIn("never evidence and never a source", text)
         no_own = GI.compose(papers, cards, [], [], "OVERVIEW", "", QUESTION)
