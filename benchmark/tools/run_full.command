@@ -1,9 +1,9 @@
 #!/bin/bash
-# Last updated: 2026-12-21 23:44 UTC · Claude (Sonnet 5.5, advisory 2) · header: 13 cells x 7 questions = 273 answers (D94) · earlier 2026-12-21 18:18 UTC · Claude (Sonnet 5.5, advisory 2) · D73 first step freezes the classic cells' keyword terms from draft 3 before the plan · earlier 2026-12-21 09:36 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher of the REAL run (about 49 USD): shows the plan, power and lid notes, needs a typed word before any spend; contains no secret
+# Last updated: 2026-12-21 23:44 UTC · Claude (Sonnet 5.5, advisory 2) · D94: 13 cells x 7 questions = 273 answers; fetches the graph store's and the sources database's addresses and checks the card table for the improved graph cell · earlier 2026-12-21 18:18 UTC · Claude (Sonnet 5.5, advisory 2) · D73 first step freezes the classic cells' keyword terms from draft 3 before the plan · earlier 2026-12-21 09:36 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher of the REAL run (about 49 USD): shows the plan, power and lid notes, needs a typed word before any spend; contains no secret
 # ============================================================================
 # run_full.command: the real benchmark run (run 1: 13 cells x 7 questions x 3 repetitions = 273 answers, then the judge). It spends real money (the plan below
-# prints the estimate: about 49 USD on the figures of 21 Dec, up to about 70 USD on the earlier ones) and takes a few hours with the judge (the answers alone about
-# 30 minutes). NOTHING is spent until you type the word it asks for.
+# prints the estimate: about 67 to 72 USD on the smoke measurements of 21 Dec) and takes a few hours with the judge (the answers alone about
+# 40 minutes to 2 hours). NOTHING is spent until you type the word it asks for.
 #
 # Before you start:
 #   1. The local Oracle must be running in its own window (benchmark/tools/run_oracle_local.command, left open). The first step of the run is the read-only
@@ -11,6 +11,9 @@
 #   2. Plug in the charger and keep the lid OPEN until this window says finished (a sleep cuts the connections and the answers in flight are lost).
 #   3. Use a network that lets the dev database through on port 5432 (not eduroam).
 #   4. No push-kg and no push to dev or lightrag-sandbox while the run is going (Release Center rule for the benchmark).
+#   5. The improved local graph cell (the 13th cell, D94) reads the curated graph store and the dev corpus READ-ONLY: neonctl must be signed in (this launcher fetches the
+#      graph store's address with it and keeps it in this window only), and the card table must exist (benchmark/private/graph/cards/evidence_cards_v1.json; build it with
+#      tools/run_cards_extract.command, which also does the one-off sample extraction).
 #
 # Keyword terms: the first step freezes the classic cells' keyword terms from draft 3 (free, no model call); the plan then says FROZEN and prices the condenser at 0.
 # Resume: the same launcher on the same day (same run id) only does what is missing or failed. Run id: bm-run1-<UTC date of the first start>, or RUN_ID=... ./run_full.command
@@ -27,6 +30,23 @@ cd "$REPO" || exit 1
 [ -f "$KEYS" ] || { echo "STOPPED: $KEYS is missing."; exit 1; }
 [ -f benchmark/private/run.env ] || { echo "STOPPED: the local Oracle is not running (benchmark/private/run.env is missing). Start benchmark/tools/run_oracle_local.command first and leave it open."; exit 1; }
 "$PY" -c 'import langfuse' 2>/dev/null || { echo "STOPPED: the langfuse package is not installed for $PY. Run:  $PY -m pip install --user langfuse"; exit 1; }
+"$PY" -c 'import psycopg2' 2>/dev/null || { echo "STOPPED: psycopg2 is not installed for $PY (the improved graph cell reads two databases with it)."; exit 1; }
+[ -f benchmark/private/graph/cards/evidence_cards_v1.json ] || { echo "STOPPED: the card table of the improved graph cell is missing (benchmark/private/graph/cards/evidence_cards_v1.json). Run benchmark/tools/run_cards_extract.command first."; exit 1; }
+# The two database addresses of the improved graph cell (D94): fetched here, exported for this window only, never printed or written.
+if [ -z "${BENCHMARK_GRAPH_DATABASE_URL:-}" ]; then
+  command -v neonctl >/dev/null 2>&1 || { echo "STOPPED: neonctl is not installed or not on the path (it fetches the graph store's address)."; exit 1; }
+  BENCHMARK_GRAPH_DATABASE_URL="$(neonctl connection-string br-crimson-fog-alm2s63w --project-id holy-mode-78356834 --database-name lightrag --role-name neondb_owner 2>/dev/null)"
+  case "$BENCHMARK_GRAPH_DATABASE_URL" in postgres*) ;; *) echo "STOPPED: neonctl did not give the graph store's address (sign in: neonctl auth)."; exit 1;; esac
+  export BENCHMARK_GRAPH_DATABASE_URL
+fi
+if [ -z "${BENCHMARK_SOURCES_DATABASE_URL:-}" ]; then
+  BENCHMARK_SOURCES_DATABASE_URL="$("$PY" -I -c 'import sys
+for l in open(sys.argv[1], encoding="utf-8"):
+    if l.startswith("DATABASE_URL="):
+        print(l.split("=", 1)[1].strip().strip(chr(34)).strip(chr(39))); break' "$REPO/.env.dev")"
+  case "$BENCHMARK_SOURCES_DATABASE_URL" in postgres*) ;; *) echo "STOPPED: .env.dev has no DATABASE_URL (the dev corpus)."; exit 1;; esac
+  export BENCHMARK_SOURCES_DATABASE_URL
+fi
 
 RUN_ID="${RUN_ID:-bm-run1-$(date -u +%Y%m%d)}"
 echo "Run id: $RUN_ID   (data/benchmark/runs/$RUN_ID)"
