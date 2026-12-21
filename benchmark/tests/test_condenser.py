@@ -613,6 +613,16 @@ class FreezeTests(unittest.TestCase):
             cd.Condenser(ExplodingClient(), self.run).terms_for("q2", QUESTION)           # q2's file, asked with q1's text
         self.assertIn("another question text", str(ctx2.exception))
 
+    def test_a_frozen_file_whose_query_hash_does_not_match_its_terms_fails_closed(self):
+        self.freeze()
+        path = self.run / "condenser" / "q1.json"
+        d = json.loads(path.read_text())
+        d["query_sha256"] = "00" * 32
+        path.write_text(json.dumps(d))
+        with self.assertRaises(cd.CondenserError) as ctx:
+            cd.Condenser(ExplodingClient(), self.run).terms_for("q1", QUESTION)
+        self.assertIn("query hash", str(ctx.exception))
+
     def test_a_fresh_file_in_a_frozen_folder_and_a_frozen_file_in_a_fresh_folder_are_both_refused(self):
         self.freeze()
         path = self.run / "condenser" / "q1.json"
@@ -636,9 +646,10 @@ class FreezeTests(unittest.TestCase):
             self.freeze()
         self.assertIn("nothing was frozen", str(ctx.exception))
         self.assertEqual(self.files(), [])
-        (self.src / "q2.json").write_text(json.dumps({"terms": ["flavour", "evaporation", "volatile", "solvent"]}))
-        with self.assertRaises(cd.CondenserError):
+        (self.src / "q2.json").write_text(json.dumps({"prompt_sha256": "ab" * 32, "model": "claude-haiku-5-5", "terms": ["flavour", "evaporation", "volatile", "solvent", "zorbylene-7"]}))      # one term survives
+        with self.assertRaises(cd.CondenserError) as ctx2:
             self.freeze()
+        self.assertIn("survive the question-words filter", str(ctx2.exception))
         self.assertEqual(self.files(), [])
 
     def test_freeze_refuses_a_folder_with_fresh_files_and_a_second_freeze_from_other_files_but_repeats_the_same_one(self):
