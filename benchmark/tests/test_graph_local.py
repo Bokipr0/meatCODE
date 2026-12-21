@@ -77,7 +77,8 @@ def resolver():
 
 
 def retriever(store=None, tools=None):
-    store = store or FakeStore(chunks=[chunk("c1", "SAFE found more compounds.", ), chunk("c2", "HS-SPME is quick.", fp="doi-%s.txt" % H2)])
+    store = store or FakeStore(chunks=[chunk("c1", "SAFE found more compounds.", ), chunk("c2", "HS-SPME is quick.", fp="doi-%s.txt" % H2),
+                                chunk("c3", "An unrelated passage.", fp="275.tei.xml")])
     return G.GraphRetriever(store, tools or FakeTools(score=lambda d: 1.0 if "SAFE" in d else 0.1)), store
 
 
@@ -175,15 +176,15 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(rec.retrieval_terms, ["hs-spme", "safe"])
         self.assertEqual(rec.settings["retrieval_terms_n"], 2)                                               # the condenser's counts and hashes, no term
         self.assertNotIn("hs-spme", json.dumps(rec.settings))
-        self.assertEqual([s.cited for s in rec.sources], [True, True])                                       # [195] and [874]; 999 was never retrieved
+        self.assertEqual([s.cited for s in rec.sources], [True, True, False])                                # [195] and [874]; 999 was never retrieved; 275 retrieved, not cited
         self.assertEqual([c.title for c in rec.citations], ["Paper one", "Paper two"])
         self.assertEqual(rec.sources[0].passage_sha256, [sha256_text(t) for t in rec.sources[0].passages])
-        self.assertEqual(rec.settings["source_ids_in_order"], [195, 874])
+        self.assertEqual(rec.settings["source_ids_in_order"], [195, 874, 275])
         self.assertEqual((rec.citation_count, rec.source_count), (0, 0))                                      # `seal` fills these counts in the runner
         self.assertEqual((rec.usage, rec.cost_usd["total"]), ({"input_tokens": 24071, "output_tokens": 3929}, 0.087432))
         self.assertEqual((rec.search_count_logged, rec.zero_search, rec.segments), (0, False, 1))
         rt = rec.settings["retrieval"]
-        self.assertEqual((rt["recipe"], rt["pool_size"], rt["chunks_kept"], rt["papers"], rt["papers_not_in_corpus_table"]), ("terms+reranker", 2, 2, 2, 0))
+        self.assertEqual((rt["recipe"], rt["pool_size"], rt["chunks_kept"], rt["papers"], rt["papers_not_in_corpus_table"]), ("terms+reranker", 3, 3, 3, 0))
         self.assertEqual(rt["embedding_model"], G.EMBED_MODEL)
         self.assertEqual(rt["reranker"], G.RERANK_MODEL)
 
@@ -254,7 +255,7 @@ class AdapterTests(unittest.TestCase):
         ad, _ = self.adapter()
         rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text=PERSONA).to_json()
         views = score_run.source_views(rec)
-        self.assertEqual([v.id for v in views], ["195", "874"])
+        self.assertEqual([v.id for v in views], ["195", "874", "275"])
 
     def test_the_module_holds_no_address_or_key(self):
         text = Path(G.__file__).read_text(encoding="utf-8")
