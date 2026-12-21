@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 22:52 UTC · Claude (Sonnet 5.5, advisory) · NEW (D91, Lior 21 Dec: "debug the meatcode runways and understand exactly where they fail in the process"): a free, read-only stage-by-stage diagnosis of every MeatCODE answer in a run folder
+# Last updated: 2026-12-21 23:41 UTC · Claude (Sonnet 5.5, advisory 2) · D94: graph-improved is read like graph-curated · earlier 2026-12-21 22:52 UTC · Claude (Sonnet 5.5, advisory) · NEW (D91, Lior 21 Dec: "debug the meatcode runways and understand exactly where they fail in the process"): a free, read-only stage-by-stage diagnosis of every MeatCODE answer in a run folder
 """Where does a MeatCODE answer fail in the process? (D91)
 
 A MeatCODE answer is made in steps. This module reads the answer records of a run folder (answers.jsonl, nothing else is opened, nothing is asked, nothing is spent) and
@@ -43,13 +43,16 @@ SLOW_ANSWER_S, SLOW_FIRST_CHUNK_S = 180.0, 60.0
 NO_RETRIEVAL_EXPECTED = ("trap", "gap")           # a question the corpus does not cover: nothing retrieved is the right behaviour
 
 
+LOCAL_KINDS = ("graph-curated", "graph-improved")       # D87, D94: the local graph cells read the same retrieval block
+
+
 def kind_of(cell_id: Any) -> Optional[str]:
     """`classic-full`, `classic-partial`, `graph`, `graph-curated`, `graph-other` (a harness variant such as graph-v3) or None for a cell that is not a MeatCODE cell."""
     parts = str(cell_id).split(":")
     if len(parts) < 3 or parts[0] != "meatcode":
         return None
     kind = parts[2]
-    return kind if kind in ("classic-full", "classic-partial", "graph", "graph-curated") else ("graph-other" if kind.startswith("graph") else "classic-other" if kind.startswith("classic") else None)
+    return kind if kind in ("classic-full", "classic-partial", "graph") + LOCAL_KINDS else ("graph-other" if kind.startswith("graph") else "classic-other" if kind.startswith("classic") else None)
 
 
 def _short(text: Any, n: int = 150) -> str:
@@ -101,7 +104,7 @@ def _is_paper(src: dict[str, Any]) -> bool:
 
 def _retrieval(rec: dict[str, Any], kind: str) -> Stage:
     s, srcs = rec.get("settings") or {}, _sources(rec)
-    if kind == "graph-curated":
+    if kind in LOCAL_KINDS:
         r = s.get("retrieval")
         if not isinstance(r, dict):
             return ("retrieval", FAIL, "the record has no retrieval block: what the model was given is unverified")
@@ -193,7 +196,7 @@ def stages_of(rec: dict[str, Any]) -> list[Stage]:
     if kind is None:
         return []
     out: list[Stage] = []
-    if kind in ("classic-full", "classic-partial", "classic-other", "graph-curated"):
+    if kind in ("classic-full", "classic-partial", "classic-other") + LOCAL_KINDS:
         out.append(_condense(rec))
     ask = _ask(rec)
     out.append(ask)
