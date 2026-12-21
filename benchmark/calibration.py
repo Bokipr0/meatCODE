@@ -4,9 +4,10 @@ The first one is the judge model itself (DeepSeek V4.1 Flash 1214 through DeepIn
 so its scores include self-judging. It is not in the win views, the intervals compared against the leader, the Test 1 / Test 2 tables or the rank changes; the report gives it its own section with
 its index, its self-judged scores and, per parameter, the gap against the ranked cells.
 
-THE ONE PLACE: `CALIBRATION_CELLS` below holds the cell ids (the `cell_id` of an answer record). Everything reads it from here: the grid and plan (`run_pilot`, `full_run`), the scorer
-(`score_run` -> `scoring.summarise(calibration=...)`), the report, and the sheet. An answer record may also say `settings.calibration: true` (the adapter writes it), so a stored run describes
-itself even if this set changes later; `calibration_set` takes both.
+THE ONE PLACE: `answer_record.CALIBRATION_CELLS` (and `CALIBRATION_ARM`, the first part of a calibration cell's id: `calibration:<vendor>:<model>:<level>`) holds which cells are calibration
+cells; the adapter, the grid and plan, the scorer (`score_run` -> `scoring.summarise(calibration=...)`), the report and the sheet all read it from there. This module holds only what is done with
+it: the notes, the set of calibration cells of a run, and the gap table. An answer record also says `settings.calibration: true`, so a stored run describes itself even if the set changes
+later; `calibration_set` takes the arm, the set and the record flag.
 
 No model, no network, no key, no cost.
 """
@@ -14,7 +15,8 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Mapping, Optional
 
-CALIBRATION_CELLS: frozenset[str] = frozenset()          # cell ids; the DeepSeek answerer's id is added here with its adapter (D82)
+from . import answer_record
+
 
 CALIBRATION_NOTE = "the judge also answered as a calibration cell; its own scores include self-judging"
 RUN_NOTE = "run 1 stays 12 cells / 180 answers; the calibration cell is reported separately and is never ranked"
@@ -22,18 +24,32 @@ POOL_PARAMETERS = ("QN-S1", "QN-B5")                     # these two read a pool
 LABEL_SUFFIX = " [calibration]"
 
 
+def _arm() -> str:
+    return str(getattr(answer_record, "CALIBRATION_ARM", "calibration"))
+
+
+def _known() -> frozenset[str]:
+    return frozenset(getattr(answer_record, "CALIBRATION_CELLS", ()))
+
+
 def is_calibration(cell_id: Any) -> bool:
-    return str(cell_id) in CALIBRATION_CELLS
+    """A calibration cell: its id starts with the calibration arm (`calibration:...`) or is listed in `answer_record.CALIBRATION_CELLS`."""
+    c = str(cell_id)
+    return c.split(":", 1)[0] == _arm() or c in _known()
 
 
 def calibration_set(cell_ids: Iterable[Any], records: Iterable[Mapping[str, Any]] = ()) -> frozenset[str]:
-    """The calibration cells among `cell_ids`: the ids in CALIBRATION_CELLS, plus any cell whose answer record says `settings.calibration: true`."""
+    """The calibration cells among `cell_ids`: by arm or by the set in answer_record, plus any cell whose answer record says `settings.calibration: true`."""
     ids = {str(c) for c in cell_ids}
-    out = {c for c in ids if c in CALIBRATION_CELLS}
+    out = {c for c in ids if is_calibration(c)}
     for r in records:
         if (r.get("settings") or {}).get("calibration") is True and str(r.get("cell_id") or r.get("cell") or "") in ids:
             out.add(str(r.get("cell_id") or r.get("cell")))
     return frozenset(out)
+
+
+def label(name: str) -> str:
+    return name + LABEL_SUFFIX
 
 
 def split_cells(cell_ids: Iterable[Any]) -> tuple[list[str], list[str]]:

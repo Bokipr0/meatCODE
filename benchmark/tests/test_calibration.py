@@ -9,7 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from benchmark import calibration
+from benchmark import answer_record, calibration
 from benchmark.scoring import summarise, table_from_dict
 
 DATA = {"version": "test-1", "types": ["AA"], "params": [
@@ -18,7 +18,7 @@ DATA = {"version": "test-1", "types": ["AA"], "params": [
 ]}
 TABLE = table_from_dict(DATA)
 QTYPES = {"q1": ("AA", None), "q2": ("AA", None)}
-CAL = "models:deepinfra:synthetic-judge-model:high"
+CAL = "calibration:deepinfra:synthetic-judge-model:high"
 
 
 def row(cell, q, rep, **scores):
@@ -35,21 +35,28 @@ def rows():
 
 
 class SetTests(unittest.TestCase):
-    def test_the_set_is_the_one_place_and_a_record_flag_adds_to_it(self):
-        with mock.patch.object(calibration, "CALIBRATION_CELLS", frozenset({CAL})):
-            self.assertTrue(calibration.is_calibration(CAL))
-            self.assertFalse(calibration.is_calibration("models:a:x:low"))
-            self.assertEqual(calibration.split_cells(["models:a:x:low", CAL, "models:b:y:low"]), (["models:a:x:low", "models:b:y:low"], [CAL]))
-            self.assertEqual(calibration.calibration_set(["models:a:x:low", CAL]), frozenset({CAL}))
-        self.assertEqual(calibration.calibration_set(["models:a:x:low"]), frozenset())                                   # nothing in the set: nothing is a calibration cell
+    def test_the_arm_marks_a_calibration_cell_and_the_set_in_answer_record_can_add_others(self):
+        self.assertTrue(calibration.is_calibration(CAL))                                                            # the arm alone says it
+        self.assertFalse(calibration.is_calibration("models:a:x:low"))
+        self.assertFalse(calibration.is_calibration("meatcode:x:graph"))
+        self.assertEqual(calibration.split_cells(["models:a:x:low", CAL, "models:b:y:low"]), (["models:a:x:low", "models:b:y:low"], [CAL]))
+        with mock.patch.object(answer_record, "CALIBRATION_CELLS", ("models:listed:elsewhere:high",), create=True):     # a cell listed in the one place counts too
+            self.assertTrue(calibration.is_calibration("models:listed:elsewhere:high"))
+            self.assertEqual(calibration.calibration_set(["models:a:x:low", "models:listed:elsewhere:high", CAL]), frozenset({"models:listed:elsewhere:high", CAL}))
+        with mock.patch.object(answer_record, "CALIBRATION_ARM", "other-arm", create=True):
+            self.assertFalse(calibration.is_calibration(CAL))                                                      # the arm is read from answer_record, not copied here
+
+    def test_a_record_flag_adds_a_cell_and_a_stored_run_describes_itself(self):
         recs = [{"cell_id": "models:z:flagged:high", "settings": {"calibration": True}}, {"cell_id": "models:a:x:low", "settings": {"calibration": False}},
                 {"cell_id": "models:other:not-in-this-run:high", "settings": {"calibration": True}}]
-        self.assertEqual(calibration.calibration_set(["models:z:flagged:high", "models:a:x:low"], recs), frozenset({"models:z:flagged:high"}))   # a stored run describes itself
+        self.assertEqual(calibration.calibration_set(["models:z:flagged:high", "models:a:x:low"], recs), frozenset({"models:z:flagged:high"}))
+        self.assertEqual(calibration.calibration_set(["models:a:x:low"]), frozenset())
 
-    def test_the_two_notes_say_what_the_decision_says(self):
+    def test_the_notes_say_what_the_decision_says_and_the_label_marks_the_cell(self):
         self.assertIn("self-judging", calibration.CALIBRATION_NOTE)
         self.assertIn("12 cells / 180 answers", calibration.RUN_NOTE)
         self.assertIn("never ranked", calibration.RUN_NOTE)
+        self.assertEqual(calibration.label("x (high)"), "x (high) [calibration]")
 
 
 class SummariseTests(unittest.TestCase):

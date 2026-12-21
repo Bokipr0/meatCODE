@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 from urllib.parse import urlsplit
 
-from . import answer_store, cite_view, judge as judge_mod, model_note, recipes, references as refs_mod, scoring
+from . import answer_store, calibration as calibration_mod, cite_view, judge as judge_mod, model_note, recipes, references as refs_mod, scoring
 from .answer_store import latest_rows, read_jsonl      # the one reader of the answers (D44)
 from .fakes import FakeDeepInfraServer, schema_reply
 
@@ -414,7 +414,7 @@ def print_summary(result: dict[str, Any], stats: dict[str, Any], skipped: dict[s
     print("\n%-40s %7s %-26s %-26s %5s %5s %8s" % ("cell", "answers", "Test 1 (equal weights)", "Test 2 (Daniel's weights)", "rank1", "rank2", "missing"))
     fmt = lambda t: ("%.1f [%.1f, %.1f]" % (t["index"], *t["interval_95"]) if t.get("interval_95") else "%.1f" % t["index"]) if t.get("index") is not None else "-"   # noqa: E731
     for cell, c in result["cells"].items():
-        print("%-40s %7d %-26s %-26s %5s %5s %8d" % (cell, c["answers"], fmt(c["test1"]), fmt(c["test2"]), result["ranks"]["test1"].get(cell, "-"),
+        print("%-40s %7d %-26s %-26s %5s %5s %8d" % (cell + (calibration_mod.LABEL_SUFFIX if c.get("calibration") else ""), c["answers"], fmt(c["test1"]), fmt(c["test2"]), result["ranks"]["test1"].get(cell, "-"),
                                                       result["ranks"]["test2"].get(cell, "-"), c["answers_with_missing_scores"]))
     if result["rank_changes_test1_to_test2"]:
         print("rank changes Test 1 -> Test 2: %s" % json.dumps(result["rank_changes_test1_to_test2"]))
@@ -588,7 +588,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if table is not None and rows:
         try:
             result = scoring.summarise(rows, table, types, rules=rules, references=references, run_id=run_id, bootstrap=args.bootstrap,
-                                       passfail_params=PASSFAIL_PARAMS)
+                                       passfail_params=PASSFAIL_PARAMS, calibration=calibration_mod.calibration_set({r["cell"] for r in rows}, answers))     # D82
         except scoring.ScoringError as exc:
             sys.stderr.write("STOPPED before the summary: %s\n" % exc)
             return 2
