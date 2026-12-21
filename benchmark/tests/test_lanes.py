@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: ReAskOfCutOffAnswers, PilotCutOffReAsk (47 tests) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: Gemini Carbon on two lanes (7 lanes, 8 with --split-oracle) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44): tests of the answer lanes
+# Last updated: 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: per-question Carbon high lane tests (50 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: ReAskOfCutOffAnswers, PilotCutOffReAsk (47 tests) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: Gemini Carbon on two lanes (7 lanes, 8 with --split-oracle) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44): tests of the answer lanes
 """Run:  /usr/local/bin/python3 benchmark/tests/test_lanes.py   (from anywhere)"""
 import contextlib
 import io
