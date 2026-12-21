@@ -846,9 +846,11 @@ class MeasuredCostTests(Case):
     def test_judge_figures_come_from_the_newest_run_that_has_them_and_that_run_is_named_when_it_supplies_no_cell(self):
         newer = {"mode": "live", "cells": [{"cell": "models:anthropic:claude-sonnet-5-5:low", "facts": {"cost_usd": 0.07, "status": "ok"}},
                                            {"cell": "models:google:gemini-4-carbon:low", "facts": {"cost_usd": 0.5, "status": "ok"}}]}
-        with self.auto_runs([("bm-old-judge-figures", self.MODELS_RUN, 600), ("bm-new-cells", newer, 10)]):
+        older_still = {"mode": "live", "cells": [{"cell": "c9", "facts": {"cost_usd": 0.01, "status": "ok"}}], "stages": {"recipes": {"data": {"judge_host": {"latency_s_mean": 50.0}}}},
+                       "projection": {"judge": {"judge_usd_one_answer": 0.09, "judge_calls_one_answer": 40}}}
+        with self.auto_runs([("bm-older-still", older_still, 900), ("bm-old-judge-figures", self.MODELS_RUN, 600), ("bm-new-cells", newer, 10)]):
             m = full_run.load_measured("auto")
-        self.assertEqual((m.judge_usd_per_answer, m.judge_calls), (0.05, 33))
+        self.assertEqual((m.judge_usd_per_answer, m.judge_calls, m.judge_call_s), (0.05, 33, 27.0))        # the newest run that has them, not the oldest
         self.assertIn("bm-new-cells", m.source)
         self.assertIn("judge figures from bm-old-judge-figures", m.source)
         self.assertNotIn("each cell from the newest", m.source)                              # one run supplied every cell: no merge to explain
