@@ -556,7 +556,7 @@ class JudgeTabs(ts.Base):
         self.assertEqual(sorted(done), ["by-cell", "cells", "judge-setup", "parameters"])
         self.assertNotIn("r1-references", srv.tabs)
 
-    def test_the_parameters_tab_has_one_row_per_answer_and_one_column_per_parameter_in_the_workbook_order(self):       # D72 (Lior, 21 Dec)
+    def test_the_parameters_tab_has_one_row_per_answer_and_one_column_per_parameter_in_the_workbook_order(self):       # D74 (Lior, 21 Dec)
         lines = [ts.score_line(1, cell="models:anthropic:claude-sonnet-5-5:low", qid="q1"), ts.score_line(2, cell="meatcode:meatcode:classic-full:high", qid="q1", rep=2)]
         groups = [ts.group_line(cell="models:anthropic:claude-sonnet-5-5:low", qid="q1", score=50.0)]
         head, rows = sheet_sync.parameter_rows(lines, groups)

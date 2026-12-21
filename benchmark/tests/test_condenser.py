@@ -396,7 +396,7 @@ class AdapterTests(CondenserCase):
         for term in TERMS:
             self.assertNotIn(term, json.dumps(s))
 
-    def test_a_frozen_run_sends_the_frozen_terms_marks_the_record_and_never_touches_the_model(self):               # D69b
+    def test_a_frozen_run_sends_the_frozen_terms_marks_the_record_and_never_touches_the_model(self):               # D73
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
         src = tmp / "draft"

@@ -252,7 +252,7 @@ def build_condenser(cells: list[Any], out_dir: Path, live: bool, anthropic_clien
     if not any(isinstance(c, OracleCell) and c.kind in ("classic-full", "classic-partial") for c in cells):
         return None
     try:
-        frozen = frozen_manifest(out_dir) is not None             # D69b: keywords frozen into this run folder: no model call, no key
+        frozen = frozen_manifest(out_dir) is not None             # D73: keywords frozen into this run folder: no model call, no key
     except CondenserError as exc:                                  # an unreadable manifest, or one made with another filter version: stop, never fall back to a model call
         raise VendorError(str(exc)) from None
     if frozen:

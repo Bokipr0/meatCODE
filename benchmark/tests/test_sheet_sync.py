@@ -1005,7 +1005,7 @@ class ScoresTab(Base):
         srv = self.server()
         run = self.run_with_scores()
         done = sheet_sync.sync_scores(self.client(srv), run)
-        self.assertEqual((done["rows"], done["tab"], sorted(done["judge_tabs"])), (11, "r1-scores", ["by-cell", "cells", "parameters"]))        # D62: the cells tab comes with the scores; D72: and the two parameter tabs
+        self.assertEqual((done["rows"], done["tab"], sorted(done["judge_tabs"])), (11, "r1-scores", ["by-cell", "cells", "parameters"]))        # D62: the cells tab comes with the scores; D74: and the two parameter tabs
         tab = srv.tabs["r1-scores"]
         self.assertEqual(tab[0], sheet_sync.SCORE_HEADER)
         self.assertEqual(len(tab) - 1, 11)                                  # 5 parameters x 2 answers + the one ST-S6 row
@@ -1301,7 +1301,7 @@ class WithFullRun(Base):
         self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-lanes"])            # nothing about scores while the answers come in
         rc, out = self.fr("score", srv, "--sheet", "on")
         self.assertEqual(rc, 0, out)
-        self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-by-cell", "r1-cells", "r1-judge-setup", "r1-lanes", "r1-parameters", "r1-scores"])      # D62: the judge's tabs come with the scores; D72: and the parameter tabs
+        self.assertEqual(sorted(srv.tabs), ["r1-answers", "r1-by-cell", "r1-cells", "r1-judge-setup", "r1-lanes", "r1-parameters", "r1-scores"])      # D62: the judge's tabs come with the scores; D74: and the parameter tabs
         tab = srv.tabs["r1-scores"]
         self.assertEqual(tab[0], sheet_sync.SCORE_HEADER)
         scored = {json.loads(l)["trace_id"] for l in (self.out / "scoring" / "scores.jsonl").read_text().splitlines() if l.strip()}

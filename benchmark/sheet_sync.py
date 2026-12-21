@@ -1380,7 +1380,7 @@ def cell_rows(answers: list[dict[str, Any]], score_lines: list[dict[str, Any]], 
     return [[_cell(v) for v in row] for row in rows]
 
 
-# ----------------------------------------------------------------------------------------------------------- the parameters tabs (D72)
+# ----------------------------------------------------------------------------------------------------------- the parameters tabs (D74)
 # Lior, 21 Dec: "make sure all the parameter scores for the smoke test will appear in a new google sheet, also in the real test". The scores tab has one row
 # per answer AND parameter (with the judge's note and the three passes); these two tabs show the same numbers side by side: one row per answer with one column
 # per parameter, and one row per cell with the mean of each parameter. Only ids, numbers and the words N/A / not scorable / judge failed / no recipe are shown.
@@ -1551,7 +1551,7 @@ def sync_judge_tabs(client: SheetClient, run_dir: Path, src: Path, run_id: str, 
     cells = cell_rows(answers, score_lines, _read_json(src / "results.json"))
     if cells:
         jobs.append(("cells", CELLS_HEADER, cells))
-    if any(r.get("trace_id") for r in score_lines):                                       # D72: every parameter score side by side, per answer and per cell
+    if any(r.get("trace_id") for r in score_lines):                                       # D74: every parameter score side by side, per answer and per cell
         consistency = answer_store.read_jsonl(src / "consistency.jsonl")
         for kind, (head, rows) in (("parameters", parameter_rows(score_lines, consistency)), ("by-cell", by_cell_rows(score_lines, consistency))):
             if rows:

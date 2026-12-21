@@ -18,7 +18,7 @@ Every word of every term must occur in the question (BM session, 21 Dec: words i
 added synonyms, spelling variants and abbreviation expansions shrink every paper's coverage): the prompt says so and a code filter enforces it after the call. The
 dropped words and terms are kept in the cache file and in run.json, so the filter is auditable; the model's own list is kept beside the kept one.
 
-Frozen terms (D69b, Lior's choice (b) of 21 Dec): the keywords of an EARLIER prompt draft can be frozen into a run folder with `freeze`: the draft's own list is kept
+Frozen terms (D73, Lior's choice (b) of 21 Dec): the keywords of an EARLIER prompt draft can be frozen into a run folder with `freeze`: the draft's own list is kept
 as `terms_raw`, the current question-words filter is applied to it, the file says where it came from (a label, the sha256 of the source file, the prompt hash of the
 draft that made it) and does NOT claim the current prompt hash. A run folder with a frozen manifest never calls the model: a missing file is an error, and a frozen
 file made with another filter version, for another question text, or edited by hand fails closed.
@@ -51,7 +51,7 @@ KEPT_MIN = 3                        # fewest terms left after the filter that co
 FILTER = "every word of every term must occur in the question (up to plural and -ing/-ed forms); other words are dropped and recorded (v1)"
 MAX_TERM_CHARS = 60
 CACHE_SUBDIR = "condenser"
-FROZEN_MANIFEST = "_frozen.json"      # D69b: written by `freeze`; its presence makes the run folder frozen (no model call, ever)
+FROZEN_MANIFEST = "_frozen.json"      # D73: written by `freeze`; its presence makes the run folder frozen (no model call, ever)
 FROZEN_SCHEMA = 1
 
 SYSTEM_PROMPT = (
@@ -198,7 +198,7 @@ class Condensed:
     from_cache: bool
     dropped_words: tuple[str, ...] = ()
     usage: dict = field(default_factory=dict)
-    frozen_from: str = ""                 # D69b: the label of the earlier draft these terms were frozen from ("" for terms made in this run)
+    frozen_from: str = ""                 # D73: the label of the earlier draft these terms were frozen from ("" for terms made in this run)
 
     def record_fields(self) -> dict[str, Any]:
         """What may travel in an answer record or a trace: hashes, counts, the model and the shared cost. No term."""
@@ -426,7 +426,7 @@ class Condenser:
         out = {"condenser": "keyword condensing before the classic retrieval (benchmark adapter, not the product)", "model": self.model, "effort": EFFORT,
                "thinking": "disabled", "sampling": "not set (rejected on these models); repeatability = one call per question, cached",
                "prompt_sha256": prompt_sha256(), "filter": FILTER, "questions": per, "cost_usd": round(total, 8), "frozen": False}
-        if self.manifest is not None:                      # D69b: frozen terms: where they came from, never the current prompt hash, counts only for the selection history
+        if self.manifest is not None:                      # D73: frozen terms: where they came from, never the current prompt hash, counts only for the selection history
             m = self.manifest
             out.update({"frozen": True, "frozen_from": m.get("frozen_from"), "model": m.get("source_model"), "prompt_sha256": None,
                         "prompt_sha256_not_claimed": "the terms were made by an earlier prompt draft; the filter and the run code are the current ones",
@@ -436,7 +436,7 @@ class Condenser:
         return out
 
 
-# ------------------------------------------------------------------------------------------------------------------ freeze (D69b)
+# ------------------------------------------------------------------------------------------------------------------ freeze (D73)
 HISTORY_KEYS = {"gate", "steps"}
 SELECTION_NOTE = ("terms frozen from an earlier prompt draft, selected by retrieval counts and titles before the run, no answer read; "
                   "the question-words filter and the run code are the current ones")
