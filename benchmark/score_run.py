@@ -29,6 +29,7 @@ import contextlib
 import hashlib
 import json
 import math
+import re
 import sys
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -117,6 +118,11 @@ def file_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def judge_slug(model: str) -> str:
+    """D86: a short folder / run-id label for a judge model, e.g. 'deepseek-ai/DeepSeek-V4-Pro-0813' -> 'deepseek-v4-pro-0813'."""
+    return re.sub(r"[^a-z0-9.]+", "-", model.split("/")[-1].lower()).strip("-")
+
+
 def judge_setup(cfg: judge_mod.JudgeConfig, *, run_id: str, workers: int, table: Optional[scoring.WeightTable], questions_path: Path,
                 questions: dict[str, dict[str, Any]], persona: str, persona_path: Optional[Path], banned: tuple[str, ...], rules: list[str],
                 references: list[str], ref_hashes: dict[str, Any], references_dir: Optional[Path], must_not_path: Optional[Path], source_texts: bool,
@@ -131,6 +137,7 @@ def judge_setup(cfg: judge_mod.JudgeConfig, *, run_id: str, workers: int, table:
         "run_id": run_id, "written_at": answer_store.now_iso(),
         "judge": {**cfg.settings(), "host": urlsplit(cfg.base_url).hostname or "", "config_sha256": cfg.sha256(), "reask": cfg.reask,
                   "max_attempts": cfg.max_attempts, "timeout_s": cfg.timeout_s},
+        "judge_is_pinned": cfg.model == judge_mod.DEFAULT_MODEL, "pinned_judge": judge_mod.DEFAULT_MODEL,     # D86: a different judge is a comparison run, not a benchmark score run
         "passes": {"count": len(judge_mod.ORDERS), "orders": list(judge_mod.ORDERS)},
         "quote_normaliser": judge_mod.QUOTE_NORMALISER_VERSION,                       # D83: a quote-problem count is comparable only within one version
         "workers": workers,
@@ -462,6 +469,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--limit", type=int, help="score at most this many answers (a trial)")
     ap.add_argument("--workers", type=int, default=4, help="answers judged at once, 1 to %d (D57: %d is the run's setting; above %d the pool drops to %d at the first HTTP 429)" % (
         MAX_WORKERS, MAX_WORKERS, FALLBACK_WORKERS, FALLBACK_WORKERS))
+    ap.add_argument("--judge-model", help="D86: score with another judge model (owner/Name, e.g. the Pro checkpoint) for a judge COMPARISON. Default: the pinned judge (D35). A live run with another "
+                    "judge needs an explicit --max-cost; its output goes to <run>/scoring-<model> and its run id gets a -judge-<model> suffix, so it never mixes with the pinned judge's scores")
     ap.add_argument("--max-cost", type=float, default=None, help="USD; stop taking new answers when the judge spend reaches it (live default %s)" % DEFAULT_MAX_COST)
     ap.add_argument("--bootstrap", type=int, default=scoring.BOOTSTRAP_DEFAULT)
     ap.add_argument("--live", action="store_true", help="call DeepInfra for real (costs money)")
@@ -476,7 +485,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
     src = Path(args.answers)
     answers_path = answer_store.answers_path(src)
-    out_dir = Path(args.out) if args.out else answers_path.parent / "scoring"
+    judge_model = (args.judge_model or judge_mod.DEFAULT_MODEL).strip()
+    pinned = judge_model == judge_mod.DEFAULT_MODEL
+    try:
+        judge_mod.JudgeConfig(model=judge_model).validate()
+    except judge_mod.JudgeError as exc:
+        sys.stderr.write("STOPPED: --judge-model: %s\n" % exc)
+        return 2
+    if args.live and not pinned and args.max_cost is None:
+        sys.stderr.write("STOPPED: a live run with a judge other than the pinned one needs an explicit --max-cost.\n")
+        return 2
+    out_dir = Path(args.out) if args.out else answers_path.parent / ("scoring" if pinned else "scoring-" + judge_slug(judge_model))
     try:
         questions = {str(r["id"]): r for r in read_jsonl(Path(args.questions))}
         types = load_types(questions, Path(args.types_file) if args.types_file else None)
@@ -487,6 +506,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         if not answers:
             raise ValueError("no answers found in %s" % answers_path)
         run_id = args.run_id or str(answers[0].get("run_id") or "run")
+        if not pinned and not args.run_id:
+            run_id += "-judge-" + judge_slug(judge_model)                                 # D86: the tab and folder labels say which judge scored
         rules = [s for s in args.rules.split(",") if s.strip()]
         references = [] if args.references.strip().lower() == "none" else [s.strip() for s in args.references.split(",") if s.strip()]
         ref_loaded: dict[str, refs_mod.Loaded] = {}
@@ -531,8 +552,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         "LIVE" if args.live else "DRY RUN (fake judge)", run_id, len(todo), len(todo_all) - len([r for r in todo_all if r["trace_id"] not in done]),
         len(group_todo), sum(skipped.values()), args.workers, "$%.2f" % max_cost if max_cost is not None else "none", out_dir))
 
+    if not pinned:
+        print("JUDGE COMPARISON: scoring with %s, not the pinned judge %s (D35). Scores go to %s and are not a benchmark result.%s" % (
+            judge_model, judge_mod.DEFAULT_MODEL, out_dir, "" if judge_model in judge_mod.PRICES else " No price entry for this model: the cost shown is only what the host reports."))
     with contextlib.ExitStack() as stack:
-        cfg = judge_mod.JudgeConfig().validate()
+        cfg = judge_mod.JudgeConfig(model=judge_model).validate()
         try:                                                                         # D62: the judge's setup, for the sheet and the record (hashes and names only)
             (out_dir / SETUP_FILE).write_text(json.dumps(judge_setup(
                 cfg, run_id=run_id, workers=args.workers, table=table, questions_path=Path(args.questions), questions=questions, persona=persona,
@@ -599,7 +623,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         print_summary(result, stats, skipped, dry=not args.live)
     else:
         print("scored %d answer(s)%s; no index computed (give --weights)" % (stats["answers_scored"], "" if table is None else " (no scored answers)"))
-    (out_dir / "results.json").write_text(json.dumps({"run_id": run_id, "mode": "live" if args.live else "dry", "summary": result, "stats": stats,
+    (out_dir / "results.json").write_text(json.dumps({"run_id": run_id, "mode": "live" if args.live else "dry",
+                                                      "judge": {"model": judge_model, "pinned": pinned, "pinned_judge": judge_mod.DEFAULT_MODEL},       # D86
+                                                      "summary": result, "stats": stats,
                                                       "skipped_by_status": skipped, "stopped_by_cap": stopped, "judge_spend_usd_this_call": spent,
                                                       "rules": rules, "references": references, "reference_hashes": ref_hashes}, indent=1, default=str), encoding="utf-8")
     return 1 if stopped else 0
