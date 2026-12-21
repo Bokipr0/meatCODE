@@ -88,6 +88,29 @@ class ClassicTests(Case):
         self.assertFalse(note_for(False, False))                                    # no fallback flag: no claim about why the list is empty
         self.assertFalse(note_for(None, False))
 
+    def test_the_graph_answer_joins_its_short_answer_and_its_detail_as_the_page_shows_them(self):       # Lior, 21 Dec: answer plus answer_detail
+        rec = self.ask(self.adapter(self.serve(mode="graph_detail"), "graph"))
+        self.assertEqual((rec.status, rec.errors), ("ok", []))
+        self.assertEqual(rec.answer_text, "Synthetic graph answer about thiols.\n\nWorking from: thiols come from cysteine and ribose (synthetic detail).")
+        note = [n for n in rec.notes if "answer_detail" in n]
+        self.assertEqual(len(note), 1, rec.notes)
+        self.assertIn("(36 chars)", note[0])                                           # the short part, counted before the join
+        plain = self.ask(self.adapter(self.serve(), "graph"))                          # no detail in the reply: the answer is the short part alone, and no note
+        self.assertEqual(plain.answer_text, "Synthetic graph answer about thiols.")
+        self.assertFalse(any("answer_detail" in n for n in plain.notes))
+
+    def test_a_graph_reply_with_only_a_detail_or_with_list_parts_is_read_whole(self):
+        ad = self.adapter(self.serve(), "graph")
+        from benchmark.answer_record import AnswerRecord
+        def read(result):
+            rec = self.ask(ad)
+            rec.notes = []
+            ad._read_graph(rec, json.dumps(result), PERSONA)
+            return rec.answer_text
+        self.assertEqual(read({"answer": "", "answer_detail": "Only detail."}), "Only detail.")
+        self.assertEqual(read({"answer": ["a", "b"], "answer_detail": ["c", "d"]}), "a\nb\n\nc\nd")
+        self.assertEqual(read({"answer": "Short.", "answer_detail": "   "}), "Short.")
+
     def test_what_is_sent_is_narrow_and_blank(self):
         server = self.serve()
         ad = self.adapter(server)

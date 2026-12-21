@@ -307,12 +307,17 @@ class OracleAdapter:
         except ValueError:
             rec.errors.append("The graph reply was not JSON.")
             return
-        answer = result.get("answer")
-        if isinstance(answer, list):
-            answer = "\n".join(str(x) for x in answer)
-        elif isinstance(answer, dict):
-            answer = "\n\n".join(str(v) for v in answer.values())
-        rec.answer_text = str(answer or "").strip()
+        def text_of(value: Any) -> str:
+            if isinstance(value, list):
+                value = "\n".join(str(x) for x in value)
+            elif isinstance(value, dict):
+                value = "\n\n".join(str(v) for v in value.values())
+            return str(value or "").strip()
+        short, detail = text_of(result.get("answer")), text_of(result.get("answer_detail"))
+        rec.answer_text = (short + "\n\n" + detail).strip() if detail else short       # Lior, 21 Dec: the judge reads what the Graph Oracle page shows, the short answer AND its detail
+        if detail:
+            rec.notes.append("The graph reply has a short answer (%d chars) and an answer_detail (%d chars); the answer text joins them with a blank line, as the Graph Oracle page shows them "
+                             "(Lior's decision of 21 Dec; before that only the short answer was read)." % (len(short), len(detail)))
         if result.get("ask") and not rec.answer_text:
             rec.errors.append("The graph asked a question instead of answering.")
         rec.segments = 1

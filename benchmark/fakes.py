@@ -174,7 +174,7 @@ class FakeOracleServer:
     `mode` picks one behaviour: ok | no_report | error_event | truncated | wrong_model | persona_mismatch | no_list (the partial cell
     answers 503: no list is loaded) | cap | graph_ask | reset | slow | wrong_effort | wrong_cap | wrong_pool (a classic cell reports another
     pool) | corpus_wrong (the partial cell reports 233 papers, none excluded) | corpus_drift (the manifest hash changes from the second
-    answer on) | corpus_missing (no `corpus` in the report) | no_sources (a classic reply whose retrieval found nothing: `sources` is [] and the report says used_fallback, as the trial of 21 Dec showed). `requests` records every request; `max_in_flight` the largest number at once.
+    answer on) | corpus_missing (no `corpus` in the report) | no_sources (a classic reply whose retrieval found nothing: `sources` is [] and the report says used_fallback, as the trial of 21 Dec showed) | graph_detail (the graph reply also has `answer_detail`, as the real server's funnel does). `requests` records every request; `max_in_flight` the largest number at once.
     `effort` and `max_tokens` are what the fake server reports it ran with (a real server reports its own switches)."""
 
     def __init__(self, token: str = "t" * 40, mode: str = "ok", model: str = "claude-sonnet-5-5", graph_ready: bool = True,
@@ -278,6 +278,9 @@ class FakeOracleServer:
                         return self._json(200, {"ask": {"question": "Which aspect?", "options": []}, "answer": None, "benchmark": report})
                     out = {"answer": "Synthetic graph answer about thiols.", "source": "knowledge_graph_only",
                            "evidence": [{"id": "n1", "title": "Synthetic paper A", "doi": "10.1234/synthetic.a"}, {"id": "n2", "name": "An entity"}]}
+                    if outer.mode == "graph_detail":
+                        out["answer_detail"] = "Working from: thiols come from cysteine and ribose (synthetic detail)."
+                        out["shortened"] = False
                     if outer.mode != "no_report":
                         out["benchmark"] = report
                     return self._json(200, out)
