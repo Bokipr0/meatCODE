@@ -1,5 +1,5 @@
 #!/bin/bash
-# Last updated: 2026-12-20 16:49 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50/D52, Lior: price OpenAI first, credits added): double-click launcher that asks ONE question of GPT-6.2 Sol low and high; contains no secret
+# Last updated: 2026-12-21 08:20 UTC · Claude (Sonnet 5.5, advisory) · D57: sheet off, caffeinate, lid warning · earlier 2026-12-20 16:49 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50/D52, Lior: price OpenAI first, credits added): double-click launcher that asks ONE question of GPT-6.2 Sol low and high; contains no secret
 # ============================================================================
 # run_openai_price.command: the two OpenAI cells were never priced (the account had no credits in the smoke test). ONE question, two answers
 # (GPT-6.2 Sol low and high), the same question and the same shared prompt as the smoke test. The plan assumes about 0.12 and 0.18 USD an answer;
@@ -22,7 +22,7 @@ cd "$REPO" || exit 1
 [ -f "$PROMPT" ] || { echo "STOPPED: the shared prompt file is missing."; exit 1; }
 RUN="bm-openai-$(date -u +%Y%m%d-%H%M)"
 OUT="$REPO/data/benchmark/runs/$RUN"
-echo "This is a LIVE test: 2 OpenAI answers (GPT-6.2 Sol low and high), about 1 USD at the most, about 3 minutes. Nothing goes to Langfuse or the sheet."
+echo "This is a LIVE test: 2 OpenAI answers (GPT-6.2 Sol low and high), about 1 USD at the most, about 3 minutes. Nothing goes to Langfuse or the sheet (the sheet is switched off here). Keep the lid OPEN and the Mac on power until it says Done: a closed lid puts the Mac to sleep and cuts the connection (the first high-cell check lost its Opus answer that way)."
 read -r -p "Press Enter to start, or Ctrl+C to stop. " _
 set -a; source "$KEYS"; set +a
 mkdir -p "$OUT" || exit 1
@@ -33,7 +33,7 @@ rows = [json.loads(l) for l in open(src, encoding="utf-8") if l.strip()]
 row = next(r for r in rows if str(r.get("id")) == "inv-02")
 open(dst, "w", encoding="utf-8").write(json.dumps(row, ensure_ascii=False) + "\n")
 PYEOF
-"$PY" -m benchmark.run_pilot --live --confirm-spend --no-langfuse --run-id "$RUN" --out "$OUT" \
+caffeinate -i "$PY" -m benchmark.run_pilot --live --confirm-spend --no-langfuse --sheet off --run-id "$RUN" --out "$OUT" \
   --cells gpt-6.2-sol:low,gpt-6.2-sol:high \
   --questions "$OUT/question.jsonl" --system-file "$PROMPT" --max-answers 2 --max-cost 2 2>&1 | grep -v "ydantic\|__pydantic_serializer"
 rc=${PIPESTATUS[0]}

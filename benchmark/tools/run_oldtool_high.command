@@ -1,5 +1,5 @@
 #!/bin/bash
-# Last updated: 2026-12-20 22:42 UTC · Claude (Sonnet 5.5, advisory) · D56: the older tool is now the default; baseline lines say newer · earlier 2026-12-20 20:35 UTC · earlier 2026-12-20 20:15 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50/D54, Lior: compare both Anthropic search tools at the high cells in smoke test 2): double-click launcher; contains no secret
+# Last updated: 2026-12-21 08:20 UTC · Claude (Sonnet 5.5, advisory) · D57: sheet off, caffeinate, lid warning, CELLS variable · earlier 2026-12-20 22:42 UTC · Claude (Sonnet 5.5, advisory) · D56: the older tool is now the default; baseline lines say newer · earlier 2026-12-20 20:35 UTC · earlier 2026-12-20 20:15 UTC · Claude (Sonnet 5.5, advisory) · NEW (D50/D54, Lior: compare both Anthropic search tools at the high cells in smoke test 2): double-click launcher; contains no secret
 # ============================================================================
 # run_oldtool_high.command: Sonnet 5.5 high and Opus 5.5 high with the OLDER Anthropic search tool (web_search_20250305), the same question and the
 # same shared prompt as the smoke test, in a run folder of their own (so the lanes and the answer store of smoke test 2 are untouched). Run it before the full run (smoke test 2 is done).
@@ -21,9 +21,10 @@ cd "$REPO" || exit 1
 [ -f "$KEYS" ] || { echo "STOPPED: $KEYS is missing."; exit 1; }
 [ -f "$QUESTIONS" ] || { echo "STOPPED: the questions file is missing."; exit 1; }
 [ -f "$PROMPT" ] || { echo "STOPPED: the shared prompt file is missing."; exit 1; }
+CELLS="${CELLS:-sonnet-5-5:high,opus-5-5:high}"   # run_oldtool_opus_high.command sets only the Opus cell
 RUN="bm-oldtool-$(date -u +%Y%m%d-%H%M)"
 OUT="$REPO/data/benchmark/runs/$RUN"
-echo "This is a LIVE test: Sonnet 5.5 high and Opus 5.5 high on the older search tool, about 1.50 USD, about 4 minutes. Nothing goes to Langfuse or the sheet."
+echo "This is a LIVE test: Sonnet 5.5 high and Opus 5.5 high on the older search tool, about 1.50 USD, about 4 minutes. Nothing goes to Langfuse or the sheet (the sheet is switched off here). Keep the lid OPEN and the Mac on power until it says Done: a closed lid puts the Mac to sleep and cuts the connection (the first high-cell check lost its Opus answer that way)."
 read -r -p "Press Enter to start, or Ctrl+C to stop. " _
 set -a; source "$KEYS"; set +a
 mkdir -p "$OUT" || exit 1
@@ -34,8 +35,8 @@ rows = [json.loads(l) for l in open(src, encoding="utf-8") if l.strip()]
 row = next(r for r in rows if str(r.get("id")) == "inv-02")
 open(dst, "w", encoding="utf-8").write(json.dumps(row, ensure_ascii=False) + "\n")
 PYEOF
-"$PY" -m benchmark.run_pilot --live --confirm-spend --no-langfuse --run-id "$RUN" --out "$OUT" \
-  --cells sonnet-5-5:high,opus-5-5:high --tool-version web_search_20250305 \
+caffeinate -i "$PY" -m benchmark.run_pilot --live --confirm-spend --no-langfuse --sheet off --run-id "$RUN" --out "$OUT" \
+  --cells "$CELLS" --tool-version web_search_20250305 \
   --questions "$OUT/question.jsonl" --system-file "$PROMPT" --max-answers 2 --max-cost 4 2>&1 | grep -v "ydantic\|__pydantic_serializer"
 rc=${PIPESTATUS[0]}
 echo
@@ -62,6 +63,12 @@ for r in new:
 if not new:
     print("no answers were written")
 import glob, os
+for f in sorted(glob.glob(os.path.join(sys.argv[2], "bm-oldtool-*", "answers.jsonl"))):
+    if os.path.abspath(f) == os.path.abspath(sys.argv[1]):
+        continue
+    for r in rows(f):
+        if r.get("status") == "ok":
+            show("earlier", r)
 for f in sorted(glob.glob(os.path.join(sys.argv[2], "bm-smoke-*", "answers.jsonl"))):
     if "dry" in os.path.basename(os.path.dirname(f)):
         continue
