@@ -59,6 +59,7 @@ DEFAULT_JUDGE_WORKERS = 32                # D57 (Lior): 32 answers at once, drop
 FALLBACK_WORKERS = score_run.FALLBACK_WORKERS      # the level the pool drops to at the first HTTP 429 (score_run.pool_run)
 PROBE_MAX_WORKERS = 16                    # probes.py keeps its own maximum of 16: the planted-defect probes are small, and a 429 there is not worth a second pool
 JUDGE_REFERENCE_CALLS_EXTRA = 11          # per answer, when the reference recipes run too (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), three passes: 45 calls in total (D51: 195 x 45 = 8,775 for 13 cells; D60: 180 x 45 = 8,100 for run 1's 12 cells)
+CONDENSER_ASSUMED_USD_PER_QUESTION = 0.01   # D68: the keyword condenser is ONE cheap call per question (cached, shared by the repetitions and both classic cells); the real price is about 0.0001 USD a call, so this is a ceiling (BM: about 0.05 USD in all)
 GOOGLE_DAILY_QUOTA = 1500                 # Grounding with Google Search: the default limit per project and day, per Google's pricing page (advisory, 20 Dec, D52); the console shows the real one
 GOOGLE_FREE_MONTHLY = 5000                # free search requests a month, shared by Gemini 3 and newer; then 14 USD per 1,000 (the same page; scope per project or billing account not stated)
 
@@ -146,12 +147,13 @@ def estimates(cells: list[Any], n_questions: int, repetitions: int, judge_model:
         per_call = m.judge_usd_per_answer / m.judge_calls                      # the real mean price of one judge call, reasoning tokens included
     per_answer = judge_calls_per_answer(references) * per_call
     refs = per_call * REFERENCES_ASSUMED_CALLS if references else 0.0
+    condenser = CONDENSER_ASSUMED_USD_PER_QUESTION * n_questions if any(isinstance(c, OracleCell) and ":classic-" in c.cell for c in cells) else 0.0       # D68: once per question, not per answer
     quota = google_quota(cells, n_questions, repetitions, m)
     return {"answers": answers, "judge_calls": answers * judge_calls_per_answer(references), "google": quota, "by_cell_usd": {k: round(v, 2) for k, v in per_cell.items()}, "answers_usd": round(sum(per_cell.values()), 2),
             "measured_cells": [c.cell for c in cells if c.cell in m.cells], "truncated_cells": [c.cell for c in cells if c.cell in m.truncated_cells], "assumed_cells": [c.cell for c in cells if c.cell not in m.cells],
             "cost_source": m.source, "judge_cost_source": "measured" if (m.judge_usd_per_answer and m.judge_calls) else "assumed",
             "judge_usd_per_answer_assumed": round(per_answer, 4), "judge_usd": round(per_answer * answers, 2), "references_usd": round(refs, 2),
-            "total_usd": round(sum(per_cell.values()) + per_answer * answers + refs, 2)}
+            "condenser_usd": round(condenser, 2), "total_usd": round(sum(per_cell.values()) + per_answer * answers + refs + condenser, 2)}
 
 
 def google_quota(cells: list[Any], n_questions: int, repetitions: int, m: "Measured") -> dict[str, Any]:
@@ -380,6 +382,9 @@ def stage_plan(s: Setup) -> int:
         est["answers_usd"], est["judge_usd"], judge_how,
         (" · building the references (key-point pool, persona flags, question lists) about $%.2f" % est["references_usd"]) if s.use_references
         else " · no references (--no-references: the keyless core only)", est["total_usd"]))
+    if est["condenser_usd"]:
+        print("  keyword condensing for the two classic MeatCODE cells (D68): one call per question, %d question%s, about $%.2f in all (a ceiling: the real price is about $0.0001 a call; counted once, "
+              "not per answer; it is inside the total above)" % (len(s.questions), "" if len(s.questions) == 1 else "s", est["condenser_usd"]))
     print("  cost source: %s · %d of %d cells at a real cost, %d on assumed sizes%s" % (
         est["cost_source"], len(est["measured_cells"]), len(s.cells), len(est["assumed_cells"]),
         (" (%s)" % ", ".join(c.split(":", 2)[-1] for c in est["assumed_cells"])) if est["assumed_cells"] else ""))
