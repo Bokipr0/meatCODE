@@ -1,5 +1,5 @@
 #!/bin/bash
-# Last updated: 2026-12-20 16:42 UTC · Claude (Sonnet 5.5, advisory) · D50: seven lanes (comment only) · earlier double-click launcher of the live smoke test: Langfuse on, all lanes at once, works with or without the Oracle; contains no secret
+# Last updated: 2026-12-21 09:09 UTC · Claude (Sonnet 5.5, advisory 2) · keeps the Mac awake (caffeinate), says lid open and on power, warns on battery until Enter (advisory's note, D58 clamshell sleep) · earlier 2026-12-20 16:42 UTC · Claude (Sonnet 5.5, advisory) · D50: seven lanes (comment only) · earlier double-click launcher of the live smoke test: Langfuse on, all lanes at once, works with or without the Oracle; contains no secret
 # ============================================================================
 # run_smoke.command: the live smoke test, ONE question on EVERY adapter at the same time (the seven lanes of the full run), then the judge,
 # then the scoring recipes on one real answer. About 15 minutes and about 2 USD. Langfuse tracing is ON (the traces appear in your Langfuse
@@ -28,9 +28,18 @@ else
   ONLY="--only anthropic,openai,google,judge"
 fi
 echo "This is the LIVE smoke test: about 2 USD and about 15 minutes. Langfuse is on."
+echo "Keep the lid OPEN and the Mac on POWER until this window says finished: a sleep cuts the connections and the answers in flight are lost (it cost the Opus high answer once)."
+# The battery check: on battery the warning waits for your Enter (plug in first, or press Enter again to go on anyway). Free, reads only the power state.
+while command -v pmset >/dev/null 2>&1 && pmset -g batt | head -1 | grep -q "Battery Power"; do
+  echo "WARNING: this Mac is running on BATTERY."
+  read -r -p "Plug in the charger and press Enter (Enter with the charger still out goes on anyway; Ctrl+C = stop). " _
+  pmset -g batt | head -1 | grep -q "Battery Power" && { echo "Still on battery: going on because you pressed Enter."; break; }
+done
 read -r -p "Press Enter to start, or Ctrl+C to stop. " _
 set -a; source "$KEYS"; set +a
-"$PY" -m benchmark.smoke --live --confirm-spend --langfuse --mode together $ONLY \
+CAFFEINATE=""
+command -v caffeinate >/dev/null 2>&1 && CAFFEINATE="caffeinate -is"      # -i: no idle sleep, -s: no system sleep while on power; both end with the test
+$CAFFEINATE "$PY" -m benchmark.smoke --live --confirm-spend --langfuse --mode together $ONLY \
   --questions benchmark/private/questions/oracle_run1_questions_DRAFT.jsonl --question-id inv-02 \
   --system-file benchmark/private/prompts/shared_prompt_DRAFT.txt --score
 rc=$?
