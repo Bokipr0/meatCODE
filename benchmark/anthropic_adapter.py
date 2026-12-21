@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import time
+import warnings
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -70,6 +71,16 @@ class AnthropicCell:
             raise ValueError("max_uses must be at least 1")
         if self.allowed_callers is not None and self.tool_version == "web_search_20250305":
             raise ValueError("allowed_callers belongs to the dynamic-filtering tool (web_search_20260318); the older tool has no code-execution caller")
+
+
+def quiet_pydantic_serializer_warnings() -> None:
+    """D59: the SDK's response blocks make pydantic print one 'Pydantic serializer warnings: PydanticSerializationUnexpectedValue ...' for every block type it
+    does not know when we `model_dump` a message (the raw JSON we keep is complete either way). That noise filled the logs and could hide a real warning, so exactly
+    that message is ignored, once, for the whole process (a global filter is thread-safe; `catch_warnings` is not). Every other warning stays."""
+    warnings.filterwarnings("ignore", message=r"(?s)Pydantic serializer warnings", category=UserWarning)
+
+
+quiet_pydantic_serializer_warnings()
 
 
 def build_request(cell: AnthropicCell, question_text: str, system_text: Optional[str] = None) -> dict[str, Any]:

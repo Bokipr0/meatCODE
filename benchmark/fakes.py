@@ -787,6 +787,12 @@ class FakeGoogleSheetsServer:
         rest = path[len(prefix):]
         if method == "GET" and rest == "":
             return 200, {"sheets": [{"properties": {"sheetId": i + 1, "title": t}} for i, t in enumerate(self.tabs)]}, {}
+        if method == "GET" and rest.startswith("/values/"):                     # D59: the first row of a tab (the header check of ensure_tab)
+            tab, _ = self._range(rest[len("/values/"):])
+            if tab not in self.tabs:
+                return 400, {"error": {"message": "Unable to parse range: %s" % tab}}, {}
+            first = self.tabs[tab][0] if self.tabs[tab] else []
+            return 200, {"majorDimension": "ROWS", **({"values": [first]} if first else {})}, {}
         if rest == ":batchUpdate":
             replies: list[Any] = []
             for req in body.get("requests", []):

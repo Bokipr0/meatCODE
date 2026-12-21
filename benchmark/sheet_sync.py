@@ -51,7 +51,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import quote, urlencode, urlsplit
 
-from . import answer_store, model_note
+from . import answer_record, answer_store, model_note
 from .redact import redact
 from .vendor_http import LOOPBACK, VendorError, VendorHTTP, error_text
 
@@ -370,7 +370,7 @@ def answer_row(rec: dict[str, Any], *, lane: str = "", question: str = "", at: s
            int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0), "; ".join(flags), rec.get("trace_id", "")]
     extras = answer_record.usage_extras(usage)         # D59: what the vendor reported besides input and output; blank where it reported nothing
     row += [extras.get("reasoning", ""), extras.get("cache_read_input", ""), rec.get("tool_version") or "",
-            rec.get("citation_count", len(rec.get("citations") or [])) if rec.get("schema_version", 2) >= 3 else len(rec.get("citations") or []),
+            rec["citation_count"] if "citation_count" in rec else len(rec.get("citations") or []),
             (rec.get("prompt_sha256") or "")[:12]]
     return [_cell(v) for v in row]
 
