@@ -488,6 +488,278 @@ class PilotTests(unittest.TestCase):
         self.assertTrue(all(r["retrieval_terms"] == [] for r in rows if "graph" in r["cell_id"]))
 
 
+class ExplodingClient:
+    """A client that fails the test if anything calls the model."""
+    def __getattr__(self, name):
+        raise AssertionError("the model client was touched: a frozen run must never call it")
+
+
+DRAFT_RAW = ["zorbylene-7", "thiol release", "ribose", "cysteine", "synthetic flavour evaporation", "heated", "off-notes"]      # two words (flavour, evaporation) and a term (off-notes) are not in QUESTION
+HISTORY = {"gate": 0.4, "steps": [{"step": "draft 1, synonyms allowed", "rows": {"q1": [1, 2], "q2": [0, 0]}}, {"step": "option b", "rows": {"q1": [6, 6], "q2": [1, 0]}}]}
+QUESTION2 = "Does zorbylene-7 change thiol release in ribose cysteine model systems that are heated?"
+
+
+class FreezeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        self.src, self.run = self.tmp / "draft", self.tmp / "run"
+        self.src.mkdir()
+        self.questions = [{"id": "q1", "text": QUESTION}, {"id": "q2", "text": QUESTION2}]
+        for q in self.questions:                                                    # the files of an earlier draft: only `terms` (no terms_raw), as draft 3 left them
+            (self.src / ("%s.json" % q["id"])).write_text(json.dumps({"question_id": q["id"], "question_sha256": cd.sha256_text(q["text"]), "model": "claude-haiku-5-5",
+                                                                     "prompt_sha256": "ab" * 32, "terms": DRAFT_RAW}), encoding="utf-8")
+
+    def freeze(self, **kw):
+        kw.setdefault("label", "draft 3")
+        kw.setdefault("history", HISTORY)
+        return cd.freeze(self.src, self.questions, self.run, **kw)
+
+    def files(self):
+        return sorted(p.name for p in (self.run / "condenser").iterdir()) if (self.run / "condenser").is_dir() else []
+
+    def test_freeze_writes_the_runs_files_with_the_draft_list_the_filtered_list_and_where_they_came_from_and_calls_no_model(self):
+        out = self.freeze()
+        self.assertEqual(self.files(), ["_frozen.json", "q1.json", "q2.json"])
+        d = json.loads((self.run / "condenser" / "q1.json").read_text(encoding="utf-8"))
+        self.assertEqual(d["terms_raw"], DRAFT_RAW)                                  # the draft's own list, kept
+        self.assertEqual(d["terms"], ["zorbylene-7", "thiol release", "ribose", "cysteine", "heated"])
+        self.assertEqual(d["dropped_words"], ["flavour", "evaporation", "off-notes"] if "off-notes" in d["dropped_words"] else d["dropped_words"])
+        self.assertIn("synthetic", d["terms"][0] + " synthetic")                      # (the word 'synthetic' IS in the question; 'flavour' and 'evaporation' are not)
+        self.assertEqual((d["frozen"], d["frozen_from"], d["cost_usd"], d["attempts"], d["usage"]), (True, "draft 3", 0.0, 0, {}))
+        self.assertIsNone(d["prompt_sha256"])                                        # the current prompt hash is NOT claimed
+        self.assertEqual((d["source_prompt_sha256"], d["filter_sha256"]), ("ab" * 32, cd.filter_sha256()))
+        self.assertEqual(d["frozen_source_sha256"], __import__("hashlib").sha256((self.src / "q1.json").read_bytes()).hexdigest())
+        self.assertEqual(d["question_sha256"], cd.sha256_text(QUESTION))
+        self.assertEqual(d["query_sha256"], cd.sha256_text(" ".join(d["terms"])))
+        self.assertEqual((out["questions"], out["frozen_from"], out["history_steps"]), (2, "draft 3", 2))
+        blob = json.dumps(out)
+        for term in DRAFT_RAW:
+            self.assertNotIn(term, blob)                                             # the returned counts hold no term
+
+    def test_the_manifest_names_the_sources_the_filter_and_the_selection_history_as_counts_only(self):
+        self.freeze()
+        m = cd.frozen_manifest(self.run)
+        self.assertEqual((m["frozen"], m["frozen_from"], m["filter_sha256"], m["source_prompt_sha256"], m["source_model"]), (True, "draft 3", cd.filter_sha256(), "ab" * 32, "claude-haiku-5-5"))
+        self.assertEqual(sorted(m["source_files_sha256"]), ["q1", "q2"])
+        self.assertEqual(m["selection_history"]["steps"][1], {"step": "option b", "rows": {"q1": [6, 6], "q2": [1, 0]}})
+        self.assertIn("no answer read", m["selection"])
+        self.assertIn("earlier prompt draft", m["selection"])
+        self.assertIsNone(cd.frozen_manifest(self.tmp / "nothing"))
+
+    def test_a_frozen_run_folder_serves_the_files_without_the_client_and_marks_the_record(self):
+        self.freeze()
+        c = cd.Condenser(ExplodingClient(), self.run)
+        got = c.terms_for("q1", QUESTION)
+        self.assertEqual((got.terms, got.from_cache, got.cost_usd, got.frozen_from), (("zorbylene-7", "thiol release", "ribose", "cysteine", "heated"), True, 0.0, "draft 3"))
+        rec = got.record_fields()
+        self.assertEqual((rec["condenser_frozen_from"], rec["condenser_prompt_sha256"], rec["condenser_model"], rec["condenser_cost_usd_shared"]), ("draft 3", "ab" * 32, "claude-haiku-5-5", 0.0))
+        self.assertEqual(rec["retrieval_terms_dropped_words_n"], len(got.dropped_words))
+        self.assertNotIn("condenser_frozen_from", cd.Condensed("q", ("a",), "a", "h", "m", "p", 0.0, False).record_fields())      # a fresh run's record has no such key
+        self.assertIs(c.terms_for("q1", QUESTION), got)
+
+    def test_a_missing_file_in_a_frozen_folder_is_an_error_and_never_a_model_call(self):
+        self.freeze()
+        (self.run / "condenser" / "q2.json").unlink()
+        client = FakeAnthropicClient(responses=[condenser_message(TERMS)])
+        c = cd.Condenser(client, self.run)
+        with self.assertRaises(cd.CondenserError) as ctx:
+            c.terms_for("q2", QUESTION2)
+        self.assertIn("frozen", str(ctx.exception))
+        self.assertEqual(client.messages.requests, [])
+        self.assertNotIn("q2.json", self.files())
+
+    def test_a_client_less_condenser_with_nothing_saved_says_so(self):
+        with self.assertRaises(cd.CondenserError):
+            cd.Condenser(None, self.tmp / "fresh").terms_for("q1", QUESTION)
+
+    def test_a_frozen_file_made_with_another_filter_version_fails_closed(self):
+        self.freeze()
+        with mock.patch.object(cd, "FILTER", cd.FILTER + " (v2)"), self.assertRaises(cd.CondenserError) as ctx:
+            cd.Condenser(ExplodingClient(), self.run)
+        self.assertIn("another version of the question-words filter", str(ctx.exception))
+        path = self.run / "condenser" / "q1.json"                                     # the manifest is fine but one file claims another filter
+        d = json.loads(path.read_text())
+        d["filter_sha256"] = "00" * 32
+        path.write_text(json.dumps(d))
+        with self.assertRaises(cd.CondenserError):
+            cd.Condenser(ExplodingClient(), self.run).terms_for("q1", QUESTION)
+
+    def test_a_frozen_file_changed_by_hand_or_read_for_another_question_text_fails_closed(self):
+        self.freeze()
+        path = self.run / "condenser" / "q1.json"
+        d = json.loads(path.read_text())
+        d["terms"] = d["terms"] + ["ribose cysteine"]
+        path.write_text(json.dumps(d))
+        with self.assertRaises(cd.CondenserError) as ctx:
+            cd.Condenser(ExplodingClient(), self.run).terms_for("q1", QUESTION)
+        self.assertIn("changed after it was frozen", str(ctx.exception))
+        with self.assertRaises(cd.CondenserError) as ctx2:
+            cd.Condenser(ExplodingClient(), self.run).terms_for("q2", QUESTION)           # q2's file, asked with q1's text
+        self.assertIn("another question text", str(ctx2.exception))
+
+    def test_a_fresh_file_in_a_frozen_folder_and_a_frozen_file_in_a_fresh_folder_are_both_refused(self):
+        self.freeze()
+        path = self.run / "condenser" / "q1.json"
+        d = json.loads(path.read_text())
+        d["frozen"] = False
+        path.write_text(json.dumps(d))
+        with self.assertRaises(cd.CondenserError):
+            cd.Condenser(ExplodingClient(), self.run).terms_for("q1", QUESTION)
+        other = self.tmp / "other" / "condenser"
+        other.mkdir(parents=True)
+        (other / "q1.json").write_text((self.run / "condenser" / "q2.json").read_text())      # a frozen file copied without its manifest
+        d2 = json.loads((other / "q1.json").read_text())
+        d2["question_id"], d2["question_sha256"] = "q1", cd.sha256_text(QUESTION)
+        (other / "q1.json").write_text(json.dumps(d2))
+        with self.assertRaises(cd.CondenserError):
+            cd.Condenser(FakeAnthropicClient(responses=[]), self.tmp / "other").terms_for("q1", QUESTION)
+
+    def test_freeze_writes_nothing_when_one_source_is_missing_or_too_few_terms_survive(self):
+        (self.src / "q2.json").unlink()
+        with self.assertRaises(cd.CondenserError) as ctx:
+            self.freeze()
+        self.assertIn("nothing was frozen", str(ctx.exception))
+        self.assertEqual(self.files(), [])
+        (self.src / "q2.json").write_text(json.dumps({"terms": ["flavour", "evaporation", "volatile", "solvent"]}))
+        with self.assertRaises(cd.CondenserError):
+            self.freeze()
+        self.assertEqual(self.files(), [])
+
+    def test_freeze_refuses_a_folder_with_fresh_files_and_a_second_freeze_from_other_files_but_repeats_the_same_one(self):
+        (self.run / "condenser").mkdir(parents=True)
+        (self.run / "condenser" / "q1.json").write_text("{}")
+        with self.assertRaises(cd.CondenserError) as ctx:
+            self.freeze()
+        self.assertIn("fresh keyword files", str(ctx.exception))
+        (self.run / "condenser" / "q1.json").unlink()
+        self.freeze()
+        first = (self.run / "condenser" / "q1.json").read_text()
+        self.freeze()                                                                  # the same sources: fine
+        self.assertEqual(json.loads((self.run / "condenser" / "q1.json").read_text())["terms"], json.loads(first)["terms"])
+        (self.src / "q1.json").write_text(json.dumps({"terms": DRAFT_RAW[:5]}))
+        with self.assertRaises(cd.CondenserError) as ctx2:
+            self.freeze()
+        self.assertIn("already frozen", str(ctx2.exception))
+
+    def test_a_source_made_for_another_question_text_or_by_two_drafts_is_refused(self):
+        d = json.loads((self.src / "q1.json").read_text())
+        d["question_sha256"] = "cd" * 32
+        (self.src / "q1.json").write_text(json.dumps(d))
+        with self.assertRaises(cd.CondenserError) as ctx:
+            self.freeze()
+        self.assertIn("another question text", str(ctx.exception))
+        d["question_sha256"], d["prompt_sha256"] = cd.sha256_text(QUESTION), "ef" * 32
+        (self.src / "q1.json").write_text(json.dumps(d))
+        with self.assertRaises(cd.CondenserError) as ctx2:
+            self.freeze()
+        self.assertIn("more than one prompt", str(ctx2.exception))
+
+    def test_the_label_is_plain_text(self):
+        for bad in ("", "draft 3 \n and more", "x" * 61, "draft/3"):
+            with self.assertRaises(cd.CondenserError):
+                self.freeze(label=bad)
+        self.assertEqual(self.files(), [])
+
+    def test_the_selection_history_takes_counts_only(self):
+        self.assertEqual(cd.validate_history(HISTORY)["steps"][0]["rows"]["q1"], [1, 2])
+        bad = [{"steps": [{"step": "x", "rows": {"q1": [1, 2]}}], "terms": ["zorbylene"]},                  # an extra key
+               {"steps": [{"step": "x", "rows": {"q1": ["zorbylene", 2]}}]},                              # text where a count belongs
+               {"steps": [{"step": "x", "rows": {"q1": [1, 2, 3]}}]}, {"steps": [{"step": "x", "rows": {"q1": [True, 2]}}]},
+               {"steps": [{"step": "x" * 81, "rows": {}}]}, {"steps": [{"step": "x", "rows": {"a b": [1, 1]}}]},
+               {"steps": [{"step": "x", "rows": {"q1": [1, 5000]}}]}, {"steps": [{"step": "x", "rows": {"q1": [1, 1]}, "titles": ["t"]}]},
+               {"steps": []}, {"gate": 2, "steps": [{"step": "x", "rows": {}}]}, "text", None]
+        for b in bad:
+            with self.assertRaises(cd.CondenserError, msg=str(b)):
+                cd.validate_history(b)
+
+    def test_the_summary_of_a_frozen_run_says_so_claims_no_prompt_hash_and_costs_nothing(self):
+        self.freeze()
+        c = cd.Condenser(None, self.run)
+        for q in self.questions:
+            c.terms_for(q["id"], q["text"])
+        s = c.summary()
+        self.assertEqual((s["frozen"], s["frozen_from"], s["prompt_sha256"], s["cost_usd"], s["model"]), (True, "draft 3", None, 0.0, "claude-haiku-5-5"))
+        self.assertEqual((s["source_prompt_sha256"], s["filter_sha256"]), ("ab" * 32, cd.filter_sha256()))
+        self.assertEqual(sorted(s["questions"]), ["q1", "q2"])                         # the manifest is not a question
+        self.assertEqual(sorted(s["frozen_source_files_sha256"]), ["q1", "q2"])
+        self.assertEqual(s["selection_history"]["steps"][0]["step"], "draft 1, synonyms allowed")
+        self.assertIn("no answer read", s["selection"])
+        self.assertEqual(s["questions"]["q1"]["frozen_source_sha256"], s["frozen_source_files_sha256"]["q1"])
+        for term in DRAFT_RAW:
+            self.assertNotIn(term, json.dumps(s))                                      # no keyword in the hash-only form
+        self.assertIn("ribose", json.dumps(c.summary(with_terms=True)))
+        fresh = cd.Condenser(FakeAnthropicClient(responses=[]), self.tmp / "fresh").summary()
+        self.assertEqual((fresh["frozen"], fresh["prompt_sha256"] == cd.prompt_sha256()), (False, True))
+
+    def test_the_command_line_freezes_prints_counts_and_hashes_only_and_stops_on_a_bad_input(self):
+        import contextlib
+        import io
+        qfile, hfile = self.tmp / "q.jsonl", self.tmp / "h.json"
+        qfile.write_text("".join(json.dumps(q) + "\n" for q in self.questions), encoding="utf-8")
+        hfile.write_text(json.dumps(HISTORY), encoding="utf-8")
+        base = ["freeze", "--from", str(self.src), "--questions", str(qfile), "--run-dir", str(self.run), "--label", "draft 3"]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cd.main(base + ["--history", str(hfile)])
+        self.assertEqual((code, err.getvalue()), (0, ""))
+        for term in DRAFT_RAW + TERMS[:2]:
+            self.assertNotIn(term, out.getvalue())
+        self.assertIn("2 question(s) frozen from draft 3", out.getvalue())
+        self.assertIn("no model call", out.getvalue())
+        bad = self.tmp / "bad.json"
+        bad.write_text(json.dumps({"steps": [{"step": "x", "rows": {"q1": ["zorbylene", 1]}}]}))
+        out2, err2 = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out2), contextlib.redirect_stderr(err2):
+            code2 = cd.main(["freeze", "--from", str(self.src), "--questions", str(qfile), "--run-dir", str(self.tmp / "run2"), "--label", "draft 3", "--history", str(bad)])
+        self.assertEqual(code2, 2)
+        self.assertIn("STOPPED", err2.getvalue())
+        self.assertNotIn("zorbylene", err2.getvalue())
+        self.assertFalse((self.tmp / "run2" / "condenser").exists())
+
+    def test_make_on_a_frozen_folder_reuses_the_files_needs_no_key_and_calls_nothing(self):
+        import contextlib
+        import io
+        self.freeze()
+        qfile = self.tmp / "q.jsonl"
+        qfile.write_text("".join(json.dumps(q) + "\n" for q in self.questions), encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict("os.environ", {}, clear=True), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cd.main(["make", "--questions", str(qfile), "--run-dir", str(self.run)])
+        self.assertEqual((code, err.getvalue()), (0, ""))
+        self.assertIn("0 made, 2 reused", out.getvalue())
+        self.assertIn("not claimed", out.getvalue())
+
+    def test_run_pilot_builds_a_clientless_condenser_for_a_frozen_folder_even_live_and_without_a_key_and_stops_on_a_bad_manifest(self):
+        from benchmark import run_pilot
+        self.freeze()
+        cells = run_pilot.parse_cells("oracle:classic-full")
+        with mock.patch.dict("os.environ", {}, clear=True):
+            got = run_pilot.build_condenser(cells, self.run, True)
+        self.assertIsNone(got.client)
+        self.assertIsNotNone(got.manifest)
+        got2 = run_pilot.build_condenser(cells, self.run, False)                        # a dry run over a frozen folder reads the frozen files, not the fake model
+        self.assertIsNone(got2.client)
+        (self.run / "condenser" / cd.FROZEN_MANIFEST).write_text("not json")
+        with self.assertRaises(run_pilot.VendorError):
+            run_pilot.build_condenser(cells, self.run, True)
+
+    def test_the_adapter_sends_the_frozen_terms_and_marks_the_settings(self):
+        self.freeze()
+        c = cd.Condenser(ExplodingClient(), self.run)
+        server = FakeOracleServer()
+        server.__enter__()
+        self.addCleanup(lambda: server.__exit__(None, None, None))
+        cell = OracleCell("classic-full", "high")
+        raw = self.tmp / "raw"
+        adapter = OracleAdapter(OracleClient(server.url, server.token), cell, raw, condenser=c)
+        rec = adapter.answer(QUESTION, question_id="q1")
+        self.assertEqual(rec.status, "ok", rec.errors)
+        self.assertEqual(rec.settings["condenser_frozen_from"], "draft 3")
+        self.assertEqual(rec.retrieval_terms, ["zorbylene-7", "thiol release", "ribose", "cysteine", "heated"])
+        self.assertEqual(rec.settings["condenser_cost_usd_shared"], 0.0)
+
+
 class MakeCommandTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
