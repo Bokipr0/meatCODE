@@ -277,6 +277,8 @@ def stage_plan(s: Setup) -> int:
     for c in s.cells:
         print("    %-40s about $%.2f (%s)" % (c.cell, est["by_cell_usd"][c.cell], "the smoke test's real cost, but its answer was CUT OFF: a lower bound" if c.cell in est["truncated_cells"]
                                                     else "the smoke test's real cost" if c.cell in est["measured_cells"] else "assumed sizes"))
+    for note in run_pilot.not_in_run_1([c.cell for c in s.cells]):           # D60: say it where the cells are listed
+        print("    (%s; the cell stays defined: add it with --cells)" % note)
     judge_how = ("the smoke test's real cost per judge call x %d calls an answer" % judge_calls_per_answer(s.use_references) if est["judge_cost_source"] == "measured"
                  else "assumed %d calls and %d tokens in / %d out per answer at the judge's price; python3 -m benchmark.smoke --score prints the real projection" % (
                      judge_calls_per_answer(s.use_references), JUDGE_ASSUMED["tokens_in"], JUDGE_ASSUMED["tokens_out"]))

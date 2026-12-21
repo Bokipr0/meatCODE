@@ -334,11 +334,25 @@ def probes_section(probes: Any) -> str:
     return "\n".join(lines[:80])
 
 
+CUT_CELLS_CHECK = "cells cut from run 1 (note)"          # the name of run_check's D60 note (run_check.check_cells_cut)
+
+
+def cells_cut_note(check: Optional[dict[str, Any]]) -> str:
+    """D60: the run check's note on the cell(s) left out of run 1 ('Gemini Carbon high not run in run 1 (D60)'), or '' when the run check has none. It is a note, not a
+    hole: the cell is not in the plan, so no table, ranking or check below looks for it."""
+    for c in (check or {}).get("checks") or []:
+        if isinstance(c, dict) and c.get("name") == CUT_CELLS_CHECK:
+            return str(c.get("detail") or "").removeprefix("note: ").split(" (the cell stays defined")[0]
+    return ""
+
+
 def not_measured(results: dict[str, Any], check: Optional[dict[str, Any]], probes: Any) -> list[str]:
     s = results.get("summary", {})
     out = ["Whether the answers are TRUE: no human and no answer key checked a claim.",
            "Whether a cited source really says what the answer claims: the judge saw no source text (%s not scored)." % ", ".join(NO_SOURCE_TEXT),
            "Behaviour on other questions than the ones in this run."]
+    if cells_cut_note(check):
+        out.append(cells_cut_note(check) + ".")
     if not s.get("references_available"):
         out.append("The recipes that need a reference (pooled key points, persona flags, question lists, type tags, must-not-include) were not scored.")
     if not probes:
@@ -357,6 +371,8 @@ def build_report(results: dict[str, Any], check: Optional[dict[str, Any]] = None
            "_Generated %s · mode **%s** · private: this report holds run results and stays in the run folder._" % (stamp, results.get("mode", "?")), ""]
     seen_q = sorted({q for c in summary.get("cells", {}).values() for q in (c.get("test1") or {}).get("questions", {})})
     facts = ["- Cells: %d · questions: %s · repetitions: %s" % (len(summary.get("cells", {})), ", ".join(plan.get("questions") or seen_q) or "?", plan.get("repetitions", "?"))]
+    if cells_cut_note(check):
+        facts[0] += " · " + cells_cut_note(check)                 # D60: said where the cells are listed
     if preflight:
         facts.append("- MeatCODE server commit `%s`, answers by `%s`, graph `%s` (version %s, %s papers)" % (
             str(preflight.get("commit"))[:12], preflight.get("answer_model"), preflight.get("graph_source"), preflight.get("graph_version"), preflight.get("graph_papers")))
