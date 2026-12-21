@@ -137,6 +137,9 @@ class AnswerRecord:
     tool_version: str = ""      # the search tool as named in the settings (Anthropic: web_search_20250305; OpenAI web_search; Google google_search)
     citation_count: int = 0
     source_count: int = 0
+    # D68 (Lior, 21 Dec): the classic MeatCODE cells retrieve with keywords condensed from the question by the benchmark adapter. The terms are derived from the question, so they live in
+    # answers.jsonl (data/, private) and never in the Langfuse settings; the hashes and counts are in `settings`. Empty for every other cell.
+    retrieval_terms: list[str] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)

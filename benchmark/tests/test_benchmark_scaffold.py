@@ -373,6 +373,15 @@ class SealTests(unittest.TestCase):
         self.assertEqual(answer_record.seal(self.record(settings={"tool": "web_search (Responses API)"}), question_text="q", system_text=None).tool_version, "web_search (Responses API)")
         self.assertEqual(answer_record.seal(self.record(settings={}), question_text="q", system_text=None).tool_version, "")
 
+    def test_the_retrieval_terms_field_is_empty_by_default_and_travels_in_the_json_line_only(self):         # D68
+        rec = self.record()
+        self.assertEqual(rec.retrieval_terms, [])
+        self.assertEqual(rec.to_json()["retrieval_terms"], [])
+        rec.retrieval_terms = ["thiol", "maillard"]
+        sealed = answer_record.seal(rec, question_text="Why is a roast brown?", system_text="Shared prompt text. ")
+        self.assertEqual(sealed.to_json()["retrieval_terms"], ["thiol", "maillard"])
+        self.assertNotIn("thiol", json.dumps(sealed.settings))                                                  # the terms are not part of the settings that reach Langfuse
+
     def test_the_usage_extras_are_read_under_each_vendors_names_and_a_zero_stays_a_zero(self):
         self.assertEqual(answer_record.usage_extras({"input_tokens": 5, "output_tokens": 6}), {})
         self.assertEqual(answer_record.usage_extras({"reasoning_tokens": 264, "cached_input_tokens": 0}), {"reasoning": 264, "cache_read_input": 0})
