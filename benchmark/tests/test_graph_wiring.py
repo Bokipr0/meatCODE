@@ -359,6 +359,34 @@ class ConnectTests(Base):
         got = {n: (lv, d) for n, lv, d in self.checks(catalog=broken)}
         self.assertEqual(got["models"][0], connect.WARN)
 
+    def test_a_reranker_that_is_not_in_the_list_is_found_on_its_public_model_page(self):
+        calls = []
+
+        class Stub:
+            pages = {}
+
+            def __init__(self, key, base_url=None):
+                self.base = base_url
+
+            def request(self, method, path, body=None, timeout=0, auth=True):
+                calls.append((self.base, method, path, auth))
+                if path == "/models":
+                    return 200, {}, json.dumps({"data": [{"id": "BAAI/bge-m3"}]})
+                status, text = Stub.pages.get(path, (404, ""))
+                return status, {}, text
+        with mock.patch.object(connect.judge_mod, "DeepInfraClient", Stub), mock.patch.object(connect.judge_mod, "api_key_from_env", lambda: "k"):
+            self.assertTrue(connect._deepinfra_model_known("BAAI/bge-m3"))                       # in the list: no page lookup
+            self.assertEqual([c for c in calls if c[2] != "/models"], [])
+            Stub.pages = {"/models/Qwen/R": (200, json.dumps({"model_name": "Qwen/R", "type": "reranker"}))}
+            self.assertTrue(connect._deepinfra_model_known("Qwen/R"))
+            self.assertIn(("https://api.deepinfra.com", "GET", "/models/Qwen/R", False), calls)      # the page: the root address, no key sent
+            Stub.pages = {"/models/Qwen/R": (404, "")}
+            self.assertIsNone(connect._deepinfra_model_known("Qwen/R"))
+            Stub.pages = {"/models/Qwen/R": (200, json.dumps({"model_name": "Other/Model"}))}
+            self.assertIsNone(connect._deepinfra_model_known("Qwen/R"))                          # a page for another model is no proof
+            Stub.pages = {"/models/Qwen/R": (200, "<html>not json</html>")}
+            self.assertIsNone(connect._deepinfra_model_known("Qwen/R"))
+
     def test_a_dry_check_opens_nothing(self):
         got = connect.check_graph_local(False, environ={}, connect=lambda *a: self.fail("opened a database in a dry run"))
         self.assertEqual([lv for _, lv, _ in got], [connect.PASS])

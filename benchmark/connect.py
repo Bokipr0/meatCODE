@@ -18,6 +18,7 @@ What is printed: the lane, pass/warn/FAIL, and the numbers of the rate-limit hea
 from __future__ import annotations
 
 import contextlib
+import json
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
