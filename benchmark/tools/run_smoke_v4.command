@@ -9,7 +9,7 @@
 # The question is inv-17 of the OFFICIAL run-1 questions file (a practical question, type PRAC, asks for a ranking): so --score runs the practical-only parameters (QL-S5, ST-B7) that never ran on a real answer.
 # Then: the checks of the smoke test, the judge, the scoring recipes on one answer, and (your second typed word) the judge probes on these answers.
 # At the end it prints WHERE each MeatCODE answer fails in the process (benchmark/lane_debug.py: condense, ask, retrieval, corpus, passages, answer, citations, time): free, reads the run folder only.
-# Cost: the plan below prints its own estimate (the answers about 1 USD; the probes cap is 3 USD). NOTHING is spent until you type the word it asks for.
+# Cost: the plan below prints its own estimate (the answers about 0.6 to 1 USD; the probes cap is 3 USD). NOTHING is spent until you type the word it asks for.
 #
 # Needs: the local Oracle running (benchmark/tools/run_oracle_local.command in another window) for the two classic cells; this network must let the dev database through on port 5432
 # (the graph cell reads two databases); neonctl signed in (the graph store's address is fetched with it and kept in this window only, never printed or saved); .env.dev in the meatCODE folder.
@@ -87,7 +87,7 @@ echo "=== the plan (dry run on the same cells: fake servers, no cost) ==="
 "$PY" -B -m benchmark.smoke --mode together --cells "$CELLS" --questions "$QFILE" --question-id "$QID" --system-file "$SYSTEM" --score --run-id "$RUN_ID-plan" --out "/tmp/$RUN_ID-plan" 2>&1 | grep -v "^ *$" | head -12
 rm -rf "/tmp/$RUN_ID-plan"
 echo
-echo "This is the LIVE smoke test 4: about 1 USD for the answers, about 5 to 20 minutes. Langfuse is on (the text goes to your project)."
+echo "This is the LIVE smoke test 4: about 0.6 to 1 USD for the answers, about 5 to 20 minutes. Langfuse is on (the text goes to your project)."
 echo "Keep the lid OPEN and the Mac on POWER until this window says finished."
 while command -v pmset >/dev/null 2>&1 && pmset -g batt | head -1 | grep -q "Battery Power"; do
   echo "WARNING: this Mac is running on BATTERY."
