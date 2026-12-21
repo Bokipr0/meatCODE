@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory) · D81: a second sheet for the score stage (BENCHMARK_SCORES_SHEET_ID): scores_config_from_env, scores_sheet_state, check_scores, use-scores-sheet · earlier 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: NO_RECIPE_YET is empty, QN-S4 has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: parameters and by-cell tabs (every parameter score per answer and per cell) with the judge tabs · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 cells tab: keyword condensing (answers) column · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab: answers with no corpus evidence and used_fallback (classic cells) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 lane-tab notes rows (LaneBoard notes) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: judge columns on the answers tab, answers sorted, grid widening, references / judge-setup / cells tabs, per-pass score columns · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: five columns appended, widen_header, lanes total state · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: CUT OFF flag in the answers tab; lane board counts it as done after the re-ask · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: tab <run id>-judge-comparison (sync_judge_comparison, push_judge_comparison) · earlier 2026-12-20 16:22 UTC · Claude (Sonnet 5.5, advisory 2) · the guided setup also finds a key downloaded up to 30 minutes before the window opened (run it again after downloading) · earlier 2026-12-20 15:58 UTC · Claude (Sonnet 5.5, advisory 2) · guided one-time setup (`sheet_sync setup`, setup_sheet.command): installs the downloaded service-account key, saves the sheet address from the clipboard, checks · earlier 2026-12-20 15:49 UTC · Claude (Sonnet 5.5, advisory 2) · the lanes tab is cleared when a session starts, so a later session of the same run (split run) leaves no stale lane rows · earlier 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · an OAuth-client file given as the key is named as the wrong credential (D47b follow-up) · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): a third tab `<run id>-scores`, filled once the score stage has finished (score_rows, sync_scores, push_scores; sync rebuilds it) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
+# Last updated: 2026-12-21 21:20 UTC · Claude (Sonnet 5.5, advisory) · D82: cells tab columns `keyword terms frozen from` and `calibration`; the calibration cell shows n/a for searches · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory) · D81: a second sheet for the score stage (BENCHMARK_SCORES_SHEET_ID): scores_config_from_env, scores_sheet_state, check_scores, use-scores-sheet · earlier 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: NO_RECIPE_YET is empty, QN-S4 has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: parameters and by-cell tabs (every parameter score per answer and per cell) with the judge tabs · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 cells tab: keyword condensing (answers) column · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab: answers with no corpus evidence and used_fallback (classic cells) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 lane-tab notes rows (LaneBoard notes) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: judge columns on the answers tab, answers sorted, grid widening, references / judge-setup / cells tabs, per-pass score columns · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: five columns appended, widen_header, lanes total state · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: CUT OFF flag in the answers tab; lane board counts it as done after the re-ask · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: tab <run id>-judge-comparison (sync_judge_comparison, push_judge_comparison) · earlier 2026-12-20 16:22 UTC · Claude (Sonnet 5.5, advisory 2) · the guided setup also finds a key downloaded up to 30 minutes before the window opened (run it again after downloading) · earlier 2026-12-20 15:58 UTC · Claude (Sonnet 5.5, advisory 2) · guided one-time setup (`sheet_sync setup`, setup_sheet.command): installs the downloaded service-account key, saves the sheet address from the clipboard, checks · earlier 2026-12-20 15:49 UTC · Claude (Sonnet 5.5, advisory 2) · the lanes tab is cleared when a session starts, so a later session of the same run (split run) leaves no stale lane rows · earlier 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · an OAuth-client file given as the key is named as the wrong credential (D47b follow-up) · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): a third tab `<run id>-scores`, filled once the score stage has finished (score_rows, sync_scores, push_scores; sync rebuilds it) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
 """The live Google Sheet (D46): every answer appears as a row within seconds of being delivered, a second tab shows each lane's progress.
 D47(b): a third tab shows the scores once the score stage has finished.
 
@@ -103,7 +103,8 @@ REFERENCE_HEADER = ["question id", "kind", "item id", "used by", "text", "words"
 SETUP_HEADER = ["setting", "value", "note"]
 CELLS_HEADER = ["cell", "answers", "scored answers", "cut off", "re-asked", "answers with zero searches", "zero-search rate %", "mean seconds", "cost USD", "Test 1 index",
                 "Test 2 index", "graded view (Test 2)", "without pass/fail (Test 2)", "rank Test 1", "rank Test 2", "parameters with a score",
-                "parameters N/A", "parameters not scorable", "judge marks (answer-parameters)", "answers with no corpus evidence", "of which used_fallback", "keyword condensing (answers)"]    # D66/D68: the last three are MeatCODE classic cells only
+                "parameters N/A", "parameters not scorable", "judge marks (answer-parameters)", "answers with no corpus evidence", "of which used_fallback", "keyword condensing (answers)",
+                "keyword terms frozen from", "calibration"]    # D66/D68: the three before the last two are MeatCODE classic cells only; D82: the frozen label (classic cells) and the calibration flag
 DEFAULT_GRID_COLUMNS = 26                                # a new tab of Google Sheets has columns A to Z; D62: the answers tab is wider, so a tab is made wide enough
 CLASS_TYPES = {"answerable": "AP", "trap": "TRAP"}       # the same map as score_run.CLASS_TYPES (a test keeps them equal; score_run is not imported here)
 VENDOR_ORDER = ("meatcode", "anthropic", "openai", "google")                       # D62: the order of the cells in a sorted tab: MeatCODE first, then the models
@@ -463,7 +464,7 @@ def settings_text(settings: Any) -> str:
 
 def zero_search_text(rec: dict[str, Any]) -> str:
     """D62: YES when a search-capable cell answered without one search (the answer then rests on the model alone); n/a for the MeatCODE cells."""
-    if rec.get("arm") == "meatcode":
+    if rec.get("arm") in ("meatcode", answer_record.CALIBRATION_ARM):          # D82: the calibration cell has no search tool by design
         return "n/a"
     return "YES" if rec.get("zero_search") else "no"
 
@@ -1377,7 +1378,15 @@ def cell_rows(answers: list[dict[str, Any]], score_lines: list[dict[str, Any]], 
     summary = (results or {}).get("summary") or {}
     scells, ranks = summary.get("cells") or {}, summary.get("ranks") or {}
     stats: dict[str, dict[str, Any]] = {}
+    calib = set(str(c) for c in (summary.get("calibration_cells") or []))                  # D82: results.json names the calibration cells; the cell id and the answers' own flag say it too
+    frozen: dict[str, set[str]] = {}
     for a in answers:
+        cid = str(a.get("cell_id"))
+        if answer_record.is_calibration(a):
+            calib.add(cid)
+        label = str((a.get("settings") or {}).get("condenser_frozen_from") or "").strip()      # D73: the label of the earlier draft the keyword terms were frozen from (label only)
+        if label and ":classic-" in cid:
+            frozen.setdefault(cid, set()).add(label)
         d = stats.setdefault(str(a.get("cell_id")), {"n": 0, "cut": 0, "re": 0, "search": 0, "zero": 0, "secs": 0.0, "cost": 0.0, "nosrc": 0, "fell": 0, "cond": 0})
         d["n"] += 1
         if ":classic-" in str(a.get("cell_id")) and (a.get("settings") or {}).get("keyword_condensing") is True:             # D68: asked with the benchmark adapter's keyword condensing
@@ -1387,7 +1396,7 @@ def cell_rows(answers: list[dict[str, Any]], score_lines: list[dict[str, Any]], 
             d["fell"] += 1 if (a.get("settings") or {}).get("used_fallback") is True else 0
         d["cut"] += 1 if a.get("status") == "truncated" else 0
         d["re"] += 1 if int(a.get("asks") or 1) > 1 else 0
-        if a.get("arm") != "meatcode":
+        if a.get("arm") not in ("meatcode", answer_record.CALIBRATION_ARM):
             d["search"] += 1
             d["zero"] += 1 if a.get("zero_search") else 0
         d["secs"] += float(a.get("latency_s") or 0.0)
@@ -1406,6 +1415,7 @@ def cell_rows(answers: list[dict[str, Any]], score_lines: list[dict[str, Any]], 
             for name, value in (per_param or {}).items():
                 if value not in (None, False, 0):
                     marks.setdefault(cell, {})[name] = marks.setdefault(cell, {}).get(name, 0) + 1
+    calib |= {c for c, e in scells.items() if isinstance(e, dict) and e.get("calibration") is True}
     rows = []
     for cell in sorted(set(stats) | set(scells) | set(scored), key=cell_rank):
         d = stats.get(cell) or {}
@@ -1423,7 +1433,9 @@ def cell_rows(answers: list[dict[str, Any]], score_lines: list[dict[str, Any]], 
                      len(unscorable.get(cell, ())) if cell in scored else "",
                      "; ".join("%s %d" % (k, v) for k, v in sorted((marks.get(cell) or {}).items())),
                      d.get("nosrc", 0) if ":classic-" in cell and d else "n/a", d.get("fell", 0) if ":classic-" in cell and d else "n/a",
-                     d.get("cond", 0) if ":classic-" in cell and d else "n/a"])
+                     d.get("cond", 0) if ":classic-" in cell and d else "n/a",
+                     ("; ".join(sorted(frozen.get(cell) or ())) or "not frozen") if ":classic-" in cell and d else "n/a",
+                     "yes" if cell in calib or answer_record.is_calibration(cell) else "no"])
     return [[_cell(v) for v in row] for row in rows]
 
 
