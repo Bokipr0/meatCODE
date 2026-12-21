@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -316,3 +317,56 @@ class Condenser:
         return {"condenser": "keyword condensing before the classic retrieval (benchmark adapter, not the product)", "model": self.model, "effort": EFFORT,
                 "thinking": "disabled", "sampling": "not set (rejected on these models); repeatability = one call per question, cached",
                 "prompt_sha256": prompt_sha256(), "questions": per, "cost_usd": round(total, 8)}
+
+
+# ---------------------------------------------------------------------------------------------------------------- command line
+def _key_from(keys_file: Optional[str]) -> Optional[str]:
+    """ANTHROPIC_API_KEY from the environment, else from the keys file (that one name only; the other lines are never read into memory as values)."""
+    import os
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return os.environ["ANTHROPIC_API_KEY"]
+    if keys_file and Path(keys_file).is_file():
+        for line in Path(keys_file).read_text(encoding="utf-8").splitlines():
+            if line.startswith("ANTHROPIC_API_KEY="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'") or None
+    return None
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    """`make`: write the keyword files of a question file into a run folder BEFORE the run, so they can be read and approved first and the run reuses
+    exactly them (the cache checks the question hash, the model and the prompt hash). Live: one Haiku call per question that has no file yet (about
+    0.0001 USD each). Prints counts and hashes only; the terms are in the files."""
+    import argparse
+    ap = argparse.ArgumentParser(description=main.__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    mk = sub.add_parser("make", help="make (or reuse) the keyword file of every question of a question file")
+    mk.add_argument("--questions", required=True, help="private JSONL of {id, text}")
+    mk.add_argument("--run-dir", required=True, help="the run folder; the files go to <run-dir>/condenser/")
+    mk.add_argument("--keys-file", default=None, help="a keys file with ANTHROPIC_API_KEY (only that name is read); default: the environment")
+    args = ap.parse_args(argv)
+    key = _key_from(args.keys_file)
+    if not key:
+        sys.stderr.write("STOPPED: ANTHROPIC_API_KEY is not set (environment or --keys-file).\n")
+        return 2
+    import anthropic
+    cond = Condenser(anthropic.Anthropic(api_key=key, max_retries=0, timeout=120.0), Path(args.run_dir))
+    made = reused = 0
+    try:
+        for line in Path(args.questions).read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            got = cond.terms_for(str(row["id"]), str(row["text"]))
+            made, reused = (made, reused + 1) if got.from_cache else (made + 1, reused)
+            print("%s · %d terms, %d words, %d word(s) not in the question, %s · query sha256 %s" % (
+                row["id"], len(got.terms), len(got.query.split()), len(got.new_words), "reused" if got.from_cache else "made $%.5f" % got.cost_usd, got.query_sha256[:12]))
+    except CondenserError as exc:
+        sys.stderr.write("STOPPED: %s\n" % exc)
+        return 2
+    s = cond.summary()
+    print("done: %d made, %d reused · model %s · prompt sha256 %s · cost $%.5f · files in %s" % (made, reused, s["model"], s["prompt_sha256"][:12], s["cost_usd"], cond.dir))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
