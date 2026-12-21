@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 15:05 UTC · Claude (Sonnet 5.5, advisory) · NEW (D75 trial, for Lior's D68/D72): the check of the small live classic-cell trial; counts and yes/no only
+# Last updated: 2026-12-21 14:55 UTC · Claude (Sonnet 5.5, advisory) · NEW (D75 trial, for Lior's D68/D72): the check of the small live classic-cell trial; counts and yes/no only
 """The check of the small live trial of the two classic MeatCODE cells with FROZEN keywords (D72/D73): one run folder in, counts and yes/no out. It reads the
 run's answers.jsonl, its raw request files, its condenser folder and run.json; it makes no call and prints NO question text, NO keyword and NO answer text.
 
