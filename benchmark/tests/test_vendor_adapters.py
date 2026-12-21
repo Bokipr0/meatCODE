@@ -85,7 +85,7 @@ class OpenAIAnswerTests(Base):
         self.assertEqual(rec.usage, {"input_tokens": 24000, "output_tokens": 3000, "cached_input_tokens": 4000, "reasoning_tokens": 2000})
         self.assertAlmostEqual(rec.cost_usd["total"], oa.cost_usd("gpt-6.2-sol", rec.usage, 1)["total"], places=6)
         self.assertEqual(rec.block_types["web_search_call:open_page"], 1)
-        self.assertEqual((rec.repetition, rec.schema_version, rec.settings["max_tool_calls"], rec.settings["store"]), (1, 2, 5, False))
+        self.assertEqual((rec.repetition, rec.schema_version, rec.settings["max_tool_calls"], rec.settings["store"]), (1, 3, 5, False))
         self.assertEqual(rec.trace_id, ad.trace_id("r1", "q1", 1))
         self.assertEqual(len(rec.raw_paths), 2)
 

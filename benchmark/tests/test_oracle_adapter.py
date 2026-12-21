@@ -445,7 +445,7 @@ class RunPilotTests(Case):
             groups.setdefault((r["question_id"], r["cell_id"]), []).append(r["repetition"])
         self.assertEqual(len(groups), 6)
         self.assertTrue(all(sorted(v) == [1, 2, 3] for v in groups.values()))               # a scorer can group by (question, cell)
-        self.assertTrue(all(r["status"] == "ok" and r["schema_version"] == 2 for r in rows))
+        self.assertTrue(all(r["status"] == "ok" and r["schema_version"] == 3 for r in rows))
         self.assertIn("0 answers to run", out2)
         self.assertEqual(len(rows2), 18)                                                      # nothing was answered twice
         self.assertEqual(len(raw_files), len({f.name for f in raw_files}))

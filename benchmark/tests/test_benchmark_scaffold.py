@@ -107,7 +107,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual((rec.search_count_logged, rec.search_count_billed, rec.zero_search), (2, 2, False))
         self.assertEqual(rec.notes, [])
         self.assertEqual(rec.trace_id, trace_id_for(trace_seed("r1", CELL.cell, "q1")))
-        self.assertEqual((rec.repetition, rec.schema_version), (1, 2))
+        self.assertEqual((rec.repetition, rec.schema_version), (1, 3))      # D59: schema 3
         self.assertEqual(len(rec.raw_paths), 2)  # request + one segment
         for path in rec.raw_paths:
             self.assertTrue(Path(path).exists())
