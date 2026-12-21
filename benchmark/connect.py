@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 22:25 UTC · Claude (Sonnet 5.5, advisory) · D87: lane check for the local graph cell (read-only selects, names only, retrieval models) · earlier 2026-12-21 21:26 UTC · Claude (Sonnet 5.5, advisory) · D82: lane check for the calibration cell (deepinfra:<model>: the public model list, like the judge) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 check_scores_sheet: the separate scores sheet checked like the main one (free; names no id) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: a model cut into several lanes by thinking level (Gemini Carbon) is checked once, per provider and model · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · free live-sheet check and free Langfuse auth check (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
+# Last updated: 2026-12-21 22:49 UTC · Claude (Sonnet 5.5, advisory) · D91: the retrieval models are also looked up on DeepInfra's public model page (a reranker is not in the list) · earlier 2026-12-21 22:25 UTC · Claude (Sonnet 5.5, advisory) · D87: lane check for the local graph cell (read-only selects, names only, retrieval models) · earlier 2026-12-21 21:26 UTC · Claude (Sonnet 5.5, advisory) · D82: lane check for the calibration cell (deepinfra:<model>: the public model list, like the judge) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 check_scores_sheet: the separate scores sheet checked like the main one (free; names no id) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: a model cut into several lanes by thinking level (Gemini Carbon) is checked once, per provider and model · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · free live-sheet check and free Langfuse auth check (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
 """The connect step: before any answer is asked, every lane proves its connection WITHOUT spending anything (D44).
 
 For each lane of benchmark/lanes.py (the Oracle lane has its own preflight in full_run) and for the judge:
@@ -131,6 +131,20 @@ def check_calibration_lane(model: str, live: bool, stack: Optional[contextlib.Ex
             ("key", WARN, "not tested here (the public list needs no key): the calibration run's first answer makes the first call with it")]
 
 
+def _deepinfra_model_known(model: str) -> Optional[dict[str, Any]]:
+    """Is `model` offered by DeepInfra? First the public OpenAI-style list (chat and embedding models), then the model's own public page (a reranker is inference-only and is
+    not in that list, but its page `/models/<name>` answers 200 with its name). No key is sent for either; free."""
+    entry = judge_mod.catalog_entry(judge_mod.DeepInfraClient(judge_mod.api_key_from_env()), model)
+    if entry:
+        return entry
+    status, _, text = judge_mod.DeepInfraClient(judge_mod.api_key_from_env(), "https://api.deepinfra.com").request("GET", "/models/" + model, timeout=60.0, auth=False)
+    try:
+        page = json.loads(text) if status == 200 else None
+    except ValueError:
+        page = None
+    return {"id": model, "page": True} if isinstance(page, dict) and page.get("model_name") == model else None
+
+
 def check_graph_local(live: bool, *, environ: Optional[dict[str, str]] = None, connect: Optional[Any] = None, catalog: Optional[Any] = None) -> list[Check]:
     """D87: the free checks of the local graph cell besides its Anthropic answer model. Names only for the environment; a read-only `select` on the graph store and on the
     sources table (nothing is written, nothing is billed); the embedding and reranker models in DeepInfra's public list. Dry run: nothing is opened (the fakes are used).
@@ -164,7 +178,7 @@ def check_graph_local(live: bool, *, environ: Optional[dict[str, str]] = None, c
         except Exception as exc:                                         # a driver error: its type only, never its text (it may hold the address)
             out.append((what, FAIL, "the read-only select failed (%s)" % type(exc).__name__))
     try:
-        look = catalog or (lambda m: judge_mod.catalog_entry(judge_mod.DeepInfraClient(judge_mod.api_key_from_env()), m))
+        look = catalog or _deepinfra_model_known
         for label, model in (("embedding model", graph_local.EMBED_MODEL), ("reranker model", graph_local.RERANK_MODEL)):
             listed = look(model)
             out.append((label, PASS if listed else WARN, ("%s is listed" % model) if listed
