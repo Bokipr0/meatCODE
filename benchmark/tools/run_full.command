@@ -2,7 +2,7 @@
 # Last updated: 2026-12-21 09:36 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher of the REAL run (about 49 USD): shows the plan, power and lid notes, needs a typed word before any spend; contains no secret
 # ============================================================================
 # run_full.command: the real benchmark run (run 1: 12 cells x 5 questions x 3 repetitions = 180 answers, then the judge). It spends real money (the plan below
-# prints the estimate: about 49 to 70 USD in all, answers about 38 USD, judge about 11 USD) and takes about 2.5 to 3 hours with the judge (the answers alone about
+# prints the estimate: about 49 USD on the figures of 21 Dec, up to about 70 USD on the earlier ones) and takes a few hours with the judge (the answers alone about
 # 30 minutes). NOTHING is spent until you type the word it asks for.
 #
 # Before you start:
@@ -42,8 +42,8 @@ while command -v pmset >/dev/null 2>&1 && pmset -g batt | head -1 | grep -q "Bat
 done
 echo
 echo "What to run (type the word, then Enter; anything else stops here and nothing is spent):"
-echo "  ANSWERS = preflight, references, the answers and the run check (answers about 38 USD, about 30 minutes); stops BEFORE the judge"
-echo "  ALL     = everything: those, then the judge (about 11 USD, about 2 hours), the scores and the report"
+echo "  ANSWERS = preflight, references, the answers and the run check (the plan above gives cost and time); stops BEFORE the judge"
+echo "  ALL     = everything: those, then the judge (cost and time in the plan above), the scores and the report"
 read -r -p "Word: " WORD
 case "$WORD" in
   ANSWERS|ALL) ;;
