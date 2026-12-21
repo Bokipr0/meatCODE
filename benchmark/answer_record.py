@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 from urllib.parse import urlparse
 
-SCHEMA_VERSION = 2   # 2: adds `repetition` (1-based)
+SCHEMA_VERSION = 3   # 3 (D59): adds prompt_sha256, question_sha256, tool_version, citation_count, source_count (older records stay readable: every reader uses .get); 2: adds `repetition` (1-based)
 
 _DOI_RE = re.compile(r"10\.\d{4,9}/[^\s\"<>?#]+", re.I)
 
@@ -131,6 +131,50 @@ class AnswerRecord:
     errors: list[str] = field(default_factory=list)
     raw_paths: list[str] = field(default_factory=list)
     raw_sha256: list[str] = field(default_factory=list)
+    # D59 (schema 3), set by `seal` once the answer exists. Hashes and counts only: no prompt, question or answer text.
+    prompt_sha256: str = ""     # sha256 of the exact system / instruction text SENT to the vendor (not of the prompt file); "" when none was sent
+    question_sha256: str = ""   # sha256 of the question text as asked
+    tool_version: str = ""      # the search tool as named in the settings (Anthropic: web_search_20250305; OpenAI web_search; Google google_search)
+    citation_count: int = 0
+    source_count: int = 0
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def sent_system_text(vendor: str, system_text: Optional[str]) -> str:
+    """The system / instruction text the adapter really sends: unchanged for the model vendors; the MeatCODE adapter sends the persona stripped
+    (`benchmark.system_extra`, and its echo `system_extra_sha256` is the hash of that stripped text)."""
+    text = system_text or ""
+    return text.strip() if vendor == "meatcode" else text
+
+
+def seal(rec: AnswerRecord, *, question_text: str, system_text: Optional[str]) -> AnswerRecord:
+    """D59: write the hashes and counts that make an answer auditable without its text (BM-folder audit of smoke test 2: the shared prompt was in no record).
+    Called once by the runner on the record the adapter returned."""
+    sent = sent_system_text(rec.vendor, system_text)
+    rec.prompt_sha256 = sha256_text(sent) if sent else ""
+    rec.question_sha256 = sha256_text(question_text or "")
+    rec.tool_version = str((rec.settings or {}).get("tool_version") or (rec.settings or {}).get("tool") or "")
+    rec.citation_count = len(rec.citations)
+    rec.source_count = len(rec.sources)
+    return rec
+
+
+# Token counts a vendor reports besides input and output, under the names each one uses (checked on the dry-run records of all four vendors, D59).
+REASONING_KEYS = ("reasoning_tokens", "thought_tokens")                                   # OpenAI, Gemini
+CACHE_READ_KEYS = ("cache_read_input_tokens", "cached_input_tokens", "cached_tokens")     # Anthropic, OpenAI, Gemini
+CACHE_CREATION_KEYS = ("cache_creation_input_tokens",)                                    # Anthropic
+
+
+def usage_extras(usage: dict[str, Any]) -> dict[str, int]:
+    """-> {reasoning, cache_read_input, cache_creation_input, total} for the keys the vendor actually reported (0 stays 0: it is a measurement, not a gap).
+    Never folded into input or output."""
+    def first(keys: tuple[str, ...]) -> Optional[int]:
+        for k in keys:
+            v = (usage or {}).get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                return int(v)
+        return None
+    out = {"reasoning": first(REASONING_KEYS), "cache_read_input": first(CACHE_READ_KEYS), "cache_creation_input": first(CACHE_CREATION_KEYS), "total": first(("total_tokens",))}
+    return {k: v for k, v in out.items() if v is not None}
