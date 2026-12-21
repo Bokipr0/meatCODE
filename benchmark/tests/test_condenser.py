@@ -70,6 +70,12 @@ class CleaningTests(unittest.TestCase):
         self.assertEqual(words, ["meat", "gc-olfactometry", "flavour", "compounds", "solvent", "assisted", "evaporation"])
         self.assertEqual(terms, ["gc-olfactometry", "flavour compounds", "solvent assisted evaporation"])
 
+    def test_two_terms_that_become_the_same_text_after_the_filter_are_kept_once(self):
+        kept, words, terms = cd.filter_to_question(["beef flavour", "beef", "tasty beef"], "What drives the aroma of beef?")
+        self.assertEqual(kept, ["beef"])
+        self.assertEqual(words, ["flavour", "tasty"])
+        self.assertEqual(terms, [])
+
     def test_a_british_spelling_or_a_synonym_is_not_a_question_word(self):
         self.assertEqual(cd.filter_to_question(["flavour"], "What is the flavor of beef?")[0], [])
         self.assertEqual(cd.filter_to_question(["flavor", "beef"], "What is the flavor of beef?")[0], ["flavor", "beef"])
