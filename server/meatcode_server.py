@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · corpus search ignores request-phrasing words (retrieval_gate.search_text); blind test: graph papers named by a hashed DOI get their real title (_papers_by_doi_hash) · Prior 2026-12-12 16:40 UTC · Claude (Opus 5.5) · the bare-site redirect keeps the query string, so a tester link /?t=<code> reaches the platform with its code
+# Last updated: 2026-12-21 23:16 UTC · Claude (Sonnet 5.5, advisory) · the graph route hands graph_oracle its database reader for numbered paper citations (D92) · Prior 2026-12-19 UTC · Claude (Sonnet 5.5) · corpus search ignores request-phrasing words (retrieval_gate.search_text); blind test: graph papers named by a hashed DOI get their real title (_papers_by_doi_hash) · Prior 2026-12-12 16:40 UTC · Claude (Opus 5.5) · the bare-site redirect keeps the query string, so a tester link /?t=<code> reaches the platform with its code
 # Prev 2026-12-19 UTC · Claude (Sonnet 5.5) · Like / Dislike under the ordinary Oracle's answers, kept per person: route POST /api/oracle-feedback/press (switch oracle_feedback, server/oracle_feedback.py) · Prev 2026-12-12 UTC · Claude (Fable 5.2) · file attachments follow the Release Center switch `oracle_uploads` (features.json).
 # Prev 2026-12-10 15:35 UTC · Claude (Opus 5.5) · the platform page is also sent with its DEV label (staging) and DEMO label (demo_badge) in every brand name, so they no longer pop in after load · prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
 # Prev 2026-12-20 00:20 UTC · Claude (Sonnet 5.5, advisory 2 fork) · benchmark cell classic-partial answers: _retrieve_sources_in() retrieves from the frozen paper list (benchmark.corpus_manifest, server/oracle_benchmark.py), 503 when the list is not loaded; the benchmark report names the list's hash
@@ -3466,6 +3466,7 @@ class Handler(SimpleHTTPRequestHandler):
             return oracle_feedback.handle(self, path.rsplit("/", 1)[-1], dict(person=person))
         if path in ("/api/graph-oracle/ask", "/api/graph-oracle/feedback"):
             import graph_oracle
+            graph_oracle.PAPER_ROWS = pg_rows                  # numbered paper citations read the corpus (switch KG_ORACLE_PAPER_CITATIONS; D92)
             llm = self._resolve_llm() if path.endswith("/ask") else client   # who pays: see _resolve_llm
             if llm is None:
                 return
