@@ -456,6 +456,35 @@ class CalibrationCellTests(Case):
 
 
 class MainTests(Case):
+    def test_source_ids_that_do_not_fit_their_sources_are_warned_about_and_listed(self):
+        """Audit 21 Dec 2026: the fallback to positions 1..n stays, but it is no longer silent."""
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        rc, out, err = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "2"])
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("WARNING", out)
+        self.assertEqual(json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))["source_id_problems"], {})
+        shutil.rmtree(run / "scoring", ignore_errors=True)
+        rows = self.lines(run / "answers.jsonl")
+        victim = rows[0]
+        victim.setdefault("settings", {})["source_ids_in_order"] = ["a"] * (len(victim.get("sources") or []) + 1)
+        (run / "answers.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        rc, out, err = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "2"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("WARNING: 1 answer(s) have source ids that do not fit their sources", out)
+        problems = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))["source_id_problems"]
+        self.assertEqual(list(problems), [victim["trace_id"]])
+        self.assertIn("positions 1..n are used instead", problems[victim["trace_id"]])
+
+    def test_an_unknown_question_class_stops_the_score_stage_before_any_judge_call(self):
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        q.write_text(json.dumps({"id": "sample-q1", "text": MARKER, "class": "practical"}) + "\n" +
+                     json.dumps({"id": "sample-q2", "text": "Synthetic sample question 2.", "class": "trap"}) + "\n", encoding="utf-8")
+        rc, out, err = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "2"])
+        self.assertEqual(rc, 2)
+        self.assertIn("STOPPED:", err)
+        self.assertIn("sample-q1", err)
+        self.assertFalse((run / "scoring" / "judge.jsonl").exists())
+
     def test_a_dry_run_scores_every_answer_and_writes_the_files_and_the_summary(self):
         run, q, w = self.make_run()
         rc, out, err = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "4"])
