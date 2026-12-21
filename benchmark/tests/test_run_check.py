@@ -449,7 +449,7 @@ class RetrievalTests(Case):
         self.edit(lambda r: r.__setitem__("sources", []), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q2")
         rc, out, err, res = self.check()
         self.assertEqual(rc, 0, out)
-        self.assertNotEqual(self.level(res, "oracle: settings"), "FAIL") if any(c["name"] == "oracle: settings" for c in res["checks"]) else None
+        self.assertFalse([c["name"] for c in res["checks"] if c["level"] == "FAIL"])                              # no FAIL anywhere, so no false settings drift
         self.assertEqual(self.level(res, "oracle: retrieval"), "warn")
         d = self.detail(res, "oracle: retrieval")
         self.assertIn("by question: sample-q2 3", d)
