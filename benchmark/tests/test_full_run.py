@@ -810,6 +810,77 @@ class MeasuredCostTests(Case):
         named.write_text(json.dumps(self.JUDGE_ONLY), encoding="utf-8")
         self.assertEqual(full_run.load_measured(str(named)).host_check["latency_s_mean"], 4.3)   # a named report is never mixed with another one
 
+    MODELS_RUN = {"mode": "live", "cells": [
+        {"cell": "models:anthropic:claude-sonnet-5-5:low", "facts": {"cost_usd": 0.06, "status": "ok", "latency_s": 7.0}},
+        {"cell": "models:google:gemini-4-carbon:low", "facts": {"cost_usd": 0.4, "status": "ok", "latency_s": 90.0, "searches": 24}}],
+        "stages": {"recipes": {"data": {"judge_host": {"latency_s_mean": 27.0}}}}, "projection": {"judge": {"judge_usd_one_answer": 0.05, "judge_calls_one_answer": 33}}}
+    ORACLE_RUN = {"mode": "live", "cells": [
+        {"cell": "meatcode:meatcode:classic-partial:high", "facts": {"cost_usd": 0.04, "status": "ok", "latency_s": 32.0}},
+        {"cell": "meatcode:meatcode:graph:high", "facts": {"cost_usd": 0.19, "status": "ok", "latency_s": 41.0}}]}
+
+    def test_auto_takes_each_cell_from_the_newest_smoke_run_that_measured_it_and_names_every_run(self):       # BM request after the Oracle trial, 21 Dec
+        with self.auto_runs([("bm-smoke-models", self.MODELS_RUN, 600), ("bm-oracle-trial", self.ORACLE_RUN, 10)]):
+            m = full_run.load_measured("auto")
+            lat, from_ = full_run.load_latencies("auto")
+        self.assertEqual(m.cells, {"models:anthropic:claude-sonnet-5-5:low": 0.06, "models:google:gemini-4-carbon:low": 0.4,
+                                   "meatcode:meatcode:classic-partial:high": 0.04, "meatcode:meatcode:graph:high": 0.19})
+        self.assertEqual(lat["meatcode:meatcode:graph:high"], 41.0)
+        self.assertEqual(lat["models:google:gemini-4-carbon:low"], 90.0)
+        self.assertEqual(m.google_searches, {"models:google:gemini-4-carbon:low": 24})
+        for text in (m.source, from_):
+            self.assertIn("bm-smoke-models (2 cells)", text)
+            self.assertIn("bm-oracle-trial (2 cells)", text)
+        self.assertEqual((m.judge_usd_per_answer, m.judge_calls, m.judge_call_s), (0.05, 33, 27.0))       # the trial has no judge figures: the models run's stay
+
+    def test_a_cell_measured_twice_keeps_the_newest_figure_and_a_failed_newest_one_never_hides_an_older_good_one(self):
+        newer = {"mode": "live", "cells": [{"cell": "models:anthropic:claude-sonnet-5-5:low", "facts": {"cost_usd": 0.07, "status": "ok", "latency_s": 8.0}},
+                                           {"cell": "models:google:gemini-4-carbon:low", "facts": {"cost_usd": 0.0, "status": "failed"}}]}
+        with self.auto_runs([("bm-old", self.MODELS_RUN, 600), ("bm-new", newer, 10)]):
+            m = full_run.load_measured("auto")
+            lat, _ = full_run.load_latencies("auto")
+        self.assertEqual(m.cells["models:anthropic:claude-sonnet-5-5:low"], 0.07)
+        self.assertEqual(lat["models:anthropic:claude-sonnet-5-5:low"], 8.0)
+        self.assertEqual(m.cells["models:google:gemini-4-carbon:low"], 0.4)                  # the failed newer answer measured nothing
+        self.assertEqual(lat["models:google:gemini-4-carbon:low"], 90.0)
+
+    def test_judge_figures_come_from_the_newest_run_that_has_them_and_that_run_is_named_when_it_supplies_no_cell(self):
+        newer = {"mode": "live", "cells": [{"cell": "models:anthropic:claude-sonnet-5-5:low", "facts": {"cost_usd": 0.07, "status": "ok"}},
+                                           {"cell": "models:google:gemini-4-carbon:low", "facts": {"cost_usd": 0.5, "status": "ok"}}]}
+        with self.auto_runs([("bm-old-judge-figures", self.MODELS_RUN, 600), ("bm-new-cells", newer, 10)]):
+            m = full_run.load_measured("auto")
+        self.assertEqual((m.judge_usd_per_answer, m.judge_calls), (0.05, 33))
+        self.assertIn("bm-new-cells", m.source)
+        self.assertIn("judge figures from bm-old-judge-figures", m.source)
+        self.assertNotIn("each cell from the newest", m.source)                              # one run supplied every cell: no merge to explain
+
+    def test_the_merge_takes_only_the_plans_own_cells_and_names_no_run_that_supplied_none_of_them(self):
+        older = {"mode": "live", "cells": [{"cell": "models:google:gemini-4-carbon:high", "facts": {"cost_usd": 1.4, "status": "truncated", "latency_s": 200.0}}]}
+        with self.auto_runs([("bm-old-other-cell", older, 600), ("bm-models", self.MODELS_RUN, 300), ("bm-oracle-trial", self.ORACLE_RUN, 10)]):
+            s = full_run.Setup(full_run.build_parser().parse_args(self.args("plan", "--latency-from", "auto")))        # the test's plan cells: sonnet low + classic-partial
+            lat, from_ = full_run.load_latencies("auto", [c.cell for c in s.cells])
+        self.assertEqual(set(s.measured.cells), {self.SONNET, self.ORACLE})
+        self.assertEqual(s.measured.truncated_cells, [])
+        self.assertNotIn("bm-old-other-cell", s.measured.source)
+        self.assertNotIn("bm-old-other-cell", from_)
+        self.assertEqual(set(lat), {self.SONNET, self.ORACLE})
+
+    def test_a_named_report_is_never_merged_with_another_run(self):
+        with self.auto_runs([("bm-smoke-models", self.MODELS_RUN, 600), ("bm-oracle-trial", self.ORACLE_RUN, 10)]):
+            m = full_run.load_measured(str(self.d / "data" / "benchmark" / "runs" / "bm-oracle-trial"))
+            lat, from_ = full_run.load_latencies(str(self.d / "data" / "benchmark" / "runs" / "bm-oracle-trial"))
+        self.assertEqual(set(m.cells), {"meatcode:meatcode:classic-partial:high", "meatcode:meatcode:graph:high"})
+        self.assertEqual(m.source, "measured by the smoke test bm-oracle-trial (one answer per cell)")
+        self.assertEqual(from_, "measured by the smoke test bm-oracle-trial")
+        self.assertNotIn("models:anthropic:claude-sonnet-5-5:low", lat)
+
+    def test_the_plan_prints_every_run_its_figures_come_from(self):
+        with self.auto_runs([("bm-smoke-models", self.MODELS_RUN, 600), ("bm-oracle-trial", self.ORACLE_RUN, 10)]):
+            rc, out, err = run(self.args("plan", "--latency-from", "auto"))
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(out.count("bm-smoke-models (1 cell)"), 2)                           # the cost source line and the latencies line
+        self.assertEqual(out.count("bm-oracle-trial (1 cell)"), 2)
+        self.assertIn("2 of 2 cells at a real cost, 0 on assumed sizes", out)
+
     def test_the_score_stage_constants_follow_the_models_smoke_run(self):                    # D50
         self.assertEqual(full_run.DEFAULT_JUDGE_WORKERS, 32)                                   # D57 (Lior)
         self.assertEqual(full_run.FALLBACK_WORKERS, 16)
