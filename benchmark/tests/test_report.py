@@ -452,6 +452,45 @@ class CommandTests(unittest.TestCase):
         (self.d / "scoring" / "results.json").write_text(json.dumps({"summary": {"cells": {}}}), encoding="utf-8")
         self.assertEqual(self.main(["--run", str(self.d)])[0], 2)
 
+    def test_a_calibration_cell_goes_through_score_and_report_unranked_and_compare_to_reads_another_run(self):                     # D82
+        marker = "QMARK-the question text must not reach the report"
+        def make(name, cells):
+            run = self.d / name
+            with contextlib.redirect_stdout(io.StringIO()):
+                run_pilot.main(["--out", str(run), "--run-id", name, "--cells", cells, "--repetitions", "2", "--no-langfuse"])
+            return run
+        q = self.d / "q.jsonl"
+        q.write_text(json.dumps({"id": "sample-q1", "text": marker, "class": "answerable"}) + "\n" + json.dumps({"id": "sample-q2", "text": "Another synthetic question?", "class": "trap"}) + "\n", encoding="utf-8")
+        w = self.d / "w.json"
+        w.write_text(json.dumps({"version": "synthetic", "types": ["AP", "TRAP"], "params": [{"id": p, "tab": "x", "weights": {"AP": 2, "TRAP": 1}} for p in list(recipes.RECIPES) + ["ST-S6"]]}), encoding="utf-8")
+        both = make("both", "sonnet-5-5:low,gpt-6.2-sol:low")
+        rows = [json.loads(l) for l in (both / "answers.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+        for r in rows:
+            if r["cell_id"].endswith("gpt-6.2-sol:low"):
+                r["cell_id"] = CAL
+        (both / "answers.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        alone = self.d / "alone"
+        alone.mkdir()
+        (alone / "answers.jsonl").write_text("\n".join(json.dumps(r) for r in rows if r["cell_id"] == CAL) + "\n", encoding="utf-8")
+        for folder in (both, alone):
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(score_run.main(["--answers", str(folder), "--questions", str(q), "--weights", str(w)]), 0)
+        rc, out, err = self.main(["--run", str(both)])
+        self.assertEqual(rc, 0, err)
+        text = (both / "report.md").read_text(encoding="utf-8")
+        self.assertIn("## The calibration cell (not ranked)", text)
+        self.assertIn("against the 1 ranked cell(s) of this run", text)
+        self.assertNotIn(marker, text)
+        rc, out, err = self.main(["--run", str(alone), "--compare-to", str(both)])                                              # a calibration run read beside another run
+        self.assertEqual(rc, 0, err)
+        text = (alone / "report.md").read_text(encoding="utf-8")
+        self.assertIn("No ranked cell in this run to compare", text)
+        self.assertIn("against the 1 ranked cell(s) of run `both`", text)
+        self.assertIn("each run builds from its own answers", text)
+        rc, out, err = self.main(["--run", str(alone), "--compare-to", str(self.d / "nowhere")])
+        self.assertEqual(rc, 2)
+        self.assertIn("--compare-to", err)
+
     def test_the_whole_chain_in_dry_mode_ends_in_a_report_without_question_or_answer_text(self):
         run = self.d / "run"
         marker = "QMARK-the question text must not reach the report"
