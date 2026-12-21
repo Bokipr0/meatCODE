@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: 2 tests of the cut-off rule (37 tests) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: held-back tests (a note) · earlier 2026-12-20 11:19 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/run_check.py (grid, settings, model drift, Oracle commit/persona/pin/manifest, held-back DOIs, leaks, readings, exit codes)
+# Last updated: 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance tests; retrieval tests; volatile-settings test · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: 2 tests of the cut-off rule (37 tests) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: held-back tests (a note) · earlier 2026-12-20 11:19 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/run_check.py (grid, settings, model drift, Oracle commit/persona/pin/manifest, held-back DOIs, leaks, readings, exit codes)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_run_check.py   (from anywhere)"""
 import contextlib
 import copy
