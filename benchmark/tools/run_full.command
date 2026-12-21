@@ -1,7 +1,7 @@
 #!/bin/bash
-# Last updated: 2026-12-21 18:18 UTC · Claude (Sonnet 5.5, advisory 2) · D73 first step freezes the classic cells' keyword terms from draft 3 before the plan · earlier 2026-12-21 09:36 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher of the REAL run (about 49 USD): shows the plan, power and lid notes, needs a typed word before any spend; contains no secret
+# Last updated: 2026-12-21 23:44 UTC · Claude (Sonnet 5.5, advisory 2) · header: 13 cells x 7 questions = 273 answers (D94) · earlier 2026-12-21 18:18 UTC · Claude (Sonnet 5.5, advisory 2) · D73 first step freezes the classic cells' keyword terms from draft 3 before the plan · earlier 2026-12-21 09:36 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher of the REAL run (about 49 USD): shows the plan, power and lid notes, needs a typed word before any spend; contains no secret
 # ============================================================================
-# run_full.command: the real benchmark run (run 1: 12 cells x 5 questions x 3 repetitions = 180 answers, then the judge). It spends real money (the plan below
+# run_full.command: the real benchmark run (run 1: 13 cells x 7 questions x 3 repetitions = 273 answers, then the judge). It spends real money (the plan below
 # prints the estimate: about 49 USD on the figures of 21 Dec, up to about 70 USD on the earlier ones) and takes a few hours with the judge (the answers alone about
 # 30 minutes). NOTHING is spent until you type the word it asks for.
 #

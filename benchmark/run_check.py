@@ -39,7 +39,7 @@ from .answer_record import doi_from_url, is_calibration
 from .oracle_adapter import CORPUS_PIN_FILE, PARTIAL_EXCLUDED, PARTIAL_PAPERS
 
 PASS, WARN, FAIL = "pass", "warn", "FAIL"
-DEFAULT_CELLS = run_pilot.RUN1_CELLS         # D60: the 12 cells of run 1 (Gemini Carbon high is cut; it stays defined and runnable with --cells)
+DEFAULT_CELLS = run_pilot.RUN1_CELLS         # D60, D94: the 13 cells of run 1 (Gemini Carbon high is cut; it stays defined and runnable with --cells)
 VOLATILE_SETTINGS = frozenset({"timings", "source_ids_in_event", "source_ids_in_report", "source_ids_in_order",       # differ per answer by nature
                                "used_fallback", "graph_source",
                                "retrieval_query_sha256", "retrieval_terms_n", "retrieval_query_words", "retrieval_terms_dropped_words_n", "condenser_cost_usd_shared", "retrieval_terms_echo_ok"})      # D68: the condensed query is per QUESTION        # 21 Dec trial: what retrieval did (strict match or the looser fallback) and whether the graph added model knowledge are per ANSWER, not settings
@@ -352,7 +352,7 @@ def check_held_back(by_key: dict, manifest: Optional[dict[str, Any]]) -> list[Ch
 
 
 def check_cells_cut(plan: list[tuple[str, str, int]]) -> list[Check]:
-    """D60: when the plan IS the 12 cells of run 1, say once that Gemini Carbon high is not part of it (a note, never a hole, never a warning: it is not in the plan, so
+    """D60: when the plan IS the 13 cells of run 1, say once that Gemini Carbon high is not part of it (a note, never a hole, never a warning: it is not in the plan, so
     the grid check never looks for it). A plan of any other cells (a smoke test, a one-cell trial, a run that adds the cut cell back) gets no such line."""
     notes = run_pilot.not_in_run_1({c for c, _, _ in plan})
     return [check("cells cut from run 1 (note)", PASS, "note: " + "; ".join(notes) + " (the cell stays defined: add it with --cells)")] if notes else []
@@ -425,7 +425,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--answers", required=True, help="a run folder (with answers.jsonl) or an answers.jsonl file")
     ap.add_argument("--questions", required=True, help="private JSONL of {id, ...}: the questions of the plan")
     ap.add_argument("--question-ids", help="comma list: only these questions are in the plan (default: every question in the file)")
-    ap.add_argument("--cells", default=DEFAULT_CELLS, help="the cells of the plan, as for run_pilot (default: the 12 cells of run 1, D60)")
+    ap.add_argument("--cells", default=DEFAULT_CELLS, help="the cells of the plan, as for run_pilot (default: the 13 cells of run 1, D60 and D94)")
     ap.add_argument("--repetitions", type=int, default=3)
     ap.add_argument("--manifest", help="private manifest JSON of the partial corpus (for its hash and the held-back DOIs)")
     ap.add_argument("--out", help="where to write run_check.json (default: next to the answers)")
