@@ -210,7 +210,8 @@ def check_retrieval(mine: dict[str, list[dict[str, Any]]]) -> list[Check]:
             by_q[str(r.get("question_id"))] = by_q.get(str(r.get("question_id")), 0) + 1
         frozen_labels = sorted({str((r.get("settings") or {}).get("condenser_frozen_from") or "") for r in cond} - {""})            # D73: keyword terms frozen from an earlier draft (one label per run)
         data[cell] = {"answers": len(ok), "no_sources": len(empty), "used_fallback": len(fell), "retrieval_failed": len(broken),
-                      "keyword_condensing": len(cond), "no_sources_by_question": by_q, "frozen_from": frozen_labels}
+                      "keyword_condensing": len(cond), "no_sources_by_question": by_q, "frozen_from": frozen_labels,
+                      "frozen_answers": len([r for r in cond if (r.get("settings") or {}).get("condenser_frozen_from")])}
         if broken:
             failed.append("%s: %d of %d answers report grounded=false (retrieval raised an error, the database was not reachable): they are ungrounded model answers" % (cell.split(":")[2], len(broken), len(ok)))
         if empty:
@@ -223,7 +224,7 @@ def check_retrieval(mine: dict[str, list[dict[str, Any]]]) -> list[Check]:
     labels = sorted({x for d in data.values() for x in d["frozen_from"]})
     froz = ""
     if labels:
-        every = all(d["answers"] and d["frozen_from"] and d["keyword_condensing"] == d["answers"] for d in data.values())
+        every = all(d["answers"] and d["frozen_answers"] == d["answers"] for d in data.values())
         froz = " (keyword terms frozen from %s, no model call in the run%s)" % (" and ".join(labels), "" if every and len(labels) == 1 else "; NOT on every classic answer or from more than one source: read the counts")
     if not rows:
         return [check("oracle: retrieval", PASS, "every classic answer has at least one retrieved source" + froz, {"by_cell": data})]

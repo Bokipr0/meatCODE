@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: NO_RECIPE_YET is empty, QN-S4 has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: parameters and by-cell tabs (every parameter score per answer and per cell) with the judge tabs · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 cells tab: keyword condensing (answers) column · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab: answers with no corpus evidence and used_fallback (classic cells) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 lane-tab notes rows (LaneBoard notes) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: judge columns on the answers tab, answers sorted, grid widening, references / judge-setup / cells tabs, per-pass score columns · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: five columns appended, widen_header, lanes total state · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: CUT OFF flag in the answers tab; lane board counts it as done after the re-ask · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: tab <run id>-judge-comparison (sync_judge_comparison, push_judge_comparison) · earlier 2026-12-20 16:22 UTC · Claude (Sonnet 5.5, advisory 2) · the guided setup also finds a key downloaded up to 30 minutes before the window opened (run it again after downloading) · earlier 2026-12-20 15:58 UTC · Claude (Sonnet 5.5, advisory 2) · guided one-time setup (`sheet_sync setup`, setup_sheet.command): installs the downloaded service-account key, saves the sheet address from the clipboard, checks · earlier 2026-12-20 15:49 UTC · Claude (Sonnet 5.5, advisory 2) · the lanes tab is cleared when a session starts, so a later session of the same run (split run) leaves no stale lane rows · earlier 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · an OAuth-client file given as the key is named as the wrong credential (D47b follow-up) · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): a third tab `<run id>-scores`, filled once the score stage has finished (score_rows, sync_scores, push_scores; sync rebuilds it) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
+# Last updated: 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory) · D81: a second sheet for the score stage (BENCHMARK_SCORES_SHEET_ID): scores_config_from_env, scores_sheet_state, check_scores, use-scores-sheet · earlier 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: NO_RECIPE_YET is empty, QN-S4 has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: parameters and by-cell tabs (every parameter score per answer and per cell) with the judge tabs · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 cells tab: keyword condensing (answers) column · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab: answers with no corpus evidence and used_fallback (classic cells) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 lane-tab notes rows (LaneBoard notes) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: judge columns on the answers tab, answers sorted, grid widening, references / judge-setup / cells tabs, per-pass score columns · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: five columns appended, widen_header, lanes total state · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: CUT OFF flag in the answers tab; lane board counts it as done after the re-ask · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: tab <run id>-judge-comparison (sync_judge_comparison, push_judge_comparison) · earlier 2026-12-20 16:22 UTC · Claude (Sonnet 5.5, advisory 2) · the guided setup also finds a key downloaded up to 30 minutes before the window opened (run it again after downloading) · earlier 2026-12-20 15:58 UTC · Claude (Sonnet 5.5, advisory 2) · guided one-time setup (`sheet_sync setup`, setup_sheet.command): installs the downloaded service-account key, saves the sheet address from the clipboard, checks · earlier 2026-12-20 15:49 UTC · Claude (Sonnet 5.5, advisory 2) · the lanes tab is cleared when a session starts, so a later session of the same run (split run) leaves no stale lane rows · earlier 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · an OAuth-client file given as the key is named as the wrong credential (D47b follow-up) · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): a third tab `<run id>-scores`, filled once the score stage has finished (score_rows, sync_scores, push_scores; sync rebuilds it) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
 """The live Google Sheet (D46): every answer appears as a row within seconds of being delivered, a second tab shows each lane's progress.
 D47(b): a third tab shows the scores once the score stage has finished.
 
@@ -27,6 +27,11 @@ of the judge: model, effort, passes, token limits, recipes, weights version, pro
 `<run id>-references` (one row per frozen reference item: the pooled key points and conditions, the persona flags, the question parts, the must-not-include
 entries; D64: with the full text, a note row says who may see the sheet; BENCHMARK_SHEET_REFERENCE_TEXT=0 leaves the text out).
 What is NOT sent: the shared prompt (persona), raw vendor JSON, keys, the Oracle's token or address.
+
+A SECOND SHEET for the score stage (D81, Lior 21 Dec: "scores go to the new sheet, the rest stays"): when BENCHMARK_SCORES_SHEET_ID is set, the scores tab, the
+parameters, by-cell, judge-setup, cells and references tabs and the judge-comparison tab go to THAT sheet (the same key file, so it must be shared with the
+service account too); the answers, lanes, cells-of-the-run and notes stay in BENCHMARK_SHEET_ID. Unset: everything goes to the one sheet, as before.
+`python3 -m benchmark.sheet_sync use-scores-sheet <address or id>` saves it in the keys file (the id is never printed).
 
 Where the secrets are: the sheet id (BENCHMARK_SHEET_ID, a long id or the whole sheet address) and the path of the service-account key file
 (BENCHMARK_SHEET_KEY_FILE, default benchmark/private/google_sheets_key.json) are read from the environment; the key file lives under private/,
@@ -70,6 +75,7 @@ DEFAULT_API_BASE = "https://" + SHEETS_HOST
 DEFAULT_TOKEN_URL = "https://" + TOKEN_HOST + "/token"
 SCOPE = "https://www.googleapis.com/auth/spreadsheets"
 ENV_ID, ENV_KEY_FILE = "BENCHMARK_SHEET_ID", "BENCHMARK_SHEET_KEY_FILE"
+ENV_SCORES_ID = "BENCHMARK_SCORES_SHEET_ID"          # D81: the sheet that receives the score stage; unset: the same sheet as the answers
 ENV_API_BASE, ENV_TOKEN_URL = "BENCHMARK_SHEET_API_BASE", "BENCHMARK_SHEET_TOKEN_URL"      # tests only: both must be loopback or the real hosts
 DEFAULT_KEY_FILE = "benchmark/private/google_sheets_key.json"
 CELL_LIMIT = 49_000
@@ -133,30 +139,55 @@ class SheetConfig:
         return "SheetConfig(<hidden>)"
 
 
-def parse_sheet_id(text: str) -> str:
-    """The id, or the whole address of the sheet (https://docs.google.com/spreadsheets/d/<id>/edit...)."""
+def parse_sheet_id(text: str, name: str = ENV_ID) -> str:
+    """The id, or the whole address of the sheet (https://docs.google.com/spreadsheets/d/<id>/edit...). `name` is the setting the message names."""
     text = (text or "").strip()
     m = re.search(r"/spreadsheets/d/([A-Za-z0-9_-]+)", text)
     sid = m.group(1) if m else text
     if not re.fullmatch(r"[A-Za-z0-9_-]{10,120}", sid):
-        raise SheetError("config", "%s does not look like a sheet id: use the long part of the sheet's address between /d/ and /edit." % ENV_ID)
+        raise SheetError("config", "%s does not look like a sheet id: use the long part of the sheet's address between /d/ and /edit." % name)
     return sid
 
 
-def config_from_env(env: Optional[dict[str, str]] = None, repo: Optional[Path] = None) -> Optional[SheetConfig]:
-    """None when no sheet is configured (the run simply has no live sheet). Raises SheetError when it is configured but cannot work."""
-    env = os.environ if env is None else env
-    repo = repo or REPO
-    raw = (env.get(ENV_ID) or "").strip()
+def _config_for(env: dict[str, str], repo: Path, id_name: str) -> Optional[SheetConfig]:
+    raw = (env.get(id_name) or "").strip()
     if not raw:
         return None
-    sid = parse_sheet_id(raw)
+    sid = parse_sheet_id(raw, id_name)
     key = Path((env.get(ENV_KEY_FILE) or "").strip() or DEFAULT_KEY_FILE).expanduser()
     key = key if key.is_absolute() else repo / key
     if not key.is_file():
         raise SheetError("config", "the service-account key file is missing: put it where %s points (default %s), or unset %s." % (
-            ENV_KEY_FILE, DEFAULT_KEY_FILE, ENV_ID))
+            ENV_KEY_FILE, DEFAULT_KEY_FILE, id_name))
     return SheetConfig(sid, key, (env.get(ENV_API_BASE) or DEFAULT_API_BASE).rstrip("/"), env.get(ENV_TOKEN_URL) or DEFAULT_TOKEN_URL)
+
+
+def config_from_env(env: Optional[dict[str, str]] = None, repo: Optional[Path] = None) -> Optional[SheetConfig]:
+    """None when no sheet is configured (the run simply has no live sheet). Raises SheetError when it is configured but cannot work."""
+    return _config_for(os.environ if env is None else env, repo or REPO, ENV_ID)
+
+
+def scores_config_from_env(env: Optional[dict[str, str]] = None, repo: Optional[Path] = None) -> Optional[SheetConfig]:
+    """D81: the sheet that receives the score stage: BENCHMARK_SCORES_SHEET_ID when it is set, else the same sheet as the answers (`config_from_env`).
+    The key file and the API settings are the same for both."""
+    env = os.environ if env is None else env
+    if (env.get(ENV_SCORES_ID) or "").strip():
+        return _config_for(env, repo or REPO, ENV_SCORES_ID)
+    return config_from_env(env, repo)
+
+
+def scores_sheet_state(env: Optional[dict[str, str]] = None) -> str:
+    """D81: `separate` (a scores sheet other than the answers sheet is set), `same` (one sheet for everything) or `none` (no sheet at all). Names no id."""
+    env = os.environ if env is None else env
+    main, scores = (env.get(ENV_ID) or "").strip(), (env.get(ENV_SCORES_ID) or "").strip()
+    if scores:
+        try:
+            if main and parse_sheet_id(scores, ENV_SCORES_ID) == parse_sheet_id(main):
+                return "same"
+        except SheetError:
+            pass
+        return "separate"
+    return "same" if main else "none"
 
 
 def _check_url(url: str, host: str) -> tuple[str, str, int, str]:
@@ -949,6 +980,19 @@ def check(env: Optional[dict[str, str]] = None, sleep: Callable[[float], None] =
         return "FAIL", "sheet", exc.message
 
 
+def check_scores(env: Optional[dict[str, str]] = None, sleep: Callable[[float], None] = time.sleep) -> Optional[tuple[str, str, str]]:
+    """D81: the same free check for the separate scores sheet -> (level, "scores sheet", detail); None when there is no separate one (the check above covers it)."""
+    if scores_sheet_state(env) != "separate":
+        return None
+    try:
+        cfg = scores_config_from_env(env)
+        auth = ServiceAccountAuth(cfg)
+        found = SheetClient(cfg, auth, sleep=sleep).check()
+        return "pass", "scores sheet", "the key is accepted and the scores sheet is reachable (%s); sharing it with %s as Editor is what allows the writes." % (found, auth.email)
+    except SheetError as exc:
+        return "FAIL", "scores sheet", exc.message
+
+
 def _run_id(rows: list[dict[str, Any]], run_dir: Path) -> str:
     """The run id the tabs are named after: the one in the answers, else the folder's name (all three tabs of a run use the same)."""
     return str(rows[0].get("run_id")) if rows else Path(run_dir).name
@@ -1023,7 +1067,7 @@ def push_judge_comparison(mode: str, *, live: bool, run_dir: Path, rows: list[li
     run_dir = Path(run_dir)
     info: dict[str, Any] = {"comparison_tab": "", "rows_sent": 0, "stopped": ""}
     try:
-        cfg = config_from_env(env)
+        cfg = scores_config_from_env(env)
         if cfg is None:
             if mode == "on":
                 raise SheetError("config", "--sheet on needs %s (the sheet's id or address) in the environment." % ENV_ID)
@@ -1054,7 +1098,7 @@ def push_scores(mode: str, *, live: bool, run_dir: Path, complete: bool = True, 
     run_dir = Path(run_dir)
     info: dict[str, Any] = {"scores_tab": "", "rows_sent": 0, "stopped": ""}
     try:
-        cfg = config_from_env(env)
+        cfg = scores_config_from_env(env)
         if cfg is None:
             if mode == "on":
                 raise SheetError("config", "--sheet on needs %s (the sheet's id or address) in the environment." % ENV_ID)
@@ -1066,7 +1110,10 @@ def push_scores(mode: str, *, live: bool, run_dir: Path, complete: bool = True, 
         else:
             done = sync_scores(SheetClient(cfg, ServiceAccountAuth(cfg), sleep=sleep), run_dir)
             info.update(scores_tab=done["tab"], rows_sent=done["rows"])
-            say("  scores tab: %d row(s) sent to the live sheet" % done["rows"] if done["rows"] else "  scores tab: nothing to send (no scored answer yet)")
+            where = "the separate scores sheet" if scores_sheet_state(env) == "separate" else "the live sheet"
+            if where != "the live sheet":
+                info["scores_sheet"] = "separate"                                              # D81: only the word, never the id
+            say("  scores tab: %d row(s) sent to %s" % (done["rows"], where) if done["rows"] else "  scores tab: nothing to send (no scored answer yet)")
             if done.get("judge_tabs"):                                                          # D62: the counts only, never a row
                 info["judge_tabs"] = done["judge_tabs"]
                 say("  judge tabs: " + ", ".join("%s %s" % (k, v) for k, v in done["judge_tabs"].items()))
@@ -1616,9 +1663,31 @@ def _env_from_keys_file(path: str) -> dict[str, str]:
     env = dict(os.environ)
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         name, _, value = line.partition("=")
-        if name.strip() in (ENV_ID, ENV_KEY_FILE, ENV_API_BASE, ENV_TOKEN_URL) and value.strip():
+        if name.strip() in (ENV_ID, ENV_SCORES_ID, ENV_KEY_FILE, ENV_API_BASE, ENV_TOKEN_URL) and value.strip():
             env[name.strip()] = value.strip().strip("'\"")
     return env
+
+
+def use_scores_sheet(text: str, keys_file: Path, say: Callable[[str], None] = print, sleep: Callable[[float], None] = time.sleep) -> int:
+    """D81: save the scores sheet in the keys file (that one line; the id is never printed) and run the free check on it. `same` empties the line, so the
+    score stage goes to the one sheet again."""
+    try:
+        if text.strip().lower() == "same":
+            set_env_line(keys_file, ENV_SCORES_ID, "")
+            say("The score stage goes to the same sheet as the answers again.")
+            return 0
+        sid = parse_sheet_id(text, "the sheet address")
+    except SheetError as exc:
+        say("STOPPED: %s" % exc.message)
+        return 1
+    set_env_line(keys_file, ENV_SCORES_ID, sid)
+    say("Saved: the score stage will write to that sheet (its id is in the keys file, not shown here).")
+    result = check_scores(_env_from_keys_file(str(keys_file)), sleep=sleep)
+    if result is None:
+        say("It is the same sheet as the answers, so everything stays in one sheet.")
+        return 0
+    say("%-5s %s: %s" % result)
+    return 1 if result[0] == "FAIL" else 0
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -1635,6 +1704,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_sync.add_argument("--must-not-include", help="with --only references: the private must-not-include list (adds its entries)")
     p_sync.add_argument("--references-text", choices=("on", "off"), help="the full reference text in the references tab (default on, D64; %s=0 switches it off)" % REFERENCE_TEXT_ENV)
     p_sync.add_argument("--keys-file")
+    p_scores = sub.add_parser("use-scores-sheet", help="D81: send the score stage to another sheet: saves its address in the keys file (never printed) and checks it")
+    p_scores.add_argument("sheet", help="the other sheet's address or id, or the word 'same' to send everything to the one sheet again")
+    p_scores.add_argument("--keys-file", default=str(REPO / "benchmark" / "private" / "benchmark_keys.env"))
     p_setup = sub.add_parser("setup", help="guided one-time setup: opens the Google pages, installs the downloaded key, saves the sheet address, checks")
     p_setup.add_argument("--downloads", default=str(Path.home() / "Downloads"), help="where the browser saves the key file")
     p_setup.add_argument("--keys-file", default=str(REPO / "benchmark" / "private" / "benchmark_keys.env"))
@@ -1647,25 +1719,33 @@ def main(argv: Optional[list[str]] = None) -> int:
         except (KeyboardInterrupt, EOFError):
             print("\nStopped. Nothing is lost: run it again and it continues where the files are.")
             return 1
+    if args.cmd == "use-scores-sheet":
+        return use_scores_sheet(args.sheet, Path(args.keys_file))
     env = _env_from_keys_file(args.keys_file) if args.keys_file else None
     if args.cmd == "check":
         level, name, detail = check(env)
         print("%-5s %s: %s" % (level, name, detail))
-        return 1 if level == "FAIL" else 0
+        second = check_scores(env)
+        if second:
+            print("%-5s %s: %s" % second)
+        return 1 if "FAIL" in (level, second[0] if second else "") else 0
     try:
         cfg = config_from_env(env)
-        if cfg is None:
-            print("STOPPED: %s is not set." % ENV_ID)
+        scfg = scores_config_from_env(env)                              # D81: the same sheet unless BENCHMARK_SCORES_SHEET_ID is set
+        need_main = args.only in (None, "answers")
+        if (need_main and cfg is None) or (not need_main and scfg is None):
+            print("STOPPED: %s is not set." % (ENV_ID if need_main else "%s (or %s)" % (ENV_SCORES_ID, ENV_ID)))
             return 2
         run = Path(args.run)
         folder = run.parent if run.is_file() else run
-        client = SheetClient(cfg, ServiceAccountAuth(cfg))
+        client = SheetClient(cfg, ServiceAccountAuth(cfg)) if cfg is not None else None
+        sclient = SheetClient(scfg, ServiceAccountAuth(scfg)) if scfg is not None else client
         texts, qtypes, order = _read_question_meta(args.questions)
         text_switch = None if not args.references_text else args.references_text == "on"
         if args.only in (None, "answers"):
             print("sent %d row(s) to the answers tab" % sync_run(client, folder, texts, qtypes, order)["rows"])
         if args.only in (None, "scores"):
-            done = sync_scores(client, folder)
+            done = sync_scores(sclient, folder)
             if done["rows"]:
                 print("sent %d row(s) to the scores tab" % done["rows"])
                 for kind, n in (done.get("judge_tabs") or {}).items():
@@ -1680,7 +1760,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 print("STOPPED: no frozen references folder (give --references-dir, or score the run first so its judge setup names one).")
                 return 1
             qids = list(texts) or list(judge_setup.get("question_sha256") or {})
-            done = sync_references(client, folder, Path(refs_dir), qids, with_text=text_switch,
+            done = sync_references(sclient, folder, Path(refs_dir), qids, with_text=text_switch,
                                    must_not_path=Path(args.must_not_include) if args.must_not_include else None)
             print("sent %d row(s) to the references tab" % done["rows"] if done["rows"] else "STOPPED: no frozen reference found for those questions.")
     except SheetError as exc:

@@ -438,7 +438,7 @@ class RetrievalTests(Case):
         self.assertNotIn("EVEN AFTER keyword condensing", d)                                                  # no condensing in these answers: the D66 wording
         self.assertNotIn("graph", d)
         self.assertEqual(next(c for c in res["checks"] if c["name"] == "oracle: retrieval")["data"]["by_cell"][FULL], {"answers": 6, "no_sources": 3, "used_fallback": 3, "retrieval_failed": 0,
-                                                                                                                                                                       "keyword_condensing": 0, "no_sources_by_question": {"sample-q1": 3}, "frozen_from": []})
+                                                                                                                                                                       "keyword_condensing": 0, "no_sources_by_question": {"sample-q1": 3}, "frozen_from": [], "frozen_answers": 0})
 
     def test_with_keyword_condensing_the_per_question_query_facts_are_no_settings_drift_and_the_warning_says_even_after_condensing(self):     # D68
         def condensed(r):
