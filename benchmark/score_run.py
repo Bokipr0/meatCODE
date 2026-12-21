@@ -340,6 +340,16 @@ def print_cut_off(by_cell: dict[str, dict[str, int]]) -> None:
     print("  caveat: a cut-off answer is scored on the text it has, so that cell's scores may be lower than complete answers would earn.")
 
 
+def workers_line(pace: dict[str, Any]) -> str:
+    """What the judge pool did in one scoring call, in words (D57)."""
+    if pace.get("fell_back_after_units") is not None:
+        return "asked %d, dropped to %d after the first HTTP 429 (%d answers and groups done by then); %d HTTP 429 seen in all" % (
+            pace["asked"], pace["at_end"], pace["fell_back_after_units"], pace["http_429"])
+    if not pace.get("http_429"):
+        return "%d, no HTTP 429 seen by the pool" % pace["asked"]
+    return "%d, %d HTTP 429 seen (no lower level to drop to)" % (pace["asked"], pace["http_429"])
+
+
 def print_summary(result: dict[str, Any], stats: dict[str, Any], skipped: dict[str, int], *, dry: bool) -> None:
     print("\n%-40s %7s %-26s %-26s %5s %5s %8s" % ("cell", "answers", "Test 1 (equal weights)", "Test 2 (Daniel's weights)", "rank1", "rank2", "missing"))
     fmt = lambda t: ("%.1f [%.1f, %.1f]" % (t["index"], *t["interval_95"]) if t.get("interval_95") else "%.1f" % t["index"]) if t.get("index") is not None else "-"   # noqa: E731
@@ -360,12 +370,8 @@ def print_summary(result: dict[str, Any], stats: dict[str, Any], skipped: dict[s
             host.get("latency_s_mean"), host.get("latency_s_median"), host.get("latency_s_p95"), host.get("http_429"),
             json.dumps(host.get("model_returned")), "not reported" if host.get("cached_prompt_tokens") is None else "%d (%s of the prompt)" % (
                 host["cached_prompt_tokens"], host.get("cached_share"))))
-    pace = stats.get("workers_this_call") or {}
-    if pace:
-        print("judge workers this call: %s" % (("asked %d, dropped to %d after the first HTTP 429 (%d answers and groups done by then); %d HTTP 429 seen in all" % (
-            pace["asked"], pace["at_end"], pace["fell_back_after_units"], pace["http_429"])) if pace.get("fell_back_after_units") is not None else
-            ("%d, no HTTP 429 seen by the pool" % pace["asked"]) if not pace.get("http_429") else
-            ("%d, %d HTTP 429 seen (no lower level to drop to)" % (pace["asked"], pace["http_429"]))))
+    if stats.get("workers_this_call"):
+        print("judge workers this call: %s" % workers_line(stats["workers_this_call"]))
     print("answers scored %d (error %d, recipe calls failed %d) · skipped by status %s · unscorable now %s" % (
         stats["answers_scored"], stats["answers_with_error"], stats["recipes_failed"], json.dumps(skipped) if skipped else "none",
         json.dumps(stats["unscorable_by_parameter"]) or "none"))

@@ -234,6 +234,89 @@ class PoolTests(Case):
         score_run.pool_run([task, task, task], 3, None, lambda r, j: 0.0)
 
 
+class PoolPaceTests(Case):
+    """D57 (Lior): the judge stage runs 32 answers at once and drops to 16 at the first HTTP 429 from the judge host."""
+    R429 = [{"errors": ["HTTP 429 (attempt 1)"]}]
+
+    def test_the_count_reads_only_http_429_entries(self):
+        rows = [{"errors": ["HTTP 429 (attempt 1)", "HTTP 429 (attempt 2)"]}, {"errors": ["HTTP 503 (attempt 1)", "timed out (attempt 429)"]}, {"errors": None}, {}]
+        self.assertEqual(score_run.count_429(rows), 2)
+        self.assertEqual(score_run.count_429([]), 0)
+
+    def test_32_workers_really_run_32_answers_at_once_and_stay_there_without_a_429(self):
+        gate = threading.Barrier(32, timeout=10)
+        pace = {}
+        def task():
+            gate.wait()                                          # 32 threads must be inside at the same time
+            return {}, []
+        score_run.pool_run([task] * 32, 32, None, lambda r, j: 0.0, pace=pace, notice=lambda m: self.fail("no 429: no notice"))
+        self.assertEqual((pace["workers_asked"], pace["workers_now"], pace["units"], pace["http_429"]), (32, 32, 32, 0))
+        self.assertNotIn("fell_back_after_units", pace)
+
+    def run_with_a_429_at(self, first, total=240, workers=32):
+        """total tasks; the task numbered `first` reports a 429. -> (pace, notes, peak in flight among the tasks that START after task 150)"""
+        lock, inflight, late_peak, notes, pace = threading.Lock(), [0], [0], [], {}
+        def task(i):
+            with lock:
+                inflight[0] += 1
+                if i >= 150:
+                    late_peak[0] = max(late_peak[0], inflight[0])
+            time.sleep(0.004)
+            with lock:
+                inflight[0] -= 1
+            return {"i": i}, (self.R429 if i == first else [])
+        score_run.pool_run([(lambda i=i: task(i)) for i in range(total)], workers, None, lambda r, j: 0.0, pace=pace, notice=notes.append)
+        return pace, notes, late_peak[0]
+
+    def test_the_first_429_drops_32_to_16_for_the_rest_of_the_stage_and_says_so_once(self):
+        pace, notes, late_peak = self.run_with_a_429_at(first=3)
+        self.assertEqual((pace["workers_asked"], pace["workers_now"]), (32, 16))
+        self.assertEqual(pace["http_429"], 1)
+        self.assertGreaterEqual(pace["fell_back_after_units"], 1)
+        self.assertEqual(pace["units"], 240)                                  # nothing was dropped: every answer was still judged
+        self.assertLessEqual(late_peak, 16)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("HTTP 429", notes[0])
+        self.assertIn("at most 16 at a time", notes[0])
+
+    def test_without_a_429_the_same_run_goes_past_16_at_once(self):         # the control for the test above: the limit is the fall-back, not the machine
+        pace, notes, late_peak = self.run_with_a_429_at(first=-1)
+        self.assertGreater(late_peak, 16)
+        self.assertEqual((pace["workers_now"], pace["http_429"], notes), (32, 0, []))
+
+    def test_at_16_workers_or_fewer_a_429_is_counted_but_there_is_no_lower_level(self):
+        pace, notes, late_peak = self.run_with_a_429_at(first=3, workers=16)
+        self.assertEqual((pace["workers_now"], pace["http_429"], notes), (16, 1, []))
+        self.assertNotIn("fell_back_after_units", pace)
+        self.assertLessEqual(late_peak, 16)
+
+    def test_the_lowered_level_carries_into_the_next_pool_of_the_same_stage(self):
+        pace, notes, started = {}, [], []
+        score_run.pool_run([lambda: ({}, self.R429)] + [lambda: ({}, [])] * 5, 32, None, lambda r, j: 0.0, pace=pace, notice=notes.append)
+        self.assertEqual(pace["workers_now"], 16)
+        lock, inflight, peak = threading.Lock(), [0], [0]
+        def task():
+            with lock:
+                inflight[0] += 1
+                peak[0] = max(peak[0], inflight[0])
+            time.sleep(0.01)
+            with lock:
+                inflight[0] -= 1
+            return {}, []
+        score_run.pool_run([task] * 100, 32, None, lambda r, j: 0.0, pace=pace, notice=notes.append)
+        self.assertLessEqual(peak[0], 16)                                    # the consistency groups of the stage do not climb back to 32
+        self.assertEqual(len(notes), 1)
+
+    def test_the_spend_cap_still_stops_new_work_at_32(self):
+        started = []
+        def task(i):
+            started.append(i)
+            return {"i": i}, []
+        spent, stopped = score_run.pool_run([(lambda i=i: task(i)) for i in range(400)], 32, 40.0, lambda row, jr: 1.0)
+        self.assertTrue(stopped)
+        self.assertLessEqual(len(started), 40 + 2 * 32)                       # at most the answers in flight when the cap was reached
+
+
 class MainTests(Case):
     def test_a_dry_run_scores_every_answer_and_writes_the_files_and_the_summary(self):
         run, q, w = self.make_run()
@@ -375,12 +458,31 @@ class MainTests(Case):
         self.assertIn("no index computed", out)
         self.assertEqual(json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))["summary"], {})
 
+    def test_a_dry_run_at_32_workers_records_what_the_pool_did_in_the_results_and_the_summary(self):          # D57
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        rc, out, err = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "32"])
+        self.assertEqual((rc, err), (0, ""), out)
+        res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))
+        pace = res["stats"]["workers_this_call"]
+        self.assertEqual((pace["asked"], pace["at_end"], pace["http_429"], pace["fell_back_after_units"]), (32, 32, 0, None))
+        self.assertGreaterEqual(pace["answers_judged_this_call"], 1)
+        self.assertIn("judge workers this call: 32, no HTTP 429 seen by the pool", out)
+        self.assertEqual(res["stats"]["judge_host"]["http_429"], 0)
+
+    def test_the_workers_line_says_when_the_pool_dropped_to_16_and_when_it_could_not(self):
+        self.assertEqual(score_run.workers_line({"asked": 32, "at_end": 16, "http_429": 3, "fell_back_after_units": 11}),
+                         "asked 32, dropped to 16 after the first HTTP 429 (11 answers and groups done by then); 3 HTTP 429 seen in all")
+        self.assertEqual(score_run.workers_line({"asked": 32, "at_end": 32, "http_429": 0, "fell_back_after_units": None}), "32, no HTTP 429 seen by the pool")
+        self.assertEqual(score_run.workers_line({"asked": 16, "at_end": 16, "http_429": 2, "fell_back_after_units": None}), "16, 2 HTTP 429 seen (no lower level to drop to)")
+
     def test_stops_and_refusals(self):
         run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
         base = ["--answers", str(run), "--questions", str(q), "--weights", str(w)]
         with mock.patch.object(score_run.judge_mod, "api_key_from_env", side_effect=AssertionError("the key must not be read without --confirm-spend")):
             self.assertEqual(quiet(base + ["--live"])[0], 2)                                                 # no --confirm-spend
         self.assertEqual(quiet(base + ["--workers", "0"])[0], 2)
+        rc, _, err = quiet(base + ["--workers", "33"])
+        self.assertEqual((rc, "1 to 32" in err), (2, True))                                                  # D57: the maximum is 32 now
         self.assertEqual(quiet(["--answers", str(self.d / "nowhere"), "--questions", str(q)])[0], 2)         # no answers
         q2 = self.d / "q2.jsonl"
         q2.write_text(json.dumps({"id": "other", "text": "x"}) + "\n", encoding="utf-8")
