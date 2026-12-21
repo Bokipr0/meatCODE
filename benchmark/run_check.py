@@ -41,7 +41,8 @@ from .oracle_adapter import CORPUS_PIN_FILE, PARTIAL_EXCLUDED, PARTIAL_PAPERS
 PASS, WARN, FAIL = "pass", "warn", "FAIL"
 DEFAULT_CELLS = run_pilot.RUN1_CELLS         # D60: the 12 cells of run 1 (Gemini Carbon high is cut; it stays defined and runnable with --cells)
 VOLATILE_SETTINGS = frozenset({"timings", "source_ids_in_event", "source_ids_in_report", "source_ids_in_order",       # differ per answer by nature
-                               "used_fallback", "graph_source"})        # 21 Dec trial: what retrieval did (strict match or the looser fallback) and whether the graph added model knowledge are per ANSWER, not settings
+                               "used_fallback", "graph_source",
+                               "retrieval_query_sha256", "retrieval_terms_n", "retrieval_query_words", "condenser_cost_usd_shared", "retrieval_terms_echo_ok"})      # D68: the condensed query is per QUESTION        # 21 Dec trial: what retrieval did (strict match or the looser fallback) and whether the graph added model knowledge are per ANSWER, not settings
 MIN_ANSWER_CHARS = 200
 Check = dict[str, Any]
 

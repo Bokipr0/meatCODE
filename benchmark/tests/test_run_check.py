@@ -422,6 +422,7 @@ class RetrievalTests(Case):
         self.assertTrue(all(v["no_sources"] == 0 for v in data.values()))
 
     def test_answers_with_no_source_are_counted_per_cell_as_a_warning_and_the_verdict_is_not_a_failure(self):
+        self.edit(lambda r: r["settings"].pop("keyword_condensing", None), where=lambda r: r["cell_id"] in (FULL, PARTIAL))      # answers of a run without the D68 condenser (the dry fakes condense now)
         def empty(r):
             r["sources"] = []
             r["settings"]["used_fallback"] = True
@@ -432,10 +433,31 @@ class RetrievalTests(Case):
         self.assertEqual(rc, 0)
         self.assertEqual(self.level(res, "oracle: retrieval"), "warn")
         d = self.detail(res, "oracle: retrieval")
-        self.assertIn("classic-full: 3 of 6 answers have no retrieved source (3 marked used_fallback)", d)
-        self.assertIn("classic-partial: 1 of 6 answers have no retrieved source (0 marked used_fallback)", d)
+        self.assertIn("classic-full: 3 of 6 answers have no retrieved source (3 marked used_fallback; by question: sample-q1 3)", d)
+        self.assertIn("classic-partial: 1 of 6 answers have no retrieved source (0 marked used_fallback; by question: sample-q2 1)", d)
+        self.assertNotIn("EVEN AFTER keyword condensing", d)                                                  # no condensing in these answers: the D66 wording
         self.assertNotIn("graph", d)
-        self.assertEqual(next(c for c in res["checks"] if c["name"] == "oracle: retrieval")["data"]["by_cell"][FULL], {"answers": 6, "no_sources": 3, "used_fallback": 3, "retrieval_failed": 0})
+        self.assertEqual(next(c for c in res["checks"] if c["name"] == "oracle: retrieval")["data"]["by_cell"][FULL], {"answers": 6, "no_sources": 3, "used_fallback": 3, "retrieval_failed": 0,
+                                                                                                                                                                       "keyword_condensing": 0, "no_sources_by_question": {"sample-q1": 3}})
+
+    def test_with_keyword_condensing_the_per_question_query_facts_are_no_settings_drift_and_the_warning_says_even_after_condensing(self):     # D68
+        def condensed(r):
+            q = r["question_id"]
+            r["settings"].update(keyword_condensing=True, condenser_model="claude-haiku-5-5", condenser_prompt_sha256="ab" * 32, retrieval_query_sha256=q * 4,
+                                 retrieval_terms_n=5 if q == "sample-q1" else 7, retrieval_query_words=9, condenser_cost_usd_shared=0.0001, retrieval_terms_echo_ok=True)
+        self.edit(condensed, where=lambda r: r["cell_id"] in (FULL, PARTIAL))
+        self.edit(lambda r: r.__setitem__("sources", []), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q2")
+        rc, out, err, res = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertNotEqual(self.level(res, "oracle: settings"), "FAIL") if any(c["name"] == "oracle: settings" for c in res["checks"]) else None
+        self.assertEqual(self.level(res, "oracle: retrieval"), "warn")
+        d = self.detail(res, "oracle: retrieval")
+        self.assertIn("by question: sample-q2 3", d)
+        self.assertIn("EVEN AFTER keyword condensing", d)
+        data = next(c for c in res["checks"] if c["name"] == "oracle: retrieval")["data"]["by_cell"]
+        self.assertEqual((data[FULL]["keyword_condensing"], data[PARTIAL]["keyword_condensing"]), (6, 6))
+        self.assertEqual(data[FULL]["no_sources_by_question"], {"sample-q2": 3})
+        self.assertEqual(data[PARTIAL]["no_sources_by_question"], {})
 
     def test_what_retrieval_did_may_differ_between_the_questions_of_one_cell_and_is_not_a_settings_drift(self):     # a real run has both kinds
         self.edit(lambda r: r["settings"].__setitem__("used_fallback", True), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q1")
