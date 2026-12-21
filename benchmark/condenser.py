@@ -290,8 +290,9 @@ class Condenser:
         return terms[:ASK_MAX + 2] if ACCEPT_MIN <= len(terms) <= ACCEPT_MAX else None
 
     # ---- for run.json -----------------------------------------------------------------------------------------------
-    def summary(self) -> dict[str, Any]:
-        """What run.json may carry: the model, the prompt hash and per question the hashes and counts (no term). Built from the files, so a resumed run is complete."""
+    def summary(self, with_terms: bool = False) -> dict[str, Any]:
+        """What run.json may carry: the model, the prompt hash and per question the hashes and counts; `with_terms=True` adds each question's terms (run.json is a private
+        file; the report and the sheet take the hash-only form). Built from the files, so a resumed run is complete."""
         per: dict[str, Any] = {}
         total = 0.0
         if self.dir.is_dir():
@@ -300,8 +301,11 @@ class Condenser:
                     d = json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     continue
-                per[str(d.get("question_id"))] = {"query_sha256": d.get("query_sha256"), "terms_n": d.get("n_terms"), "new_words_n": len(d.get("words_not_in_question") or []),
-                                                  "cost_usd": d.get("cost_usd"), "attempts": d.get("attempts")}
+                one = {"query_sha256": d.get("query_sha256"), "terms_n": d.get("n_terms"), "new_words_n": len(d.get("words_not_in_question") or []),
+                       "cost_usd": d.get("cost_usd"), "attempts": d.get("attempts")}
+                if with_terms:
+                    one["terms"] = list(d.get("terms") or [])
+                per[str(d.get("question_id"))] = one
                 total += float(d.get("cost_usd") or 0.0)
         return {"condenser": "keyword condensing before the classic retrieval (benchmark adapter, not the product)", "model": self.model, "effort": EFFORT,
                 "thinking": "disabled", "sampling": "not set (rejected on these models); repeatability = one call per question, cached",
