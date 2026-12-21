@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 23:15 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests for the OpenAI and Google adapters (benchmark/openai_adapter.py, google_adapter.py, vendor_http.py) and their cells in run_pilot, against fake loopback servers; no network, no cost
+# Last updated: 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: schema 3 · earlier 2026-12-19 23:15 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests for the OpenAI and Google adapters (benchmark/openai_adapter.py, google_adapter.py, vendor_http.py) and their cells in run_pilot, against fake loopback servers; no network, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_vendor_adapters.py   (from anywhere)"""
 import contextlib
 import io

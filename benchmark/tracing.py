@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · JsonlSink now writes through the shared AnswerStore (D44) · earlier 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · repetition in the answer context, trace name, tags and metadata · earlier 2026-12-19: local JSONL sink + optional Langfuse tracing (SDK v5) for benchmark answers
+# Last updated: 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: usage_details, model returned, hashes and counts in the metadata · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · JsonlSink now writes through the shared AnswerStore (D44) · earlier 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · repetition in the answer context, trace name, tags and metadata · earlier 2026-12-19: local JSONL sink + optional Langfuse tracing (SDK v5) for benchmark answers
 """Where an AnswerRecord goes.
 
 1. JsonlSink  - always on: one line per answer in <out>/answers.jsonl (the record, not the question text).
