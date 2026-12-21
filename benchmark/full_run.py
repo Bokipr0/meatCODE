@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from . import judge as judge_mod
+from . import condenser as condenser_mod
 from . import report as report_mod
 from . import connect as connect_mod, lanes as lanes_mod, model_note, probes as probes_mod, references as refs_mod, run_check, run_pilot, score_run, sheet_sync
 from .oracle_adapter import (OracleClient, OracleError, OracleCell, load_run_env, parse_env_text, preflight as oracle_preflight)
@@ -131,8 +132,31 @@ def judge_calls_per_answer(references: bool) -> int:
     return JUDGE_ASSUMED["calls"] + (JUDGE_REFERENCE_CALLS_EXTRA if references else 0)
 
 
+def has_classic(cells: Iterable[Any]) -> bool:
+    return any(isinstance(c, OracleCell) and ":classic-" in c.cell for c in cells)
+
+
+def frozen_terms(out: Path) -> tuple[Optional[dict[str, Any]], str]:
+    """D73: the keyword terms frozen into a run folder (condenser freeze), or (None, "") when the folder holds none, or (None, problem) when the manifest is bad
+    (a frozen run never falls back to a model call, so a bad manifest stops the run: say it in the plan and the preflight)."""
+    try:
+        return condenser_mod.frozen_manifest(out), ""
+    except condenser_mod.CondenserError as exc:
+        return None, str(exc)
+
+
+def frozen_lines(manifest: dict[str, Any]) -> list[str]:
+    """The plain-words statement of frozen terms and the selection history as COUNTS ONLY (rows on the full and the partial classic cell per question per step)."""
+    lines = ["keyword terms for the classic MeatCODE cells: FROZEN from %s: %s. No model call, condenser cost 0." % (manifest.get("frozen_from"), manifest.get("selection") or "")]
+    hist = manifest.get("selection_history") or {}
+    for st in hist.get("steps") or []:
+        rows = st.get("rows") or {}
+        lines.append("  selection history, %s (gate %s; rows full/partial): %s" % (st.get("step"), hist.get("gate", "?"), ", ".join("%s %s/%s" % (q, v[0], v[1]) for q, v in rows.items())))
+    return lines
+
+
 def estimates(cells: list[Any], n_questions: int, repetitions: int, judge_model: str, references: bool = False,
-              measured: Optional["Measured"] = None) -> dict[str, Any]:
+              measured: Optional["Measured"] = None, condenser_frozen: bool = False) -> dict[str, Any]:
     """The plan's cost in dollars: answers by cell and the judge. A cell the smoke test PRICED (`measured`, D50: one real answer each) is
     counted at that real cost; every other cell (the three MeatCODE cells, and any model cell whose smoke answer failed or cost nothing, such as the OpenAI
     cells while the account had no credits) at run_pilot's assumed sizes, and the plan says which. The judge: the real cost per call of the smoke test's
@@ -147,13 +171,13 @@ def estimates(cells: list[Any], n_questions: int, repetitions: int, judge_model:
         per_call = m.judge_usd_per_answer / m.judge_calls                      # the real mean price of one judge call, reasoning tokens included
     per_answer = judge_calls_per_answer(references) * per_call
     refs = per_call * REFERENCES_ASSUMED_CALLS if references else 0.0
-    condenser = CONDENSER_ASSUMED_USD_PER_QUESTION * n_questions if any(isinstance(c, OracleCell) and ":classic-" in c.cell for c in cells) else 0.0       # D68: once per question, not per answer
+    condenser = CONDENSER_ASSUMED_USD_PER_QUESTION * n_questions if has_classic(cells) and not condenser_frozen else 0.0       # D68: once per question, not per answer; D73: frozen terms cost nothing
     quota = google_quota(cells, n_questions, repetitions, m)
     return {"answers": answers, "judge_calls": answers * judge_calls_per_answer(references), "google": quota, "by_cell_usd": {k: round(v, 2) for k, v in per_cell.items()}, "answers_usd": round(sum(per_cell.values()), 2),
             "measured_cells": [c.cell for c in cells if c.cell in m.cells], "truncated_cells": [c.cell for c in cells if c.cell in m.truncated_cells], "assumed_cells": [c.cell for c in cells if c.cell not in m.cells],
             "cost_source": m.source, "judge_cost_source": "measured" if (m.judge_usd_per_answer and m.judge_calls) else "assumed",
             "judge_usd_per_answer_assumed": round(per_answer, 4), "judge_usd": round(per_answer * answers, 2), "references_usd": round(refs, 2),
-            "condenser_usd": round(condenser, 2), "total_usd": round(sum(per_cell.values()) + per_answer * answers + refs + condenser, 2)}
+            "condenser_usd": round(condenser, 2), "condenser_frozen": bool(condenser_frozen and has_classic(cells)), "total_usd": round(sum(per_cell.values()) + per_answer * answers + refs + condenser, 2)}
 
 
 def google_quota(cells: list[Any], n_questions: int, repetitions: int, m: "Measured") -> dict[str, Any]:
@@ -365,7 +389,8 @@ def load_measured(spec: str, wanted: Optional[Iterable[str]] = None) -> Measured
 
 # ------------------------------------------------------------------------------------------------------------------------- stages
 def stage_plan(s: Setup) -> int:
-    est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model, s.use_references, s.measured)
+    frozen, frozen_problem = frozen_terms(s.out) if has_classic(s.cells) else (None, "")
+    est = estimates(s.cells, len(s.questions), s.repetitions, s.judge_model, s.use_references, s.measured, condenser_frozen=frozen is not None)
     print("PLAN · run %s · %s · out %s" % (s.run_id, "LIVE" if s.live else "DRY (fakes, nothing is spent)", s.out))
     print("  %d cells x %d questions x %d repetitions = %d answers" % (len(s.cells), len(s.questions), s.repetitions, s.grid))
     print("  questions: %s" % ", ".join(str(q["id"]) for q in s.questions))
@@ -385,6 +410,13 @@ def stage_plan(s: Setup) -> int:
     if est["condenser_usd"]:
         print("  keyword condensing for the two classic MeatCODE cells (D68): one call per question, %d question%s, about $%.2f in all (a ceiling: the real price is about $0.0001 a call; counted once, "
               "not per answer; it is inside the total above)" % (len(s.questions), "" if len(s.questions) == 1 else "s", est["condenser_usd"]))
+        print("  NOT FROZEN in this run folder: the answers stage would make fresh terms (not repeatable between runs). Freeze them first: run_full.command does it, or "
+              "python3 -m benchmark.condenser freeze --from <draft folder> --questions <questions> --run-dir %s --label <draft> --history <history file>" % s.out)
+    if frozen is not None:
+        for line in frozen_lines(frozen):
+            print("  " + line)
+    if frozen_problem:
+        print("  PROBLEM with the frozen keyword terms: %s" % frozen_problem)
     print("  cost source: %s · %d of %d cells at a real cost, %d on assumed sizes%s" % (
         est["cost_source"], len(est["measured_cells"]), len(s.cells), len(est["assumed_cells"]),
         (" (%s)" % ", ".join(c.split(":", 2)[-1] for c in est["assumed_cells"])) if est["assumed_cells"] else ""))

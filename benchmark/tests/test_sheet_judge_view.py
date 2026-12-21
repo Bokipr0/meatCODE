@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: tests of the parameters and by-cell tabs, tab-count expectations · earlier 2026-12-21 14:02 UTC · Claude (Sonnet 5.5, advisory 2) · D69: dry-pilot question texts have at least three distinct longer words (the condenser filter needs three kept terms) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing column test · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab counts test · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · NEW (D62): the sheet shows what the judge read and decided (43 tests)
+# Last updated: 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: the no-recipe word is tested with a patched list; QN-S4 now has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: tests of the parameters and by-cell tabs, tab-count expectations · earlier 2026-12-21 14:02 UTC · Claude (Sonnet 5.5, advisory 2) · D69: dry-pilot question texts have at least three distinct longer words (the condenser filter needs three kept terms) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing column test · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab counts test · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · NEW (D62): the sheet shows what the judge read and decided (43 tests)
 """Run:  python3 -m unittest benchmark.tests.test_sheet_judge_view   (from the repo root). Synthetic text only; the fake Google, no network, no spend.
 
 D62 (Lior, 21 Dec): the live sheet shows the judge's side of every answer: the question type, the answer as the judge reads it (with its [n] markers), a
@@ -556,6 +556,7 @@ class JudgeTabs(ts.Base):
         self.assertEqual(sorted(done), ["by-cell", "cells", "judge-setup", "parameters"])
         self.assertNotIn("r1-references", srv.tabs)
 
+    @mock.patch.object(sheet_sync, "NO_RECIPE_YET", ("QN-S4",))      # D80: QN-S4 has a recipe now; the word for a parameter without one is still tested
     def test_the_parameters_tab_has_one_row_per_answer_and_one_column_per_parameter_in_the_workbook_order(self):       # D74 (Lior, 21 Dec)
         lines = [ts.score_line(1, cell="models:anthropic:claude-sonnet-5-5:low", qid="q1"), ts.score_line(2, cell="meatcode:meatcode:classic-full:high", qid="q1", rep=2)]
         groups = [ts.group_line(cell="models:anthropic:claude-sonnet-5-5:low", qid="q1", score=50.0)]
@@ -573,6 +574,7 @@ class JudgeTabs(ts.Base):
         group = dict(zip(head, rows[2]))
         self.assertEqual((group["ST-S6"], group["QN-S1"], group["trace id"], group["question type"]), (50.0, "", "", "AP"))
 
+    @mock.patch.object(sheet_sync, "NO_RECIPE_YET", ("QN-S4",))      # D80: QN-S4 has a recipe now; the word for a parameter without one is still tested
     def test_a_parameter_with_no_recipe_for_the_answer_is_blank_and_a_failed_answer_says_error_in_every_column(self):
         lines = [ts.score_line(1, qid="q1"), {"trace_id": "t2", "cell": "c1", "question_id": "q2", "repetition": 1, "qtype": "TRAP", "error": "a recipe raised"}]
         head, rows = sheet_sync.parameter_rows(lines, [])
@@ -585,6 +587,7 @@ class JudgeTabs(ts.Base):
         self.assertEqual(head2[5:-4], ["QN-S1", "QN-S4"])
         self.assertEqual(dict(zip(head2, rows2[0]))["QN-S1"], 10.0)
 
+    @mock.patch.object(sheet_sync, "NO_RECIPE_YET", ("QN-S4",))      # D80: QN-S4 has a recipe now; the word for a parameter without one is still tested
     def test_repetitions_come_in_number_order_and_a_parameter_the_workbook_list_lacks_is_kept_at_the_end(self):
         lines = [ts.score_line(i, cell="c1", qid="q1", rep=rep, scores={"QN-S1": float(rep), "ZZ-X9": 5.0}, recipe_status={"QN-S1": "scored", "ZZ-X9": "scored"}, unscorable={})
                  for i, rep in ((1, 10), (2, 2), (3, 1))]
@@ -593,6 +596,7 @@ class JudgeTabs(ts.Base):
         self.assertEqual(head[5:-4], ["QN-S1", "QN-S4", "ZZ-X9"])
         self.assertEqual(dict(zip(head, rows[0]))["ZZ-X9"], 5.0)
 
+    @mock.patch.object(sheet_sync, "NO_RECIPE_YET", ("QN-S4",))      # D80: QN-S4 has a recipe now; the word for a parameter without one is still tested
     def test_the_by_cell_tab_has_the_mean_of_the_scored_answers_per_parameter_and_says_why_there_is_none(self):
         a = ts.score_line(1, cell="c1", qid="q1", scores={"QN-S1": 40.0, "QL-B1": None}, recipe_status={"QN-S1": "scored", "QL-B1": "na"}, unscorable={})
         b = ts.score_line(2, cell="c1", qid="q2", scores={"QN-S1": 80.0, "QL-B1": None}, recipe_status={"QN-S1": "scored", "QL-B1": "na"}, unscorable={})
@@ -603,6 +607,18 @@ class JudgeTabs(ts.Base):
         r1, r2 = (dict(zip(head, r)) for r in rows)
         self.assertEqual((r1["cell"], r1["scored answers"], r1["QN-S1"], r1["QL-B1"], r1["ST-S6"], r1["QN-S4"]), ("c1", 2, 60.0, "N/A", 40.0, "no recipe"))
         self.assertEqual((r2["QN-S1"], r2["ST-S6"], r2["QL-B1"]), ("not scorable", "not scorable", ""))
+
+    def test_qn_s4_has_a_recipe_so_no_parameter_is_marked_no_recipe_and_its_column_shows_its_scores(self):       # D80 (Lior, 21 Dec)
+        self.assertEqual(sheet_sync.NO_RECIPE_YET, ())
+        with_s4 = ts.score_line(1, cell="c1", qid="q1", scores={"QN-S1": 10.0, "QN-S4": 50.0}, recipe_status={"QN-S1": "scored", "QN-S4": "scored"}, unscorable={})
+        head, rows = sheet_sync.parameter_rows([with_s4], [])
+        self.assertEqual(head[5:-4], ["QN-S1", "QN-S4"])
+        self.assertEqual(dict(zip(head, rows[0]))["QN-S4"], 50.0)
+        head2, rows2 = sheet_sync.by_cell_rows([with_s4], [])
+        self.assertEqual(dict(zip(head2, rows2[0]))["QN-S4"], 50.0)
+        old_run = ts.score_line(1, cell="c1", qid="q1", scores={"QN-S1": 10.0}, recipe_status={"QN-S1": "scored"}, unscorable={})       # scored before QN-S4 existed
+        head3, _ = sheet_sync.parameter_rows([old_run], [])
+        self.assertEqual(head3[5:-4], ["QN-S1"])                                                              # no invented column and no "no recipe"
 
     def test_the_parameter_tabs_are_not_made_for_a_run_with_no_scores_and_are_never_doubled(self):
         srv = self.server()
