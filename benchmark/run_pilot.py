@@ -495,6 +495,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 " · STOPPED after %d failed answers in a row" % args.breaker if st["tripped"] else ""))
     if summary["budget_stopped"]:
         print(f"  STOPPED by the spend cap of ${args.max_cost:.2f} (spent ${budget.spent:.2f}); run the answers stage again to ask the rest.")
+    if condenser is not None:                  # D68: run.json (a private file) carries the condenser's model, prompt hash and per question the hashes, counts and keywords; built from its files, so a resumed run is complete
+        store.update_run_record(condenser=condenser.summary(with_terms=True))
     store.update_run_record(finish_session={"finished_at": answer_store.now_iso(), "wall_s": summary["wall_s"], "spent_usd": round(budget.spent, 4),
                                             "lane_results": summary["lanes"], "interrupted": summary["interrupted"],
                                             "budget_stopped": summary["budget_stopped"], "crashes": summary["crashes"],
