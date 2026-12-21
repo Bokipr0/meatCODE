@@ -196,7 +196,7 @@ def check_retrieval(mine: dict[str, list[dict[str, Any]]]) -> list[Check]:
     A retrieval ERROR is different: the server says `grounded: false` when retrieval raised (the database was not reachable), and that answer is not a Classic Oracle answer at all: FAIL."""
     rows: list[str] = []
     failed: list[str] = []
-    data: dict[str, dict[str, int]] = {}
+    data: dict[str, dict[str, Any]] = {}
     for cell, recs in sorted(mine.items()):
         if ":classic-" not in cell:
             continue
@@ -208,8 +208,9 @@ def check_retrieval(mine: dict[str, list[dict[str, Any]]]) -> list[Check]:
         by_q: dict[str, int] = {}
         for r in empty:
             by_q[str(r.get("question_id"))] = by_q.get(str(r.get("question_id")), 0) + 1
+        frozen_labels = sorted({str((r.get("settings") or {}).get("condenser_frozen_from") or "") for r in cond} - {""})            # D73: keyword terms frozen from an earlier draft (one label per run)
         data[cell] = {"answers": len(ok), "no_sources": len(empty), "used_fallback": len(fell), "retrieval_failed": len(broken),
-                      "keyword_condensing": len(cond), "no_sources_by_question": by_q}
+                      "keyword_condensing": len(cond), "no_sources_by_question": by_q, "frozen_from": frozen_labels}
         if broken:
             failed.append("%s: %d of %d answers report grounded=false (retrieval raised an error, the database was not reachable): they are ungrounded model answers" % (cell.split(":")[2], len(broken), len(ok)))
         if empty:
@@ -219,12 +220,17 @@ def check_retrieval(mine: dict[str, list[dict[str, Any]]]) -> list[Check]:
         return []
     if failed:
         return [check("oracle: retrieval", FAIL, "; ".join(failed + rows), {"by_cell": data})]
+    labels = sorted({x for d in data.values() for x in d["frozen_from"]})
+    froz = ""
+    if labels:
+        every = all(d["answers"] and d["frozen_from"] and d["keyword_condensing"] == d["answers"] for d in data.values())
+        froz = " (keyword terms frozen from %s, no model call in the run%s)" % (" and ".join(labels), "" if every and len(labels) == 1 else "; NOT on every classic answer or from more than one source: read the counts") if True else ""
     if not rows:
-        return [check("oracle: retrieval", PASS, "every classic answer has at least one retrieved source", {"by_cell": data})]
+        return [check("oracle: retrieval", PASS, "every classic answer has at least one retrieved source" + froz, {"by_cell": data})]
     condensed = all(d["answers"] and d["keyword_condensing"] == d["answers"] for d in data.values())
     tail = (": those answers are the model's own, with no corpus evidence EVEN AFTER keyword condensing (the gate stays 0.40, so an answerable question listed here is a retrieval miss of "
             "the product's gate; say so per question in the results)") if condensed else ": those answers are the model's own, with no corpus evidence (legitimate for the Classic Oracle, but say so in the results)"
-    return [check("oracle: retrieval", WARN, "; ".join(rows) + tail, {"by_cell": data})]
+    return [check("oracle: retrieval", WARN, "; ".join(rows) + tail + froz, {"by_cell": data})]
 
 
 def check_oracle(by_cell: dict[str, list[dict[str, Any]]], run_dir: Path, manifest: Optional[dict[str, Any]]) -> list[Check]:
