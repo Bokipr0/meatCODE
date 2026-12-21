@@ -194,10 +194,25 @@ class PlanTests(Case):
         self.assertNotIn(MARKER, out + err)
         self.assertFalse(self.out.exists())
 
-    def test_the_default_run_is_13_cells_x_5_questions_x_3_repetitions(self):
+    def test_the_default_run_is_12_cells_x_5_questions_x_3_repetitions(self):          # D60: Gemini Carbon high is cut from run 1
         rc, out, err = run(["plan", "--manifest", ""])
         self.assertEqual(rc, 0, err)
+        self.assertIn("12 cells x 5 questions x 3 repetitions = 180 answers", out)
+        self.assertNotIn("models:google:gemini-4-carbon:high ", out)
+        self.assertIn("Gemini Carbon high not run in run 1 (D60)", out)
+        self.assertEqual(len(full_run.Setup(full_run.build_parser().parse_args(["plan"])).cells), 12)
+
+    def test_the_cut_cell_is_still_defined_and_runnable_with_cells(self):                # D60
+        rc, out, err = run(["plan", "--manifest", "", "--latency-from", "none", "--cells", run_check.DEFAULT_CELLS + ",gemini-4-carbon:high"])
+        self.assertEqual(rc, 0, err)
         self.assertIn("13 cells x 5 questions x 3 repetitions = 195 answers", out)
+        self.assertIn("models:google:gemini-4-carbon:high ", out)
+        self.assertNotIn("not run in run 1", out)                                        # the cell is back: the plan does not say it is missing
+
+    def test_a_plan_of_other_cells_says_nothing_about_run_1(self):                       # D60: a smoke-style or one-cell plan is not told it is missing a cell
+        rc, out, err = run(["plan", "--manifest", "", "--latency-from", "none", "--cells", "sonnet-5-5:low,gemini-4-hydrogen:low"])
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("not run in run 1", out)
 
     def test_the_defaults_point_at_the_private_files(self):
         for p in (full_run.DEFAULT_QUESTIONS, full_run.DEFAULT_SYSTEM, full_run.DEFAULT_WEIGHTS, full_run.DEFAULT_MANIFEST, full_run.DEFAULT_KEYS):
@@ -229,15 +244,15 @@ class ThreePassPlanTests(Case):
             argv += ["--cells", cells]
         return run(argv)
 
-    def test_the_default_grid_is_195_answers_x_45_calls_8775_requests_at_the_assumed_43_seconds_and_32_workers(self):      # D57
+    def test_the_default_grid_is_180_answers_x_45_calls_8100_requests_at_the_assumed_43_seconds_and_32_workers(self):      # D57, D60: 12 cells
         rc, out, err = run(["plan", "--manifest", "", "--latency-from", "none"])
         self.assertEqual(rc, 0, err)
         self.assertIn("THREE passes on everything (forward, reversed, seeded shuffle; D51)", out)
-        self.assertIn("8,775 requests (195 answers x 45 calls)", out)
+        self.assertIn("8,100 requests (180 answers x 45 calls)", out)
         self.assertIn("32 workers", out)
-        self.assertIn("3 h 17 min", out)                                                       # 8,775 x 43 s / 32 workers
+        self.assertIn("3 h 01 min", out)                                                       # 8,100 x 43 s / 32 workers
         self.assertIn("32 workers drop to 16 for the rest of the stage at the first HTTP 429", out)
-        self.assertIn("at 16 the stage would take about 6 h 33 min", out)                       # 8,775 x 43 s / 16 workers: the fall-back level
+        self.assertIn("at 16 the stage would take about 6 h 03 min", out)                       # 8,100 x 43 s / 16 workers: the fall-back level
         self.assertIn("assumed 43 s a call", out)
         self.assertIn("judge spend cap $18.00", out)
 
