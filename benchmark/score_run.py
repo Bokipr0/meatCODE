@@ -367,7 +367,7 @@ def print_views(result: dict[str, Any]) -> None:
     print("\n%-40s %-22s %-22s %-22s %-22s" % ("four views (index, 95% interval)", "Test 1", "Test 2", "graded pass/fail", "without pass/fail"))
     for cell, c in result["cells"].items():
         v = c.get("views") or {}
-        print("%-40s %-22s %-22s %-22s %-22s" % (cell, _fmt_index(c["test1"]), _fmt_index(c["test2"]), _fmt_index((v.get("graded") or {}).get("test2")),
+        print("%-40s %-22s %-22s %-22s %-22s" % (cell + (calibration_mod.LABEL_SUFFIX if c.get("calibration") else ""), _fmt_index(c["test1"]), _fmt_index(c["test2"]), _fmt_index((v.get("graded") or {}).get("test2")),
                                                   _fmt_index((v.get("without_pass_fail") or {}).get("test2"))))
     if order["same_order_in_all_views"]:
         print("order of the cells: the same in all four views (%d cells compared)" % order["cells_compared"])

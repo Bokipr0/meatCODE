@@ -338,6 +338,53 @@ class PoolPaceTests(Case):
         self.assertLessEqual(len(started), 40 + 2 * 32)                       # at most the answers in flight when the cap was reached
 
 
+class CalibrationCellTests(Case):
+    """D82: a calibration cell (the judge model answering) is scored like any cell but never ranked; the stored run says so."""
+    CAL = "calibration:deepinfra:synthetic-judge-model:high"
+
+    def relabelled_run(self, flag=False):
+        run, q, w = self.make_run(reps=2)
+        rows = self.lines(run / "answers.jsonl")
+        for r in rows:
+            if r["cell_id"].endswith("gpt-6.2-sol:low"):
+                r["cell_id"] = self.CAL
+                if flag:
+                    r["settings"]["calibration"] = True
+        (run / "answers.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        return run, q, w
+
+    def test_the_calibration_arm_is_scored_marked_and_left_out_of_every_rank(self):
+        run, q, w = self.relabelled_run()
+        rc, out, err = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "4"])
+        self.assertEqual((rc, err), (0, ""), out)
+        res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))["summary"]
+        self.assertEqual(res["calibration_cells"], [self.CAL])
+        self.assertTrue(res["cells"][self.CAL]["calibration"])
+        self.assertIsNotNone(res["cells"][self.CAL]["test1"]["index"])                                                 # scored like any cell
+        for k in ("test1", "test2", "graded", "without_pass_fail"):
+            self.assertNotIn(self.CAL, res["ranks"][k])
+        self.assertEqual(res["ranks"]["test1"], {"models:anthropic:claude-sonnet-5-5:low": 1})
+        self.assertIn(self.CAL + " [calibration]", out)                                                                # the printed table says so
+
+    def test_a_record_flag_alone_marks_the_cell_for_a_stored_run(self):
+        run, q, w = self.make_run(reps=1)
+        rows = self.lines(run / "answers.jsonl")
+        for r in rows:
+            if r["cell_id"].endswith("gpt-6.2-sol:low"):
+                r["settings"]["calibration"] = True                                                                    # no calibration arm in the id: the flag says it
+        (run / "answers.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "4"])
+        res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))["summary"]
+        self.assertEqual(res["calibration_cells"], ["models:openai:gpt-6.2-sol:low"])
+        self.assertEqual(list(res["ranks"]["test1"]), ["models:anthropic:claude-sonnet-5-5:low"])
+
+    def test_a_run_without_a_calibration_cell_is_ranked_as_before(self):
+        run, q, w = self.make_run(reps=1)
+        quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "4"])
+        res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))["summary"]
+        self.assertEqual((res["calibration_cells"], len(res["ranks"]["test1"])), ([], 2))
+
+
 class MainTests(Case):
     def test_a_dry_run_scores_every_answer_and_writes_the_files_and_the_summary(self):
         run, q, w = self.make_run()
