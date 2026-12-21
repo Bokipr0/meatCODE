@@ -174,7 +174,7 @@ class FakeOracleServer:
     `mode` picks one behaviour: ok | no_report | error_event | truncated | wrong_model | persona_mismatch | no_list (the partial cell
     answers 503: no list is loaded) | cap | graph_ask | reset | slow | wrong_effort | wrong_cap | wrong_pool (a classic cell reports another
     pool) | corpus_wrong (the partial cell reports 233 papers, none excluded) | corpus_drift (the manifest hash changes from the second
-    answer on) | corpus_missing (no `corpus` in the report). `requests` records every request; `max_in_flight` the largest number at once.
+    answer on) | corpus_missing (no `corpus` in the report) | no_sources (a classic reply whose retrieval found nothing: `sources` is [] and the report says used_fallback, as the trial of 21 Dec showed). `requests` records every request; `max_in_flight` the largest number at once.
     `effort` and `max_tokens` are what the fake server reports it ran with (a real server reports its own switches)."""
 
     def __init__(self, token: str = "t" * 40, mode: str = "ok", model: str = "claude-sonnet-5-5", graph_ready: bool = True,
@@ -254,8 +254,8 @@ class FakeOracleServer:
                                      "max_tokens": outer.max_tokens, "input_tokens": 1000, "output_tokens": 500,
                                      "stop_reason": "max_tokens" if outer.mode == "truncated" else "end_turn"}],
                           "timings": {"first_chunk_s": 0.2, "last_chunk_s": 1.1, "total_s": 1.2},
-                          "sources": [] if is_graph else fake_report_sources(outer.mode),
-                          "used_fallback": False, "grounded": True, "consensus": False,
+                          "sources": [] if is_graph or outer.mode == "no_sources" else fake_report_sources(outer.mode),
+                          "used_fallback": outer.mode == "no_sources", "grounded": True, "consensus": False,
                           "echo": {"history_turns": 0, "memory": False, "files": 0, "guided": False,
                                    "system_extra_chars": len(extra), "system_extra_sha256": sha}}
                 kind = bm.get("cell")
@@ -290,7 +290,7 @@ class FakeOracleServer:
                     self.wfile.write(payload.encode("utf-8"))
                     self.wfile.flush()
                 send("status", "retrieving")
-                send("sources", json.dumps([{"id": 101, "title": "Synthetic paper A", "year": 2020, "journal": "J", "doi": "10.1234/Synthetic.A",
+                send("sources", json.dumps([] if outer.mode == "no_sources" else [{"id": 101, "title": "Synthetic paper A", "year": 2020, "journal": "J", "doi": "10.1234/Synthetic.A",
                                              "url": None, "full_text": True},
                                             {"id": 102, "title": "Synthetic paper B", "year": 2019, "journal": "J", "doi": None, "url": None,
                                              "full_text": False}]))

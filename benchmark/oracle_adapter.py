@@ -355,6 +355,9 @@ class OracleAdapter:
         rec.settings.update(cell=self.cell.kind, server_commit=report.get("commit"), consensus=report.get("consensus"),
                             grounded=report.get("grounded"), used_fallback=report.get("used_fallback"),
                             persona_sha256=sha256_text(persona), report_schema=report.get("schema"))
+        if report.get("used_fallback") is True and not rec.sources:      # trial of 21 Dec: the classic path found no source for a question (strict match and the looser fallback both empty)
+            rec.notes.append("Retrieval returned no sources for this question (the strict match and the looser fallback both found nothing): the answer is the model's own, "
+                             "with the persona and no corpus evidence.")
         usage = {"input_tokens": sum(c.get("input_tokens") or 0 for c in calls), "output_tokens": sum(c.get("output_tokens") or 0 for c in calls)}
         rec.usage = usage
         rec.settings["timings"] = report.get("timings")          # the record has no timing field: they go with the settings

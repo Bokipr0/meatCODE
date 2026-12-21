@@ -187,6 +187,28 @@ def check_provenance(run_dir: Path, live: bool, commits: list[str]) -> list[Chec
     return out
 
 
+def check_retrieval(mine: dict[str, list[dict[str, Any]]]) -> list[Check]:
+    """Trial of 21 Dec: on the first question both classic cells retrieved NO source (the strict match and the looser fallback were both empty; the server calls an empty result
+    'the corpus does not cover this', not an error), so those answers were the model's own. That is legitimate behaviour of the Classic Oracle, so it is a WARNING with the counts,
+    never a failure: how many answers of each classic cell have no retrieved source (and how many of those the server marked used_fallback). The graph cell is not counted."""
+    rows: list[str] = []
+    data: dict[str, dict[str, int]] = {}
+    for cell, recs in sorted(mine.items()):
+        if ":classic-" not in cell:
+            continue
+        ok = [r for r in recs if r.get("status") == "ok"]
+        empty = [r for r in ok if not (r.get("sources") or [])]
+        fell = [r for r in empty if (r.get("settings") or {}).get("used_fallback") is True]
+        data[cell] = {"answers": len(ok), "no_sources": len(empty), "used_fallback": len(fell)}
+        if empty:
+            rows.append("%s: %d of %d answers have no retrieved source (%d marked used_fallback)" % (cell.split(":")[2], len(empty), len(ok), len(fell)))
+    if not data:
+        return []
+    if not rows:
+        return [check("oracle: retrieval", PASS, "every classic answer has at least one retrieved source", {"by_cell": data})]
+    return [check("oracle: retrieval", WARN, "; ".join(rows) + ": those answers are the model's own, with no corpus evidence (legitimate for the Classic Oracle, but say so in the results)", {"by_cell": data})]
+
+
 def check_oracle(by_cell: dict[str, list[dict[str, Any]]], run_dir: Path, manifest: Optional[dict[str, Any]]) -> list[Check]:
     mine = {c: r for c, r in by_cell.items() if c.startswith("meatcode:")}
     if not mine:
@@ -238,6 +260,7 @@ def check_oracle(by_cell: dict[str, list[dict[str, Any]]], run_dir: Path, manife
         out.append(check("oracle: partial corpus", FAIL if problems else PASS,
                          "; ".join(problems) if problems else "one manifest hash (%s), %d listed, %d excluded, equal to the pin%s" % (
                              hashes[0][:16], PARTIAL_PAPERS, PARTIAL_EXCLUDED, " and to the manifest file" if manifest else "")))
+    out.extend(check_retrieval(mine))
     full = [(r.get("settings") or {}).get("corpus") or {} for c, rs in mine.items() if ":classic-full:" in c for r in rs]
     if full:
         wrong = [c for c in full if c.get("corpus_id") != "classic-full"]
