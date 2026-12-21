@@ -342,7 +342,7 @@ class MainTests(Case):
         self.assertEqual(report["projection"]["full_run_answers"], 252)                 # D90: 12 cells x 7 questions x 3 repetitions
         jp = report["projection"]["judge"]                                           # the judge cost of the full run, from the one scored answer
         self.assertGreater(jp["judge_calls_one_answer"], 15)
-        self.assertEqual(jp["answers"], 180)
+        self.assertEqual(jp["answers"], 252)
         self.assertAlmostEqual(jp["judge_usd_full_run"], round(jp["judge_usd_one_answer"] * 180, 2), delta=0.02)
         self.assertEqual(jp["old_estimate_usd"], 7.0)
         self.assertIn("Judge cost projected from the one scored answer (DRY RUN", stdout)
