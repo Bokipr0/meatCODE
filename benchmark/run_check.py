@@ -40,7 +40,8 @@ from .oracle_adapter import CORPUS_PIN_FILE, PARTIAL_EXCLUDED, PARTIAL_PAPERS
 
 PASS, WARN, FAIL = "pass", "warn", "FAIL"
 DEFAULT_CELLS = run_pilot.RUN1_CELLS         # D60: the 12 cells of run 1 (Gemini Carbon high is cut; it stays defined and runnable with --cells)
-VOLATILE_SETTINGS = frozenset({"timings", "source_ids_in_event", "source_ids_in_report", "source_ids_in_order"})   # differ per answer by nature
+VOLATILE_SETTINGS = frozenset({"timings", "source_ids_in_event", "source_ids_in_report", "source_ids_in_order",       # differ per answer by nature
+                               "used_fallback", "graph_source"})        # 21 Dec trial: what retrieval did (strict match or the looser fallback) and whether the graph added model knowledge are per ANSWER, not settings
 MIN_ANSWER_CHARS = 200
 Check = dict[str, Any]
 
@@ -190,8 +191,10 @@ def check_provenance(run_dir: Path, live: bool, commits: list[str]) -> list[Chec
 def check_retrieval(mine: dict[str, list[dict[str, Any]]]) -> list[Check]:
     """Trial of 21 Dec: on the first question both classic cells retrieved NO source (the strict match and the looser fallback were both empty; the server calls an empty result
     'the corpus does not cover this', not an error), so those answers were the model's own. That is legitimate behaviour of the Classic Oracle, so it is a WARNING with the counts,
-    never a failure: how many answers of each classic cell have no retrieved source (and how many of those the server marked used_fallback). The graph cell is not counted."""
+    never a failure: how many answers of each classic cell have no retrieved source (and how many of those the server marked used_fallback). The graph cell is not counted.
+    A retrieval ERROR is different: the server says `grounded: false` when retrieval raised (the database was not reachable), and that answer is not a Classic Oracle answer at all: FAIL."""
     rows: list[str] = []
+    failed: list[str] = []
     data: dict[str, dict[str, int]] = {}
     for cell, recs in sorted(mine.items()):
         if ":classic-" not in cell:
@@ -199,11 +202,16 @@ def check_retrieval(mine: dict[str, list[dict[str, Any]]]) -> list[Check]:
         ok = [r for r in recs if r.get("status") == "ok"]
         empty = [r for r in ok if not (r.get("sources") or [])]
         fell = [r for r in empty if (r.get("settings") or {}).get("used_fallback") is True]
-        data[cell] = {"answers": len(ok), "no_sources": len(empty), "used_fallback": len(fell)}
+        broken = [r for r in ok if (r.get("settings") or {}).get("grounded") is False]
+        data[cell] = {"answers": len(ok), "no_sources": len(empty), "used_fallback": len(fell), "retrieval_failed": len(broken)}
+        if broken:
+            failed.append("%s: %d of %d answers report grounded=false (retrieval raised an error, the database was not reachable): they are ungrounded model answers" % (cell.split(":")[2], len(broken), len(ok)))
         if empty:
             rows.append("%s: %d of %d answers have no retrieved source (%d marked used_fallback)" % (cell.split(":")[2], len(empty), len(ok), len(fell)))
     if not data:
         return []
+    if failed:
+        return [check("oracle: retrieval", FAIL, "; ".join(failed + rows), {"by_cell": data})]
     if not rows:
         return [check("oracle: retrieval", PASS, "every classic answer has at least one retrieved source", {"by_cell": data})]
     return [check("oracle: retrieval", WARN, "; ".join(rows) + ": those answers are the model's own, with no corpus evidence (legitimate for the Classic Oracle, but say so in the results)", {"by_cell": data})]

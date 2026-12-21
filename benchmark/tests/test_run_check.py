@@ -435,7 +435,25 @@ class RetrievalTests(Case):
         self.assertIn("classic-full: 3 of 6 answers have no retrieved source (3 marked used_fallback)", d)
         self.assertIn("classic-partial: 1 of 6 answers have no retrieved source (0 marked used_fallback)", d)
         self.assertNotIn("graph", d)
-        self.assertEqual(next(c for c in res["checks"] if c["name"] == "oracle: retrieval")["data"]["by_cell"][FULL], {"answers": 6, "no_sources": 3, "used_fallback": 3})
+        self.assertEqual(next(c for c in res["checks"] if c["name"] == "oracle: retrieval")["data"]["by_cell"][FULL], {"answers": 6, "no_sources": 3, "used_fallback": 3, "retrieval_failed": 0})
+
+    def test_what_retrieval_did_may_differ_between_the_questions_of_one_cell_and_is_not_a_settings_drift(self):     # a real run has both kinds
+        self.edit(lambda r: r["settings"].__setitem__("used_fallback", True), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q1")
+        self.edit(lambda r: r["settings"].__setitem__("used_fallback", False), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q2")
+        self.edit(lambda r: r["settings"].__setitem__("graph_source", "knowledge_graph_plus_model"), where=lambda r: r["cell_id"] == GRAPH and r["question_id"] == "sample-q1")
+        self.edit(lambda r: r["settings"].__setitem__("graph_source", "knowledge_graph_only"), where=lambda r: r["cell_id"] == GRAPH and r["question_id"] == "sample-q2")
+        rc, out, err, res = self.check()
+        self.assertEqual((rc, self.level(res, "settings (within a cell)")), (0, "pass"))
+        self.edit(lambda r: r["settings"].__setitem__("max_tokens", 5000), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q1")
+        self.assertEqual(self.level(self.check()[3], "settings (within a cell)"), "FAIL")                      # a real setting still must not drift
+
+    def test_a_retrieval_error_is_a_failure_even_when_every_answer_of_the_cell_has_it(self):
+        self.edit(lambda r: r["settings"].__setitem__("grounded", False), where=lambda r: r["cell_id"] == PARTIAL)                    # all 6: no drift, still wrong
+        rc, out, err, res = self.check()
+        self.assertEqual((rc, res["verdict"], self.level(res, "oracle: retrieval")), (1, "FAIL", "FAIL"))
+        self.assertEqual(self.level(res, "settings (within a cell)"), "pass")
+        self.assertIn("classic-partial: 6 of 6 answers report grounded=false", self.detail(res, "oracle: retrieval"))
+        self.assertEqual(next(c for c in res["checks"] if c["name"] == "oracle: retrieval")["data"]["by_cell"][PARTIAL]["retrieval_failed"], 6)
 
     def test_a_failed_answer_is_not_counted_and_a_run_without_classic_cells_has_no_such_check(self):
         self.edit(lambda r: r.__setitem__("status", "failed"), where=lambda r: r["cell_id"] == FULL and r["repetition"] == 1)
