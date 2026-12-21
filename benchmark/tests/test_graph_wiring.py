@@ -382,6 +382,8 @@ class ConnectTests(Base):
             self.assertIn(("https://api.deepinfra.com", "GET", "/models/Qwen/R", False), calls)      # the page: the root address, no key sent
             Stub.pages = {"/models/Qwen/R": (404, "")}
             self.assertIsNone(connect._deepinfra_model_known("Qwen/R"))
+            Stub.pages = {"/models/Qwen/R": (404, json.dumps({"model_name": "Qwen/R"}))}
+            self.assertIsNone(connect._deepinfra_model_known("Qwen/R"))                          # an error status is no proof, whatever the body says
             Stub.pages = {"/models/Qwen/R": (200, json.dumps({"model_name": "Other/Model"}))}
             self.assertIsNone(connect._deepinfra_model_known("Qwen/R"))                          # a page for another model is no proof
             Stub.pages = {"/models/Qwen/R": (200, "<html>not json</html>")}
