@@ -97,7 +97,7 @@ REFERENCE_HEADER = ["question id", "kind", "item id", "used by", "text", "words"
 SETUP_HEADER = ["setting", "value", "note"]
 CELLS_HEADER = ["cell", "answers", "scored answers", "cut off", "re-asked", "answers with zero searches", "zero-search rate %", "mean seconds", "cost USD", "Test 1 index",
                 "Test 2 index", "graded view (Test 2)", "without pass/fail (Test 2)", "rank Test 1", "rank Test 2", "parameters with a score",
-                "parameters N/A", "parameters not scorable", "judge marks (answer-parameters)", "answers with no corpus evidence", "of which used_fallback"]    # D66: the last two are MeatCODE classic cells only
+                "parameters N/A", "parameters not scorable", "judge marks (answer-parameters)", "answers with no corpus evidence", "of which used_fallback", "keyword condensing (answers)"]    # D66/D68: the last three are MeatCODE classic cells only
 DEFAULT_GRID_COLUMNS = 26                                # a new tab of Google Sheets has columns A to Z; D62: the answers tab is wider, so a tab is made wide enough
 CLASS_TYPES = {"answerable": "AP", "trap": "TRAP"}       # the same map as score_run.CLASS_TYPES (a test keeps them equal; score_run is not imported here)
 VENDOR_ORDER = ("meatcode", "anthropic", "openai", "google")                       # D62: the order of the cells in a sorted tab: MeatCODE first, then the models
@@ -1331,8 +1331,10 @@ def cell_rows(answers: list[dict[str, Any]], score_lines: list[dict[str, Any]], 
     scells, ranks = summary.get("cells") or {}, summary.get("ranks") or {}
     stats: dict[str, dict[str, Any]] = {}
     for a in answers:
-        d = stats.setdefault(str(a.get("cell_id")), {"n": 0, "cut": 0, "re": 0, "search": 0, "zero": 0, "secs": 0.0, "cost": 0.0, "nosrc": 0, "fell": 0})
+        d = stats.setdefault(str(a.get("cell_id")), {"n": 0, "cut": 0, "re": 0, "search": 0, "zero": 0, "secs": 0.0, "cost": 0.0, "nosrc": 0, "fell": 0, "cond": 0})
         d["n"] += 1
+        if ":classic-" in str(a.get("cell_id")) and (a.get("settings") or {}).get("keyword_condensing") is True:             # D68: asked with the benchmark adapter's keyword condensing
+            d["cond"] += 1
         if ":classic-" in str(a.get("cell_id")) and a.get("status") == "ok" and not (a.get("sources") or []):        # D66: a classic answer with nothing retrieved is the model's own
             d["nosrc"] += 1
             d["fell"] += 1 if (a.get("settings") or {}).get("used_fallback") is True else 0
@@ -1373,7 +1375,8 @@ def cell_rows(answers: list[dict[str, Any]], score_lines: list[dict[str, Any]], 
                      sum(1 for v in params.values() if not v.get("scored") and v.get("na")) if params else "",
                      len(unscorable.get(cell, ())) if cell in scored else "",
                      "; ".join("%s %d" % (k, v) for k, v in sorted((marks.get(cell) or {}).items())),
-                     d.get("nosrc", 0) if ":classic-" in cell and d else "n/a", d.get("fell", 0) if ":classic-" in cell and d else "n/a"])
+                     d.get("nosrc", 0) if ":classic-" in cell and d else "n/a", d.get("fell", 0) if ":classic-" in cell and d else "n/a",
+                     d.get("cond", 0) if ":classic-" in cell and d else "n/a"])
     return [[_cell(v) for v in row] for row in rows]
 
 

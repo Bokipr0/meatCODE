@@ -297,6 +297,32 @@ class CorpusEvidenceTests(unittest.TestCase):
         self.assertTrue(both[0].startswith("**THIS IS A DRY RUN.**"))
         self.assertTrue(both[1].startswith("**No corpus evidence"))
 
+    def cond(self, empty, answers=15, by_q=None, failed=0, condensed=None):
+        return {"answers": answers, "no_sources": empty, "used_fallback": empty, "retrieval_failed": failed, "keyword_condensing": answers if condensed is None else condensed,
+                "no_sources_by_question": by_q or {}}
+
+    def test_with_keyword_condensing_the_label_and_the_finding_are_said_once_and_the_d66_wording_is_gone(self):         # D68 (Lior, 21 Dec)
+        text = report.build_report(results(), self.doc({self.FULL: self.cond(0), self.PART: self.cond(0)}, "pass"), None, None, None, None, now="2026-12-21 09:00 UTC")
+        first = text.split("## Read this first")[1].split("\n- ")[1]
+        self.assertIn('"classic Oracle + keyword condensing (benchmark adapter, not the product)"', first)
+        self.assertIn("the product as it is returns 0 papers on 5 of 5 long questions (cut 0.40, whole-question query)", first)
+        self.assertIn("ORIGINAL question", first)
+        self.assertEqual(text.count("returns 0 papers on 5 of 5 long questions"), 1)                                      # once
+        self.assertNotIn("No corpus evidence in the classic MeatCODE cells", text)
+        self.assertNotIn("Still no corpus evidence", text)                                                                # every answer had a source: no per-question warning
+
+    def test_an_answer_that_still_has_no_source_after_condensing_is_listed_per_question(self):
+        doc = self.doc({self.FULL: self.cond(3, by_q={"inv-19": 3}), self.PART: self.cond(5, by_q={"inv-19": 3, "inv-42": 2})})
+        out = report.corpus_evidence_caveat(doc)
+        self.assertEqual(len(out), 2)
+        self.assertIn("**Still no corpus evidence after keyword condensing:** MeatCODE classic, full pool: inv-19 (3 answers); MeatCODE classic, 172 listed papers: inv-19 (3 answers), inv-42 (2 answers)", out[1])
+        self.assertIn("a retrieval miss of the product's gate (0.40)", out[1])
+
+    def test_a_cell_asked_without_condensing_keeps_the_d66_wording(self):                                               # one classic cell not condensed: not a condensed run
+        out = report.corpus_evidence_caveat(self.doc({self.FULL: self.cond(15), self.PART: self.cond(15, condensed=0)}))
+        self.assertEqual(len(out), 1)
+        self.assertTrue(out[0].startswith("**No corpus evidence in the classic MeatCODE cells.**"))
+
     def test_a_retrieval_error_is_a_separate_caveat(self):
         out = report.corpus_evidence_caveat(self.doc({self.FULL: self.counts(0, 0, failed=3)}, "FAIL"))
         self.assertEqual(len(out), 1)

@@ -518,6 +518,10 @@ class JudgeTabs(ts.Base):
         self.assertEqual((by[full]["answers with no corpus evidence"], by[full]["of which used_fallback"]), (3, 2))       # the failed answer is not counted; one is empty without the flag
         self.assertEqual((by[part]["answers with no corpus evidence"], by[part]["of which used_fallback"]), (0, 0))
         self.assertEqual((by[graph]["answers with no corpus evidence"], by[graph]["of which used_fallback"]), ("n/a", "n/a"))
+        self.assertEqual((by[full]["keyword condensing (answers)"], by[graph]["keyword condensing (answers)"]), (0, "n/a"))     # none of these answers carries the condenser's flag
+        cond = [dict(a, settings=dict(a["settings"], keyword_condensing=True)) for a in answers if ":classic-" in a["cell_id"]]
+        by2 = {r[0]: dict(zip(sheet_sync.CELLS_HEADER, r)) for r in sheet_sync.cell_rows(cond, [], None)}
+        self.assertEqual((by2[full]["keyword condensing (answers)"], by2[part]["keyword condensing (answers)"]), (5, 1))       # counted for every classic answer, failed ones included: it says how they were asked
 
     def test_the_three_tabs_are_filled_beside_the_scores_with_the_note_row_and_never_doubled(self):
         srv = self.server()
