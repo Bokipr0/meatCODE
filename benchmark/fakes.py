@@ -60,6 +60,15 @@ def sample_message(model: str = "claude-sonnet-5-5") -> dict[str, Any]:
     ], model=model, web_searches=2)
 
 
+FAKE_TERMS = ("thiol", "heated matrix", "lipid", "precursor", "volatile", "aroma", "model system")
+
+
+def condenser_message(terms: Optional[Any] = None, *, text: Optional[str] = None, model: str = "claude-haiku-5-5") -> dict[str, Any]:
+    """The keyword condenser's reply (D68): `{"terms": [...]}` as one text block, synthetic terms. `text` replaces the whole reply (to test unusable ones)."""
+    body = text if text is not None else json.dumps({"terms": list(FAKE_TERMS if terms is None else terms)})
+    return message([text_block(body)], model=model, input_tokens=420, output_tokens=60)
+
+
 class _Msg:
     def __init__(self, d: dict[str, Any]):
         self._d = d
@@ -174,7 +183,7 @@ class FakeOracleServer:
     `mode` picks one behaviour: ok | no_report | error_event | truncated | wrong_model | persona_mismatch | no_list (the partial cell
     answers 503: no list is loaded) | cap | graph_ask | reset | slow | wrong_effort | wrong_cap | wrong_pool (a classic cell reports another
     pool) | corpus_wrong (the partial cell reports 233 papers, none excluded) | corpus_drift (the manifest hash changes from the second
-    answer on) | corpus_missing (no `corpus` in the report) | no_sources (a classic reply whose retrieval found nothing: `sources` is [] and the report says used_fallback, as the trial of 21 Dec showed) | graph_detail (the graph reply also has `answer_detail`, as the real server's funnel does). `requests` records every request; `max_in_flight` the largest number at once.
+    answer on) | corpus_missing (no `corpus` in the report) | unpatched (D68: a rig without the keyword patch answers 400 to `retrieval_terms`) | terms_not_echoed | terms_wrong_hash (the report's keyword hash is missing or wrong) | no_sources (a classic reply whose retrieval found nothing: `sources` is [] and the report says used_fallback, as the trial of 21 Dec showed) | graph_detail (the graph reply also has `answer_detail`, as the real server's funnel does). `requests` records every request; `max_in_flight` the largest number at once.
     `effort` and `max_tokens` are what the fake server reports it ran with (a real server reports its own switches)."""
 
     def __init__(self, token: str = "t" * 40, mode: str = "ok", model: str = "claude-sonnet-5-5", graph_ready: bool = True,
@@ -241,6 +250,8 @@ class FakeOracleServer:
                     return self._json(503, {"error": "The partial-corpus list is not loaded on this server."})
                 if outer.mode == "cap":
                     return self._json(429, {"error": "The daily benchmark cap is reached."})
+                if outer.mode == "unpatched" and "retrieval_terms" in (body.get("benchmark") or {}):      # a rig without the D68 patch refuses the unknown field
+                    return self._json(400, {"error": "Unknown benchmark field: retrieval_terms."})
                 if outer.mode == "slow":
                     time.sleep(1.0)
                 bm = body.get("benchmark") or {}
@@ -270,6 +281,11 @@ class FakeOracleServer:
                     else:
                         report["corpus"] = {"corpus_id": "classic-partial" if outer.mode == "wrong_pool" else "classic-full",
                                             "rule": "citable pool: relevance gate"}
+                terms = bm.get("retrieval_terms")
+                if kind in ("classic-full", "classic-partial") and isinstance(terms, list) and terms and outer.mode != "terms_not_echoed":
+                    query = " ".join(terms)       # what the D68 rig patch reports: hashes and counts, no term
+                    shown = hashlib.sha256(("another query" if outer.mode == "terms_wrong_hash" else query).encode("utf-8")).hexdigest()
+                    report["retrieval"] = {"keyword_condensing": True, "query_sha256": shown, "terms_n": len(terms), "query_words": len(query.split())}
                 if is_graph:
                     session = self.headers.get("X-KG-Session", "")
                     if not re.fullmatch(r"[a-zA-Z0-9_-]{30,100}", session):
