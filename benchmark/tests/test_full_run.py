@@ -7,6 +7,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -228,13 +229,15 @@ class ThreePassPlanTests(Case):
             argv += ["--cells", cells]
         return run(argv)
 
-    def test_the_default_grid_is_195_answers_x_45_calls_8775_requests_at_the_assumed_43_seconds_and_16_workers(self):
+    def test_the_default_grid_is_195_answers_x_45_calls_8775_requests_at_the_assumed_43_seconds_and_32_workers(self):      # D57
         rc, out, err = run(["plan", "--manifest", "", "--latency-from", "none"])
         self.assertEqual(rc, 0, err)
         self.assertIn("THREE passes on everything (forward, reversed, seeded shuffle; D51)", out)
         self.assertIn("8,775 requests (195 answers x 45 calls)", out)
-        self.assertIn("16 workers", out)
-        self.assertIn("6 h 3", out)                                                            # 8,775 x 43 s / 16 workers is a little over 6 h 30 min
+        self.assertIn("32 workers", out)
+        self.assertIn("3 h 17 min", out)                                                       # 8,775 x 43 s / 32 workers
+        self.assertIn("32 workers drop to 16 for the rest of the stage at the first HTTP 429", out)
+        self.assertIn("at 16 the stage would take about 6 h 33 min", out)                       # 8,775 x 43 s / 16 workers: the fall-back level
         self.assertIn("assumed 43 s a call", out)
         self.assertIn("judge spend cap $18.00", out)
 
@@ -255,23 +258,28 @@ class ThreePassPlanTests(Case):
             base["parallel"] = parallel
         return base
 
-    def test_the_plan_says_what_32_workers_would_save_when_the_test_was_clean_and_keeps_the_default(self):           # D56
+    def test_the_plan_runs_the_judge_at_32_with_the_fall_back_and_prints_the_32_call_test_with_its_limit(self):           # D57 (Lior)
         clean = {"workers": 32, "calls": 32, "ok": 32, "not_ok": 0, "http_429": 0, "latency_s_mean": 2.5, "wall_s": 5.0, "clean": True}
         path = self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})], host={"latency_s_mean": 40.0}, host_check=self.host_with(clean))
         rc, out, _ = run(self.args("plan", "--latency-from", str(path)))
         self.assertEqual(rc, 0, out)
         line = next(l for l in out.splitlines() if "judge calls at once in the latest live smoke test" in l)
         self.assertIn("32 of 32 ok, 0 HTTP 429", line)
-        self.assertIn("at 32 workers the judge stage would take about", line)
-        self.assertIn("the default stays 16 workers until you decide", line)
-        self.assertIn("16 workers", next(l for l in out.splitlines() if "judge stage: THREE passes" in l))          # the default and the line above it did not change
-        self.assertEqual(full_run.build_parser().parse_args(self.args("plan")).workers, 16)
+        self.assertIn("tiny prompts, so this shows no limit at 32, not how the host behaves under real 40 s calls", line)
+        self.assertNotIn("NOT clean", line)
+        self.assertIn("32 workers", next(l for l in out.splitlines() if "judge stage: THREE passes" in l))
+        self.assertEqual(full_run.build_parser().parse_args(self.args("plan")).workers, 32)
+        self.assertIn("drop to 16", out)
+        out16 = run(self.args("plan", "--latency-from", str(path), "--workers", "16"))[1]
+        self.assertNotIn("drop to 16", out16)                                                  # at 16 there is no lower level, so the line is not printed
+        self.assertIn("16 workers", next(l for l in out16.splitlines() if "judge stage: THREE passes" in l))
 
     def test_the_plan_says_so_when_the_32_call_test_was_not_clean_or_not_run(self):
         bad = {"workers": 32, "calls": 32, "ok": 30, "not_ok": 2, "http_429": 9, "latency_s_mean": 9.0, "wall_s": 40.0, "clean": False}
         out = run(self.args("plan", "--latency-from", str(self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})], host_check=self.host_with(bad), name="b.json"))))[1]
-        self.assertIn("NOT clean: stay at 16 workers", out)
-        self.assertNotIn("at 32 workers the judge stage would take", out)
+        line = next(l for l in out.splitlines() if "judge calls at once in the latest live smoke test" in l)
+        self.assertIn("30 of 32 ok, 9 HTTP 429", line)
+        self.assertIn("NOT clean", line)
         out = run(self.args("plan", "--latency-from", str(self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})], host_check=self.host_with(None), name="c.json"))))[1]
         self.assertIn("32 judge calls at once: not tested yet", out)
 
@@ -657,10 +665,60 @@ class MeasuredCostTests(Case):
         self.assertEqual(m.cells, {"c1": 0.7})
         self.assertIn("bm-smoke-live", m.source)
 
+    def auto_runs(self, reports):
+        """reports: [(folder, report dict, mtime offset)]: written under a temporary data/benchmark/runs, oldest offset first."""
+        runs = self.d / "data" / "benchmark" / "runs"
+        for name, data, age in reports:
+            (runs / name).mkdir(parents=True)
+            f = runs / name / "smoke_report.json"
+            f.write_text(json.dumps(data), encoding="utf-8")
+            os.utime(f, (time.time() - age, time.time() - age))
+        return mock.patch.object(full_run, "REPO", self.d)
+
+    FULL = {"mode": "live", "cells": [{"cell": "c1", "facts": {"cost_usd": 0.7, "status": "ok", "latency_s": 11.0, "searches": 4}}],
+            "stages": {"judge": {"data": {"host_check": {"latency_s_mean": 39.0, "http_429": 0, "model_returned_is_pinned": True}}},
+                       "recipes": {"data": {"judge_host": {"latency_s_mean": 39.0}}}}, "projection": {"judge": {"judge_usd_one_answer": 0.05, "judge_calls_one_answer": 33}}}
+    JUDGE_ONLY = {"mode": "live", "cells": [], "stages": {"judge": {"data": {"host_check": {"latency_s_mean": 4.3, "http_429": 0, "model_returned_is_pinned": True,
+                                                                                        "parallel": {"workers": 32, "calls": 32, "ok": 32, "http_429": 0, "clean": True}}}}}}
+
+    def test_auto_never_lets_a_judge_only_smoke_run_blank_the_plan_but_takes_its_32_call_test(self):                   # D57 (the BM-folder session)
+        with self.auto_runs([("bm-smoke-full", self.FULL, 600), ("bm-smoke-judge-only", self.JUDGE_ONLY, 10)]):
+            m = full_run.load_measured("auto")
+            lat, from_ = full_run.load_latencies("auto")
+        self.assertEqual(m.cells, {"c1": 0.7})                                              # the cells, costs and queries from the newest report THAT HAS CELLS
+        self.assertEqual(m.google_searches, {})                                              # (c1 is no Google cell)
+        self.assertIn("bm-smoke-full", m.source)
+        self.assertEqual((m.judge_usd_per_answer, m.judge_calls, m.judge_call_s), (0.05, 33, 39.0))
+        self.assertEqual(lat, {"c1": 11.0})
+        self.assertIn("bm-smoke-full", from_)
+        self.assertEqual(m.host_check["parallel"]["workers"], 32)                            # the 32-call test from the newer judge-only run
+        self.assertEqual(m.host_check["latency_s_mean"], 4.3)                                # the host check itself from the newest report that has one
+
+    def test_auto_takes_the_host_check_from_the_newest_report_and_the_32_call_test_from_the_newest_that_has_one(self):
+        newest = {"mode": "live", "cells": [{"cell": "c2", "facts": {"cost_usd": 0.9, "status": "ok"}}],
+                  "stages": {"judge": {"data": {"host_check": {"latency_s_mean": 41.0, "http_429": 0}}}}}
+        with self.auto_runs([("bm-old-judge-only", self.JUDGE_ONLY, 900), ("bm-new-full", newest, 5)]):
+            m = full_run.load_measured("auto")
+        self.assertEqual(m.cells, {"c2": 0.9})
+        self.assertEqual(m.host_check["latency_s_mean"], 41.0)                               # the newest host check ...
+        self.assertEqual(m.host_check["parallel"]["calls"], 32)                              # ... plus the newest 32-call test, from the older run
+
+    def test_auto_falls_back_to_the_newest_live_report_when_none_has_cells_and_a_named_report_is_read_as_it_is(self):
+        with self.auto_runs([("bm-only-judge", self.JUDGE_ONLY, 5)]):
+            m = full_run.load_measured("auto")
+            self.assertEqual(m.cells, {})
+            self.assertEqual(m.host_check["parallel"]["ok"], 32)
+            self.assertIn("no costs", m.source)
+        named = self.d / "named.json"
+        named.write_text(json.dumps(self.JUDGE_ONLY), encoding="utf-8")
+        self.assertEqual(full_run.load_measured(str(named)).host_check["latency_s_mean"], 4.3)   # a named report is never mixed with another one
+
     def test_the_score_stage_constants_follow_the_models_smoke_run(self):                    # D50
-        self.assertEqual(full_run.DEFAULT_JUDGE_WORKERS, 16)
+        self.assertEqual(full_run.DEFAULT_JUDGE_WORKERS, 32)                                   # D57 (Lior)
+        self.assertEqual(full_run.FALLBACK_WORKERS, 16)
+        self.assertLessEqual(full_run.DEFAULT_JUDGE_WORKERS, score_run.MAX_WORKERS)
         self.assertEqual(full_run.JUDGE_ASSUMED_CALL_S, 43.0)
-        self.assertEqual(full_run.build_parser().parse_args(["score"]).workers, 16)
+        self.assertEqual(full_run.build_parser().parse_args(["score"]).workers, 32)
 
 
 class AllTests(Case):
@@ -835,6 +893,9 @@ class ProbesStageTests(Case):
             argv = pr.call_args[0][0]
             self.assertEqual((argv[argv.index("--n") + 1], argv[argv.index("--bias-recipes") + 1], argv[argv.index("--max-cost") + 1]), ("20", "QL-S1,QL-S2,ST-S2,ST-S4", "6.0"))
             self.assertEqual(argv[argv.index("--answers") + 1], str(self.out))
+            self.assertEqual(argv[argv.index("--workers") + 1], "16")                                   # D57: the judge default is 32, the probes keep their maximum of 16
+            run(self.args("probes", "--workers", "5"))
+            self.assertEqual(pr.call_args[0][0][pr.call_args[0][0].index("--workers") + 1], "5")      # a lower setting passes through
             self.assertNotIn("--live", argv)
             self.assertNotIn("--source-texts", argv)                                                    # D40
             run(self.args("probes", "--probe-n", "30", "--probe-max-cost", "9", "--live", "--confirm-spend"), env={})
