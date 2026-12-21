@@ -575,6 +575,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     print("%s · run %s · %d answer(s) to score (%d already done), %d consistency group(s), %d skipped by status · %d worker(s) · cap %s · out %s" % (
         "LIVE" if args.live else "DRY RUN (fake judge)", run_id, len(todo), len(todo_all) - len([r for r in todo_all if r["trace_id"] not in done]),
         len(group_todo), sum(skipped.values()), args.workers, "$%.2f" % max_cost if max_cost is not None else "none", out_dir))
+    id_problems = {str(r.get("trace_id")): problem for r in todo_all for problem in [source_id_problem(r)] if problem}      # audit 21 Dec 2026: said, never silent
+    if id_problems:
+        first = sorted(id_problems.items())[0]
+        print("WARNING: %d answer(s) have source ids that do not fit their sources, so their [n] citations may not resolve (ST-B4, QN-S3, QN-S4 read wrong). "
+              "First: %s: %s. All are listed in results.json under source_id_problems." % (len(id_problems), first[0], first[1]))
 
     if not pinned:
         print("JUDGE COMPARISON: scoring with %s, not the pinned judge %s (D35). Scores go to %s and are not a benchmark result.%s" % (
@@ -651,6 +656,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                                                       "judge": {"model": judge_model, "pinned": pinned, "pinned_judge": judge_mod.DEFAULT_MODEL},       # D86
                                                       "summary": result, "stats": stats,
                                                       "skipped_by_status": skipped, "stopped_by_cap": stopped, "judge_spend_usd_this_call": spent,
+                                                      "source_id_problems": id_problems,
                                                       "rules": rules, "references": references, "reference_hashes": ref_hashes}, indent=1, default=str), encoding="utf-8")
     return 1 if stopped else 0
 
