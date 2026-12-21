@@ -361,7 +361,7 @@ class OracleAdapter:
                              "or with KG_ORACLE_PAPER_CITATIONS=0, answers like this.")
         if result.get("answer_contract") is True:        # D95: the server's output contract (the system message's rules win over the product's style notes) was in this answer prompt
             rec.settings["answer_contract"] = True
-            _ = ("The server put its output contract after the data (D95): the system message's output rules win over the product's style notes. "
+            rec.notes.append("The server put its output contract after the data (D95): the system message's output rules win over the product's style notes. "
                              "It is added for benchmark requests that carry the shared persona, and is disclosed in the report.")
         if result.get("supplemented"):
             rec.notes.append("The graph answer includes model knowledge beyond the graph (flagged by the Oracle as supplemented).")
