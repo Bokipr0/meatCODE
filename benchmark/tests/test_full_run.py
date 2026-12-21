@@ -843,6 +843,13 @@ class MeasuredCostTests(Case):
         self.assertEqual(m.cells["models:google:gemini-4-carbon:low"], 0.4)                  # the failed newer answer measured nothing
         self.assertEqual(lat["models:google:gemini-4-carbon:low"], 90.0)
 
+    def test_a_google_cells_search_count_comes_from_the_newest_run_that_measured_it(self):
+        def run_with(searches):
+            return {"mode": "live", "cells": [{"cell": "models:google:gemini-4-hydrogen:low", "facts": {"cost_usd": 0.1, "status": "ok", "searches": searches}}]}
+        with self.auto_runs([("bm-old", run_with(24), 600), ("bm-new", run_with(30), 10)]):
+            m = full_run.load_measured("auto")
+        self.assertEqual(m.google_searches, {"models:google:gemini-4-hydrogen:low": 30})
+
     def test_judge_figures_come_from_the_newest_run_that_has_them_and_that_run_is_named_when_it_supplies_no_cell(self):
         newer = {"mode": "live", "cells": [{"cell": "models:anthropic:claude-sonnet-5-5:low", "facts": {"cost_usd": 0.07, "status": "ok"}},
                                            {"cell": "models:google:gemini-4-carbon:low", "facts": {"cost_usd": 0.5, "status": "ok"}}]}

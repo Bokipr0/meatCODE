@@ -414,6 +414,20 @@ class SealTests(unittest.TestCase):
             self.assertNotEqual(session["system_prompt_file_sha256"], session["system_prompt_sha256"])                  # the file's exact bytes keep their own hash
             self.assertNotIn("A shared prompt", (out / "run.json").read_text(encoding="utf-8"))
 
+    def test_a_whitespace_only_prompt_file_gets_no_prompt_hash_in_run_json(self):                  # the hash of "" would look like a real prompt
+        with tempfile.TemporaryDirectory() as d:
+            sysf, qf = Path(d) / "sys.txt", Path(d) / "q.jsonl"
+            sysf.write_text("  \n \n", encoding="utf-8")
+            qf.write_text(json.dumps({"id": "qa", "text": "A question text for the hash.", "class": "answerable"}) + "\n", encoding="utf-8")
+            out = Path(d) / "run"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = pilot_main(["--out", str(out), "--run-id", "t59b", "--cells", "sonnet-5-5:low", "--questions", str(qf), "--system-file", str(sysf),
+                                 "--max-answers", "1", "--no-langfuse", "--lanes", "1"])
+            self.assertEqual(rc, 0)
+            session = json.loads((out / "run.json").read_text(encoding="utf-8"))["sessions"][-1]
+            self.assertIsNone(session["system_prompt_sha256"])
+            self.assertEqual(session["system_prompt_file_sha256"], hashlib.sha256(sysf.read_bytes()).hexdigest())
+
 
 class TracePayloadTests(unittest.TestCase):
     """D59: what Langfuse is told about an answer, with a fake client (the text policy stays `hashes`)."""
