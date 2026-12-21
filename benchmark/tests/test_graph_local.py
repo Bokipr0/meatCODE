@@ -1,0 +1,266 @@
+# Last updated: 2026-12-21 22:19 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D87): tests for the new graph cell (graph_local.py), on fakes only
+"""Run:  /usr/local/bin/python3 benchmark/tests/test_graph_local.py   (from anywhere). No network, no database, no key."""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from benchmark import graph_local as G
+from benchmark import score_run
+from benchmark.answer_record import sha256_text
+from benchmark.condenser import Condensed, CondenserError
+from benchmark.fakes import FakeAnthropicClient, message, text_block
+
+QUESTION = "A synthetic question about two extraction methods?"
+PERSONA = "  PERSONA-MARKER: a synthetic persona.\n"
+H1, H2 = "a" * 20, "b" * 20
+
+
+def chunk(cid, text="Passage text.", fp="doi-%s.txt" % H1, **kw):
+    return dict({"id": cid, "text": text, "file_path": fp}, **kw)
+
+
+class FakeStore:
+    def __init__(self, entities=(), relations=(), chunks=(), by_id=None):
+        self._e, self._r, self._c, self._by = list(entities), list(relations), list(chunks), dict(by_id or {})
+        self.calls = []
+
+    def entities(self, vector, k):
+        self.calls.append(("entities", k))
+        return self._e[:k]
+
+    def relations(self, vector, k):
+        self.calls.append(("relations", k))
+        return self._r[:k]
+
+    def chunks(self, vector, k):
+        self.calls.append(("chunks", k))
+        return self._c[:k]
+
+    def chunks_by_id(self, ids):
+        self.calls.append(("chunks_by_id", list(ids)))
+        return {i: self._by[i] for i in ids if i in self._by}
+
+
+class FakeTools:
+    def __init__(self, score=lambda doc: 0.0, wrong_length=False):
+        self.embedded, self.reranked, self.score, self.wrong_length = [], [], score, wrong_length
+
+    def embed(self, texts):
+        self.embedded.append(list(texts))
+        return [[0.1, 0.2, 0.3] for _ in texts]
+
+    def rerank(self, query, docs):
+        self.reranked.append((query, list(docs)))
+        out = [self.score(d) for d in docs]
+        return out[:-1] if self.wrong_length else out
+
+
+class FakeCondenser:
+    def __init__(self, terms=("hs-spme", "safe"), error=None):
+        self.terms, self.error, self.asked = terms, error, []
+
+    def terms_for(self, question_id, question_text):
+        self.asked.append((question_id, question_text))
+        if self.error:
+            raise self.error
+        return Condensed(question_id=question_id, terms=tuple(self.terms), query=" ".join(self.terms), query_sha256="q" * 8, model="claude-haiku-5-5",
+                         prompt_sha256="p" * 8, cost_usd=0.0, from_cache=True)
+
+
+def resolver():
+    return G.PaperResolver({H1: {"id": 195, "title": "Paper one", "year": 2024, "doi": "10.1/one"}, H2: {"id": 874, "title": "Paper two", "year": None, "doi": "10.1/two"}},
+                           {275: {"id": 275, "title": "Paper tei", "year": 2026, "doi": "10.1/tei"}}, title_of=lambda fp: "Introduction first words of " + fp)
+
+
+def retriever(store=None, tools=None):
+    store = store or FakeStore(chunks=[chunk("c1", "SAFE found more compounds.", ), chunk("c2", "HS-SPME is quick.", fp="doi-%s.txt" % H2)])
+    return G.GraphRetriever(store, tools or FakeTools(score=lambda d: 1.0 if "SAFE" in d else 0.1)), store
+
+
+class CellAndHelperTests(unittest.TestCase):
+    def test_the_cell_id_and_validation(self):
+        c = G.GraphLocalCell()
+        self.assertEqual(c.cell, "meatcode:meatcode:graph-curated:high")
+        c.validate()
+        for bad in (G.GraphLocalCell(model="nope"), G.GraphLocalCell(level="ultra")):
+            with self.assertRaises(ValueError):
+                bad.validate()
+
+    def test_round_robin_takes_one_of_each_in_turn_skips_taken_chunks_and_stops_at_the_limit(self):
+        a, b, c = [{"id": "1"}, {"id": "2"}], [{"id": "1"}, {"id": "3"}], [{"id": "4"}]
+        self.assertEqual([x["id"] for x in G.merge_round_robin(a, b, c, limit=10)], ["1", "2", "3", "4"])
+        self.assertEqual([x["id"] for x in G.merge_round_robin(a, b, c, limit=2)], ["1", "2"])
+        self.assertEqual(G.merge_round_robin([], [], limit=5), [])
+
+    def test_the_resolver_maps_doi_hash_and_tei_names_and_gives_synthetic_ids_to_the_rest(self):
+        r = resolver()
+        self.assertEqual(r.resolve("doi-%s.txt" % H1)[0]["id"], 195)
+        self.assertEqual(r.resolve("275.tei.xml")[0]["id"], 275)
+        self.assertEqual([p["id"] for p in r.resolve("doi-%s.txt<SEP>doi-%s.txt" % (H1, H2))], [195, 874])
+        x, y = r.resolve("doi-" + "c" * 20 + ".txt")[0], r.resolve("other.pdf")[0]
+        self.assertEqual((x["id"], y["id"]), (G.SYNTHETIC_ID_START, G.SYNTHETIC_ID_START + 1))
+        self.assertTrue(x["synthetic"] and x["title"].startswith("(document not in the corpus table) Introduction first words"))
+        self.assertEqual(r.resolve("doi-" + "c" * 20 + ".txt")[0]["id"], G.SYNTHETIC_ID_START)                     # the same document keeps its id
+        self.assertEqual(r.resolve(None), [])
+
+    def test_the_context_groups_passages_under_the_paper_id_and_lists_the_graph_leads_apart(self):
+        chunks = [chunk("c1", "First passage.", fp="doi-%s.txt" % H1), chunk("c2", "Second passage.", fp="doi-%s.txt" % H2), chunk("c3", "Third passage.", fp="doi-%s.txt" % H1)]
+        text, papers = G.build_context([{"name": "SAFE", "text": "SAFE is a distillation method"}], [{"source": "SAFE", "target": "GC-O", "text": "SAFE feeds GC-O"}], chunks, resolver())
+        self.assertEqual([p["id"] for p in papers], [195, 874])
+        self.assertEqual(papers[0]["passages"], ["First passage.", "Third passage."])
+        self.assertIn("[195] Paper one (2024)\n  - First passage.\n  - Third passage.", text)
+        self.assertIn("[874] Paper two\n  - Second passage.", text)
+        self.assertLess(text.index("PAPERS (passages)"), text.index("GRAPH LEADS: entities"))
+        self.assertIn("  - SAFE -> GC-O: SAFE feeds GC-O", text)
+        self.assertIn("Entities and relations are leads from the knowledge graph, not sources.", text)
+
+    def test_the_cost_is_input_and_output_tokens_at_the_models_price(self):
+        self.assertEqual(G.cost_usd("claude-sonnet-5-5", {"input_tokens": 24071, "output_tokens": 3929}), {"input": 0.048142, "output": 0.03929, "web_search": 0.0, "total": 0.087432})
+
+
+class RetrieverTests(unittest.TestCase):
+    def test_the_terms_are_the_search_text_the_reranker_sees_the_question_and_8_chunks_are_kept_best_first(self):
+        chunks = [chunk("c%d" % i, ("SAFE " if i == 7 else "") + "text %d" % i) for i in range(12)]
+        r, store = retriever(FakeStore(chunks=chunks), FakeTools(score=lambda d: 1.0 if "SAFE" in d else 0.1))
+        got = r.retrieve(QUESTION, ("hs-spme", "safe"))
+        self.assertEqual(r.tools.embedded, [["hs-spme, safe"]])                                          # one embedding, of the terms
+        self.assertEqual(r.tools.reranked[0][0], QUESTION)                                                 # but the reranker reads the question
+        self.assertEqual((len(got.chunks), got.chunks[0]["id"], got.pool_size, got.search_text), (8, "c7", 12, "hs-spme, safe"))
+        self.assertEqual([c["rerank"] for c in got.chunks][:2], [1.0, 0.1])
+        self.assertIn(("entities", 30), store.calls)
+        self.assertIn(("relations", 30), store.calls)
+        self.assertIn(("chunks", 30), store.calls)
+
+    def test_with_no_terms_the_question_is_the_search_text(self):
+        r, _ = retriever()
+        self.assertEqual(r.retrieve(QUESTION, ()).search_text, QUESTION)
+
+    def test_chunks_linked_to_entities_and_relations_join_the_pool_but_a_chunk_already_found_is_not_fetched_again(self):
+        store = FakeStore(entities=[{"name": "E", "text": "e", "chunk_ids": ["c1", "x1"], "file_path": ""}],
+                          relations=[{"source": "E", "target": "F", "text": "r", "chunk_ids": ["x2", "nope"], "file_path": ""}],
+                          chunks=[chunk("c1")], by_id={"x1": chunk("x1", "linked by entity"), "x2": chunk("x2", "linked by relation")})
+        r, _ = retriever(store)
+        got = r.retrieve(QUESTION, ("t",))
+        self.assertIn(("chunks_by_id", ["x1", "x2", "nope"]), store.calls)
+        self.assertEqual(sorted(c["id"] for c in got.chunks), ["c1", "x1", "x2"])
+        self.assertEqual({c["id"]: c["how"] for c in got.chunks}, {"c1": "vector", "x1": "entity", "x2": "relation"})
+
+    def test_an_empty_pool_skips_the_reranker_and_a_wrong_score_count_is_an_error(self):
+        r, _ = retriever(FakeStore(), FakeTools())
+        got = r.retrieve(QUESTION, ("t",))
+        self.assertEqual((got.chunks, got.pool_size, r.tools.reranked), ([], 0, []))
+        r2, _ = retriever(tools=FakeTools(wrong_length=True))
+        with self.assertRaises(G.GraphError):
+            r2.retrieve(QUESTION, ("t",))
+
+
+class AdapterTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+
+    def adapter(self, client=None, condenser=None, retr=None, sleep=lambda s: None):
+        client = client or FakeAnthropicClient([message([text_block("Short answer. [195] and [874, 999]\n\nMODEL NOTE\nA note.")], input_tokens=24071, output_tokens=3929)])
+        return G.GraphLocalAdapter(retr or retriever()[0], resolver(), client, G.GraphLocalCell(), self.tmp / "raw", condenser=condenser or FakeCondenser(), sleep=sleep), client
+
+    def test_a_good_answer_becomes_a_record_like_the_other_meatcode_cells(self):
+        ad, client = self.adapter()
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text=PERSONA, repetition=2)
+        self.assertEqual((rec.cell_id, rec.arm, rec.vendor, rec.status, rec.repetition, rec.level), ("meatcode:meatcode:graph-curated:high", "meatcode", "meatcode", "ok", 2, "high"))
+        self.assertEqual(rec.trace_id, ad.trace_id("r1", "q1", 2))
+        self.assertEqual(rec.retrieval_terms, ["hs-spme", "safe"])
+        self.assertEqual(rec.settings["retrieval_terms_n"], 2)                                               # the condenser's counts and hashes, no term
+        self.assertNotIn("hs-spme", json.dumps(rec.settings))
+        self.assertEqual([s.cited for s in rec.sources], [True, True])                                       # [195] and [874]; 999 was never retrieved
+        self.assertEqual([c.title for c in rec.citations], ["Paper one", "Paper two"])
+        self.assertEqual(rec.sources[0].passage_sha256, [sha256_text(t) for t in rec.sources[0].passages])
+        self.assertEqual(rec.settings["source_ids_in_order"], [195, 874])
+        self.assertEqual((rec.citation_count, rec.source_count), (0, 0))                                      # `seal` fills these counts in the runner
+        self.assertEqual((rec.usage, rec.cost_usd["total"]), ({"input_tokens": 24071, "output_tokens": 3929}, 0.087432))
+        self.assertEqual((rec.search_count_logged, rec.zero_search, rec.segments), (0, False, 1))
+        rt = rec.settings["retrieval"]
+        self.assertEqual((rt["recipe"], rt["pool_size"], rt["chunks_kept"], rt["papers"], rt["papers_not_in_corpus_table"]), ("terms+reranker", 2, 2, 2, 0))
+        self.assertEqual(rt["embedding_model"], G.EMBED_MODEL)
+        self.assertEqual(rt["reranker"], G.RERANK_MODEL)
+
+    def test_the_request_has_the_persona_as_system_the_evidence_and_question_as_the_user_turn_and_no_tools(self):
+        ad, client = self.adapter()
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text=PERSONA)
+        req = client.messages.requests[0]
+        self.assertEqual(req["system"], "PERSONA-MARKER: a synthetic persona.")                              # stripped, as every cell's prompt hash assumes
+        self.assertEqual((req["model"], req["output_config"], req["max_tokens"]), ("claude-sonnet-5-5", {"effort": "high"}, 16000))
+        self.assertNotIn("tools", req)
+        self.assertTrue(req["messages"][0]["content"].endswith("\n\nQUESTION\n" + QUESTION))
+        self.assertIn("[195] Paper one (2024)", req["messages"][0]["content"])
+        raw = [Path(p) for p in rec.raw_paths]
+        self.assertEqual(len(raw), 2)
+        self.assertEqual([sha256_text(p.read_text(encoding="utf-8")) for p in raw], rec.raw_sha256)
+
+    def test_the_search_uses_the_condensers_terms_and_the_question_text_is_still_what_the_model_is_asked(self):
+        cond = FakeCondenser(terms=("a-term", "b-term"))
+        retr, _ = retriever()
+        ad, _ = self.adapter(condenser=cond, retr=retr)
+        ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text=PERSONA)
+        self.assertEqual(cond.asked, [("q1", QUESTION)])
+        self.assertEqual(retr.tools.embedded, [["a-term, b-term"]])
+
+    def test_a_synthetic_paper_is_flagged_in_the_settings_and_the_notes(self):
+        store = FakeStore(chunks=[chunk("c1", "SAFE", fp="doi-" + "d" * 20 + ".txt")])
+        ad, _ = self.adapter(client=FakeAnthropicClient([message([text_block("Answer [900001].")])]), retr=retriever(store)[0])
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION)
+        self.assertEqual((rec.settings["retrieval"]["papers_not_in_corpus_table"], rec.sources[0].cited, rec.sources[0].doi), (1, True, None))
+        self.assertEqual(rec.sources[0].url, "meatcode://source/900001")
+        self.assertTrue(any("synthetic ids" in n for n in rec.notes))
+
+    def test_a_condenser_failure_marks_the_answer_failed_and_nothing_is_searched_or_sent(self):
+        retr, store = retriever()
+        ad, client = self.adapter(condenser=FakeCondenser(error=CondenserError("no terms")), retr=retr)
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION)
+        self.assertEqual(rec.status, "failed")
+        self.assertIn("Keyword condensing failed", rec.errors[0])
+        self.assertEqual((store.calls, client.messages.requests, retr.tools.embedded), ([], [], []))
+
+    def test_a_retrieval_failure_marks_the_answer_failed_and_nothing_is_sent_to_the_model(self):
+        retr, _ = retriever(tools=FakeTools(wrong_length=True))
+        ad, client = self.adapter(retr=retr)
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION)
+        self.assertEqual(rec.status, "failed")
+        self.assertIn("Graph retrieval failed: GraphError", rec.errors[0])
+        self.assertEqual(client.messages.requests, [])
+
+    def test_a_cut_off_answer_is_truncated_not_scored_as_a_quality_result_and_a_transient_error_is_retried(self):
+        ad, _ = self.adapter(client=FakeAnthropicClient([message([text_block("Cut off")], stop_reason="max_tokens")]))
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION)
+        self.assertEqual((rec.status, rec.stop_reason), ("truncated", "max_tokens"))
+        self.assertTrue(any("max_tokens" in n for n in rec.notes))
+
+        class Overloaded(Exception):
+            status_code = 529
+        slept = []
+        ad, client = self.adapter(client=FakeAnthropicClient([Overloaded("busy"), message([text_block("Fine [195].")])]), sleep=slept.append)
+        rec = ad.answer(run_id="r2", question_id="q1", question_text=QUESTION)
+        self.assertEqual((rec.status, rec.attempts, slept), ("ok", 2, [2.0]))
+
+        ad, client = self.adapter(client=FakeAnthropicClient([RuntimeError("bad request")]))
+        rec = ad.answer(run_id="r3", question_id="q1", question_text=QUESTION)
+        self.assertEqual((rec.status, rec.attempts), ("failed", 1))
+        self.assertIn("RuntimeError", rec.errors[0])
+
+    def test_the_scorer_reads_the_record_like_any_meatcode_record(self):                                    # QN-S4 needs the ids in order and the cited flags
+        ad, _ = self.adapter()
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text=PERSONA).to_json()
+        views = score_run.source_views(rec)
+        self.assertEqual([v.id for v in views], ["195", "874"])
+
+    def test_the_module_holds_no_address_or_key(self):
+        text = Path(G.__file__).read_text(encoding="utf-8")
+        for bad in ("postgres://", "postgresql://", "sk-", "neon.tech"):
+            self.assertNotIn(bad, text)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
