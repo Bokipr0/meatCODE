@@ -66,9 +66,9 @@ class CleaningTests(unittest.TestCase):
         q = "How do thiols form in cooked model systems while heating beef?"
         kept, words, terms = cd.filter_to_question(
             ["thiol", "model system", "cook meat", "heated beef", "gc-olfactometry", "flavour compounds", "solvent assisted evaporation", "thiols"], q)
-        self.assertEqual(kept, ["thiol", "model system", "cook", "heated beef", "flavour compounds"[:0] or "compounds"][:4] if False else ["thiol", "model system", "cook", "heated beef"])
+        self.assertEqual(kept, ["thiol", "model system", "cook", "heated beef", "thiols"])
         self.assertEqual(words, ["meat", "gc-olfactometry", "flavour", "compounds", "solvent", "assisted", "evaporation"])
-        self.assertEqual(terms, ["gc-olfactometry", "solvent assisted evaporation"])
+        self.assertEqual(terms, ["gc-olfactometry", "flavour compounds", "solvent assisted evaporation"])
 
     def test_a_british_spelling_or_a_synonym_is_not_a_question_word(self):
         self.assertEqual(cd.filter_to_question(["flavour"], "What is the flavor of beef?")[0], [])
@@ -78,11 +78,12 @@ class CleaningTests(unittest.TestCase):
         q = "Is HS-SPME alone enough for aroma-active compounds, and what about solid phase work?"
         self.assertEqual(cd.filter_to_question(["hs-spme", "aroma-active", "solid-phase", "solid-state"], q)[0], ["hs-spme", "aroma-active", "solid-phase"])
 
-    def test_the_prompt_text_and_the_filter_both_say_question_words_only(self):
+    def test_the_prompt_says_question_words_only_and_the_hash_follows_the_filter(self):
         self.assertIn("Use only words that appear in the question", cd.SYSTEM_PROMPT)
         self.assertIn("removes every word that is not in it", cd.SYSTEM_PROMPT)
+        before = cd.prompt_sha256()
         with mock.patch.object(cd, "FILTER", cd.FILTER + " (v2)"):
-            self.assertNotEqual(cd.prompt_sha256(), cd.prompt_sha256.__wrapped__() if hasattr(cd.prompt_sha256, "__wrapped__") else "x")
+            self.assertNotEqual(cd.prompt_sha256(), before)
 
     def test_the_prompt_is_generic_and_its_hash_follows_its_text(self):
         for word in ("zorbylene", "ribose", "cysteine", "thiol"):                      # no word of any question is in the public prompt text
@@ -120,7 +121,7 @@ class CondenserTests(CondenserCase):
         saved = json.loads((c.tmp / "condenser" / "q1.json").read_text(encoding="utf-8"))
         self.assertEqual((saved["terms"], saved["query_sha256"], saved["n_terms"], saved["model"], saved["prompt_sha256"]),
                          (TERMS, first.query_sha256, 6, "claude-haiku-5-5", cd.prompt_sha256()))
-        self.assertIn("maillard", saved["words_not_in_question"])
+        self.assertEqual((saved["terms_raw"], saved["dropped_words"], saved["dropped_terms"]), (TERMS, [], []))
 
     def test_two_threads_asking_the_same_question_make_one_call(self):
         c = self.condenser(TERMS)
@@ -157,6 +158,28 @@ class CondenserTests(CondenserCase):
         self.assertFalse((c2.tmp / "condenser" / "q2.json").exists())
         self.assertNotIn("zorbylene", str(ctx.exception))
 
+    def test_the_saved_file_keeps_the_models_list_the_kept_list_and_what_the_filter_dropped(self):
+        raw = TERMS + ["maillard", "flavour"]
+        c = self.condenser(raw)
+        got = c.terms_for("q1", QUESTION)
+        saved = json.loads((c.tmp / "condenser" / "q1.json").read_text(encoding="utf-8"))
+        self.assertEqual((saved["terms_raw"], saved["terms"], saved["dropped_words"], saved["dropped_terms"]), (raw, TERMS, ["maillard", "flavour"], ["maillard", "flavour"]))
+        self.assertEqual((got.terms, got.dropped_words, got.query), (tuple(TERMS), ("maillard", "flavour"), " ".join(TERMS)))
+        self.assertEqual(saved["query_sha256"], cd.sha256_text(" ".join(TERMS)))
+        self.assertEqual(c.summary(with_terms=True)["questions"]["q1"]["dropped_words"], ["maillard", "flavour"])
+        self.assertEqual(c.summary()["questions"]["q1"]["dropped_words_n"], 2)
+        self.assertEqual(got.record_fields()["retrieval_terms_dropped_words_n"], 2)
+
+    def test_a_list_the_filter_leaves_too_short_gets_the_second_ask_and_then_an_error(self):
+        mostly_added = ["maillard", "flavour", "aroma", "odour", "zorbylene-7", "thiol"]      # two question words left
+        c = self.condenser(mostly_added, TERMS)
+        self.assertEqual(c.terms_for("q1", QUESTION).terms, tuple(TERMS))
+        self.assertIn("using only words of the question", c.fake.messages.requests[1]["messages"][0]["content"])
+        c2 = self.condenser(mostly_added, mostly_added)
+        with self.assertRaises(cd.CondenserError) as ctx:
+            c2.terms_for("q1", QUESTION)
+        self.assertIn("question-words filter", str(ctx.exception))
+
     def test_a_transient_error_is_retried_a_hard_one_stops_and_neither_message_holds_the_question(self):
         c = self.condenser(FakeAPIError(529), TERMS)
         self.assertEqual(c.terms_for("q1", QUESTION).terms, tuple(TERMS))
@@ -188,7 +211,7 @@ class CondenserTests(CondenserCase):
         self.assertEqual(got.record_fields()["retrieval_terms_n"], 6)
 
     def test_the_summary_is_hash_only_unless_terms_are_asked_for_and_adds_up_the_cost(self):
-        c = self.condenser(TERMS, FAKE_TERMS)
+        c = self.condenser(TERMS, ["second", "synthetic", "question", "lipid", "oxidation", "volatiles"])
         c.terms_for("q1", QUESTION)
         c.terms_for("q2", "A second synthetic question about lipid oxidation volatiles?")
         plain, full = c.summary(), c.summary(with_terms=True)
@@ -427,7 +450,7 @@ class PilotTests(unittest.TestCase):
         self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
         self.assertIsNone(run_pilot.build_condenser(run_pilot.parse_cells("oracle:graph,sonnet-5-5:low"), tmp, False))
         dry = run_pilot.build_condenser(run_pilot.parse_cells("oracle:classic-full"), tmp, False)
-        self.assertIsInstance(dry.client, FakeAnthropicClient)
+        self.assertIsInstance(dry.client, FakeCondenserClient)
 
     def test_a_live_run_without_a_key_stops_and_names_the_variable(self):
         from benchmark import run_pilot
@@ -454,7 +477,8 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(len(rows), 2 * 3 * 3)
         self.assertEqual(files, ["sample-q1.json", "sample-q2.json"])                                    # one file per question, not per answer or cell
         classic = [r for r in rows if "classic" in r["cell_id"]]
-        self.assertTrue(classic and all(r["retrieval_terms"] == list(FAKE_TERMS) and r["status"] == "ok" for r in classic))
+        self.assertTrue(classic and all(len(r["retrieval_terms"]) >= 3 and r["status"] == "ok" for r in classic))
+        self.assertEqual(len({tuple(r["retrieval_terms"]) for r in classic if r["question_id"] == "sample-q1"}), 1)       # the same terms for both cells and all repetitions
         self.assertTrue(all(r["retrieval_terms"] == [] for r in rows if "graph" in r["cell_id"]))
 
 
@@ -463,7 +487,7 @@ class MakeCommandTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
         self.qfile = self.tmp / "q.jsonl"
-        self.qfile.write_text(json.dumps({"id": "q1", "text": QUESTION}) + "\n" + json.dumps({"id": "q2", "text": "A second synthetic question?"}) + "\n", encoding="utf-8")
+        self.qfile.write_text(json.dumps({"id": "q1", "text": QUESTION}) + "\n" + json.dumps({"id": "q2", "text": "Does zorbylene-7 change thiol release in ribose cysteine model systems that are heated?"}) + "\n", encoding="utf-8")
 
     def run_make(self, key="k" * 20, extra=()):
         import contextlib
