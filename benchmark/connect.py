@@ -158,6 +158,24 @@ def check_sheet(live: bool, env: Optional[dict[str, str]] = None) -> Optional[La
     return lc
 
 
+def check_scores_sheet(live: bool, env: Optional[dict[str, str]] = None) -> Optional[LaneCheck]:
+    """D81: the SEPARATE scores sheet (BENCHMARK_SCORES_SHEET_ID), checked like the main one: free, no row written. None when the scores go to the same sheet as the answers
+    (`check_sheet` covers it) or when no sheet is configured. A separate sheet that cannot work is a FAIL when live (the scores are safe in scoring/scores.jsonl either way,
+    but a sheet that is not shared with the service account is better found before the run than at its end). Names no id."""
+    if sheet_sync.scores_sheet_state(env) != "separate":
+        return None
+    lc = LaneCheck("sheet:google-scores")
+    if not live:
+        lc.checks.append(("scores sheet", PASS, "a separate scores sheet is configured; not tested in a dry run (a dry run never writes to the real sheet unless --sheet on)"))
+        return lc
+    found = sheet_sync.check_scores(env)
+    if found is None:
+        return None
+    level, name, detail = found
+    lc.checks.append((name, {"pass": PASS, "warn": WARN}.get(level, FAIL), detail))
+    return lc
+
+
 def check_lanes(cells: list[Any], *, live: bool, stack: contextlib.ExitStack, judge: bool = True,
                 clients: Optional[dict[str, Any]] = None) -> list[LaneCheck]:
     """One LaneCheck per non-Oracle lane (and the judge). `clients` (tests): {"anthropic": client, "openai": client, "google": client} instead of
