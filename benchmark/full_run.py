@@ -386,9 +386,9 @@ class Measured:
     judge_call_s: float = 0.0                                  # D51: seconds a judge call took in the latest live smoke test (0.0: the report has none: the assumed figure is used)
     google_searches: dict[str, int] = field(default_factory=dict)   # D52: logged Google Search queries of one answer, per Gemini cell
     host_check: dict[str, Any] = field(default_factory=dict)    # D51 item 7: the judge host's answers in the latest live smoke test
-    judge_run: dict[str, Any] = field(default_factory=dict)     # the judge's real speed in the newest scored live run folder (latest_run_judge_timing); {} when there is none
     source: str = "assumed (no measurement)"
     truncated_cells: list[str] = field(default_factory=list)    # cells in `cells` whose smoke answer was CUT OFF: their cost, time and queries are lower bounds
+    judge_run: dict[str, Any] = field(default_factory=dict)     # the judge's real speed in the newest scored live run folder (latest_run_judge_timing); {} when there is none
 
 
 def load_measured(spec: str, wanted: Optional[Iterable[str]] = None) -> Measured:

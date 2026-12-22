@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 23:00 UTC · Claude (Sonnet 5.5, advisory 2) · the judge call time is the mock's measured 55 s (was 43 s): 5 assertions and one test name follow · earlier 2026-12-22 22:55 UTC · Claude (Sonnet 5.5, advisory) · D105: Test 3 in the score stage (Test3HandOffTests, 13 tests; the shared args switch Test 3 off unless a test asks) · earlier 2026-12-22 16:31 UTC · Claude (Sonnet 5.5, advisory) · D103: plan line and preflight check of the separate judge sheet (2 tests); the scores-sheet plan tests follow the models wording · earlier 2026-12-22 16:11 UTC · Claude (Sonnet 5.5, advisory) · D101: PromptRulesTests (4 tests: the plan line, the rules passed to the scorer, an edited prompt is picked up, --rules and a missing file) · earlier 2026-12-21 23:40 UTC · Claude (Sonnet 5.5, advisory 2) · D94: default plan is 13 cells (39 x questions answers) · earlier 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · default-plan tests follow the question file (7 since 21 Dec); references per question · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 plan line wording (105 tests) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 the real calibration cell spec plans as one calibration cell (105 tests) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationGridTests (3 tests) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 ScoresSheetWiringTests (3 tests; 101 in the file) · earlier 2026-12-21 18:17 UTC · Claude (Sonnet 5.5, advisory 2) · D73 FrozenTermsTests (4 tests; 98 in the file) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condenser cost in the plan tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance wiring tests; per-cell merge of smoke runs (7 tests) · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32-worker plan, per-question worst case, auto-report tests, probes clamp (78 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: worst case and 32-worker plan tests (75 tests) · earlier 2026-12-20 21:03 UTC · Claude (Sonnet 5.5, advisory 2) · D55: 3 tests (cut-off cell counted and labelled, failed cell not counted, folder accepted); 71 tests · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: ThreePassPlanTests, JudgeCompareStageTests (68 tests) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: tests of the score hand-over to the sheet (the 4 mutations that survived advisory's harness), the plan's real costs, 16 workers / 43 s · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · tests for --sheet, the plan line, Langfuse on by default (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · live preflight tests patch the connect step (D44) · earlier 2026-12-20 13:45 UTC · Claude (Sonnet 5.5, advisory) · tests for the probes keys-file guard, the no-references plan totals and both reference calls failing · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 11 tests for the references, pool and probes stages, the preflight must-not check and the estimate with references · earlier 2026-12-20 11:35 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/full_run.py (live guard, keys file, plan, preflight, each stage, all, resume, no question text)
+# Last updated: 2026-12-22 23:02 UTC · Claude (Sonnet 5.5, advisory 2) · JudgeTimingFromARunTests (5 tests): the plan's judge time from the newest scored live run folder · earlier 2026-12-22 23:00 UTC · Claude (Sonnet 5.5, advisory 2) · the judge call time is the mock's measured 55 s (was 43 s): 5 assertions and one test name follow · earlier 2026-12-22 22:55 UTC · Claude (Sonnet 5.5, advisory) · D105: Test 3 in the score stage (Test3HandOffTests, 13 tests; the shared args switch Test 3 off unless a test asks) · earlier 2026-12-22 16:31 UTC · Claude (Sonnet 5.5, advisory) · D103: plan line and preflight check of the separate judge sheet (2 tests); the scores-sheet plan tests follow the models wording · earlier 2026-12-22 16:11 UTC · Claude (Sonnet 5.5, advisory) · D101: PromptRulesTests (4 tests: the plan line, the rules passed to the scorer, an edited prompt is picked up, --rules and a missing file) · earlier 2026-12-21 23:40 UTC · Claude (Sonnet 5.5, advisory 2) · D94: default plan is 13 cells (39 x questions answers) · earlier 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · default-plan tests follow the question file (7 since 21 Dec); references per question · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 plan line wording (105 tests) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 the real calibration cell spec plans as one calibration cell (105 tests) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationGridTests (3 tests) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 ScoresSheetWiringTests (3 tests; 101 in the file) · earlier 2026-12-21 18:17 UTC · Claude (Sonnet 5.5, advisory 2) · D73 FrozenTermsTests (4 tests; 98 in the file) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condenser cost in the plan tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance wiring tests; per-cell merge of smoke runs (7 tests) · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32-worker plan, per-question worst case, auto-report tests, probes clamp (78 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: worst case and 32-worker plan tests (75 tests) · earlier 2026-12-20 21:03 UTC · Claude (Sonnet 5.5, advisory 2) · D55: 3 tests (cut-off cell counted and labelled, failed cell not counted, folder accepted); 71 tests · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: ThreePassPlanTests, JudgeCompareStageTests (68 tests) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: tests of the score hand-over to the sheet (the 4 mutations that survived advisory's harness), the plan's real costs, 16 workers / 43 s · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · tests for --sheet, the plan line, Langfuse on by default (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · live preflight tests patch the connect step (D44) · earlier 2026-12-20 13:45 UTC · Claude (Sonnet 5.5, advisory) · tests for the probes keys-file guard, the no-references plan totals and both reference calls failing · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 11 tests for the references, pool and probes stages, the preflight must-not check and the estimate with references · earlier 2026-12-20 11:35 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/full_run.py (live guard, keys file, plan, preflight, each stage, all, resume, no question text)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_full_run.py   (from anywhere)"""
 import contextlib
 import io
@@ -966,6 +966,69 @@ class Test3HandOffTests(Case):
         self.assertNotIn("NOT computed", out)
         self.assertTrue((self.out / "test3" / "test3.json").is_file())
         self.assertIn("Test 3", out)
+
+
+class JudgeTimingFromARunTests(Case):
+    """22 Dec (the mock rehearsal): the plan's judge time reads the judge's REAL speed from the newest scored LIVE run folder, before the smoke test's figure
+    (which came from tiny prompts: 19 s a call against 55 s in a real run). Numbers only."""
+
+    def run_folder(self, name, *, mode="live", workers=4, n=6, lat=10.0, gap=5.0, mtime=None, results=True, setup=True):
+        folder = self.d / "runs" / name / "scoring"
+        folder.mkdir(parents=True)
+        rows = [{"started_at": "2026-12-22T10:%02d:%02d+00:00" % (i * gap // 60, i * gap % 60), "latency_s": lat, "status": "ok"} for i in range(n)]
+        (folder / "judge.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        if results:
+            (folder / "results.json").write_text(json.dumps({"mode": mode}), encoding="utf-8")
+        if setup:
+            (folder / "judge_setup.json").write_text(json.dumps({"workers": workers}), encoding="utf-8")
+        if mtime is not None:
+            os.utime(folder / "judge.jsonl", (mtime, mtime))
+        return folder
+
+    def timing(self, **kw):
+        with mock.patch.object(full_run, "RUN_JUDGE_MIN_CALLS", 5):
+            return full_run.latest_run_judge_timing(self.d / "runs")
+
+    def test_it_reports_the_mean_call_the_wall_time_and_how_far_the_wall_time_is_from_the_formula(self):
+        self.run_folder("r1", n=6, lat=10.0, gap=5.0, workers=4)
+        t = self.timing()
+        self.assertEqual((t["run"], t["calls"], t["mean_s"], t["workers"]), ("r1", 6, 10.0, 4))
+        self.assertEqual(t["wall_s"], 35)                                      # first start 0 s, last start 25 s + its 10 s
+        self.assertAlmostEqual(t["ratio"], round(35 / (6 * 10.0 / 4), 2))     # 35 s against calls x mean / workers = 15 s
+
+    def test_only_a_live_run_with_enough_calls_and_its_setup_counts(self):
+        self.run_folder("dry", mode="dry")
+        self.run_folder("few", n=3)
+        self.run_folder("nosetup", setup=False)
+        self.run_folder("noresults", results=False)
+        self.assertEqual(self.timing(), {})
+        self.assertEqual(full_run.latest_run_judge_timing(self.d / "no_such_folder"), {})
+
+    def test_the_newest_qualifying_run_wins_and_a_broken_folder_is_skipped(self):
+        self.run_folder("old", lat=20.0, mtime=1_000_000)
+        self.run_folder("new", lat=30.0, mtime=2_000_000)
+        self.assertEqual((self.timing()["run"], self.timing()["mean_s"]), ("new", 30.0))
+        broken = self.run_folder("broken", mtime=3_000_000)
+        (broken / "judge.jsonl").write_text("{not json\n" * 6, encoding="utf-8")
+        self.assertEqual(self.timing()["run"], "new")                          # skipped, not a crash
+
+    def test_the_plan_prefers_the_real_run_then_the_smoke_figure_then_the_assumed_one(self):
+        t = {"run": "bm-x", "calls": 1293, "mean_s": 55.0, "wall_s": 4140, "workers": 32, "ratio": 1.84}
+        secs, why = full_run.judge_call_seconds(full_run.Measured(judge_call_s=19.0, judge_run=t))
+        self.assertEqual(secs, 55.0)
+        self.assertIn("the real judge calls of the run bm-x: 55 s a call over 1,293 calls", why)
+        self.assertIn("1 h 09 min", why)
+        self.assertIn("1.84 times its calls x seconds / 32 workers", why)
+        secs, why = full_run.judge_call_seconds(full_run.Measured(judge_call_s=19.0))
+        self.assertEqual((secs, why), (19.0, "the latest live smoke test: 19 s a call"))
+        secs, why = full_run.judge_call_seconds(full_run.Measured())
+        self.assertEqual(secs, full_run.JUDGE_ASSUMED_CALL_S)
+        self.assertIn("assumed 55 s a call", why)
+
+    def test_only_the_auto_setting_reads_run_folders(self):
+        with mock.patch.object(full_run, "latest_run_judge_timing", return_value={"run": "x", "mean_s": 1.0}) as f:
+            self.assertEqual(full_run.load_measured("none").judge_run, {})
+            f.assert_not_called()
 
 
 class MeasuredCostTests(Case):
