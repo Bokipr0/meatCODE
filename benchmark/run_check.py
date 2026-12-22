@@ -163,6 +163,54 @@ def check_settings(by_cell: dict[str, list[dict[str, Any]]]) -> list[Check]:
     return out
 
 
+def check_prompt_and_questions(by_key: dict[tuple[str, str, int], dict[str, Any]], run_dir: Path) -> list[Check]:
+    """22 Dec (advisory, for the two-phase run 1: the API cells first, the MeatCODE cells later, ONE run id): every answer of a run must have been asked with the same
+    shared prompt, and every question id with one question text. Nothing else compared them: a prompt edited between two phases (or between a stage and its resume)
+    would have gone through. FAIL when the answers carry more than one prompt hash (the hash of the exact text sent, D59) or when one question id carries more than one
+    question hash. WARN when the sessions in run.json recorded different prompt hashes or question-file hashes but the answers agree (a session that changed something
+    and made no answer that stayed). Records without a hash (older runs, a cell sent no prompt) are not counted; nothing recorded at all is a note, never a FAIL."""
+    out: list[Check] = []
+    by_prompt: dict[str, set[str]] = defaultdict(set)
+    n_prompt = 0
+    for (cell, _qid, _rep), rec in by_key.items():
+        h = str(rec.get("prompt_sha256") or "")
+        if h:
+            by_prompt[h].add(cell.split(":", 2)[-1])
+            n_prompt += 1
+    if len(by_prompt) > 1:
+        out.append(check("prompt (one for every answer)", FAIL, "the answers were asked with %d different prompts: %s. The shared prompt changed during the run; ask the answers of the "
+                         "older prompt again (or start a new run id)" % (len(by_prompt), "; ".join("%s… in %s" % (h[:12], ", ".join(sorted(c)[:4]) + (" ..." if len(c) > 4 else ""))
+                                                                                                          for h, c in sorted(by_prompt.items()))), {"prompts": sorted(by_prompt)}))
+    elif by_prompt:
+        out.append(check("prompt (one for every answer)", PASS, "one prompt hash (%s…) in all %d answers that record one" % (next(iter(by_prompt))[:12], n_prompt)))
+    else:
+        out.append(check("prompt (one for every answer)", PASS, "note: no answer records a prompt hash (an older run, or no prompt was sent)"))
+    by_question: dict[str, set[str]] = defaultdict(set)
+    for (_cell, qid, _rep), rec in by_key.items():
+        h = str(rec.get("question_sha256") or "")
+        if h:
+            by_question[qid].add(h)
+    moved = sorted(q for q, hs in by_question.items() if len(hs) > 1)
+    out.append(check("questions (one text for every question id)", FAIL if moved else PASS,
+                     ("the text of %d question(s) changed during the run: %s" % (len(moved), ", ".join(moved[:6]) + (" ..." if len(moved) > 6 else ""))) if moved
+                     else "every question id carries one question text hash" if by_question else "note: no answer records a question hash (an older run)",
+                     {"questions": moved} if moved else None))
+    try:
+        sessions = json.loads((Path(run_dir) / "run.json").read_text(encoding="utf-8")).get("sessions") or []
+    except (OSError, ValueError, AttributeError):
+        sessions = []
+    drift = []
+    for field, label in (("system_prompt_sha256", "shared prompt"), ("questions_file_sha256", "question file")):
+        seen = {str(s.get(field)) for s in sessions if isinstance(s, dict) and s.get(field)}
+        if len(seen) > 1:
+            drift.append("%s (%d versions)" % (label, len(seen)))
+    if sessions:
+        out.append(check("sessions (same prompt and question file)", WARN if drift else PASS,
+                         ("the sessions of this run recorded different %s; the answers above say which one stayed" % " and ".join(drift)) if drift
+                         else "%d session(s) recorded the same prompt and question file" % len(sessions)))
+    return out
+
+
 PROVENANCE_FILES = (("start", "oracle_provenance.json"), ("end", "oracle_provenance_end.json"))
 
 
@@ -429,7 +477,7 @@ def run_checks(rows: list[dict[str, Any]], plan: list[tuple[str, str, int]], run
     for rec in by_key.values():
         by_cell[str(rec.get("cell_id"))].append(rec)
     cut = frozenset(answer_store.cut_off_for_good(rows))
-    checks = (check_grid(by_key, plan, cut) + check_settings(by_cell) + check_oracle(by_cell, run_dir, manifest) + check_improved(by_cell) + check_held_back(by_key, manifest) + check_cells_cut(plan) + check_content(by_key))
+    checks = (check_grid(by_key, plan, cut) + check_settings(by_cell) + check_prompt_and_questions(by_key, run_dir) + check_oracle(by_cell, run_dir, manifest) + check_improved(by_cell) + check_held_back(by_key, manifest) + check_cells_cut(plan) + check_content(by_key))
     levels = {c["level"] for c in checks}
     return {"verdict": FAIL if FAIL in levels else WARN if WARN in levels else PASS, "checks": checks, "readings": readings(by_cell, cut),
             "answers_in_file": len(rows), "superseded_lines": len(rows) - len(by_key)}
