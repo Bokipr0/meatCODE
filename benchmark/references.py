@@ -115,6 +115,13 @@ DEFAULT_MIN_CELLS = 2                  # a pooled point needs this many differen
 DEFAULT_PER_CELL = 1                   # answers per cell that go into the pool
 MAX_POINTS_PER_ANSWER = 10             # key points kept per answer and pass
 MAX_POOL = {"claim": 20, "condition": 8}
+# D108 (Lior, 22 Dec 2026): QN-B5 and ST-S5 are LEFT OUT of run 1's index. The mock showed QN-B5 at 0 for every cell (each pooled condition bundled several studies and the
+# pass rule needs every one) and ST-S5 at 0 to 17 (four generic flavour words, a normal use of them counts as evidence). They are left out by making them N/A: the pool is
+# built with no pooled conditions and the persona flags with no terms, so a recipe reads "the frozen reference lists no ..." and drops out of every index with the weights
+# table, its hash and Test 3 untouched. The judge calls are the SAME as before (the listed conditions and the flagged terms are still asked for and recorded, so the key points
+# of QN-S1 and the persona details of QL-B5 do not move); only the merge of conditions and the kept terms are skipped. The functions below leave nothing out unless asked
+# (`leave_out`); the command line leaves out what D108 says unless `--leave-out none`.
+LEAVE_OUT_KINDS = {"build-pool": ("condition",), "persona-flags": ("term",)}
 MAX_PARTS, MAX_DETAILS, MAX_TERMS = 6, 6, 8
 MATCH_SOURCES = 0.5                    # two merged points of the two merge passes agree when their source sets overlap (Jaccard) at least this much
 MATCH_TEXT = 0.5                       # two listed items of the two passes agree when their quoted words overlap (share of the shorter) at least this much
@@ -480,12 +487,29 @@ def _merge_kind(judge: Judge, *, run_id: str, question_id: str, question: str, k
     return final, stats
 
 
+def _check_left_out(leave_out: Sequence[str], allowed: Sequence[str]) -> None:
+    bad = [k for k in leave_out if k not in allowed]
+    if bad:
+        raise BuildError("cannot leave out %s here (only %s can be left out)." % (", ".join(map(str, bad)), ", ".join(allowed)))
+
+
+def _leave_out_arg(value: Optional[str], cmd: str) -> tuple[str, ...]:
+    """The command line: not given -> what D108 leaves out; 'none' -> nothing; else a comma list that must be kinds this command can leave out."""
+    if value is None:
+        return LEAVE_OUT_KINDS[cmd]
+    kinds = tuple(k.strip() for k in value.split(",") if k.strip() and k.strip().lower() != "none")
+    _check_left_out(kinds, LEAVE_OUT_KINDS[cmd])
+    return kinds
+
+
 def build_pool(judge: Judge, *, question_id: str, question: str, answers: Sequence[PoolAnswer], run_id: str = "refs", seed: str = DEFAULT_SEED,
                min_cells: int = DEFAULT_MIN_CELLS, per_cell: int = DEFAULT_PER_CELL, max_claims: int = MAX_POOL["claim"],
                max_conditions: int = MAX_POOL["condition"], keep_unstable: bool = False, out_dir: Optional[Path | str] = None,
-               clock: Callable[[], str] = _now) -> Built:
+               clock: Callable[[], str] = _now, leave_out: Sequence[str] = ()) -> Built:
     """The two-stage pool of key points for ONE question (see the module docstring), frozen to `out_dir` when one is given. Raises BuildError when
-    fewer than `min_cells` cells have an answer, the file is already frozen, or every judge pass of a stage failed."""
+    fewer than `min_cells` cells have an answer, the file is already frozen, or every judge pass of a stage failed. D108: kinds in `leave_out` (only "condition")
+    are listed in stage 1 as always but not merged into the pool (cap 0, recorded in the file), so the parameter that reads them (QN-B5) is N/A."""
+    _check_left_out(leave_out, LEAVE_OUT_KINDS["build-pool"])
     path = _ref_path(out_dir, KIND_POOL, question_id)
     selected = select_answers(answers, per_cell)
     cells = sorted({a.cell for a in selected})
@@ -532,11 +556,14 @@ def build_pool(judge: Judge, *, question_id: str, question: str, answers: Sequen
             without_points.append(label)
     if not stage1:
         raise BuildError("the judge listed no usable key point for any answer; nothing was frozen.")
-    caps = {"claim": max(1, max_claims), "condition": max(1, max_conditions)}
+    caps = {"claim": max(1, max_claims), "condition": 0 if "condition" in leave_out else max(1, max_conditions)}
     points: list[dict[str, Any]] = []
     merge_checks: dict[str, Any] = {}
     for kind in ("claim", "condition"):
         listed = [p for p in stage1 if p["kind"] == kind]
+        if kind in leave_out:                                                   # D108: listed and recorded, not merged
+            merge_checks[kind] = {"listed_points": len(listed), "pooled": 0, "left_out": True}
+            continue
         if not listed:
             merge_checks[kind] = {"listed_points": 0, "pooled": 0}
             continue
@@ -548,7 +575,7 @@ def build_pool(judge: Judge, *, question_id: str, question: str, answers: Sequen
     doc: dict[str, Any] = {
         "kind": KIND_POOL, "schema": SCHEMA_VERSION, "question_id": question_id, "question_sha256": sha256_text(question), "created_at": clock(),
         "judge": _judge_info(judge), "seed": seed, "min_cells": max(1, min_cells), "per_cell": max(1, per_cell), "caps": caps,
-        "answers_sha256": answers_digest(selected),
+        "left_out": sorted(leave_out), "answers_sha256": answers_digest(selected),
         "answers": [{"label": label, "cell": a.cell, "repetition": a.repetition, "sha256": sha256_text(a.text)} for label, a in labelled],
         "stage1": stage1, "points": points,
         "checks": {"answers": len(labelled), "cells": len(cells), "answers_without_points": without_points, "stage1": s1, "merge": merge_checks,
@@ -590,15 +617,17 @@ def persona_prompt(question: str, persona: str, order: str = "forward") -> tuple
 
 
 def build_persona_flags(judge: Judge, *, question_id: str, question: str, persona: str, run_id: str = "refs", keep_unstable: bool = False,
-                        out_dir: Optional[Path | str] = None, clock: Callable[[], str] = _now) -> Built:
+                        out_dir: Optional[Path | str] = None, clock: Callable[[], str] = _now, leave_out: Sequence[str] = ()) -> Built:
     """Written ONCE, from the question and the persona text only (there is no answer input), before any answer exists; frozen with the hash
-    of the persona text. Two passes; only the flags both passes made stay."""
+    of the persona text. Two passes; only the flags both passes made stay. D108: kinds in `leave_out` (only "term") are asked for as always but not kept
+    (counted in `checks.dropped.left_out`, recorded in the file), so the parameter that reads them (ST-S5) is N/A."""
+    _check_left_out(leave_out, LEAVE_OUT_KINDS["persona-flags"])
     path = _ref_path(out_dir, KIND_PERSONA, question_id)
     if not persona.strip():
         raise BuildError("the persona text is empty.")
     records: list[JudgeRecord] = []
     notes: dict[str, str] = {}
-    stats = {"passes_failed": 0, "without_quote_or_text": 0, "quote_not_in_persona": 0, "term_not_in_persona": 0, "repeated": 0, "over_cap": 0}
+    stats = {"passes_failed": 0, "without_quote_or_text": 0, "quote_not_in_persona": 0, "term_not_in_persona": 0, "repeated": 0, "over_cap": 0, "left_out": 0}
     persona_norm = _norm(persona)
     passes: list[Optional[list[dict[str, Any]]]] = []
     for pass_no, order in ((1, "forward"), (2, "reversed")):
@@ -618,7 +647,9 @@ def build_persona_flags(judge: Judge, *, question_id: str, question: str, person
         for it in rec.verdicts.get("items", []):
             kind, text, quote = str(it.get("kind")), str(it.get("text") or "").strip(), str(it.get("quote") or "").strip()
             cap = MAX_DETAILS if kind == "detail" else MAX_TERMS
-            if not text or not quote:
+            if kind in leave_out:                                              # D108: asked for as always, not kept
+                stats["left_out"] += 1
+            elif not text or not quote:
                 stats["without_quote_or_text"] += 1
             elif not _quote_ok(persona, it):
                 stats["quote_not_in_persona"] += 1
@@ -658,7 +689,7 @@ def build_persona_flags(judge: Judge, *, question_id: str, question: str, person
                       "stable": f["stable"]})
     doc: dict[str, Any] = {
         "kind": KIND_PERSONA, "schema": SCHEMA_VERSION, "question_id": question_id, "question_sha256": sha256_text(question),
-        "persona_sha256": sha256_text(persona), "created_at": clock(), "judge": _judge_info(judge), "items": items,
+        "persona_sha256": sha256_text(persona), "created_at": clock(), "judge": _judge_info(judge), "left_out": sorted(leave_out), "items": items,
         "checks": {"flagged": dict(n), "agreement": agreement, "dropped": stats, "judge_calls": len(records),
                    "calls_not_ok": sum(1 for r in records if r.status != "ok"), "quote_problems": sum(len(r.quote_problems) for r in records),
                    "judge_cost_usd": _cost(records)},
@@ -903,10 +934,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     bp.add_argument("--per-cell", type=int, default=DEFAULT_PER_CELL)
     bp.add_argument("--only-cells", help="comma list of cell ids to include")
     bp.add_argument("--keep-unstable", action="store_true", help="keep pooled points that the second merge pass did not make")
+    bp.add_argument("--leave-out", help="D108: kinds listed but not pooled: condition (QN-B5 is then N/A). Default: condition. none = pool everything, as before D108")
     pp = sub.add_parser("persona-flags", help="the persona details and terms that matter for each question, before any answer exists")
     _add_common(pp)
     pp.add_argument("--persona-file", required=True, help="the private persona prompt text")
     pp.add_argument("--keep-unstable", action="store_true", help="keep flags that the second pass did not make")
+    pp.add_argument("--leave-out", help="D108: kinds asked for but not kept: term (ST-S5 is then N/A). Default: term. none = keep everything, as before D108")
     qp = sub.add_parser("question-lists", help="the frozen parts of each question (QL-S2), before any answer exists")
     _add_common(qp)
     qp.add_argument("--keep-unstable", action="store_true", help="keep parts that the second pass did not make")
@@ -979,17 +1012,20 @@ def main(argv: Optional[list[str]] = None) -> int:
                         print("%-14s %-10s skipped: no answer with status ok" % ("pool", qid))
                         continue
                     built = build_pool(judge, question_id=qid, question=text, answers=answers_by_q[qid], run_id=args.run_id, seed=args.seed,
-                                       min_cells=args.min_cells, per_cell=args.per_cell, keep_unstable=args.keep_unstable, out_dir=out_dir)
+                                       min_cells=args.min_cells, per_cell=args.per_cell, keep_unstable=args.keep_unstable, out_dir=out_dir,
+                                       leave_out=_leave_out_arg(args.leave_out, "build-pool"))
                     c = built.doc["checks"]
-                    _report("pool", qid, built, "%d claims, %d conditions from %d cells · merge disagreement %s · dropped quotes %d" % (
-                        c["pooled"]["claim"], c["pooled"]["condition"], c["cells"],
+                    _report("pool", qid, built, "%d claims, %d conditions%s from %d cells · merge disagreement %s · dropped quotes %d" % (
+                        c["pooled"]["claim"], c["pooled"]["condition"], " (left out, D108)" if "condition" in built.doc.get("left_out", []) else "", c["cells"],
                         {k: (v.get("agreement") or {}).get("disagreement") for k, v in c["merge"].items()}, c["stage1"]["quote_not_in_answer"]))
                 elif args.cmd == "persona-flags":
                     built = build_persona_flags(judge, question_id=qid, question=text, persona=persona, run_id=args.run_id,
-                                                keep_unstable=args.keep_unstable, out_dir=out_dir)
+                                                keep_unstable=args.keep_unstable, out_dir=out_dir,
+                                                leave_out=_leave_out_arg(args.leave_out, "persona-flags"))
                     c = built.doc["checks"]
-                    _report("persona-flags", qid, built, "%d details, %d terms · disagreement %s" % (
-                        c["flagged"]["detail"], c["flagged"]["term"], c["agreement"].get("disagreement")))
+                    _report("persona-flags", qid, built, "%d details, %d terms%s · disagreement %s" % (
+                        c["flagged"]["detail"], c["flagged"]["term"], " (left out, D108)" if "term" in built.doc.get("left_out", []) else "",
+                        c["agreement"].get("disagreement")))
                 else:
                     built = freeze_question_lists(judge, qid, text, types[qid], run_id=args.run_id, keep_unstable=args.keep_unstable, out_dir=out_dir)
                     c = built.doc["checks"]
