@@ -57,7 +57,7 @@ def rules_in_prompt(text: str) -> tuple[str, ...]:
     """The prompt rules the shared prompt text really states (D101). The section that asks for the model's own note is left out first: its "at most 80 words"
     is not a cap on the answer."""
     m = NOTE_SECTION.search(text or "")
-    body = (text or "")[:m.start()] if m else (text or "")
+    body = (text or "")
     return tuple(rule for rule, pattern in RULE_PATTERNS.items() if pattern.search(body))
 
 
