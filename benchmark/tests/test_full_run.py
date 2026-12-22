@@ -350,6 +350,18 @@ class ThreePassPlanTests(Case):
         self.assertIn("1.9 times", out)
         self.assertIn("judge spend cap $18.00", out)
 
+    def test_the_plan_says_that_qn_b5_and_st_s5_are_left_out_by_design_and_does_not_when_there_are_no_references(self):      # D108
+        rc, out, _ = run(self.args("plan"))
+        self.assertEqual(rc, 0, out)
+        line = next(l for l in out.splitlines() if "left out of the index by design (D108)" in l)
+        self.assertIn("QN-B5 (conditions reported) and ST-S5 (the user's vocabulary)", line)
+        self.assertIn("pool is built without pooled conditions", line)
+        self.assertIn("persona flags without terms", line)
+        self.assertIn("weights table and its hash do not change", line)
+        self.assertIn("QN-S1 and QL-B5 do not move", line)
+        rc, out, _ = run(self.args("plan", "--no-references"))
+        self.assertNotIn("D108", out)
+
     def test_the_judge_time_reads_the_latest_recorded_judge_latency(self):
         path = self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})], host={"latency_s_mean": 20.0})
         rc, out, _ = run(self.args("plan", "--latency-from", str(path), "--workers", "10"))

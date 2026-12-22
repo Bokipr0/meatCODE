@@ -488,6 +488,9 @@ def stage_plan(s: Setup) -> int:
         rules_table = None
     print("  %s (from %s)" % (score_run.describe_rules(s.rules, rules_table), s.rules_source))
     print("  %s" % test3_plan_line(s.args))
+    if s.use_references:                                                                                  # D108 (Lior, 22 Dec): the reference builds leave two parameters out
+        print("  left out of the index by design (D108): QN-B5 (conditions reported) and ST-S5 (the user's vocabulary): the key-point pool is built without pooled conditions and the "
+              "persona flags without terms, so both read N/A for every cell; the weights table and its hash do not change; the judge is asked the same things as before, so QN-S1 and QL-B5 do not move")
     serial, max_parallel = run_pilot.parse_lanes(s.args.lanes)
     lat, lat_from = load_latencies(s.args.latency_from, [c.cell for c in s.cells])
     proj = lanes_mod.project(s.cells, len(s.questions), s.repetitions, max_parallel=max_parallel, latency_by_cell=lat, split_oracle=s.args.split_oracle,
