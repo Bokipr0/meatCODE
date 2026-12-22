@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 23:58 UTC · Claude (Fable 5.2) for Lior · 3 tests on the private lookup file of unlisted graph documents · earlier 2026-12-21 22:20 UTC · Claude (Sonnet 5.5, advisory 2) · 19 tests (D87) · earlier 2026-12-21 22:19 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D87): tests for the new graph cell (graph_local.py), on fakes only
+# Last updated: 2026-12-22 23:36 UTC · Claude (Fable 5.2) for Lior · 3 tests on the private lookup file of unlisted graph documents · earlier 2026-12-21 22:20 UTC · Claude (Sonnet 5.5, advisory 2) · 19 tests (D87) · earlier 2026-12-21 22:19 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D87): tests for the new graph cell (graph_local.py), on fakes only
 """Run:  /usr/local/bin/python3 benchmark/tests/test_graph_local.py   (from anywhere). No network, no database, no key."""
 import json
 import sys

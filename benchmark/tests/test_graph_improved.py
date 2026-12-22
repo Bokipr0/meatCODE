@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 23:45 UTC · Claude (Fable 5.2) for Lior · A5: 3 tests on the restated short-answer rule (27 tests) · earlier 2026-12-21 23:42 UTC · Claude (Sonnet 5.5, advisory 2) · WiringTests (run_pilot, lanes, report, sheet_sync, lane_debug) · earlier 2026-12-21 23:29 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): tests for the improved local graph cell (graph_improved.py), on fakes only
+# Last updated: 2026-12-22 23:34 UTC · Claude (Fable 5.2) for Lior · A5: 3 tests on the restated short-answer rule (27 tests) · earlier 2026-12-21 23:42 UTC · Claude (Sonnet 5.5, advisory 2) · WiringTests (run_pilot, lanes, report, sheet_sync, lane_debug) · earlier 2026-12-21 23:29 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): tests for the improved local graph cell (graph_improved.py), on fakes only
 """Run:  /usr/local/bin/python3 benchmark/tests/test_graph_improved.py   (from anywhere). No network, no database, no key."""
 import json
 import sys

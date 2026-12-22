@@ -923,6 +923,90 @@ class LoadReferencesTests(Case):
 
 
 # ======================================================================================================================== the command line
+class LeaveOutTests(Case):
+    """D108 (Lior, 22 Dec 2026): QN-B5 and ST-S5 are left out of run 1's index by making them N/A: the pool is built with no pooled conditions, the persona flags
+    with no terms. The judge is asked the same things as before, so the claims (QN-S1) and the person details (QL-B5) do not move."""
+
+    def flags(self, judge=None, **kw):
+        judge = judge or ScriptJudge({"REF-persona-flags": flags_handler})
+        return F.build_persona_flags(judge, question_id="q1", question=QUESTION, persona=PERSONA, **kw), judge
+
+    def test_without_the_option_nothing_is_left_out_and_the_file_says_so(self):
+        built, _ = self.pool()
+        self.assertEqual(built.doc["left_out"], [])
+        self.assertEqual(built.doc["checks"]["pooled"], {"claim": 3, "condition": 1})
+        self.assertEqual(built.doc["caps"]["condition"], 8)
+        flags, _ = self.flags()
+        self.assertEqual((flags.doc["left_out"], flags.doc["checks"]["flagged"]), ([], {"detail": 2, "term": 1}))
+
+    def test_the_pool_leaves_conditions_out_and_the_claims_do_not_move(self):
+        base, base_judge = self.pool()
+        out, judge = self.pool(leave_out=("condition",))
+        self.assertEqual([p for p in out.doc["points"] if p["kind"] == "claim"], [p for p in base.doc["points"] if p["kind"] == "claim"])
+        self.assertEqual([p["kind"] for p in out.doc["points"]], ["claim"] * 3)
+        self.assertEqual(out.doc["checks"]["pooled"], {"claim": 3, "condition": 0})
+        self.assertEqual((out.doc["caps"]["condition"], out.doc["left_out"]), (0, ["condition"]))
+        self.assertEqual(out.doc["checks"]["merge"]["condition"], {"listed_points": 4, "pooled": 0, "left_out": True})      # asked for, listed, recorded, not merged
+        self.assertTrue(any(p["kind"] == "condition" for p in out.doc["stage1"]))
+        self.assertEqual(judge.of("REF-pool-merge-condition"), [])                                   # the condition merge is not called
+        self.assertEqual(len(judge.calls), 4 * 2 + 2)                                                # 4 answers x 2 passes, then the claim merge twice
+        self.assertEqual([(c["system"], c["user"]) for c in judge.of("REF-pool-points")], [(c["system"], c["user"]) for c in base_judge.of("REF-pool-points")])
+        self.assertEqual([c["user"] for c in judge.of("REF-pool-merge-claim")], [c["user"] for c in base_judge.of("REF-pool-merge-claim")])
+
+    def test_a_pool_without_conditions_freezes_verifies_and_makes_qn_b5_not_applicable_but_not_qn_s1(self):
+        out, _ = self.pool(out_dir=self.d, leave_out=("condition",))
+        doc = F.load_frozen(out.path, kind=F.KIND_POOL, expect_sha256=out.sha256)               # check_pool accepts a cap of 0 with no condition behind it
+        items = F.pool_items(doc)
+        inp = SimpleNamespace(answerable=True, pool=items)
+        ok_b5, why = R.RECIPES["QN-B5"].applies(inp)
+        self.assertEqual((ok_b5, why), (False, "the frozen reference lists no condition for this question"))
+        self.assertTrue(R.RECIPES["QN-S1"].applies(inp)[0])
+
+    def test_a_pool_that_still_has_conditions_makes_qn_b5_applicable(self):         # the control: the N/A above comes from the option, not from the fixture
+        built, _ = self.pool(out_dir=self.d)
+        self.assertTrue(R.RECIPES["QN-B5"].applies(SimpleNamespace(answerable=True, pool=F.pool_items(built.doc)))[0])
+
+    def test_only_conditions_can_be_left_out_of_a_pool_and_only_terms_out_of_the_flags(self):
+        with self.assertRaises(F.BuildError):
+            self.pool(leave_out=("claim",))
+        with self.assertRaises(F.BuildError):
+            self.pool(leave_out=("condition", "bogus"))
+        with self.assertRaises(F.BuildError):
+            self.flags(leave_out=("detail",))
+        with self.assertRaises(F.BuildError):
+            self.flags(leave_out=("condition",))
+
+    def test_the_flags_leave_terms_out_and_the_details_do_not_move(self):
+        base, base_judge = self.flags()
+        out, judge = self.flags(leave_out=("term",))
+        self.assertEqual([i for i in out.doc["items"] if i["kind"] == "detail"], [i for i in base.doc["items"] if i["kind"] == "detail"])
+        self.assertEqual([i["kind"] for i in out.doc["items"]], ["detail", "detail"])
+        self.assertEqual(out.doc["checks"]["flagged"], {"detail": 2, "term": 0})
+        self.assertEqual(out.doc["left_out"], ["term"])
+        self.assertEqual(out.doc["checks"]["dropped"]["left_out"], 2)                                 # the judge listed the term in both passes
+        self.assertEqual([(c["system"], c["user"]) for c in judge.calls], [(c["system"], c["user"]) for c in base_judge.calls])   # the same two calls
+        self.assertEqual(out.doc["checks"]["agreement"], {"first_pass": 2, "second_pass": 2, "agreed": 2, "disagreement": 0.0})      # the agreement is about what is kept: the two details
+
+    def test_flags_without_terms_make_st_s5_not_applicable_but_not_ql_b5(self):
+        out, _ = self.flags(out_dir=self.d, leave_out=("term",))
+        doc = F.load_frozen(out.path, kind=F.KIND_PERSONA, expect_sha256=out.sha256)
+        inp = SimpleNamespace(persona_flags=F.persona_items(doc))
+        self.assertEqual(R.RECIPES["ST-S5"].applies(inp), (False, "the frozen reference lists no term for this question"))
+        self.assertTrue(R.RECIPES["QL-B5"].applies(inp)[0])
+        base, _ = self.flags(out_dir=self.d / "b")
+        self.assertTrue(R.RECIPES["ST-S5"].applies(SimpleNamespace(persona_flags=F.persona_items(base.doc)))[0])        # the control
+
+    def test_the_command_line_leaves_out_what_d108_says_unless_told_otherwise(self):
+        self.assertEqual(F.LEAVE_OUT_KINDS, {"build-pool": ("condition",), "persona-flags": ("term",)})
+        self.assertEqual(F._leave_out_arg(None, "build-pool"), ("condition",))
+        self.assertEqual(F._leave_out_arg(None, "persona-flags"), ("term",))
+        self.assertEqual(F._leave_out_arg("none", "build-pool"), ())
+        self.assertEqual(F._leave_out_arg("condition", "build-pool"), ("condition",))
+        self.assertEqual(F._leave_out_arg("none,", "persona-flags"), ())
+        with self.assertRaises(F.BuildError):
+            F._leave_out_arg("term", "build-pool")
+
+
 class CliTests(Case):
     def setUp(self):
         super().setUp()
@@ -965,6 +1049,30 @@ class CliTests(Case):
         code, out2, _ = self.cli("build-pool", "--answers", str(self.run_dir / "answers.jsonl"), "--questions", str(self.q), "--out", str(self.out))
         self.assertEqual(code, 0)
         self.assertIn("already frozen and verified", out2)
+
+    def test_d108_the_command_line_leaves_conditions_and_terms_out_by_default_and_none_brings_them_back(self):
+        code, out, err = self.cli("build-pool", "--answers", str(self.run_dir), "--questions", str(self.q), "--out", str(self.out))
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("(left out, D108)", out)
+        self.assertEqual(F.load_frozen(self.out / "pool_sample-q1.json")["left_out"], ["condition"])
+        code, out, err = self.cli("persona-flags", "--questions", str(self.q), "--persona-file", str(self.persona), "--out", str(self.out))
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("(left out, D108)", out)
+        self.assertEqual(F.load_frozen(self.out / "persona_flags_sample-q1.json")["left_out"], ["term"])
+        other = self.d / "all"
+        code, out, err = self.cli("build-pool", "--answers", str(self.run_dir), "--questions", str(self.q), "--out", str(other), "--leave-out", "none")
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn("left out", out)
+        self.assertEqual(F.load_frozen(other / "pool_sample-q1.json")["left_out"], [])
+        code, out, err = self.cli("persona-flags", "--questions", str(self.q), "--persona-file", str(self.persona), "--out", str(other), "--leave-out", "none")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(F.load_frozen(other / "persona_flags_sample-q1.json")["left_out"], [])
+
+    def test_d108_a_kind_that_cannot_be_left_out_stops_the_command_with_a_reason(self):
+        code, out, err = self.cli("build-pool", "--answers", str(self.run_dir), "--questions", str(self.q), "--out", str(self.out), "--leave-out", "claim")
+        self.assertNotEqual(code, 0)
+        self.assertIn("cannot leave out claim", out + err)
+        self.assertFalse((self.out / "pool_sample-q1.json").exists())
 
     def test_dry_persona_flags_and_question_lists(self):
         code, out, err = self.cli("persona-flags", "--questions", str(self.q), "--persona-file", str(self.persona), "--out", str(self.out))
