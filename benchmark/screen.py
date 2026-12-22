@@ -156,8 +156,10 @@ def retrieval_rows(candidates: Sequence[dict[str, Any]], terms_dir: Any, retriev
                 row.update(papers=0, held_back=0, passes=False, problem="retrieval failed (%s)" % type(exc).__name__)
             else:
                 held_n = sum(1 for p in papers.values() if normalise_doi(p.get("doi") or "") in held)
-                row.update(papers=len(papers), held_back=held_n, unlisted=sum(1 for p in papers.values() if p.get("synthetic")), passes=(
-                    len(papers) >= RETRIEVAL_MIN_PAPERS and held_n <= RETRIEVAL_MAX_HELD_BACK))
+                why = (["%d distinct papers (need %d)" % (len(papers), RETRIEVAL_MIN_PAPERS)] if len(papers) < RETRIEVAL_MIN_PAPERS else []) + (
+                    ["%d held back (at most %d)" % (held_n, RETRIEVAL_MAX_HELD_BACK)] if held_n > RETRIEVAL_MAX_HELD_BACK else [])
+                row.update(papers=len(papers), held_back=held_n, unlisted=sum(1 for p in papers.values() if p.get("synthetic")), passes=not why,
+                           problem="; ".join(why))
         rows.append(row)
         if progress:
             progress(row)
@@ -311,7 +313,7 @@ def render_report(run_id: str, questions: Sequence[dict[str, Any]], verdicts: Se
                   "| question | terms | distinct papers | held back | no corpus row | verdict |", "|---|---|---|---|---|---|"]
         for r in retrieval:
             lines.append("| %s | %s | %s | %s | %s | %s |" % (r["question_id"], r.get("terms", "-"), r.get("papers", "-"), r.get("held_back", "-"), r.get("unlisted", "-"),
-                                                          "pass" if r.get("passes") else "FAIL: " + str(r.get("problem") or "see counts")))
+                                                          "pass" if r.get("passes") else "FAIL: " + str(r.get("problem") or "see the counts")))
         screened = {str(q["id"]) for q in questions}
         bad = [r["question_id"] for r in retrieval if not r.get("passes") and r["question_id"] in screened]
         lines += ["", "- Fail the retrieval rule among the screened questions: %s" % (", ".join(bad) or "none")]

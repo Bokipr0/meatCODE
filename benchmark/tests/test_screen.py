@@ -243,14 +243,17 @@ class RetrievalRowsTests(Case):
         rows = screen.retrieval_rows(self.qs[:1], self.d, StubRetriever(5), resolver(), set())
         self.assertEqual((rows[0]["papers"], rows[0]["held_back"], rows[0]["passes"], rows[0]["terms"]), (5, 0, True, 3))
 
-    def test_too_few_papers_fail(self):
-        self.assertFalse(screen.retrieval_rows(self.qs[:1], self.d, StubRetriever(3), resolver(), set())[0]["passes"])
+    def test_too_few_papers_fail_and_the_row_says_why(self):
+        row = screen.retrieval_rows(self.qs[:1], self.d, StubRetriever(3), resolver(), set())[0]
+        self.assertFalse(row["passes"])
+        self.assertEqual(row["problem"], "3 distinct papers (need 4)")
 
     def test_two_held_back_papers_fail_and_one_passes(self):
         held = {"10.0000/held.0", "10.0000/held.1"}
         two = screen.retrieval_rows(self.qs[:1], self.d, StubRetriever(5), resolver({0, 1}), held)[0]
         one = screen.retrieval_rows(self.qs[:1], self.d, StubRetriever(5), resolver({0}), held)[0]
         self.assertEqual((two["held_back"], two["passes"], one["held_back"], one["passes"]), (2, False, 1, True))
+        self.assertEqual(two["problem"], "2 held back (at most 1)")
 
     def test_a_question_without_a_keyword_file_is_a_failed_row_not_a_stop(self):
         rows = screen.retrieval_rows(self.qs, self.d, StubRetriever(5), resolver(), set())
