@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:28 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): tests for evidence_cards.py (cards, quote check, tier rule, card table), on synthetic rows only
+# Last updated: 2026-12-22 11:05 UTC · Claude (Sonnet 5.5, advisory 2) · test: a review card shows no sample or replicate quote · earlier 2026-12-21 23:28 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): tests for evidence_cards.py (cards, quote check, tier rule, card table), on synthetic rows only
 """Run:  /usr/local/bin/python3 benchmark/tests/test_evidence_cards.py   (from anywhere). No network, no database, no key."""
 import hashlib
 import json
@@ -73,6 +73,15 @@ class CardTests(unittest.TestCase):
         self.assertNotIn("Replicates", EC.render_card(only))
         none = EC.card_from_row(1, ROW, {"extraction_done": True})
         self.assertIn("Sample and replicates: not stated in the passages checked.", EC.render_card(none))
+
+    def test_a_review_card_shows_no_sample_or_replicate_quote_because_those_belong_to_the_studies_it_cites(self):
+        # spot-check of 22 Dec: a review's "sample" was another study's 927 vegetable samples
+        review = dict(ROW, study_type="review")
+        c = EC.card_from_row(1, review, {"sample": "Comparison of 927 samples", "replicates": "in triplicate", "extraction_done": True})
+        text = EC.render_card(c)
+        for word in ("Sample", "Replicates", "not stated", "927"):
+            self.assertNotIn(word, text)
+        self.assertIn("Study card: review", text)
 
     def test_the_model_system_flag_is_true_false_or_unknown(self):
         self.assertIsNone(card(1, matrix=()).model_system)

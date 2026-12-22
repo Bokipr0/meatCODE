@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:27 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): evidence cards, agreement labels and the evidence tier rule for the improved local graph cell
+# Last updated: 2026-12-22 11:05 UTC · Claude (Sonnet 5.5, advisory 2) · a review card shows no sample or replicate quote (the spot-check found quotes about the studies a review cites) · earlier 2026-12-21 23:27 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): evidence cards, agreement labels and the evidence tier rule for the improved local graph cell
 """D94 (Lior, 21 Dec): the improved local graph cell shows the answer model one CARD per paper, built from the corpus table's own typed columns, and sets an
 evidence TIER by rule from the cards. Pure functions and small classes: no database, no network, no key, no question and no answer text.
 
@@ -132,7 +132,9 @@ def render_card(card: Card) -> str:
     lines.append("  Matrix: %s. Method: %s." % ("; ".join(card.matrix) if card.matrix else "not recorded", "; ".join(card.method) if card.method else "not recorded"))
     if card.main_claim:
         lines.append("  Main finding (the database's summary of the paper): " + card.main_claim[:CLAIM_CHARS].rstrip())
-    if card.sample or card.replicates:
+    if card.kind == "review":
+        pass                                                                                            # a review's quotes describe the studies it cites, not its own sample (spot-check of 22 Dec)
+    elif card.sample or card.replicates:
         parts = []
         if card.sample:
             parts.append('Sample, quoted from the paper: "%s"' % card.sample[:QUOTE_CHARS])
