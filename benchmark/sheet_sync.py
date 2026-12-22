@@ -1020,11 +1020,25 @@ def check(env: Optional[dict[str, str]] = None, sleep: Callable[[float], None] =
         if cfg is None:
             return "warn", "sheet", "not configured: %s is empty, so this run has no live sheet (the answers file is still the record)." % ENV_ID
         auth = ServiceAccountAuth(cfg)
+        word = "answers sheet" if "separate" in (judge_sheet_state(env), scores_sheet_state(env)) else "sheet"       # D103: with more than one sheet, say which one
         found = SheetClient(cfg, auth, sleep=sleep).check()
-        return "pass", "sheet", "the key is accepted and the sheet is reachable (%s); sharing it with %s as Editor is what allows the writes." % (
-            found, auth.email)
+        return "pass", word, "the key is accepted and the %s is reachable (%s); sharing it with %s as Editor is what allows the writes." % (
+            word, found, auth.email)
     except SheetError as exc:
-        return "FAIL", "sheet", exc.message
+        return "FAIL", "answers sheet" if "separate" in (judge_sheet_state(env), scores_sheet_state(env)) else "sheet", exc.message
+
+
+def check_judge(env: Optional[dict[str, str]] = None, sleep: Callable[[float], None] = time.sleep) -> Optional[tuple[str, str, str]]:
+    """D103: the same free check for the separate JUDGE sheet -> (level, "judge sheet", detail); None when there is no separate one (the check above covers it). Names no id."""
+    if judge_sheet_state(env) != "separate":
+        return None
+    try:
+        cfg = judge_config_from_env(env)
+        auth = ServiceAccountAuth(cfg)
+        found = SheetClient(cfg, auth, sleep=sleep).check()
+        return "pass", "judge sheet", "the key is accepted and the judge sheet is reachable (%s); sharing it with %s as Editor is what allows the writes." % (found, auth.email)
+    except SheetError as exc:
+        return "FAIL", "judge sheet", exc.message
 
 
 def check_scores(env: Optional[dict[str, str]] = None, sleep: Callable[[float], None] = time.sleep) -> Optional[tuple[str, str, str]]:
@@ -1115,14 +1129,14 @@ def push_judge_comparison(mode: str, *, live: bool, run_dir: Path, rows: list[li
     run_dir = Path(run_dir)
     info: dict[str, Any] = {"comparison_tab": "", "rows_sent": 0, "stopped": ""}
     try:
-        cfg = config_from_env(env)                                  # D86: the judge-comparison tab is a Judge sheet tab, never a results sheet tab
+        cfg = judge_config_from_env(env)                            # D86/D103: the judge-comparison tab is a JUDGE sheet tab, never a results or an answers sheet tab
         if cfg is None:
             if mode == "on":
                 raise SheetError("config", "--sheet on needs %s (the sheet's id or address) in the environment." % ENV_ID)
             return None
         done = sync_judge_comparison(SheetClient(cfg, ServiceAccountAuth(cfg), sleep=sleep), run_dir, rows)
         info.update(comparison_tab=done["tab"], rows_sent=done["rows"])
-        say("  judge comparison tab: %d row(s) sent to the live sheet" % done["rows"] if done["rows"] else "  judge comparison tab: nothing to send")
+        say("  judge comparison tab: %d row(s) sent to the %s" % (done["rows"], "judge sheet" if judge_sheet_state(env) == "separate" else "live sheet") if done["rows"] else "  judge comparison tab: nothing to send")
     except SheetError as exc:
         info["stopped"] = exc.kind
         say("  JUDGE COMPARISON TAB NOT FILLED (%s): %s The table is printed above and saved in probes_compare.json; nothing else is affected." % (exc.kind, exc.message))
@@ -1146,11 +1160,15 @@ def push_scores(mode: str, *, live: bool, run_dir: Path, complete: bool = True, 
     run_dir = Path(run_dir)
     info: dict[str, Any] = {"scores_tab": "", "rows_sent": 0, "stopped": ""}
     try:
-        cfg = config_from_env(env)                                  # D86: the Judge sheet: the scores tab and every tab but the results ones
+        cfg = judge_config_from_env(env)                            # D86/D103: the judge sheet (the answers sheet when none is set): the scores tab and every tab but the results and live ones
         if cfg is None:
             if mode == "on":
                 raise SheetError("config", "--sheet on needs %s (the sheet's id or address) in the environment." % ENV_ID)
             return None
+        separate_judge = judge_sheet_state(env) == "separate"
+        where = "judge sheet" if separate_judge else "live sheet"                                   # D103: words only, never an id
+        if separate_judge:
+            info["judge_sheet"] = "separate"
         rcfg = scores_config_from_env(env) if scores_sheet_state(env) == "separate" else None        # D86: the results sheet gets RESULTS_TABS only
         if not complete:
             info["stopped"] = "incomplete"
@@ -1163,7 +1181,7 @@ def push_scores(mode: str, *, live: bool, run_dir: Path, complete: bool = True, 
             if results_client is not None:
                 info["scores_sheet"] = "separate"                                              # D81: only the word, never the id
                 info["results_tabs"] = list(RESULTS_TABS)                                       # D86: the tab kinds that went to the results sheet (words only)
-            say("  scores tab: %d row(s) sent to the live sheet" % done["rows"] if done["rows"] else "  scores tab: nothing to send (no scored answer yet)")
+            say("  scores tab: %d row(s) sent to the %s" % (done["rows"], where) if done["rows"] else "  scores tab: nothing to send (no scored answer yet)")
             if done.get("judge_tabs"):                                                          # D62: the counts only, never a row
                 info["judge_tabs"] = done["judge_tabs"]
                 say("  judge tabs: " + ", ".join("%s %s" % (k, v) for k, v in done["judge_tabs"].items()))
@@ -1172,8 +1190,8 @@ def push_scores(mode: str, *, live: bool, run_dir: Path, complete: bool = True, 
                     bad = [k for k in RESULTS_TABS if str(done["judge_tabs"].get(k, "")).startswith("not filled")]
                     if bad:
                         info["stopped"] = "results_sheet"
-                        say("  RESULTS SHEET TABS NOT FILLED (%s): the other tabs are in the live sheet; once the results sheet works, send them with: "
-                            "python3 -m benchmark.sheet_sync sync <run folder> --only scores" % ", ".join(bad))
+                        say("  RESULTS SHEET TABS NOT FILLED (%s): the other tabs are in the %s; once the results sheet works, send them with: "
+                            "python3 -m benchmark.sheet_sync sync <run folder> --only scores" % (", ".join(bad), where))
     except SheetError as exc:
         info["stopped"] = exc.kind
         say("  SCORES TAB NOT FILLED (%s): %s The scores are safe in scoring/scores.jsonl; once the sheet works, send them with: "
@@ -1748,7 +1766,7 @@ def sync_judge_tabs(client: SheetClient, run_dir: Path, src: Path, run_id: str, 
     """D62: (re)fill the judge-setup, cells and references tabs from the scoring folder `src` (judge_setup.json, scores.jsonl, results.json and the frozen
     references folder the setup names). A tab with nothing to show is not made. -> {tab kind: rows, or "not filled (reason)"}. A sheet error here is
     reported in the result and never touches the scores tab. D86: each tab goes where `route` says (the parameters and cells tabs to `results_client` when there is one,
-    every other tab to `client`); a fatal error on one sheet stops the tabs of that sheet only."""
+    every other tab to `client`, which is the judge sheet, or the answers sheet when no judge sheet is set, D103); a fatal error on one sheet stops the tabs of that sheet only."""
     run_dir, src = Path(run_dir), Path(src)
     setup = _read_json(src / "judge_setup.json")
     answers = answer_store.latest_rows(answer_store.read_jsonl(answer_store.answers_path(run_dir)))
@@ -1777,7 +1795,9 @@ def sync_judge_tabs(client: SheetClient, run_dir: Path, src: Path, run_id: str, 
     out: dict[str, Any] = {}
     dead: dict[int, str] = {}                                  # a sheet that gave a fatal error (id of its client -> the reason): its later tabs are not tried
     for kind, header, rows in jobs:
-        target = route(kind, client, results_client)
+        if kind in LIVE_TABS:                                  # D103: a live tab is never a judge tab; written by the live sheet and sync_run only
+            raise ValueError("tab kind %r belongs to the answers sheet, not to the judge tabs" % kind)
+        target = route(kind, client, client, results_client)   # `client` is where the judge tabs go (the judge sheet, or the answers sheet when none is set)
         if id(target) in dead:
             out[kind] = "not filled (%s)" % dead[id(target)]
             continue
@@ -1832,7 +1852,7 @@ def _env_from_keys_file(path: str) -> dict[str, str]:
     env = dict(os.environ)
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         name, _, value = line.partition("=")
-        if name.strip() in (ENV_ID, ENV_SCORES_ID, ENV_KEY_FILE, ENV_API_BASE, ENV_TOKEN_URL) and value.strip():
+        if name.strip() in (ENV_ID, ENV_JUDGE_ID, ENV_SCORES_ID, ENV_KEY_FILE, ENV_API_BASE, ENV_TOKEN_URL) and value.strip():
             env[name.strip()] = value.strip().strip("'\"")
     return env
 
@@ -1859,6 +1879,29 @@ def use_scores_sheet(text: str, keys_file: Path, say: Callable[[str], None] = pr
     return 1 if result[0] == "FAIL" else 0
 
 
+def use_judge_sheet(text: str, keys_file: Path, say: Callable[[str], None] = print, sleep: Callable[[float], None] = time.sleep) -> int:
+    """D103: save the JUDGE sheet in the keys file (that one line; the id is never printed) and run the free check on it. `same` empties the line, so the judge tabs go to the
+    answers sheet again. The judge sheet receives every tab that is neither a live tab (answers, lanes) nor a results tab (RESULTS_TABS)."""
+    try:
+        if text.strip().lower() == "same":
+            set_env_line(keys_file, ENV_JUDGE_ID, "")
+            say("The judge tabs go to the answers sheet again (no separate judge sheet).")
+            return 0
+        sid = parse_sheet_id(text, "the sheet address")
+    except SheetError as exc:
+        say("STOPPED: %s" % exc.message)
+        return 1
+    set_env_line(keys_file, ENV_JUDGE_ID, sid)
+    say("Saved: that is now the judge sheet; it receives every tab of a run except the %s tabs (answers sheet) and the %s tabs (results sheet) (its id is in the keys file, not shown here)." % (
+        " and ".join(LIVE_TABS), ", ".join(RESULTS_TABS)))
+    result = check_judge(_env_from_keys_file(str(keys_file)), sleep=sleep)
+    if result is None:
+        say("It is the same sheet as the answers, so the judge tabs stay in the answers sheet.")
+        return 0
+    say("%-5s %s: %s" % result)
+    return 1 if result[0] == "FAIL" else 0
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="The live Google Sheet of the benchmark (D46). Nothing here prints a sheet id, a key or a row.")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1876,6 +1919,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_scores = sub.add_parser("use-scores-sheet", help="D81: send the score stage to another sheet: saves its address in the keys file (never printed) and checks it")
     p_scores.add_argument("sheet", help="the other sheet's address or id, or the word 'same' to send everything to the one sheet again")
     p_scores.add_argument("--keys-file", default=str(REPO / "benchmark" / "private" / "benchmark_keys.env"))
+    p_judge = sub.add_parser("use-judge-sheet", help="D103: send the judge tabs (scores, by-cell, judge-setup, references, judge-comparison) to another sheet: saves its address in the keys file (never printed) and checks it")
+    p_judge.add_argument("sheet", help="the judge sheet's address or id, or the word 'same' to send the judge tabs to the answers sheet again")
+    p_judge.add_argument("--keys-file", default=str(REPO / "benchmark" / "private" / "benchmark_keys.env"))
     p_setup = sub.add_parser("setup", help="guided one-time setup: opens the Google pages, installs the downloaded key, saves the sheet address, checks")
     p_setup.add_argument("--downloads", default=str(Path.home() / "Downloads"), help="where the browser saves the key file")
     p_setup.add_argument("--keys-file", default=str(REPO / "benchmark" / "private" / "benchmark_keys.env"))
@@ -1890,30 +1936,34 @@ def main(argv: Optional[list[str]] = None) -> int:
             return 1
     if args.cmd == "use-scores-sheet":
         return use_scores_sheet(args.sheet, Path(args.keys_file))
+    if args.cmd == "use-judge-sheet":
+        return use_judge_sheet(args.sheet, Path(args.keys_file))
     env = _env_from_keys_file(args.keys_file) if args.keys_file else None
     if args.cmd == "check":
         level, name, detail = check(env)
         print("%-5s %s: %s" % (level, name, detail))
-        second = check_scores(env)
-        if second:
-            print("%-5s %s: %s" % second)
-        return 1 if "FAIL" in (level, second[0] if second else "") else 0
+        others = [x for x in (check_judge(env), check_scores(env)) if x]                       # D103: the judge sheet and the results sheet, when they are separate; each says which one
+        for other in others:
+            print("%-5s %s: %s" % other)
+        return 1 if "FAIL" in [level] + [o[0] for o in others] else 0
     try:
-        cfg = config_from_env(env)                                      # D86: the Judge sheet: answers, scores and every tab but the two results ones
+        cfg = config_from_env(env)                                      # D103: the answers sheet: the answers tab (and the lanes tab, written live)
         if cfg is None:
             print("STOPPED: %s is not set." % ENV_ID)
             return 2
+        jcfg = judge_config_from_env(env) if judge_sheet_state(env) == "separate" else None        # D103: the judge sheet: scores, judge-setup, references and every tab but the live and results ones
         scfg = scores_config_from_env(env) if scores_sheet_state(env) == "separate" else None      # D86: the results sheet, only for RESULTS_TABS
         run = Path(args.run)
         folder = run.parent if run.is_file() else run
         client = SheetClient(cfg, ServiceAccountAuth(cfg))
+        jclient = SheetClient(jcfg, ServiceAccountAuth(jcfg)) if jcfg is not None else client     # no separate judge sheet: the judge tabs go to the answers sheet, as before D103
         sclient = SheetClient(scfg, ServiceAccountAuth(scfg)) if scfg is not None else None
         texts, qtypes, order = _read_question_meta(args.questions)
         text_switch = None if not args.references_text else args.references_text == "on"
         if args.only in (None, "answers"):
             print("sent %d row(s) to the answers tab" % sync_run(client, folder, texts, qtypes, order)["rows"])
         if args.only in (None, "scores"):
-            done = sync_scores(client, folder, results_client=sclient)
+            done = sync_scores(jclient, folder, results_client=sclient)
             if done["rows"]:
                 print("sent %d row(s) to the scores tab" % done["rows"])
                 for kind, n in (done.get("judge_tabs") or {}).items():
@@ -1928,7 +1978,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 print("STOPPED: no frozen references folder (give --references-dir, or score the run first so its judge setup names one).")
                 return 1
             qids = list(texts) or list(judge_setup.get("question_sha256") or {})
-            done = sync_references(client, folder, Path(refs_dir), qids, with_text=text_switch,
+            done = sync_references(jclient, folder, Path(refs_dir), qids, with_text=text_switch,
                                    must_not_path=Path(args.must_not_include) if args.must_not_include else None)
             print("sent %d row(s) to the references tab" % done["rows"] if done["rows"] else "STOPPED: no frozen reference found for those questions.")
     except SheetError as exc:
