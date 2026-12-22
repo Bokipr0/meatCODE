@@ -452,7 +452,6 @@ def stage_plan(s: Setup) -> int:
         rules_table = scoring.load_weights(s.weights_path)
     except (OSError, ValueError, scoring.ScoringError):
         rules_table = None
-    print("  %s (from %s)" % (score_run.describe_rules(s.rules, rules_table), s.rules_source))
     serial, max_parallel = run_pilot.parse_lanes(s.args.lanes)
     lat, lat_from = load_latencies(s.args.latency_from, [c.cell for c in s.cells])
     proj = lanes_mod.project(s.cells, len(s.questions), s.repetitions, max_parallel=max_parallel, latency_by_cell=lat, split_oracle=s.args.split_oracle,
@@ -774,7 +773,7 @@ def stage_score(s: Setup) -> int:
         load_keys_file(Path(a.keys_file))
     argv = ["--answers", str(s.out), "--questions", str(s.questions_path), "--weights", str(s.weights_path), "--system-file", str(s.system_path),
             "--workers", str(a.workers), "--max-cost", str(a.max_cost)]
-    if False:                                                    # D101: only an explicit --rules is handed on; otherwise the scorer reads the same prompt file itself
+    if a.rules is not None:                                                    # D101: only an explicit --rules is handed on; otherwise the scorer reads the same prompt file itself
         argv += ["--rules", a.rules]                                           # and says so in results.json ("rules_source")
     if s.use_references and s.ref_dir.is_dir():
         argv += ["--references-dir", str(s.ref_dir)]
