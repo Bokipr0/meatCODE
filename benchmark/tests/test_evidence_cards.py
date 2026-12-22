@@ -145,7 +145,7 @@ class CardBookTests(unittest.TestCase):
         book = EC.CardBook.from_json(EC.book_to_json(self.rows(), ext))
         self.assertTrue(book.extraction_done)
         self.assertEqual((book.cards[195].sample, book.cards[195].replicates, book.cards[195].extraction_done), ("ten panellists", None, True))
-        self.assertIn("not stated in the passages checked", EC.render_card(book.cards[874]))
+        self.assertNotIn("Sample", EC.render_card(book.cards[874]))                                     # a review: no quote and no "not stated" line (its sample belongs to the studies it cites)
         self.assertFalse(book.cards[5].extraction_done)                                                 # the extraction did not look at it
         self.assertTrue(book.card_for({"id": 999}).extraction_done)                                    # a missing paper: the table says extraction is done, the card has no details
 
