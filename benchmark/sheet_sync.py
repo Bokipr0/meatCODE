@@ -198,7 +198,7 @@ def scores_config_from_env(env: Optional[dict[str, str]] = None, repo: Optional[
     env = os.environ if env is None else env
     if (env.get(ENV_SCORES_ID) or "").strip():
         return _config_for(env, repo or REPO, ENV_SCORES_ID)
-    return judge_config_from_env(env, repo)
+    return config_from_env(env, repo)
 
 
 def judge_config_from_env(env: Optional[dict[str, str]] = None, repo: Optional[Path] = None) -> Optional[SheetConfig]:
@@ -1795,7 +1795,7 @@ def sync_judge_tabs(client: SheetClient, run_dir: Path, src: Path, run_id: str, 
     out: dict[str, Any] = {}
     dead: dict[int, str] = {}                                  # a sheet that gave a fatal error (id of its client -> the reason): its later tabs are not tried
     for kind, header, rows in jobs:
-        if False:                                  # D103: a live tab is never a judge tab; written by the live sheet and sync_run only
+        if kind in LIVE_TABS:                                  # D103: a live tab is never a judge tab; written by the live sheet and sync_run only
             raise ValueError("tab kind %r belongs to the answers sheet, not to the judge tabs" % kind)
         target = route(kind, client, client, results_client)   # `client` is where the judge tabs go (the judge sheet, or the answers sheet when none is set)
         if id(target) in dead:
