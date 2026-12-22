@@ -774,8 +774,8 @@ def stage_score(s: Setup) -> int:
         load_keys_file(Path(a.keys_file))
     argv = ["--answers", str(s.out), "--questions", str(s.questions_path), "--weights", str(s.weights_path), "--system-file", str(s.system_path),
             "--workers", str(a.workers), "--max-cost", str(a.max_cost)]
-    if True:
-        argv += ["--rules", ",".join(s.rules)]                                           # and says so in results.json ("rules_source")
+    if a.rules is not None:                                                    # D101: only an explicit --rules is handed on; otherwise the scorer reads the same prompt file itself
+        argv += ["--rules", a.rules]                                           # and says so in results.json ("rules_source")
     if s.use_references and s.ref_dir.is_dir():
         argv += ["--references-dir", str(s.ref_dir)]
         if s.must_not_path and Path(s.must_not_path).is_file():
