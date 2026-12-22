@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 23:22 UTC · Claude (Sonnet 5.5, advisory) · D107 (Lior): the judge pool is a LADDER 32 -> 24 -> 16: steps down on a burst of HTTP 429 and back up after a quiet spell, read from a live tally of the host's answers (HostPulse, WatchedClient); results.json gets workers_this_call.steps · earlier 2026-12-22 21:40 UTC · Claude (Sonnet 5.5) for Lior · D106: --params / --factors: FOCUSED scoring (benchmark/focus.py), own folder scoring-focus, no weights hash in its record · earlier 2026-12-22 16:10 UTC · Claude (Sonnet 5.5, advisory) · D101: the prompt rules are read from the shared prompt text (rules_in_prompt, resolve_rules, describe_rules); --rules defaults to that; the fixed pair is only the fallback · earlier 2026-12-22 13:10 UTC · Claude (Fable 5.2) for Lior · D96: cost, speed and source economy scored by code per answer (value_index.py), the value index block in results.json and in the printed summary; the quality index is unchanged · earlier 2026-12-21 23:47 UTC · Claude (Sonnet 5.5, advisory 2) · --max-cost help says the cap only stops new answers, so workers must be fewer than answers for it to bite (asked for by the BM folder session after the Pro re-score) · earlier 2026-12-21 23:26 UTC · Claude (Sonnet 5.5, A/B-feedback session) for Lior · scoring-code audit (decided by Lior): unknown class or type tag stops the run, source ids that do not fit their sources are warned about and listed in results.json · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 --judge-model (another judge for a comparison run: own folder, run-id suffix, setup and results say which judge; live needs an explicit --max-cost) · earlier 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 shared_quote counted per cell and printed; normaliser version in judge_setup.json and the stats · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 a run of calibration cell(s) only says there is no order to compare (no empty 'NOT the same' line) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 passes the calibration set (arm, answer_record set or record flag) to summarise; the printed table marks the cell · earlier 2026-12-21 18:16 UTC · Claude (Sonnet 5.5, advisory) · D80: inputs_for marks a vendor that lists only the cited pages (QN-S4) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: per-pass scores and units in scores.jsonl; judge_setup.json beside the scores · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32 workers, fall-back to 16 at the first HTTP 429 (pool_run pace), 429 counts in results and summary · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: cut-off answers scored and counted per cell with a caveat · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: flags and per-cell counts, host stats, comparison views, judge cap 18 USD, first attempts in the cost · earlier 2026-12-20 16:36 UTC · Claude (Sonnet 5.5, advisory 2) · inputs_for reads the answer with the [n] citation markers (cite_view.marked_text, built by advisory, asked for in D50 hand-off) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · references wired: --references-dir and --must-not-include load and verify the frozen files, kinds derived, reference_hashes in results.json · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40: no source text goes to the judge by default (--source-texts switches the stored classic excerpts on) · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · source_views uses the stored passages of the classic MeatCODE cells as source text · earlier 2026-12-20 10:50 UTC · Claude (Sonnet 5.5, advisory) · NEW: the score-run, one command from a run's answers.jsonl through the recipes (judge worker pool, judge.jsonl, scores.jsonl, ST-S6 per question and cell) to the Test 1 / Test 2 report of scoring.summarise
+# Last updated: 2026-12-23 00:05 UTC · Claude (Fable 5.2) for Lior · D107 follow-up (Lior): a judge call the host never answered is asked ONCE more at the stage end (again_plan, ReplayJudge, ask_again, again_writer, again_stats; same pool, pace and pulse) · earlier 2026-12-22 23:22 UTC · Claude (Sonnet 5.5, advisory) · D107 (Lior): the judge pool is a LADDER 32 -> 24 -> 16: steps down on a burst of HTTP 429 and back up after a quiet spell, read from a live tally of the host's answers (HostPulse, WatchedClient); results.json gets workers_this_call.steps · earlier 2026-12-22 21:40 UTC · Claude (Sonnet 5.5) for Lior · D106: --params / --factors: FOCUSED scoring (benchmark/focus.py), own folder scoring-focus, no weights hash in its record · earlier 2026-12-22 16:10 UTC · Claude (Sonnet 5.5, advisory) · D101: the prompt rules are read from the shared prompt text (rules_in_prompt, resolve_rules, describe_rules); --rules defaults to that; the fixed pair is only the fallback · earlier 2026-12-22 13:10 UTC · Claude (Fable 5.2) for Lior · D96: cost, speed and source economy scored by code per answer (value_index.py), the value index block in results.json and in the printed summary; the quality index is unchanged · earlier 2026-12-21 23:47 UTC · Claude (Sonnet 5.5, advisory 2) · --max-cost help says the cap only stops new answers, so workers must be fewer than answers for it to bite (asked for by the BM folder session after the Pro re-score) · earlier 2026-12-21 23:26 UTC · Claude (Sonnet 5.5, A/B-feedback session) for Lior · scoring-code audit (decided by Lior): unknown class or type tag stops the run, source ids that do not fit their sources are warned about and listed in results.json · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 --judge-model (another judge for a comparison run: own folder, run-id suffix, setup and results say which judge; live needs an explicit --max-cost) · earlier 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 shared_quote counted per cell and printed; normaliser version in judge_setup.json and the stats · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 a run of calibration cell(s) only says there is no order to compare (no empty 'NOT the same' line) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 passes the calibration set (arm, answer_record set or record flag) to summarise; the printed table marks the cell · earlier 2026-12-21 18:16 UTC · Claude (Sonnet 5.5, advisory) · D80: inputs_for marks a vendor that lists only the cited pages (QN-S4) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: per-pass scores and units in scores.jsonl; judge_setup.json beside the scores · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32 workers, fall-back to 16 at the first HTTP 429 (pool_run pace), 429 counts in results and summary · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: cut-off answers scored and counted per cell with a caveat · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: flags and per-cell counts, host stats, comparison views, judge cap 18 USD, first attempts in the cost · earlier 2026-12-20 16:36 UTC · Claude (Sonnet 5.5, advisory 2) · inputs_for reads the answer with the [n] citation markers (cite_view.marked_text, built by advisory, asked for in D50 hand-off) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · references wired: --references-dir and --must-not-include load and verify the frozen files, kinds derived, reference_hashes in results.json · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40: no source text goes to the judge by default (--source-texts switches the stored classic excerpts on) · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · source_views uses the stored passages of the classic MeatCODE cells as source text · earlier 2026-12-20 10:50 UTC · Claude (Sonnet 5.5, advisory) · NEW: the score-run, one command from a run's answers.jsonl through the recipes (judge worker pool, judge.jsonl, scores.jsonl, ST-S6 per question and cell) to the Test 1 / Test 2 report of scoring.summarise
 """Score a whole run: every answer through the recipes, every (question, cell) through ST-S6, then the index of every cell.
 
     python3 -m benchmark.score_run --answers data/benchmark/runs/<run> --questions <private questions file> --weights <private weights json> \\
@@ -35,6 +35,7 @@ import sys
 import threading
 import time
 from collections import deque
+from dataclasses import fields as dataclass_fields
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
@@ -284,6 +285,112 @@ def score_group(judge: judge_mod.Judge, qid: str, cell: str, question: str, text
              "judge_cost_usd": judge_cost(res.judge_records)}, [j.to_json() for j in res.judge_records])
 
 
+# ------------------------------------------------------------------------------------------------------ the stage-end re-ask of failed judge calls
+# D107 follow-up (decided by Lior, 22 Dec 2026, after the mock rehearsal): a judge call that got no usable reply from the host (three attempts met HTTP 429, a
+# timeout or a 5xx) used to stay failed for good, so its recipe kept the mean of one or two passes. Such a call is now asked ONCE more when the stage's other
+# work is done (the host is quieter then), and also at the end of a later resume if the stage stopped before. Only that call is asked: the answer's other
+# calls are read back from judge.jsonl and the answer's row is computed again from the stored verdicts and the new one. A call that fails again stays
+# failed, is never asked a third time, and its recipe keeps its single_pass / two_pass mark. No change to the passes, the parameters, the weights or the judge.
+NO_REPLY_MARK = "No usable reply"                 # judge.Judge._ask writes this when every attempt met a busy or silent host (a test pins the two together)
+AGAIN_SUFFIX = ".again"                           # in the raw file names of a re-asked call, so the failed call's files stay beside it
+
+
+def call_key(row: dict[str, Any]) -> tuple[str, str, int]:
+    return str(row.get("answer_trace_id")), str(row.get("recipe")), int(row.get("pass_no") or 0)
+
+
+def latest_calls(judge_rows: Iterable[dict[str, Any]]) -> dict[tuple[str, str, int], dict[str, Any]]:
+    """The judge record that counts for each (answer or group, recipe, pass): the last line wins, as everywhere."""
+    return {call_key(j): j for j in judge_rows}
+
+
+def wants_again(row: dict[str, Any]) -> bool:
+    """A call the host never answered and that has not had its one re-ask yet. A refused key, a wrong model or a bad request is not asked again."""
+    return row.get("status") == "failed" and not row.get("asked_again") and any(NO_REPLY_MARK in str(e) for e in (row.get("errors") or []))
+
+
+def again_plan(judge_rows: Iterable[dict[str, Any]]) -> dict[str, list[tuple[str, str, int]]]:
+    """answer trace id (or 'cell|question' of an ST-S6 group) -> its calls that are to be asked once more."""
+    plan: dict[str, list[tuple[str, str, int]]] = {}
+    for key, row in latest_calls(judge_rows).items():
+        if wants_again(row):
+            plan.setdefault(key[0], []).append(key)
+    return plan
+
+
+def again_stats(judge_rows: list[dict[str, Any]]) -> dict[str, int]:
+    """What the stage-end re-ask did, over every call of the run: asked = calls asked once more, ok = of those, the ones that came back usable,
+    still_failed = asked again and failed again (their recipes keep the mark), not_asked_yet = failed calls still waiting for their re-ask (a stage that
+    stopped before its end), not_ok_now = calls whose record that counts is not ok, whatever the reason."""
+    latest = latest_calls(judge_rows)
+    again = [j for j in judge_rows if j.get("asked_again")]
+    return {"asked": len(again), "ok": sum(1 for j in again if j.get("status") == "ok"), "still_failed": sum(1 for j in again if j.get("status") != "ok"),
+            "not_asked_yet": sum(1 for j in latest.values() if wants_again(j)), "not_ok_now": sum(1 for j in latest.values() if j.get("status") != "ok")}
+
+
+class ReplayMismatch(Exception):
+    """A stored judge record does not belong to the prompt that is being asked now (the inputs changed since it was written)."""
+
+
+class ReplayJudge:
+    """A judge that answers from the stored records of one answer and really asks only the calls that failed (`wants_again`), once. One per task.
+    `asked` holds the new records (the only ones that cost anything and the only ones to append to judge.jsonl)."""
+
+    def __init__(self, judge: Any, stored: dict[tuple[str, str, int], dict[str, Any]]):
+        self.judge, self.stored, self.asked = judge, stored, []
+        self._fields = {f.name for f in dataclass_fields(judge_mod.JudgeRecord)}
+
+    def call(self, **kw: Any) -> judge_mod.JudgeRecord:
+        key = (str(kw["answer_trace_id"]), str(kw["recipe"]), int(kw["pass_no"]))
+        row = self.stored.get(key)
+        if row is None:
+            raise ReplayMismatch("no stored judge record for %s %s pass %d" % key)
+        if row.get("prompt_sha256") != judge_mod.sha256_text(kw["system"] + "\n\x00\n" + kw["user"]):
+            raise ReplayMismatch("the stored judge record of %s %s pass %d was made for another prompt" % key)
+        if not wants_again(row):
+            return judge_mod.JudgeRecord(**{k: v for k, v in row.items() if k in self._fields})
+        rec = self.judge.call(**kw, suffix=AGAIN_SUFFIX)
+        rec.asked_again = {"first_status": row.get("status"), "first_started_at": row.get("started_at"), "first_attempts": row.get("attempts"),
+                           "first_errors": [str(e)[:120] for e in (row.get("errors") or [])][:6]}
+        rec.notes.append("The first call got no usable reply from the host; asked once more at the end of the stage.")
+        self.asked.append(rec)
+        return rec
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.judge, name)
+
+
+def ask_again(judge: Any, stored: dict[tuple[str, str, int], dict[str, Any]],
+              score: Callable[[Any], tuple[dict[str, Any], list[dict[str, Any]]]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """One task of the re-ask pool: `score(replay_judge)` computes the answer's (or group's) row again. -> (row, the NEW judge rows only). The row carries
+    `asked_again` {calls, ok}; a row that could not be computed again carries `error` (or status error) and is not written by `again_writer`."""
+    rj = ReplayJudge(judge, stored)
+    row, _ = score(rj)
+    new = [r.to_json() for r in rj.asked]
+    return {**row, "asked_again": {"calls": len(new), "ok": sum(1 for r in new if r.get("status") == "ok")}}, new
+
+
+def rows_cost(judge_rows: Iterable[dict[str, Any]]) -> float:
+    return round(sum(float(j.get("reported_cost_usd") or j.get("cost_usd") or 0.0)
+                     + float((j.get("first_attempt") or {}).get("reported_cost_usd") or (j.get("first_attempt") or {}).get("cost_usd") or 0.0) for j in judge_rows), 6)
+
+
+def again_writer(row_path: Path, judge_path: Path, problems: list[str]) -> Callable[[dict[str, Any], list[dict[str, Any]]], float]:
+    """The handler of the re-ask pool: the new judge rows always go to judge.jsonl (they were paid for); the recomputed row goes to `row_path` only when it
+    could be computed (else the earlier row stays the one that counts and the reason is kept in `problems`). Returns the cost of the NEW calls only."""
+    def handle(row: dict[str, Any], new_rows: list[dict[str, Any]]) -> float:
+        with judge_path.open("a", encoding="utf-8") as fh:
+            for j in new_rows:
+                fh.write(json.dumps(j, ensure_ascii=False, default=str) + "\n")
+        if "error" in row or row.get("status") == "error":
+            problems.append(str(row.get("error") or row.get("reason") or "unknown")[:200])
+        elif new_rows:
+            with row_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+        return rows_cost(new_rows)
+    return handle
+
+
 # ------------------------------------------------------------------------------------------------------------------------ the pool
 def count_429(judge_rows: list[dict[str, Any]]) -> int:
     """How often the judge host answered HTTP 429 in these judge records (every retried 429 is an entry in a record's errors)."""
@@ -526,6 +633,7 @@ def run_stats(score_rows: list[dict[str, Any]], consistency_rows: list[dict[str,
             "consistency_groups": {s: sum(1 for r in consistency_rows if r.get("status") == s) for s in {r.get("status") for r in consistency_rows}},
             "judge_calls": len(judge_rows), "judge_asks": len(judge_rows) + retried, "judge_calls_re_asked": retried,
             "judge_calls_not_ok": sum(1 for j in judge_rows if j.get("status") != "ok"),
+            "judge_calls_asked_again": again_stats(judge_rows),                        # D107 follow-up: the one stage-end re-ask of calls the host never answered
             "quote_problems": sum(len(j.get("quote_problems") or []) for j in judge_rows),
             "quote_normaliser": sorted({int(j.get("quote_normaliser") or 1) for j in judge_rows}) or [judge_mod.QUOTE_NORMALISER_VERSION],   # D83: absent = version 1
             "schema_problems": sum(len(j.get("schema_problems") or []) for j in judge_rows), "flipped_verdicts_between_passes": flips,
@@ -632,6 +740,11 @@ def print_summary(result: dict[str, Any], stats: dict[str, Any], skipped: dict[s
     print("\njudge: %d calls (%d asks, %d re-asked), %d not ok, %d quote problem(s), %d schema problem(s), %d flipped verdict(s) between passes, $%.2f%s" % (
         stats["judge_calls"], stats.get("judge_asks", stats["judge_calls"]), stats.get("judge_calls_re_asked", 0), stats["judge_calls_not_ok"],
         stats["quote_problems"], stats["schema_problems"], stats["flipped_verdicts_between_passes"], stats["judge_cost_usd"], " (DRY RUN: synthetic)" if dry else ""))
+    again = stats.get("judge_calls_asked_again") or {}
+    if again.get("asked") or again.get("not_asked_yet"):
+        print("failed judge calls asked once more at the stage end: %d (%d came back ok, %d failed again and keep their mark); %d still waiting for their re-ask; "
+              "%d call(s) not ok in the record that counts" % (again.get("asked", 0), again.get("ok", 0), again.get("still_failed", 0), again.get("not_asked_yet", 0),
+                                                              again.get("not_ok_now", 0)))
     host = stats.get("judge_host") or {}
     if host:
         print("judge host: %s s a call (median %s, p95 %s) · %s HTTP 429 · model returned %s · cached prompt tokens %s" % (
@@ -833,6 +946,30 @@ def main(argv: Optional[list[str]] = None) -> int:
                       for k, v in group_todo]
             more, stopped = pool_run(gtasks, args.workers, None if max_cost is None else max(0.0, max_cost - spent), writer(cons_path), pace=pace, pulse=pulse)
             spent += more
+        again_problems: list[str] = []
+        if not stopped and args.limit is None and not (max_cost is not None and spent >= max_cost):       # D107 follow-up: the ONE re-ask of failed calls, when the rest is done
+            stored_rows = read_jsonl(judge_path)
+            plan, stored = again_plan(stored_rows), latest_calls(stored_rows)
+            by_trace = {str(r["trace_id"]): r for r in todo_all}
+            by_group = {"%s|%s" % k: (k, v) for k, v in groups.items()}
+            a_tasks = [(lambda rec=by_trace[t]: ask_again(judge, stored, lambda rj, rec=rec: score_one(
+                            rj, rec, inputs_for(rec, questions[str(rec["question_id"])], types[str(rec["question_id"])][0], persona, banned, args.source_texts,
+                                                kw_of(str(rec["question_id"]))), types[str(rec["question_id"])][0], run_id, with_refs, focus_params)))
+                       for t in sorted(plan) if t in by_trace]
+            g_tasks = [(lambda k=by_group[t][0], v=by_group[t][1]: ask_again(judge, stored, lambda rj, k=k, v=v: score_group(
+                            rj, k[1], k[0], str(questions[k[1]]["text"]),
+                            [model_note.body(str(r["answer_text"])) for r in sorted(v, key=lambda r: int(r.get("repetition") or 1))], run_id)))
+                       for t in sorted(plan) if t in by_group]
+            if a_tasks or g_tasks:
+                print("asking again, once: %d judge call(s) the host never answered, in %d answer(s) and %d consistency group(s) (D107 follow-up); the other calls are read back from the record." % (
+                    sum(len(v) for t, v in plan.items() if t in by_trace or t in by_group), len(a_tasks), len(g_tasks)))
+                for path, batch in ((scores_path, a_tasks), (cons_path, g_tasks)):
+                    if batch and not stopped:
+                        more, stopped = pool_run(batch, args.workers, None if max_cost is None else max(0.0, max_cost - spent), again_writer(path, judge_path, again_problems),
+                                                 pace=pace, pulse=pulse)
+                        spent += more
+            if again_problems:
+                print("WARNING: %d answer(s) or group(s) could not be computed again after the re-ask; their earlier rows stay. First reason: %s" % (len(again_problems), again_problems[0]))
     if stopped:
         print("STOPPED at the spend cap ($%.2f): run the same command again to continue with what is left." % spent)
 
