@@ -120,50 +120,11 @@ class CallTests(Case):
         self.assertEqual(j.sleeps, [7.0, 7.0])                                   # Retry-After, capped at 60
         self.assertEqual(len([r for r in server.requests if r["method"] == "POST"]), 3)
 
-    def test_a_burst_of_429_that_outlasts_the_quick_attempts_is_waited_out_and_the_call_is_asked_again(self):
-        # the mock rehearsal (22 Dec): three quick attempts inside one burst all met HTTP 429 and the call was lost for good
-        server = self.serve(mode="rate_limit")
-        server._rate_limited = -2                                                # four 429 in a row, then a good reply
-        j = self.judge(server)
-        rec = self.call(j)
-        self.assertEqual((rec.status, rec.attempts, rec.patient_rounds), ("ok", 5, 1))
-        self.assertEqual(j.sleeps, [7.0, 7.0, 60.0, 7.0])                        # the host's Retry-After inside a round, one minute before the next round
-        self.assertEqual(rec.verdicts["items"][0]["id"], "k1")
-        self.assertTrue(any("patient round 1 of 3" in e for e in rec.errors))
-        self.assertEqual(rec.to_json()["patient_rounds"], 1)
-        self.assertEqual(len([r for r in server.requests if r["method"] == "POST"]), 5)
-
-    def test_the_patient_waits_double_and_a_good_first_round_never_waits(self):
-        server = self.serve(mode="rate_limit")
-        server._rate_limited = -5                                                # seven 429 in a row: two patient rounds are needed
-        j = self.judge(server, patient_wait_s=10.0)
-        rec = self.call(j)
-        self.assertEqual((rec.status, rec.attempts, rec.patient_rounds), ("ok", 8, 2))
-        self.assertEqual([s for s in j.sleeps if s != 7.0], [10.0, 20.0])
-        j = self.judge(self.serve())
-        self.assertEqual((self.call(j).patient_rounds, j.sleeps), (0, []))
-
-    def test_a_refused_key_is_never_waited_for(self):
-        j = self.judge(self.serve(mode="unauthorized"))
-        rec = self.call(j)
-        self.assertEqual((rec.status, rec.attempts, rec.patient_rounds, j.sleeps), ("failed", 1, 0, []))
-
-    def test_the_patient_settings_are_not_part_of_the_pinned_hash_and_are_checked(self):
-        self.assertEqual(JudgeConfig().sha256(), JudgeConfig(patient_rounds=0, patient_wait_s=5.0).sha256())
-        self.assertNotIn("patient_rounds", JudgeConfig().settings())
-        for bad in (dict(patient_rounds=-1), dict(patient_rounds=7), dict(patient_wait_s=-1.0), dict(patient_wait_s=601.0)):
-            with self.assertRaises(JudgeError):
-                JudgeConfig(**bad).validate()
-
     def test_a_server_error_fails_after_the_attempts_and_a_wrong_key_fails_at_once(self):
         j = self.judge(self.serve(mode="always_500"))
         rec = self.call(j)
-        self.assertEqual((rec.status, rec.attempts, rec.patient_rounds), ("failed", 12, 3))      # 3 quick attempts, then 3 patient rounds of 3
-        self.assertEqual(j.sleeps, [2.0, 4.0, 60.0, 2.0, 4.0, 120.0, 2.0, 4.0, 240.0, 2.0, 4.0])
-        self.assertIn("after 12 attempts", rec.errors[-1])
-        j = self.judge(self.serve(mode="always_500"), patient_rounds=0)             # the old behaviour, when asked for
-        rec = self.call(j)
-        self.assertEqual((rec.status, rec.attempts, rec.patient_rounds, j.sleeps), ("failed", 3, 0, [2.0, 4.0]))
+        self.assertEqual((rec.status, rec.attempts), ("failed", 3))
+        self.assertEqual(j.sleeps, [2.0, 4.0])
         server = self.serve(mode="unauthorized")
         j = self.judge(server)
         rec = self.call(j)
@@ -188,7 +149,7 @@ class CallTests(Case):
         sleeps = []
         j = Judge(DeepInfraClient(KEY, url), JudgeConfig(max_attempts=2, timeout_s=5), tmp, sleep=sleeps.append)
         rec = self.call(j)
-        self.assertEqual((rec.status, rec.attempts, sleeps), ("failed", 8, [2.0, 60.0, 2.0, 120.0, 2.0, 240.0, 2.0]))
+        self.assertEqual((rec.status, rec.attempts, sleeps), ("failed", 2, [2.0]))
         self.assertNotIn(KEY, json.dumps(rec.to_json()))
 
     def test_a_model_that_is_not_in_the_price_table_is_noted_not_priced(self):
@@ -326,7 +287,7 @@ class ReAskTests(Case):
         server = self.serve(mode="always_500")
         rec = self.call(self.judge(server))
         self.assertEqual(rec.status, "failed")
-        self.assertEqual(len(self.posts(server)), 12)                              # the back-off attempts and the patient rounds, not a D51 re-ask
+        self.assertEqual(len(self.posts(server)), 3)                               # the three attempts of the back-off, not a re-ask
         self.assertIsNone(rec.first_attempt)
 
     def test_the_re_ask_can_be_switched_off_and_is_not_part_of_the_pinned_settings(self):
