@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 12:39 UTC · Claude (Sonnet 5.5, advisory 2) · mock rehearsal: 2 tests for the nested per-question settings · earlier 2026-12-21 23:41 UTC · Claude (Sonnet 5.5, advisory 2) · D94: 13 cells, ImprovedCellCheckTests (5 tests) · earlier 2026-12-21 22:24 UTC · Claude (Sonnet 5.5, advisory 2) · test for the n/a searches line (57 tests) · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory 2) · D73 two tests of the frozen label in the retrieval check (56 tests) · earlier 2026-12-21 14:01 UTC · Claude (Sonnet 5.5, advisory 2) · D69: the per-question dropped-words count varies between questions and is no drift · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing and per-question tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance tests; retrieval tests; volatile-settings test · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: 2 tests of the cut-off rule (37 tests) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: held-back tests (a note) · earlier 2026-12-20 11:19 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/run_check.py (grid, settings, model drift, Oracle commit/persona/pin/manifest, held-back DOIs, leaks, readings, exit codes)
+# Last updated: 2026-12-22 23:55 UTC · Claude (Sonnet 5.5, advisory 2) · test: the server graph cell's reference counts are per question · earlier 2026-12-22 12:39 UTC · Claude (Sonnet 5.5, advisory 2) · mock rehearsal: 2 tests for the nested per-question settings · earlier 2026-12-21 23:41 UTC · Claude (Sonnet 5.5, advisory 2) · D94: 13 cells, ImprovedCellCheckTests (5 tests) · earlier 2026-12-21 22:24 UTC · Claude (Sonnet 5.5, advisory 2) · test for the n/a searches line (57 tests) · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory 2) · D73 two tests of the frozen label in the retrieval check (56 tests) · earlier 2026-12-21 14:01 UTC · Claude (Sonnet 5.5, advisory 2) · D69: the per-question dropped-words count varies between questions and is no drift · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing and per-question tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance tests; retrieval tests; volatile-settings test · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: 2 tests of the cut-off rule (37 tests) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: held-back tests (a note) · earlier 2026-12-20 11:19 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/run_check.py (grid, settings, model drift, Oracle commit/persona/pin/manifest, held-back DOIs, leaks, readings, exit codes)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_run_check.py   (from anywhere)"""
 import contextlib
 import copy
@@ -510,6 +510,15 @@ class RetrievalTests(Case):
         rc, out, err, res = self.check()
         self.assertEqual((rc, self.level(res, "settings (within a cell)")), (0, "pass"))
         self.edit(lambda r: r["settings"].__setitem__("max_tokens", 5000), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q1")
+        self.assertEqual(self.level(self.check()[3], "settings (within a cell)"), "FAIL")                      # a real setting still must not drift
+
+    def test_the_server_graph_cells_reference_counts_are_per_question_and_not_a_settings_drift(self):       # found by the D99 screen: five questions, one graph cell
+        for n, q in enumerate(("sample-q1", "sample-q2")):
+            self.edit(lambda r, n=n: r["settings"].update(references_n=20 + n, references_cited_n=5 + n, references_synthetic_n=n, references_not_retrieved_n=n),
+                      where=lambda r, q=q: r["cell_id"] == GRAPH and r["question_id"] == q)
+        rc, out, err, res = self.check()
+        self.assertEqual((rc, self.level(res, "settings (within a cell)")), (0, "pass"))
+        self.edit(lambda r: r["settings"].__setitem__("max_tokens", 5000), where=lambda r: r["cell_id"] == GRAPH and r["question_id"] == "sample-q1")
         self.assertEqual(self.level(self.check()[3], "settings (within a cell)"), "FAIL")                      # a real setting still must not drift
 
     def test_a_retrieval_error_is_a_failure_even_when_every_answer_of_the_cell_has_it(self):
