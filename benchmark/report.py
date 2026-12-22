@@ -28,6 +28,12 @@ from . import calibration as calibration_mod
 
 PARTIAL_NOTE = ("The classic MeatCODE cell on the 172 listed papers cannot see the 61 papers held back; the graph cell can (the graph holds all 233). "
                 "The 61 are about as relevant as the 172 at full-text level, so the two classic cells differ by corpus size, not by topic.")
+LEFT_OUT_D108 = (("QN-B5", "pooled_points", "conditions reported",
+                  "In the rehearsal it was 0 for every cell: each pooled condition bundled the figures of several studies and the pass rule needs every one, so no answer could "
+                  "pass. The pool of this run was built without pooled conditions."),
+                 ("ST-S5", "persona_flags", "matches the user's vocabulary",
+                  "In the rehearsal it was 0 to 17 for every ranked cell: the flagged terms were generic flavour words, and using one to report a study's finding counts as evidence. "
+                  "The persona flags of this run were built without terms."))
 NO_SOURCE_TEXT = ("QN-S2a", "QN-S2b", "QN-S5", "QL-B3")      # the recipes that read the cited source's text (D40: the judge gets no source text in any cell)
 
 
@@ -190,6 +196,11 @@ def caveats(results: dict[str, Any], check: Optional[dict[str, Any]], judge_mode
         out.append("Not scored: ST-B1 (opens with the reading line). The shared prompt of this run no longer asks for that line (Lior edited it on 22 Dec, D101), so the "
                    "parameter is left out of every cell's index; the other parameters keep their weights. It is still computed and printed in the parameter tables "
                    "for information only: a low value there means the model did not open with that line, which it was never asked to do.")
+    refs_here = summary.get("references_available") or []
+    for pid, kind, what, why in LEFT_OUT_D108:                                 # D108 (Lior, 22 Dec): left out by building the reference without the kind it reads
+        if kind in refs_here and not sum(int(((c.get("parameters") or {}).get(pid) or {}).get("scored") or 0) for c in summary.get("cells", {}).values()):
+            out.append("Not scored: %s (%s). It is left out of every cell's index by Lior's decision of 22 Dec (D108); the other parameters keep their weights, and the weights "
+                       "table did not change. %s" % (pid, what, why))
     shaky = sorted(((float((f or {}).get("quote_not_found_mean_share")), c, int((f or {}).get("quote_not_found") or 0)) for c, f in (stats.get("flags_by_cell") or {}).items()
                     if c not in set(calibration_ids(results)) and isinstance((f or {}).get("quote_not_found_mean_share"), (int, float))
                     and float(f["quote_not_found_mean_share"]) >= QUOTE_NOT_FOUND_NOTE_SHARE and int((f or {}).get("quote_not_found") or 0) >= 1), reverse=True)

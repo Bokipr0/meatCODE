@@ -306,6 +306,51 @@ class QuoteCheckCaveatTests(unittest.TestCase):                                 
         self.assertEqual(self.lines({}), [])
 
 
+class LeftOutD108CaveatTests(unittest.TestCase):                                                  # D108 (Lior, 22 Dec): QN-B5 and ST-S5 left out of run 1's index
+    def text(self, res):
+        return "\n".join(report.caveats(res, None, "J"))
+
+    def zeroed(self, refs, pids=("QN-B5", "ST-S5")):
+        res = results(refs=refs)
+        for c in res["summary"]["cells"].values():
+            for pid in pids:
+                c["parameters"][pid] = {"scored": 0, "na": 6, "mean": None, "sd": None}
+        return res
+
+    def test_both_parameters_are_named_with_the_reason_when_the_references_exist_and_nothing_was_scored(self):
+        t = self.text(self.zeroed(["pooled_points", "persona_flags"]))
+        lines = [l for l in t.splitlines() if l.startswith("Not scored: QN-B5") or l.startswith("Not scored: ST-S5")]
+        self.assertEqual(len(lines), 2)
+        self.assertIn("(conditions reported)", lines[0])
+        self.assertIn("D108", lines[0])
+        self.assertIn("the weights table did not change", lines[0])
+        self.assertIn("bundled the figures of several studies", lines[0])
+        self.assertIn("(matches the user's vocabulary)", lines[1])
+        self.assertIn("built without terms", lines[1])
+
+    def test_a_parameter_that_was_scored_for_any_cell_gets_no_line(self):
+        res = self.zeroed(["pooled_points", "persona_flags"])
+        res["summary"]["cells"][FULL]["parameters"]["QN-B5"] = {"scored": 2, "na": 0, "mean": 50.0, "sd": 1.0}
+        t = self.text(res)
+        self.assertNotIn("Not scored: QN-B5", t)
+        self.assertIn("Not scored: ST-S5", t)
+
+    def test_without_the_reference_of_that_kind_there_is_no_line_the_no_reference_note_covers_it(self):
+        t = self.text(self.zeroed([]))
+        self.assertNotIn("D108", t)
+        self.assertIn("No reference material", t)
+        only_pool = self.text(self.zeroed(["pooled_points"]))
+        self.assertIn("Not scored: QN-B5", only_pool)
+        self.assertNotIn("Not scored: ST-S5", only_pool)
+
+    def test_a_run_whose_cells_have_no_entry_for_the_parameter_at_all_is_also_named(self):
+        res = results(refs=["pooled_points", "persona_flags"])
+        for c in res["summary"]["cells"].values():
+            c["parameters"].pop("QN-B5", None)
+            c["parameters"].pop("ST-S5", None)
+        self.assertIn("Not scored: QN-B5", self.text(res))
+
+
 class CutCellTests(unittest.TestCase):
     """D60: Gemini Carbon high is not part of run 1. The report says so where the cells are listed; no table, rank or integrity line treats it as a hole."""
     WORDING = "Gemini Carbon high not run in run 1 (D60)"
