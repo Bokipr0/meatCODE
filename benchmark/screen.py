@@ -29,7 +29,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 from . import condenser as condenser_mod
 from .run_check import doi_from_url, normalise_doi
@@ -306,7 +306,6 @@ def render_report(run_id: str, questions: Sequence[dict[str, Any]], verdicts: Se
     if len(passing) < len(verdicts):
         lines.append("- **Fewer questions pass than were screened (%d of %d): ask Lior; no threshold is lowered.**" % (len(passing), len(verdicts)))
     if retrieval is not None:
-        by_id = {str(q["id"]): q for q in questions}
         lines += ["", "## Improved local graph cell: retrieval only (no answer call)", "",
                   "Rule: at least %d distinct papers in the kept passages and at most %d held back. A question that fails only here is reported to Lior." % (RETRIEVAL_MIN_PAPERS, RETRIEVAL_MAX_HELD_BACK), "",
                   "| question | terms | distinct papers | held back | no corpus row | verdict |", "|---|---|---|---|---|---|"]
@@ -316,7 +315,6 @@ def render_report(run_id: str, questions: Sequence[dict[str, Any]], verdicts: Se
         screened = {str(q["id"]) for q in questions}
         bad = [r["question_id"] for r in retrieval if not r.get("passes") and r["question_id"] in screened]
         lines += ["", "- Fail the retrieval rule among the screened questions: %s" % (", ".join(bad) or "none")]
-        del by_id
     lines += ["", "## Spend", "", "- Answers: %.3f USD · judge (QL-B1 and QN-S3 only): %.3f USD · total %.3f USD (cap of the go: about 5 USD; the retrieval check adds cents of embedding and reranker calls, not counted here)" % (
         money["answers_usd"], money["judge_usd"], money["total_usd"]), ""]
     return "\n".join(lines)
