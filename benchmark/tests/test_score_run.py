@@ -437,6 +437,29 @@ class PoolPaceTests(Case):
         # a burst that goes on after the step is evidence again: stormy minutes 0 to 3 -> the second step at minute 5
         self.assertEqual(self.drive(lambda m: 20 if m < 4 else 0, 12), [(0, 32, 24), (5, 24, 16)])
 
+    def test_the_reason_a_step_gives_is_the_evidence_in_words(self):
+        clock = FakeClock(0.0)
+        pulse = score_run.HostPulse(clock)
+        pulse.note(300, 12)
+        clock.t = 10.0
+        self.assertEqual(score_run.next_level([32, 24, 16], 32, math.inf, pulse), (24, "12 HTTP 429 in 300 requests in the last 10 minutes"))
+        clock.t = 400.0
+        pulse.note(100, 9)
+        self.assertEqual(score_run.next_level([32, 24, 16], 24, 330.0, pulse), (16, "9 HTTP 429 in 100 requests in the last 5 minutes"))      # only since the step (330 s: 5 minutes)
+        clock.t = 5000.0
+        pulse.note(150, 0)
+        self.assertEqual(score_run.next_level([32, 24, 16], 16, 2000.0, pulse), (24, "no HTTP 429 in 150 requests in the last 15 minutes"))
+
+    def test_a_level_the_ladder_does_not_have_counts_as_the_next_one_below_it(self):
+        clock = FakeClock(0.0)
+        pulse = score_run.HostPulse(clock)
+        pulse.note(300, 40)
+        clock.t = 10.0
+        self.assertEqual(score_run.next_level([32, 24, 16], 20, math.inf, pulse)[0], 20)       # nothing lower to go to
+        clock.t = 5000.0
+        pulse.note(300, 0)
+        self.assertEqual(score_run.next_level([32, 24, 16], 20, math.inf, pulse)[0], 24)       # and up one step from there
+
     def test_the_pool_never_goes_below_16_or_above_the_asked_level(self):
         steps = self.drive(lambda m: 30 if m < 60 else 0, 200)
         self.assertTrue(all(16 <= a <= 32 and 16 <= b <= 32 for _, a, b in steps))
@@ -570,6 +593,13 @@ class PoolPaceTests(Case):
         self.assertEqual(pace["http_429"], 3)
         self.assertEqual((pace["steps"][0]["from"], pace["steps"][0]["to"]), (32, 24))
         self.assertEqual(len(notes), len(pace["steps"]))
+
+    def test_without_a_live_tally_a_few_429_among_many_calls_do_not_step_the_pool_down(self):
+        calls = [{"errors": ["HTTP 429 (attempt 1)"]}] * 3 + [{"errors": []}] * 197                 # 3 in 200: 1.5 %, under the 3 %
+        with mock.patch.object(score_run, "STEP_COOLDOWN_S", 0.0):
+            pace, notes = {}, []
+            score_run.pool_run([(lambda: ({}, calls))] + [(lambda: ({}, []))] * 40, 32, None, lambda r, j: 0.0, pace=pace, notice=notes.append)
+        self.assertEqual((pace["http_429"], pace["steps"], notes), (3, [], []))
 
     def test_at_16_workers_or_fewer_a_429_is_counted_but_there_is_no_lower_level(self):
         calls = [{"errors": ["HTTP 429 (attempt 1)"]}] * 5
