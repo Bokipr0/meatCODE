@@ -1,12 +1,23 @@
-_Last updated: 2026-12-20 15:38 UTC · Claude (Sonnet 5.5, advisory) · private/history removed at Lior's request · earlier 2026-12-20 11:38 UTC · Claude (Sonnet 5.5, advisory) · reading order points at the one-command run (full_run.py) · earlier 2026-12-19 19:00 UTC · Claude (Fable 5.2) for Lior · NEW: map of the benchmark folder, what is committed and how_
+_Last updated: 2026-12-22 10:27 UTC · Claude (Sonnet 5.5, advisory 2) · NEW block 'Where run 1 stands': 13 cells, the improved local graph cell is the 13th (D94, D95) · earlier 2026-12-20 15:38 UTC · Claude (Sonnet 5.5, advisory) · private/history removed at Lior's request · earlier 2026-12-20 11:38 UTC · Claude (Sonnet 5.5, advisory) · reading order points at the one-command run (full_run.py) · earlier 2026-12-19 19:00 UTC · Claude (Fable 5.2) for Lior · NEW: map of the benchmark folder, what is committed and how_
 
 # Benchmark folder: start here
 
 This folder holds **the original files** of the offline benchmark (MeatCODE Oracles against existing models). Agents developing the benchmark work here, directly on these files. Decided by Lior on 19 Dec 2026.
 
+## Where run 1 stands (2026-12-22 10:27 UTC)
+
+**Run 1 is 13 cells, 7 questions, 3 repetitions: 273 answers, and the 13th cell is the improved local graph set.** Every agent should work from this state:
+
+- The MeatCODE side has four cells: classic Oracle on the full corpus, classic Oracle on the partial corpus, the server Graph Oracle (`oracle:graph`) and **the improved local graph cell (`local:graph-improved:high`, decision D94)**. The plain local graph cell (`local:graph-curated`) is not in run 1. The model side has nine cells (Gemini Carbon high was cut, D60). A DeepSeek calibration cell is separate and never ranked.
+- The improved graph cell changes only the answer step: evidence first with one study card per paper, passages grouped by paper, an agreement label, an evidence tier with a verb per tier, the persona's own words restated, the question last. Same retrieval, model, effort and shared prompt as the plain local cell; no retry step. Code: `graph_improved.py`, `evidence_cards.py`, `cards_build.py`; launcher `tools/run_cards_extract.command` (the one-off card extraction, a hard spend cap, runs only on Lior's typed word).
+- The server graph cell is changed by a queued dev-only patch (paper citations and an answer contract, D92 and D95) once Lior publishes it and restarts the local Oracle. Card wording is not mirrored there.
+- Nothing live has run for run 1. Spending and live runs need Lior's typed word (D35). The full agenda before run 1 and the decision rows are in `private/briefs/BENCHMARK_DEV_BRIEF.md` (the CURRENT STATE block at the top; D94 and D95).
+- The report must say that the improved arm was developed on the run's own questions.
+- The launch brief and the two scheme PDFs in `private/scheme/` and the zip in `private/package/` were refreshed for this state on 22 Dec 2026.
+
 ## Reading order
 
-1. `private/briefs/BENCHMARK_DEV_BRIEF.md`: the instructions. Read section 6C first, then the decision table (section 2), 6D and the open items (section 13).
+1. `private/briefs/BENCHMARK_DEV_BRIEF.md`: the instructions. Read the CURRENT STATE block at the top first, then section 6C, then the decision table (section 2), 6D and the open items (section 13).
 2. `private/parameters/BENCHMARK_PARAMETERS_DRAFT.xlsx`: the parameters and recipes.
 3. `README.md`: the run order in five lines ("Run order", one command: `python3 -m benchmark.full_run plan`, then `all`), the runner scaffold, the search settings and what the pilot must verify.
 4. `linked/AGENT_UPDATE_LOG.md`, `linked/PROJECT_STATE.md`, `linked/claude-memory-benchmark.md`: what each session did and decided.
