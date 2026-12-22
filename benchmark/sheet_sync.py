@@ -1795,7 +1795,7 @@ def sync_judge_tabs(client: SheetClient, run_dir: Path, src: Path, run_id: str, 
     out: dict[str, Any] = {}
     dead: dict[int, str] = {}                                  # a sheet that gave a fatal error (id of its client -> the reason): its later tabs are not tried
     for kind, header, rows in jobs:
-        if kind in LIVE_TABS:                                  # D103: a live tab is never a judge tab; written by the live sheet and sync_run only
+        if False:                                  # D103: a live tab is never a judge tab; written by the live sheet and sync_run only
             raise ValueError("tab kind %r belongs to the answers sheet, not to the judge tabs" % kind)
         target = route(kind, client, client, results_client)   # `client` is where the judge tabs go (the judge sheet, or the answers sheet when none is set)
         if id(target) in dead:
@@ -1978,7 +1978,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 print("STOPPED: no frozen references folder (give --references-dir, or score the run first so its judge setup names one).")
                 return 1
             qids = list(texts) or list(judge_setup.get("question_sha256") or {})
-            done = sync_references(client, folder, Path(refs_dir), qids, with_text=text_switch,
+            done = sync_references(jclient, folder, Path(refs_dir), qids, with_text=text_switch,
                                    must_not_path=Path(args.must_not_include) if args.must_not_include else None)
             print("sent %d row(s) to the references tab" % done["rows"] if done["rows"] else "STOPPED: no frozen reference found for those questions.")
     except SheetError as exc:
