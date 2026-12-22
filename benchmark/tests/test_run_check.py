@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:41 UTC · Claude (Sonnet 5.5, advisory 2) · D94: 13 cells, ImprovedCellCheckTests (5 tests) · earlier 2026-12-21 22:24 UTC · Claude (Sonnet 5.5, advisory 2) · test for the n/a searches line (57 tests) · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory 2) · D73 two tests of the frozen label in the retrieval check (56 tests) · earlier 2026-12-21 14:01 UTC · Claude (Sonnet 5.5, advisory 2) · D69: the per-question dropped-words count varies between questions and is no drift · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing and per-question tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance tests; retrieval tests; volatile-settings test · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: 2 tests of the cut-off rule (37 tests) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: held-back tests (a note) · earlier 2026-12-20 11:19 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/run_check.py (grid, settings, model drift, Oracle commit/persona/pin/manifest, held-back DOIs, leaks, readings, exit codes)
+# Last updated: 2026-12-22 12:39 UTC · Claude (Sonnet 5.5, advisory 2) · mock rehearsal: 2 tests for the nested per-question settings · earlier 2026-12-21 23:41 UTC · Claude (Sonnet 5.5, advisory 2) · D94: 13 cells, ImprovedCellCheckTests (5 tests) · earlier 2026-12-21 22:24 UTC · Claude (Sonnet 5.5, advisory 2) · test for the n/a searches line (57 tests) · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory 2) · D73 two tests of the frozen label in the retrieval check (56 tests) · earlier 2026-12-21 14:01 UTC · Claude (Sonnet 5.5, advisory 2) · D69: the per-question dropped-words count varies between questions and is no drift · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condensing and per-question tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance tests; retrieval tests; volatile-settings test · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: 2 tests of the cut-off rule (37 tests) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: held-back tests (a note) · earlier 2026-12-20 11:19 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/run_check.py (grid, settings, model drift, Oracle commit/persona/pin/manifest, held-back DOIs, leaks, readings, exit codes)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_run_check.py   (from anywhere)"""
 import contextlib
 import copy
@@ -678,6 +678,36 @@ class ImprovedCellCheckTests(unittest.TestCase):
         out = run_check.check_improved({"meatcode:meatcode:graph-improved:high": [self.rec(extracted=False), self.rec(status="failed", improved=False)]})
         self.assertEqual([(c["name"], c["level"]) for c in out], [("improved cell: card table and steps", "pass"), ("improved cell: sample quotes", "warn")])
         self.assertIn("1 of 1 answers", out[1]["detail"])
+
+
+class NestedSettingsTests(unittest.TestCase):
+    """22 Dec (dry mock): the local graph cells keep what retrieval found, and the improved cell its label and tier, per QUESTION inside one nested block."""
+
+    def recs(self, **changes):
+        base = {"retrieval": {"recipe": "terms+reranker", "embedding_model": "m", "reranker": "r", "entities": 30, "pool_size": 3, "chunks_kept": 3, "papers": 2, "search_text_sha256": "x"},
+                "improved": {"version": "D94", "card_table_version": "v1", "card_table_sha256": "a" * 64, "sample_extraction_done": True, "retry_step": False,
+                             "agreement_label": "agree", "evidence_tier": "strong", "overview": {"papers": 2}, "own_words_found": True, "label_call": True}}
+        out = []
+        for i in range(2):
+            rec = {"cell_id": "meatcode:meatcode:graph-improved:high", "settings": json.loads(json.dumps(base))}
+            if i == 1:
+                rec["settings"]["retrieval"].update(entities=12, pool_size=9, chunks_kept=5, papers=4, search_text_sha256="y")
+                rec["settings"]["improved"].update(agreement_label="mixed", evidence_tier="thin", overview={"papers": 4}, own_words_found=False, label_call=False)
+                for key, (sub, val) in changes.items():
+                    rec["settings"][key][sub] = val
+            out.append(rec)
+        return {"meatcode:meatcode:graph-improved:high": out}
+
+    def level(self, by_cell):
+        return run_check.check_settings(by_cell)[0]["level"]
+
+    def test_what_differs_by_question_inside_the_nested_blocks_is_no_drift(self):
+        self.assertEqual(self.level(self.recs()), "pass")
+
+    def test_a_constant_inside_the_nested_blocks_that_moved_is_a_failure(self):
+        self.assertEqual(self.level(self.recs(retrieval=("reranker", "other"))), "FAIL")
+        self.assertEqual(self.level(self.recs(improved=("card_table_sha256", "b" * 64))), "FAIL")
+        self.assertEqual(self.level(self.recs(improved=("retry_step", True))), "FAIL")
 
 
 if __name__ == "__main__":

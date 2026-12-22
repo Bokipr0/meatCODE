@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:40 UTC · Claude (Sonnet 5.5, advisory 2) · D94: the oracle checks leave the local graph cells out; new check for the improved cell (one card table, no retry step) · earlier 2026-12-21 22:24 UTC · Claude (Sonnet 5.5, advisory 2) · the searches line says n/a when the run has no model cell with a web search (names the calibration cell), advisory 21 Dec · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory 2) · D73 the retrieval check names the draft the keyword terms were frozen from (and flags a run that is only partly frozen or frozen from two drafts) · earlier 2026-12-21 14:01 UTC · Claude (Sonnet 5.5, advisory 2) · D69: retrieval_terms_dropped_words_n (words the condenser filter dropped, per question) is a volatile setting, not a settings drift · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 retrieval check: keyword_condensing and per-question counts, condensed wording; per-question condenser keys are volatile settings · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 cells-cut note; D61 provenance check; oracle: retrieval check; used_fallback and graph_source are per-answer keys, not settings · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: a cut-off answer after its re-ask is not a hole; cut off line and per-cell count · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (one read_jsonl, one last-line-wins) (D44) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: the held-back line is a note, never a warning or gate · earlier 2026-12-20 11:18 UTC · Claude (Sonnet 5.5, advisory) · NEW: the post-run check: is the run complete and comparable before it is scored (grid, settings, models, corpus pin and manifest, Oracle commit and persona, leaks, answers citing a held-back paper), plus the raw readings per cell
+# Last updated: 2026-12-22 12:39 UTC · Claude (Sonnet 5.5, advisory 2) · mock rehearsal: per-question parts of the nested retrieval and improved settings no longer count as drift · earlier 2026-12-21 23:40 UTC · Claude (Sonnet 5.5, advisory 2) · D94: the oracle checks leave the local graph cells out; new check for the improved cell (one card table, no retry step) · earlier 2026-12-21 22:24 UTC · Claude (Sonnet 5.5, advisory 2) · the searches line says n/a when the run has no model cell with a web search (names the calibration cell), advisory 21 Dec · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory 2) · D73 the retrieval check names the draft the keyword terms were frozen from (and flags a run that is only partly frozen or frozen from two drafts) · earlier 2026-12-21 14:01 UTC · Claude (Sonnet 5.5, advisory 2) · D69: retrieval_terms_dropped_words_n (words the condenser filter dropped, per question) is a volatile setting, not a settings drift · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 retrieval check: keyword_condensing and per-question counts, condensed wording; per-question condenser keys are volatile settings · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 cells-cut note; D61 provenance check; oracle: retrieval check; used_fallback and graph_source are per-answer keys, not settings · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: a cut-off answer after its re-ask is not a hole; cut off line and per-cell count · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (one read_jsonl, one last-line-wins) (D44) · earlier 2026-12-20 11:28 UTC · Claude (Sonnet 5.5, advisory) · D40: the held-back line is a note, never a warning or gate · earlier 2026-12-20 11:18 UTC · Claude (Sonnet 5.5, advisory) · NEW: the post-run check: is the run complete and comparable before it is scored (grid, settings, models, corpus pin and manifest, Oracle commit and persona, leaks, answers citing a held-back paper), plus the raw readings per cell
 """Post-run check: is this run a valid, complete, comparable set of answers BEFORE any judge money is spent on it?
 
     python3 -m benchmark.run_check --answers data/benchmark/runs/<run> --questions <private questions file> [--cells <list>] [--repetitions 3]
@@ -44,6 +44,20 @@ VOLATILE_SETTINGS = frozenset({"timings", "source_ids_in_event", "source_ids_in_
                                "used_fallback", "graph_source",
                                "retrieval_query_sha256", "retrieval_terms_n", "retrieval_query_words", "retrieval_terms_dropped_words_n", "condenser_cost_usd_shared", "retrieval_terms_echo_ok"})      # D68: the condensed query is per QUESTION        # 21 Dec trial: what retrieval did (strict match or the looser fallback) and whether the graph added model knowledge are per ANSWER, not settings
 MIN_ANSWER_CHARS = 200
+# 22 Dec (dry mock): two settings blocks are nested dicts that hold PER-QUESTION facts next to constants (the local graph cells: what retrieval found; the improved cell:
+# agreement label, evidence tier, overview). Only the constant parts are compared inside a cell; the rest is per answer by nature, like the volatile keys above.
+NESTED_CONSTANT_PARTS = {"retrieval": ("recipe", "embedding_model", "reranker"),
+                         "improved": ("version", "card_table_version", "card_table_sha256", "sample_extraction_done", "retry_step")}
+
+
+def comparable_setting(key: str, value: Any) -> Any:
+    """The part of one setting that must be the same in every answer of a cell (nested per-question blocks are cut down to their constants)."""
+    keep = NESTED_CONSTANT_PARTS.get(key)
+    if keep and isinstance(value, dict):
+        return {k: value[k] for k in keep if k in value}
+    return value
+
+
 Check = dict[str, Any]
 
 
@@ -121,7 +135,7 @@ def check_settings(by_cell: dict[str, list[dict[str, Any]]]) -> list[Check]:
         for rec in recs:
             for k, v in (rec.get("settings") or {}).items():
                 if k not in VOLATILE_SETTINGS:
-                    seen[k].add(json.dumps(v, sort_keys=True, default=str))
+                    seen[k].add(json.dumps(comparable_setting(k, v), sort_keys=True, default=str))
         keys = sorted(k for k, vals in seen.items() if len(vals) > 1)
         if keys:
             drift[cell] = keys
