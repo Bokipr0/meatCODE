@@ -162,6 +162,10 @@ def caveats(results: dict[str, Any], check: Optional[dict[str, Any]], judge_mode
                "judge reads the answers, and the judge can be wrong in ways that favour some answer styles (see the probes, when they were run)." % (judge_model or "one judge model"))
     out.append("The shared prompt and the weights are drafts until they are frozen (weights version `%s`, hash `%s`)." % (
         summary.get("weights_version"), str(summary.get("weights_sha256") or "")[:12]))
+    if any("QN-S8" in (c.get("parameters") or {}) for c in summary.get("cells", {}).values()):
+        out.append("Source economy (QN-S8, D96) is computed from the same judge verdicts as source relevance (QN-S3) and favours short source lists by design. "
+                   "Where the weights table gives it a weight (D96: 1), source relevance counts twice in the quality index. It was added, with its list cap, "
+                   "after the smoke tests' figures had been seen.")
     qs = sorted({q for c in summary.get("cells", {}).values() for q in (c.get("test1") or {}).get("questions", {})})
     n_answers = sorted({c.get("answers") for c in summary.get("cells", {}).values()})
     out.append("Small sample: %d question(s) with about %s answer(s) per cell. The intervals resample the questions and then the repetitions; they say how far "
