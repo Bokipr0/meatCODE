@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:42 UTC · Claude (Sonnet 5.5, advisory 2) · D94: check_cards_table for the improved local graph lane · earlier 2026-12-21 22:49 UTC · Claude (Sonnet 5.5, advisory) · D91: the retrieval models are also looked up on DeepInfra's public model page (a reranker is not in the list) · earlier 2026-12-21 22:25 UTC · Claude (Sonnet 5.5, advisory) · D87: lane check for the local graph cell (read-only selects, names only, retrieval models) · earlier 2026-12-21 21:26 UTC · Claude (Sonnet 5.5, advisory) · D82: lane check for the calibration cell (deepinfra:<model>: the public model list, like the judge) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 check_scores_sheet: the separate scores sheet checked like the main one (free; names no id) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: a model cut into several lanes by thinking level (Gemini Carbon) is checked once, per provider and model · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · free live-sheet check and free Langfuse auth check (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
+# Last updated: 2026-12-22 16:29 UTC · Claude (Sonnet 5.5, advisory) · D103: check_judge_sheet (the separate judge sheet, free, words only) · earlier 2026-12-21 23:42 UTC · Claude (Sonnet 5.5, advisory 2) · D94: check_cards_table for the improved local graph lane · earlier 2026-12-21 22:49 UTC · Claude (Sonnet 5.5, advisory) · D91: the retrieval models are also looked up on DeepInfra's public model page (a reranker is not in the list) · earlier 2026-12-21 22:25 UTC · Claude (Sonnet 5.5, advisory) · D87: lane check for the local graph cell (read-only selects, names only, retrieval models) · earlier 2026-12-21 21:26 UTC · Claude (Sonnet 5.5, advisory) · D82: lane check for the calibration cell (deepinfra:<model>: the public model list, like the judge) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 check_scores_sheet: the separate scores sheet checked like the main one (free; names no id) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: a model cut into several lanes by thinking level (Gemini Carbon) is checked once, per provider and model · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · free live-sheet check and free Langfuse auth check (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44, Lior: "create all the lanes for connecting + running the api models"): a free connect check for every lane
 """The connect step: before any answer is asked, every lane proves its connection WITHOUT spending anything (D44).
 
 For each lane of benchmark/lanes.py (the Oracle lane has its own preflight in full_run) and for the judge:
@@ -266,6 +266,24 @@ def check_scores_sheet(live: bool, env: Optional[dict[str, str]] = None) -> Opti
         lc.checks.append(("scores sheet", PASS, "a separate scores sheet is configured; not tested in a dry run (a dry run never writes to the real sheet unless --sheet on)"))
         return lc
     found = sheet_sync.check_scores(env)
+    if found is None:
+        return None
+    level, name, detail = found
+    lc.checks.append((name, {"pass": PASS, "warn": WARN}.get(level, FAIL), detail))
+    return lc
+
+
+def check_judge_sheet(live: bool, env: Optional[dict[str, str]] = None) -> Optional[LaneCheck]:
+    """D103: the SEPARATE judge sheet (BENCHMARK_JUDGE_SHEET_ID), checked like the others: free, no row written. None when the judge tabs go to the answers sheet (`check_sheet` covers it) or when
+    no sheet is configured. A separate judge sheet that cannot work is a FAIL when live: the scores are safe in scoring/scores.jsonl either way, but a sheet that is not shared with the
+    service account is better found before the run than at its end. The check says "judge sheet" in words and names no id."""
+    if sheet_sync.judge_sheet_state(env) != "separate":
+        return None
+    lc = LaneCheck("sheet:google-judge")
+    if not live:
+        lc.checks.append(("judge sheet", PASS, "a separate judge sheet is configured; not tested in a dry run (a dry run never writes to the real sheet unless --sheet on)"))
+        return lc
+    found = sheet_sync.check_judge(env)
     if found is None:
         return None
     level, name, detail = found
