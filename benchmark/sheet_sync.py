@@ -31,7 +31,8 @@ What is NOT sent: the shared prompt (persona), raw vendor JSON, keys, the Oracle
 THREE SHEETS (D81, D86, D103; Lior 22 Dec 2026). The ANSWERS sheet (BENCHMARK_SHEET_ID, "BM") receives the LIVE tabs: `<run id>-answers` and `<run id>-lanes`
 (`LIVE_TABS`), written while the lanes answer and by `sync_run`. The JUDGE sheet (BENCHMARK_JUDGE_SHEET_ID, "Judge - BM") receives every other tab: scores, by-cell,
 judge-setup, references, judge-comparison and any kind added later. The RESULTS sheet (BENCHMARK_SCORES_SHEET_ID, "BM - Scores") receives ONLY `<run id>-parameters`,
-`<run id>-cells` and (D91) `<run id>-models`, the total averaged score per model (`RESULTS_TABS`). All three use the same key file, so each must be shared with the
+`<run id>-cells`, (D91) `<run id>-models` (the total averaged score per model) and (D105) `<run id>-test3` (the third test, benchmark/test3.py; it is NOT part of the models
+tab's total averaged score) (`RESULTS_TABS`). All three use the same key file, so each must be shared with the
 service account. The routing is in ONE place, `route()`: a tab goes to the results sheet only if its kind is named in RESULTS_TABS, to the answers sheet only if its
 kind is named in LIVE_TABS, and everything else goes to the judge sheet, so a tab kind added later can never slip into the answers or the results sheet.
 Settings left unset fall back, so nothing breaks: no BENCHMARK_JUDGE_SHEET_ID: the judge tabs go to the answers sheet (as before D103); no BENCHMARK_SCORES_SHEET_ID (or the
@@ -91,10 +92,15 @@ REQUEST_BYTES = 2_000_000
 STATE_FILE = "sheet_state.json"
 RESORT_WAIT_S = 240.0                                    # D62: how long close() waits for the sorted rewrite of the answers tab
 FATAL = {"config", "bad_key", "forbidden", "not_found"}          # retrying cannot help; stop pushing and say why
-RESULTS_TABS = ("parameters", "cells", "models")       # D86 (Lior, 21 Dec): the ONLY tab kinds the results sheet (BENCHMARK_SCORES_SHEET_ID) receives; every other tab goes to the Judge sheet. D91: + the models table (the total averaged score per model), a results view
+RESULTS_TABS = ("parameters", "cells", "models", "test3")       # D86 (Lior, 21 Dec): the ONLY tab kinds the results sheet (BENCHMARK_SCORES_SHEET_ID) receives; every other tab goes to the Judge sheet. D91: + the models table (the total averaged score per model), a results view. D105 (Lior, 22 Dec): + test3, the third test (benchmark/test3.py), its own tab; it is NOT part of the models tab's total averaged score
 
 
 LIVE_TABS = ("answers", "lanes")                       # D103 (Lior, 22 Dec): the ONLY tab kinds the answers sheet (BENCHMARK_SHEET_ID) receives once there is a judge sheet; written while the lanes answer
+
+
+def results_tabs_words() -> str:
+    """The results tab kinds in words for a plan or a message: 'parameters, cells, models and test3' (always read from RESULTS_TABS, never typed twice)."""
+    return ", ".join(RESULTS_TABS[:-1]) + (" and " if len(RESULTS_TABS) > 1 else "") + RESULTS_TABS[-1]
 
 
 def route(kind: str, live_client: Any, judge_client: Any = None, results_client: Any = None) -> Any:
@@ -1088,7 +1094,7 @@ def sync_run(client: SheetClient, run_dir: Path, questions: Optional[dict[str, s
 def sync_scores(client: SheetClient, run_dir: Path, scoring_dir: Optional[Path] = None, results_client: Optional[SheetClient] = None) -> dict[str, Any]:
     """D47b: (re)fill the `<run id>-scores` tab from the run's scoring/scores.jsonl and consistency.jsonl: the tab is created if needed, cleared below
     its header and refilled, so a second call never doubles a row. Nothing scored yet: no tab is created and `rows` is 0. Safe to run any time.
-    D86: `client` is the Judge sheet (the scores tab and every other tab but two); `results_client` (the results sheet, if there is a separate one) gets only RESULTS_TABS."""
+    D86: `client` is the Judge sheet (the scores tab and every other tab but the results ones); `results_client` (the results sheet, if there is a separate one) gets only RESULTS_TABS."""
     run_dir = Path(run_dir)
     src = Path(scoring_dir) if scoring_dir else run_dir / "scoring"
     items = score_rows(answer_store.read_jsonl(src / "scores.jsonl"), answer_store.read_jsonl(src / "consistency.jsonl"))
@@ -1780,6 +1786,10 @@ def sync_judge_tabs(client: SheetClient, run_dir: Path, src: Path, run_id: str, 
     models = model_rows(answers, score_lines, _read_json(src / "results.json"))                   # D91: the total averaged score per model, a separate table
     if models:
         jobs.append(("models", MODELS_HEADER, models))
+    from . import test3 as test3_mod
+    third = test3_mod.tab_rows(run_dir)                                                    # D105: the third test, when its file exists (computed offline from the same verdicts); numbers and ids only
+    if third is not None and third[1]:
+        jobs.append(("test3", third[0], third[1]))
     if any(r.get("trace_id") for r in score_lines):                                       # D74: every parameter score side by side, per answer and per cell
         consistency = answer_store.read_jsonl(src / "consistency.jsonl")
         for kind, (head, rows) in (("parameters", parameter_rows(score_lines, consistency)), ("by-cell", by_cell_rows(score_lines, consistency))):
@@ -1859,7 +1869,7 @@ def _env_from_keys_file(path: str) -> dict[str, str]:
 
 def use_scores_sheet(text: str, keys_file: Path, say: Callable[[str], None] = print, sleep: Callable[[float], None] = time.sleep) -> int:
     """D81: save the scores sheet in the keys file (that one line; the id is never printed) and run the free check on it. `same` empties the line, so the
-    score stage goes to the one sheet again. D86: that sheet is the RESULTS sheet: it receives only the parameters and cells tabs (RESULTS_TABS)."""
+    score stage goes to the one sheet again. D86: that sheet is the RESULTS sheet: it receives only the tabs named in RESULTS_TABS (parameters, cells, models, test3)."""
     try:
         if text.strip().lower() == "same":
             set_env_line(keys_file, ENV_SCORES_ID, "")
@@ -1870,7 +1880,7 @@ def use_scores_sheet(text: str, keys_file: Path, say: Callable[[str], None] = pr
         say("STOPPED: %s" % exc.message)
         return 1
     set_env_line(keys_file, ENV_SCORES_ID, sid)
-    say("Saved: that is now the results sheet; it receives only the %s tabs of a run (its id is in the keys file, not shown here); everything else goes to the main sheet." % " and ".join(RESULTS_TABS))
+    say("Saved: that is now the results sheet; it receives only the %s tabs of a run (its id is in the keys file, not shown here); everything else goes to the main sheet." % results_tabs_words())
     result = check_scores(_env_from_keys_file(str(keys_file)), sleep=sleep)
     if result is None:
         say("It is the same sheet as the answers, so everything stays in one sheet.")

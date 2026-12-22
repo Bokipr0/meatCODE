@@ -618,7 +618,7 @@ class ScoresSheetWiringTests(Case):
         mine = [l for l in lines if l.startswith("scores sheet")]
         self.assertEqual(len(mine), 1)
         self.assertIn("SEPARATE", mine[0])
-        self.assertIn("ONLY the parameters, cells and models tabs go there", mine[0])                                  # D86, D91 (was: six tab types)
+        self.assertIn("ONLY the parameters, cells, models and test3 tabs go there", mine[0])                                  # D86, D91 (was: six tab types)
         self.assertIn("answers tabs (and the lane tabs) stay in the main (judge) sheet", mine[0])
         self.assertNotIn(self.SCORES, out)
         self.assertNotIn(self.MAIN, out)
@@ -632,9 +632,9 @@ class ScoresSheetWiringTests(Case):
         self.assertIn("on: a row per answer while the lanes answer", [l for l in lines if l.startswith("live sheet")][0])
         self.assertEqual(len([l for l in lines if l.startswith("scores sheet: SEPARATE")]), 1)
         line = [l for l in lines if l.startswith("scores sheet: SEPARATE")][0]                                           # D86: only parameters and cells go to the results sheet
-        self.assertIn("ONLY the parameters, cells and models tabs go there", line)
-        goes, stays = line.split("go there (D86, D91); ")
-        self.assertIn("parameters, cells and models", goes)
+        self.assertIn("ONLY the parameters, cells, models and test3 tabs go there", line)
+        goes, stays = line.split("go there (D86, D91, D105); ")
+        self.assertIn("parameters, cells, models and test3", line)
         for tab in ("scores", "by-cell", "judge-setup", "references", "judge-comparison", "answers"):
             self.assertIn(tab, stays.split("stay in the main (judge) sheet")[0], tab)
         self.assertTrue(stays.endswith("stay in the main (judge) sheet"))

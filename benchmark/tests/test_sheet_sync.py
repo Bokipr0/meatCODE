@@ -1775,12 +1775,12 @@ class ScoresSheet(Base):
 
     def test_route_names_the_results_tabs_and_with_no_judge_sheet_sends_every_other_kind_to_the_one_sheet(self):      # D86, D103: the old two-sheet behaviour
         live, results = object(), object()
-        self.assertEqual(sheet_sync.RESULTS_TABS, ("parameters", "cells", "models"))
-        for kind in ("parameters", "cells", "models"):
+        self.assertEqual(sheet_sync.RESULTS_TABS, ("parameters", "cells", "models", "test3"))
+        for kind in ("parameters", "cells", "models", "test3"):
             self.assertIs(sheet_sync.route(kind, live, None, results), results, kind)
         for kind in ("answers", "lanes", "scores", "by-cell", "judge-setup", "references", "judge-comparison", "a-tab-kind-added-later", ""):
             self.assertIs(sheet_sync.route(kind, live, None, results), live, kind)
-        for kind in ("parameters", "cells", "models", "scores"):                              # no separate results sheet: everything stays in the one sheet
+        for kind in ("parameters", "cells", "models", "test3", "scores"):                              # no separate results sheet: everything stays in the one sheet
             self.assertIs(sheet_sync.route(kind, live, None, None), live, kind)
 
     def test_after_a_fatal_error_the_rest_of_that_sheets_tabs_are_not_tried_and_the_other_sheet_goes_on(self):      # D86
@@ -1860,7 +1860,7 @@ class ScoresSheet(Base):
 
 class ThreeSheets(Base):
     """D103 (Lior, 22 Dec 2026): the ANSWERS sheet (BENCHMARK_SHEET_ID) gets only the answers and lanes tabs, the JUDGE sheet (BENCHMARK_JUDGE_SHEET_ID) every other tab, the RESULTS
-    sheet (BENCHMARK_SCORES_SHEET_ID) only parameters, cells and models. The fake serves its own sheet as the answers sheet and two more sheets that cannot see each other's tabs."""
+    sheet (BENCHMARK_SCORES_SHEET_ID) only parameters, cells, models and (D105) test3. The fake serves its own sheet as the answers sheet and two more sheets that cannot see each other's tabs."""
     JUDGE = "judge-sheet-id-0123456789abcdefABCDEF"
     RESULTS = "results-sheet-id-0123456789abcdefABCDEF"
 
