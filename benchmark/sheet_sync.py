@@ -28,12 +28,16 @@ of the judge: model, effort, passes, token limits, recipes, weights version, pro
 entries; D64: with the full text, a note row says who may see the sheet; BENCHMARK_SHEET_REFERENCE_TEXT=0 leaves the text out).
 What is NOT sent: the shared prompt (persona), raw vendor JSON, keys, the Oracle's token or address.
 
-TWO SHEETS (D81, narrowed by D86, Lior 21 Dec). The JUDGE sheet (BENCHMARK_SHEET_ID) receives everything of a run except the results tabs: the answers, lanes, scores, by-cell,
-judge-setup, references and judge-comparison tabs. The RESULTS sheet (BENCHMARK_SCORES_SHEET_ID, the same key file, so it must be shared with the service account too)
-receives ONLY `<run id>-parameters`, `<run id>-cells` and (D91) `<run id>-models`, the total averaged score per model (`RESULTS_TABS`). The routing is in ONE place, `route()`: a tab goes to the results sheet only if its kind is
-named in RESULTS_TABS, so a tab added later goes to the Judge sheet by default and can never slip into the results sheet. The answers tab and the lanes tab are written by
-the live sheet and by `sync_run`, which never see the results client. BENCHMARK_SCORES_SHEET_ID unset (or the same sheet): everything goes to the one sheet, as before.
-`python3 -m benchmark.sheet_sync use-scores-sheet <address or id>` saves the results sheet in the keys file (the id is never printed).
+THREE SHEETS (D81, D86, D103; Lior 22 Dec 2026). The ANSWERS sheet (BENCHMARK_SHEET_ID, "BM") receives the LIVE tabs: `<run id>-answers` and `<run id>-lanes`
+(`LIVE_TABS`), written while the lanes answer and by `sync_run`. The JUDGE sheet (BENCHMARK_JUDGE_SHEET_ID, "Judge - BM") receives every other tab: scores, by-cell,
+judge-setup, references, judge-comparison and any kind added later. The RESULTS sheet (BENCHMARK_SCORES_SHEET_ID, "BM - Scores") receives ONLY `<run id>-parameters`,
+`<run id>-cells` and (D91) `<run id>-models`, the total averaged score per model (`RESULTS_TABS`). All three use the same key file, so each must be shared with the
+service account. The routing is in ONE place, `route()`: a tab goes to the results sheet only if its kind is named in RESULTS_TABS, to the answers sheet only if its
+kind is named in LIVE_TABS, and everything else goes to the judge sheet, so a tab kind added later can never slip into the answers or the results sheet.
+Settings left unset fall back, so nothing breaks: no BENCHMARK_JUDGE_SHEET_ID: the judge tabs go to the answers sheet (as before D103); no BENCHMARK_SCORES_SHEET_ID (or the
+same sheet as the judge tabs go to): the results tabs go with the judge tabs. `check`, the connect step and the preflight check every sheet that is set and name the
+failing one in words ("answers sheet", "judge sheet", "scores sheet"), never an id.
+`python3 -m benchmark.sheet_sync use-scores-sheet <address or id>` and `use-judge-sheet <address or id>` save the results and the judge sheet in the keys file (the id is never printed).
 
 Where the secrets are: the sheet id (BENCHMARK_SHEET_ID, a long id or the whole sheet address) and the path of the service-account key file
 (BENCHMARK_SHEET_KEY_FILE, default benchmark/private/google_sheets_key.json) are read from the environment; the key file lives under private/,
@@ -77,7 +81,8 @@ DEFAULT_API_BASE = "https://" + SHEETS_HOST
 DEFAULT_TOKEN_URL = "https://" + TOKEN_HOST + "/token"
 SCOPE = "https://www.googleapis.com/auth/spreadsheets"
 ENV_ID, ENV_KEY_FILE = "BENCHMARK_SHEET_ID", "BENCHMARK_SHEET_KEY_FILE"
-ENV_SCORES_ID = "BENCHMARK_SCORES_SHEET_ID"          # D81/D86: the RESULTS sheet: it receives only RESULTS_TABS (parameters, cells); unset: the one sheet gets everything
+ENV_SCORES_ID = "BENCHMARK_SCORES_SHEET_ID"          # D81/D86: the RESULTS sheet: it receives only RESULTS_TABS (parameters, cells, models); unset: those tabs go with the judge tabs
+ENV_JUDGE_ID = "BENCHMARK_JUDGE_SHEET_ID"            # D103: the JUDGE sheet: scores, by-cell, judge-setup, references, judge-comparison and any other non-live, non-results tab; unset: they go to the answers sheet
 ENV_API_BASE, ENV_TOKEN_URL = "BENCHMARK_SHEET_API_BASE", "BENCHMARK_SHEET_TOKEN_URL"      # tests only: both must be loopback or the real hosts
 DEFAULT_KEY_FILE = "benchmark/private/google_sheets_key.json"
 CELL_LIMIT = 49_000
@@ -89,10 +94,18 @@ FATAL = {"config", "bad_key", "forbidden", "not_found"}          # retrying cann
 RESULTS_TABS = ("parameters", "cells", "models")       # D86 (Lior, 21 Dec): the ONLY tab kinds the results sheet (BENCHMARK_SCORES_SHEET_ID) receives; every other tab goes to the Judge sheet. D91: + the models table (the total averaged score per model), a results view
 
 
-def route(kind: str, judge_client: Any, results_client: Any = None) -> Any:
-    """D86: THE place that decides which sheet a tab goes to: the results client for the kinds in RESULTS_TABS (when there is one), the Judge client for every other kind.
-    A tab kind that is not listed above can therefore never reach the results sheet."""
-    return results_client if (results_client is not None and kind in RESULTS_TABS) else judge_client
+LIVE_TABS = ("answers", "lanes")                       # D103 (Lior, 22 Dec): the ONLY tab kinds the answers sheet (BENCHMARK_SHEET_ID) receives once there is a judge sheet; written while the lanes answer
+
+
+def route(kind: str, live_client: Any, judge_client: Any = None, results_client: Any = None) -> Any:
+    """D103: THE place that decides which sheet a tab goes to. The kinds in RESULTS_TABS go to the results client (when there is one), the kinds in LIVE_TABS to the live
+    (answers) client, and EVERY OTHER kind to the judge client (when there is one). A missing judge client falls back to the live client (the setting is unset: as before D103) and a missing
+    results client to the judge destination. A tab kind that is not listed can therefore never reach the live or the results sheet while a judge sheet is set."""
+    if kind in RESULTS_TABS:
+        return results_client if results_client is not None else (judge_client if judge_client is not None else live_client)
+    if kind in LIVE_TABS:
+        return live_client
+    return judge_client if judge_client is not None else live_client
 
 ANSWER_HEADER = ["delivered (UTC)", "lane", "cell", "question id", "rep", "status", "question", "answer", "model's note", "sources",
                  "source list (* = cited)", "search queries", "searches logged / billed", "seconds", "cost USD", "tokens in", "tokens out",
@@ -185,21 +198,43 @@ def scores_config_from_env(env: Optional[dict[str, str]] = None, repo: Optional[
     env = os.environ if env is None else env
     if (env.get(ENV_SCORES_ID) or "").strip():
         return _config_for(env, repo or REPO, ENV_SCORES_ID)
+    return judge_config_from_env(env, repo)
+
+
+def judge_config_from_env(env: Optional[dict[str, str]] = None, repo: Optional[Path] = None) -> Optional[SheetConfig]:
+    """D103: the JUDGE sheet: BENCHMARK_JUDGE_SHEET_ID when it is set, else the answers sheet (`config_from_env`), so a keys file with no judge line behaves as before D103. It receives every
+    tab that is neither a live tab nor a results tab (see `route`). The key file and the API settings are the same for all three sheets."""
+    env = os.environ if env is None else env
+    if (env.get(ENV_JUDGE_ID) or "").strip():
+        return _config_for(env, repo or REPO, ENV_JUDGE_ID)
     return config_from_env(env, repo)
 
 
-def scores_sheet_state(env: Optional[dict[str, str]] = None) -> str:
-    """D81: `separate` (a scores sheet other than the answers sheet is set), `same` (one sheet for everything) or `none` (no sheet at all). Names no id."""
+def _same_sheet(a: str, b: str, name_a: str, name_b: str) -> bool:
+    try:
+        return bool(a) and bool(b) and parse_sheet_id(a, name_a) == parse_sheet_id(b, name_b)
+    except SheetError:
+        return False
+
+
+def judge_sheet_state(env: Optional[dict[str, str]] = None) -> str:
+    """D103: `separate` (a judge sheet other than the answers sheet is set), `same` (the judge tabs go to the answers sheet) or `none` (no sheet at all). Names no id."""
     env = os.environ if env is None else env
-    main, scores = (env.get(ENV_ID) or "").strip(), (env.get(ENV_SCORES_ID) or "").strip()
+    live, judge = (env.get(ENV_ID) or "").strip(), (env.get(ENV_JUDGE_ID) or "").strip()
+    if judge:
+        return "same" if _same_sheet(judge, live, ENV_JUDGE_ID, ENV_ID) else "separate"
+    return "same" if live else "none"
+
+
+def scores_sheet_state(env: Optional[dict[str, str]] = None) -> str:
+    """D81/D103: `separate` (a results sheet other than the one the judge tabs go to is set), `same` (the results tabs go with the judge tabs) or `none` (no sheet at all). The sheet the
+    judge tabs go to is the judge sheet when one is set, else the answers sheet. Names no id."""
+    env = os.environ if env is None else env
+    dest = (env.get(ENV_JUDGE_ID) or "").strip() or (env.get(ENV_ID) or "").strip()
+    scores = (env.get(ENV_SCORES_ID) or "").strip()
     if scores:
-        try:
-            if main and parse_sheet_id(scores, ENV_SCORES_ID) == parse_sheet_id(main):
-                return "same"
-        except SheetError:
-            pass
-        return "separate"
-    return "same" if main else "none"
+        return "same" if _same_sheet(scores, dest, ENV_SCORES_ID, ENV_JUDGE_ID) else "separate"
+    return "same" if dest else "none"
 
 
 def _check_url(url: str, host: str) -> tuple[str, str, int, str]:
