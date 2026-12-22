@@ -747,9 +747,8 @@ class StageTests(Case):
             self.assertEqual(chk.call_args[0][0][chk.call_args[0][0].index("--manifest") + 1], str(manifest))
 
     def test_the_score_stage_passes_the_rules_the_cap_the_workers_and_the_live_flags_only_when_live(self):
-        self.sys.write_text("Open with a line that starts \"We read this as:\".\nUse your own wording. Paraphrase.\n", encoding="utf-8")       # D101: the rules are the prompt's own
         with mock.patch.object(score_run, "main", return_value=0) as sc:
-            run(self.args("score", "--max-cost", "5.5", "--workers", "3"))
+            run(self.args("score", "--max-cost", "5.5", "--workers", "3", "--rules", "reading_line,paraphrase_only"))       # D101: handed on only when given
             argv = sc.call_args[0][0]
             self.assertEqual((argv[argv.index("--max-cost") + 1], argv[argv.index("--workers") + 1], argv[argv.index("--rules") + 1]), ("5.5", "3", "reading_line,paraphrase_only"))
             self.assertNotIn("--live", argv)
@@ -1116,32 +1115,37 @@ class PromptRulesTests(Case):
             run(self.args("score", *extra))
         sc.assert_called_once()
         argv = sc.call_args[0][0]
-        return argv[argv.index("--rules") + 1]
+        return argv[argv.index("--rules") + 1] if "--rules" in argv else None          # None: the scorer reads the prompt file itself (rules_source says so)
 
     def test_a_prompt_without_the_reading_line_leaves_st_b1_out_and_the_plan_says_so(self):
         self.prompt(self.OWN + self.NOTE)
         rc, out, err = run(self.args("plan"))
         self.assertEqual(rc, 0, out + err)
         self.assertIn("rules counted: paraphrase_only / not counted (the prompt does not state them): reading_line, word_cap -> out of the index: ST-B1 (from the text of the shared prompt)", out)      # the synthetic table has no word-cap parameter
-        self.assertEqual(self.score_argv(), "paraphrase_only")
+        self.assertIsNone(self.score_argv())
 
     def test_a_prompt_with_the_reading_line_keeps_it(self):
         self.prompt(self.LINE + self.OWN + self.NOTE)
         rc, out, err = run(self.args("plan"))
         self.assertIn("rules counted: paraphrase_only, reading_line / not counted (the prompt does not state them): word_cap (from the text of the shared prompt)", out)
-        self.assertEqual(self.score_argv(), "reading_line,paraphrase_only")
+        self.assertIsNone(self.score_argv())
 
-    def test_an_edit_of_the_prompt_between_two_stages_is_picked_up(self):
-        self.prompt(self.OWN)
-        self.assertEqual(self.score_argv(), "paraphrase_only")
-        self.prompt(self.LINE + self.OWN)
-        self.assertEqual(self.score_argv(), "reading_line,paraphrase_only")
+    def test_the_score_stage_leaves_the_rules_to_the_scorer_which_reads_the_same_prompt_file(self):
+        """No --rules is handed on unless the operator gave one, so results.json says where the rules came from (rules_source)."""
+        self.prompt(self.LINE + self.OWN + self.NOTE)
+        ns = full_run.Setup(full_run.build_parser().parse_args(self.args("score")))
+        self.assertEqual((ns.rules, ns.rules_source), (["reading_line", "paraphrase_only"], "the text of the shared prompt"))
+        self.assertIsNone(self.score_argv())
+        self.prompt(self.OWN)                                                          # an edit between two stages is picked up
+        ns = full_run.Setup(full_run.build_parser().parse_args(self.args("score")))
+        self.assertEqual(ns.rules, ["paraphrase_only"])
 
     def test_the_rules_option_wins_and_a_missing_prompt_file_falls_back_to_the_old_pair(self):
         self.prompt(self.OWN)
         self.assertEqual(self.score_argv("--rules", "word_cap"), "word_cap")
         self.sys.unlink()
-        self.assertEqual(self.score_argv(), ",".join(score_run.DEFAULT_RULES))
+        ns = full_run.Setup(full_run.build_parser().parse_args(self.args("score")))
+        self.assertEqual((ns.rules, "default" in ns.rules_source), (list(score_run.DEFAULT_RULES), True))
 
 
 class AllTests(Case):
