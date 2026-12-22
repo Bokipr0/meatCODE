@@ -445,7 +445,7 @@ class PoolPaceTests(Case):
         self.assertEqual(score_run.next_level([32, 24, 16], 32, math.inf, pulse), (24, "12 HTTP 429 in 300 requests in the last 10 minutes"))
         clock.t = 400.0
         pulse.note(100, 9)
-        self.assertEqual(score_run.next_level([32, 24, 16], 24, 330.0, pulse), (16, "9 HTTP 429 in 100 requests in the last 5 minutes"))      # only since the step (330 s: 5 minutes)
+        self.assertEqual(score_run.next_level([32, 24, 16], 24, 300.0, pulse), (16, "9 HTTP 429 in 100 requests in the last 5 minutes"))      # only since the step (300 s)
         clock.t = 5000.0
         pulse.note(150, 0)
         self.assertEqual(score_run.next_level([32, 24, 16], 16, 2000.0, pulse), (24, "no HTTP 429 in 150 requests in the last 15 minutes"))
