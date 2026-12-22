@@ -549,9 +549,9 @@ def stage_plan(s: Setup) -> int:
         lanes_mod.fmt_duration(judge_calls * judge_s / max(1, s.args.workers)), judge_s_from))
     one_by_one = judge_calls * judge_s / max(1, FALLBACK_WORKERS)
     if s.args.workers > FALLBACK_WORKERS:                                      # D57 (Lior): 32 answers at once; D107: the ladder 32 -> 24 -> 16 with a way back up
-        print("    %d workers step down %s on a burst of HTTP 429 from the judge host (%d or more in %d minutes and at least %.0f%% of the requests; one level at a time, never below %d) and climb back "
+        print("    %d workers step down to %s on a burst of HTTP 429 from the judge host (%d or more in %d minutes and at least %.0f%% of the requests; one level at a time, never below %d) and climb back "
               "one level after %d minutes without a 429 (D107; the stage resumes where it stopped: --workers %d forces a level): about %s if the host never pushes back, about %s if it stays at %d for the whole stage" % (
-                  s.args.workers, " -> ".join(str(lv) for lv in score_run.ladder(s.args.workers)[1:]), score_run.STEP_DOWN_MIN_429, round(score_run.WINDOW_S / 60), 100 * score_run.STEP_DOWN_SHARE,
+                  s.args.workers, ", then ".join(str(lv) for lv in score_run.ladder(s.args.workers)[1:]), score_run.STEP_DOWN_MIN_429, round(score_run.WINDOW_S / 60), 100 * score_run.STEP_DOWN_SHARE,
                   FALLBACK_WORKERS, round(score_run.QUIET_S / 60), FALLBACK_WORKERS, lanes_mod.fmt_duration(judge_calls * judge_s / max(1, s.args.workers)),
                   lanes_mod.fmt_duration(one_by_one), FALLBACK_WORKERS))
     par = s.measured.host_check.get("parallel")

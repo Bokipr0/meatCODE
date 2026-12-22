@@ -338,7 +338,7 @@ class ThreePassPlanTests(Case):
         self.assertIn("{:,} requests ({} answers x 45 calls)".format(calls, answers), out)
         self.assertIn("32 workers", out)
         self.assertIn(fmt(calls * 55.0 / 32), out)                                             # calls x 55 s / 32 workers (the mock's measured mean call; 43 s before 22 Dec)
-        self.assertIn("32 workers step down 24 -> 16 on a burst of HTTP 429", out)                # D107: the ladder, not a one-way drop
+        self.assertIn("32 workers step down to 24, then 16 on a burst of HTTP 429", out)                # D107: the ladder, not a one-way drop
         self.assertIn("3 or more in 10 minutes and at least 3% of the requests", out)
         self.assertIn("one level at a time, never below 16", out)
         self.assertIn("climb back one level after 15 minutes without a 429", out)
@@ -378,9 +378,11 @@ class ThreePassPlanTests(Case):
         self.assertNotIn("NOT clean", line)
         self.assertIn("32 workers", next(l for l in out.splitlines() if "judge stage: THREE passes" in l))
         self.assertEqual(full_run.build_parser().parse_args(self.args("plan")).workers, 32)
-        self.assertIn("drop to 16", out)
+        self.assertIn("step down to 24, then 16", out)
+        out20 = run(self.args("plan", "--latency-from", str(path), "--workers", "20"))[1]
+        self.assertIn("20 workers step down to 16 on a burst", out20)                           # a shorter ladder says its own levels
         out16 = run(self.args("plan", "--latency-from", str(path), "--workers", "16"))[1]
-        self.assertNotIn("drop to 16", out16)                                                  # at 16 there is no lower level, so the line is not printed
+        self.assertNotIn("step down", out16)                                                   # at 16 there is no lower level, so the line is not printed
         self.assertIn("16 workers", next(l for l in out16.splitlines() if "judge stage: THREE passes" in l))
 
     def test_the_plan_says_so_when_the_32_call_test_was_not_clean_or_not_run(self):
