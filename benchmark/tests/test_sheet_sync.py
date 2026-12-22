@@ -2025,6 +2025,20 @@ class ThreeSheets(Base):
         for bad in (srv.sheet_id, self.JUDGE, self.RESULTS):
             self.assertNotIn(bad, buf.getvalue())
 
+    def test_the_sync_command_sends_the_references_tab_to_the_judge_sheet_only(self):
+        srv, judge, results = self.sheets()
+        run = self.run_scored()
+        refs = self.d / "frozen-refs"
+        refs.mkdir()
+        keys = self.keys3(srv, self.JUDGE, self.RESULTS)
+        row = ["q1", "kind", "item1", "recipe", "(hidden)", 1, "", "", "", "abc123"]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), mock.patch.object(sheet_sync, "reference_rows", return_value=[row]):
+            rc = sheet_sync.main(["sync", str(run), "--only", "references", "--references-dir", str(refs), "--keys-file", str(keys)])
+        self.assertEqual(rc, 0)
+        self.assertEqual((srv.tabs, sorted(judge.tabs), results.tabs), ({}, ["r1-references"], {}))              # D103: references are a judge tab (neither live nor results)
+        self.assertIn("1 row(s) to the references tab", buf.getvalue())
+
     def test_a_live_tab_kind_can_never_be_filled_as_a_judge_tab(self):
         srv, judge, results = self.sheets()
         run = self.run_scored()
