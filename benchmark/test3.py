@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 17:05 UTC · Claude (Sonnet 5.5) for Lior · D104: Test 3, the evidence profile, a third weighting of the same verdicts, computed offline beside Test 1 and Test 2
+# Last updated: 2026-12-22 16:35 UTC · Claude (Sonnet 5.5) for Lior · D104: Test 3, the evidence profile, a third weighting of the same verdicts, computed offline beside Test 1 and Test 2
 """Test 3, the evidence profile (D104). Code only: no model, no network, no key, no cost.
 
 Lior, 22 Dec 2026, in the question dialog: "do a 3rd test and publish on google sheet according to rules". Test 1 weights every parameter equally, Test 2 uses the
