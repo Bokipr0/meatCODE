@@ -105,7 +105,7 @@ def route(kind: str, live_client: Any, judge_client: Any = None, results_client:
         return results_client if results_client is not None else (judge_client if judge_client is not None else live_client)
     if kind in LIVE_TABS:
         return live_client
-    return judge_client if judge_client is not None else live_client
+    return live_client
 
 ANSWER_HEADER = ["delivered (UTC)", "lane", "cell", "question id", "rep", "status", "question", "answer", "model's note", "sources",
                  "source list (* = cited)", "search queries", "searches logged / billed", "seconds", "cost USD", "tokens in", "tokens out",
