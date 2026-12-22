@@ -57,8 +57,8 @@ REFERENCES_ASSUMED_CALLS_PER_QUESTION = 22       # the references' own judge cal
 # What the judge costs per answer is only an assumption until `smoke --score` has run on a real answer (it prints the real projection).
 JUDGE_ASSUMED = {"calls": 34, "tokens_in": 4000, "tokens_out": 1500}      # per answer, the keyless core, THREE passes (D51); the dry run on the real files made 22.7 calls a answer with two, 34.05 with three
 JUDGE_ASSUMED_CALL_S = 55.0               # seconds one judge call takes (reasoning on): the MEAN of the 1,293 real calls of the mock rehearsal bm-mock1-20261222 (22 Dec: median 28 s, p90 120 s, p95 221 s, max 892 s; the smoke run's 22 calls had said 43 s); used for the plan's judge-time line only
-DEFAULT_JUDGE_WORKERS = 32                # D57 (Lior): 32 answers at once, dropping to 16 at the first HTTP 429 (score_run takes 1 to 32); a call takes about 39 s, so 4 would need hours
-FALLBACK_WORKERS = score_run.FALLBACK_WORKERS      # the level the pool drops to at the first HTTP 429 (score_run.pool_run)
+DEFAULT_JUDGE_WORKERS = 32                # D57 (Lior): 32 answers at once; D107: stepping down 32 -> 24 -> 16 on a burst of HTTP 429 and back up when quiet (score_run takes 1 to 32); a call takes about 55 s, so 4 would need days
+FALLBACK_WORKERS = score_run.FALLBACK_WORKERS      # the lowest level the pool steps down to on a burst of HTTP 429 (D107, score_run.pool_run)
 PROBE_MAX_WORKERS = 16                    # probes.py keeps its own maximum of 16: the planted-defect probes are small, and a 429 there is not worth a second pool
 JUDGE_REFERENCE_CALLS_EXTRA = 11          # per answer, when the reference recipes run too (QN-S1, QN-B5, QL-B5, ST-S5, QL-B1, QL-B4, QN-B3), three passes: 45 calls in total (D51: 195 x 45 = 8,775 for 13 cells; D60: 180 x 45 = 8,100 for run 1's 12 cells)
 CONDENSER_ASSUMED_USD_PER_QUESTION = 0.01   # D68: the keyword condenser is ONE cheap call per question (cached, shared by the repetitions and both classic cells); the real price is about 0.0001 USD a call, so this is a ceiling (BM: about 0.05 USD in all)
@@ -548,9 +548,12 @@ def stage_plan(s: Setup) -> int:
         format(judge_calls, ","), est["answers"], judge_calls_per_answer(s.use_references), est["judge_usd"], s.args.workers,
         lanes_mod.fmt_duration(judge_calls * judge_s / max(1, s.args.workers)), judge_s_from))
     one_by_one = judge_calls * judge_s / max(1, FALLBACK_WORKERS)
-    if s.args.workers > FALLBACK_WORKERS:                                      # D57 (Lior): 32 answers at once, 16 from the first HTTP 429 on
-        print("    %d workers drop to %d for the rest of the stage at the first HTTP 429 from the judge host (the stage resumes where it stopped: --workers %d forces the lower level); at %d the stage would take about %s" % (
-            s.args.workers, FALLBACK_WORKERS, FALLBACK_WORKERS, FALLBACK_WORKERS, lanes_mod.fmt_duration(one_by_one)))
+    if s.args.workers > FALLBACK_WORKERS:                                      # D57 (Lior): 32 answers at once; D107: the ladder 32 -> 24 -> 16 with a way back up
+        print("    %d workers step down %s on a burst of HTTP 429 from the judge host (%d or more in %d minutes and at least %.0f%% of the requests; one level at a time, never below %d) and climb back "
+              "one level after %d minutes without a 429 (D107; the stage resumes where it stopped: --workers %d forces a level): about %s if the host never pushes back, about %s if it stays at %d for the whole stage" % (
+                  s.args.workers, " -> ".join(str(lv) for lv in score_run.ladder(s.args.workers)[1:]), score_run.STEP_DOWN_MIN_429, round(score_run.WINDOW_S / 60), 100 * score_run.STEP_DOWN_SHARE,
+                  FALLBACK_WORKERS, round(score_run.QUIET_S / 60), FALLBACK_WORKERS, lanes_mod.fmt_duration(judge_calls * judge_s / max(1, s.args.workers)),
+                  lanes_mod.fmt_duration(one_by_one), FALLBACK_WORKERS))
     par = s.measured.host_check.get("parallel")
     if par:
         print("    %d judge calls at once in the latest live smoke test: %d of %d ok, %d HTTP 429, %s s a call%s; tiny prompts, so this shows no limit at %d, not how the host behaves under real %.0f s calls" % (
@@ -916,7 +919,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--test3-factors", default=str(DEFAULT_TEST3_FACTORS) if DEFAULT_TEST3_FACTORS.is_file() else "",
                     help="D105: the Test 3 factors file (default: the private v0.1 file when it exists); '' turns Test 3 off. Test 3 is offline and free: a third weighting of the same verdicts")
     ap.add_argument("--test3-expect-sha256", default=None, help="D105: the frozen sha256 of the factors file; a different file is refused (no default: the hash is frozen only after the mock rehearsal)")
-    ap.add_argument("--workers", type=int, default=DEFAULT_JUDGE_WORKERS, help="answers judged at once in the score stage (1 to 32; default 32, which drops to 16 at the first HTTP 429, D57) and the probes (at most 16)")
+    ap.add_argument("--workers", type=int, default=DEFAULT_JUDGE_WORKERS, help="answers judged at once in the score stage (1 to 32; default 32, which steps down to 24 and 16 on a burst of HTTP 429 and back up when quiet, D57, D107) and the probes (at most 16)")
     ap.add_argument("--lanes", default="auto", help="answers stage (D44): auto = one sequential lane per provider and model, all at the same time (default); "
                     "1 = one answer after another; N = the lanes, at most N at once")
     ap.add_argument("--sheet", choices=("auto", "on", "off"), default="auto", help="answers stage (D46) and the end of the score stage (D47b): the live Google Sheet; auto = on for a live run when "

@@ -338,8 +338,13 @@ class ThreePassPlanTests(Case):
         self.assertIn("{:,} requests ({} answers x 45 calls)".format(calls, answers), out)
         self.assertIn("32 workers", out)
         self.assertIn(fmt(calls * 55.0 / 32), out)                                             # calls x 55 s / 32 workers (the mock's measured mean call; 43 s before 22 Dec)
-        self.assertIn("32 workers drop to 16 for the rest of the stage at the first HTTP 429", out)
-        self.assertIn("at 16 the stage would take about %s" % fmt(calls * 55.0 / 16), out)       # calls x 55 s / 16 workers: the fall-back level
+        self.assertIn("32 workers step down 24 -> 16 on a burst of HTTP 429", out)                # D107: the ladder, not a one-way drop
+        self.assertIn("3 or more in 10 minutes and at least 3% of the requests", out)
+        self.assertIn("one level at a time, never below 16", out)
+        self.assertIn("climb back one level after 15 minutes without a 429", out)
+        self.assertIn("about %s if the host never pushes back" % fmt(calls * 55.0 / 32), out)    # the best case: 32 all the way
+        self.assertIn("about %s if it stays at 16 for the whole stage" % fmt(calls * 55.0 / 16), out)       # calls x 55 s / 16 workers: the worst case
+        self.assertNotIn("drop to 16 for the rest of the stage", out)
         self.assertIn("assumed 55 s a call", out)
         self.assertIn("the mock rehearsal", out)                                              # where the figure comes from, and that the rehearsal took 1.9 x the formula
         self.assertIn("1.9 times", out)
