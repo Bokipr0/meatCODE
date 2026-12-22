@@ -121,6 +121,20 @@ class SectionTests(unittest.TestCase):
         self.assertIn("planted › caught: 0.800", probes)
         self.assertIn("padding › delta: 1.500", probes)
 
+    def test_the_judge_section_says_what_the_stage_end_re_ask_did_and_reads_an_older_record(self):       # D107 follow-up (Lior, 22 Dec)
+        res = results()
+        old = report.judge_section(res, "some/Judge-1")
+        self.assertIn("| calls not ok | 2 |", old)
+        self.assertNotIn("asked once more", old)
+        res["stats"]["judge_calls_asked_again"] = {"asked": 4, "ok": 3, "still_failed": 1, "not_asked_yet": 0, "not_ok_now": 1}
+        new = report.judge_section(res, "some/Judge-1")
+        self.assertIn("| calls the host never answered, asked once more at the stage end | 4 asked: 3 came back ok, 1 failed again (their recipes keep the single_pass / two_pass mark) |", new)
+        self.assertIn("| calls not ok in the record that counts (after the re-ask) | 1 |", new)
+        self.assertIn("| calls not ok (every call made, a failed first call included) | 2 |", new)
+        self.assertNotIn("still waiting", new)
+        res["stats"]["judge_calls_asked_again"]["not_asked_yet"] = 2
+        self.assertIn("; 2 still waiting for their re-ask (the stage has not reached its end) |", report.judge_section(res, "some/Judge-1"))
+
     def test_the_judge_section_reports_the_429s_and_what_the_worker_pool_did(self):                  # D57 (Lior): the judge runs at 32; D107: it steps down on a burst of 429 and back up when quiet
         res = results()
         self.assertNotIn("HTTP 429", report.judge_section(res, "j"))                                  # a run scored before D57 has neither: nothing is made up

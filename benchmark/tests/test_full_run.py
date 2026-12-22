@@ -411,6 +411,7 @@ class ThreePassPlanTests(Case):
         out = self.plan(self.report([(self.SONNET, {"cost_usd": 0.5, "status": "ok"})]))[1]
         self.assertIn("fewer than three ok passes keeps the mean of the passes it has and is MARKED (single_pass / two_pass)", out)
         self.assertIn("asked once more with a larger budget", out)
+        self.assertIn("is asked ONCE more at the end of the stage", out)                 # D107 follow-up: the one re-ask of a call the host never answered
 
     def google_cells(self, searches):
         return [(c, {"cost_usd": 0.5, "status": "ok", "searches": n}) for c, n in zip((self.CARBON_L, self.CARBON_H, self.HYDRO_L, self.HYDRO_H), searches)]
