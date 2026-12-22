@@ -599,14 +599,23 @@ def print_cut_off(by_cell: dict[str, dict[str, int]]) -> None:
     print("  caveat: a cut-off answer is scored on the text it has, so that cell's scores may be lower than complete answers would earn.")
 
 
+def steps_words(steps: list[dict[str, Any]]) -> str:
+    """D107: the pool's steps in words: 'down to 24 after 12 answers, down to 16 after 20, back up to 24 after 31'."""
+    return ", ".join("%s %d after %d answers" % ("down to" if st["to"] < st["from"] else "back up to", st["to"], st["after_units"]) for st in steps)
+
+
 def workers_line(pace: dict[str, Any]) -> str:
-    """What the judge pool did in one scoring call, in words (D57)."""
-    if pace.get("fell_back_after_units") is not None:
+    """What the judge pool did in one scoring call, in words (D57, D107)."""
+    if pace.get("steps"):
+        return "asked %d, %s; %d at the end; %d HTTP 429 seen in all" % (pace["asked"], steps_words(pace["steps"]), pace["at_end"], pace["http_429"])
+    if pace.get("fell_back_after_units") is not None:                                        # a record from before D107: one drop to 16 at the first HTTP 429
         return "asked %d, dropped to %d after the first HTTP 429 (%d answers and groups done by then); %d HTTP 429 seen in all" % (
             pace["asked"], pace["at_end"], pace["fell_back_after_units"], pace["http_429"])
     if not pace.get("http_429"):
         return "%d, no HTTP 429 seen by the pool" % pace["asked"]
-    return "%d, %d HTTP 429 seen (no lower level to drop to)" % (pace["asked"], pace["http_429"])
+    if pace["asked"] <= FALLBACK_WORKERS:
+        return "%d, %d HTTP 429 seen (no lower level to drop to)" % (pace["asked"], pace["http_429"])
+    return "%d, %d HTTP 429 seen (not enough of them to step down)" % (pace["asked"], pace["http_429"])
 
 
 def print_summary(result: dict[str, Any], stats: dict[str, Any], skipped: dict[str, int], *, dry: bool) -> None:
@@ -659,8 +668,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--run-id", help="default: the run id found in the answers")
     ap.add_argument("--only-cells", help="comma list of cell ids to score")
     ap.add_argument("--limit", type=int, help="score at most this many answers (a trial)")
-    ap.add_argument("--workers", type=int, default=4, help="answers judged at once, 1 to %d (D57: %d is the run's setting; above %d the pool drops to %d at the first HTTP 429)" % (
-        MAX_WORKERS, MAX_WORKERS, FALLBACK_WORKERS, FALLBACK_WORKERS))
+    ap.add_argument("--workers", type=int, default=4, help="answers judged at once, 1 to %d (D57: %d is the run's setting; D107: above %d the pool steps down %s on a burst of HTTP 429 and back up after a quiet spell)" % (
+        MAX_WORKERS, MAX_WORKERS, FALLBACK_WORKERS, " / ".join(str(lv) for lv in STEP_LEVELS)))
     ap.add_argument("--judge-model", help="D86: score with another judge model (owner/Name, e.g. the Pro checkpoint) for a judge COMPARISON. Default: the pinned judge (D35). A live run with another "
                     "judge needs an explicit --max-cost; its output goes to <run>/scoring-<model> and its run id gets a -judge-<model> suffix, so it never mixes with the pinned judge's scores")
     ap.add_argument("--max-cost", type=float, default=None, help="USD; stop taking new answers when the judge spend reaches it (live default %s). The cap only stops NEW answers: answers already in flight (one per worker) still finish, so it bites only when --workers is smaller than the number of answers" % DEFAULT_MAX_COST)
@@ -799,7 +808,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         except judge_mod.JudgeError as exc:
             sys.stderr.write("STOPPED: %s\n" % exc)
             return 2
-        judge = judge_mod.Judge(client, cfg, out_dir / "raw", sleep=sleep)
+        pulse = HostPulse()                                                  # D107: the pool reads this live tally of the host's answers
+        judge = judge_mod.Judge(WatchedClient(client, pulse), cfg, out_dir / "raw", sleep=sleep)
 
         def writer(path: Path) -> Callable[[dict[str, Any], list[dict[str, Any]]], float]:
             def handle(row: dict[str, Any], judge_rows: list[dict[str, Any]]) -> float:
@@ -817,12 +827,12 @@ def main(argv: Optional[list[str]] = None) -> int:
                                                                    args.source_texts, kw_of(str(rec["question_id"]))),
                                             types[str(rec["question_id"])][0], run_id, with_refs, focus_params)) for rec in todo]
         pace: dict[str, Any] = {}
-        spent, stopped = pool_run(tasks, args.workers, max_cost, writer(scores_path), pace=pace)
+        spent, stopped = pool_run(tasks, args.workers, max_cost, writer(scores_path), pace=pace, pulse=pulse)
         if not stopped and group_todo:
             gtasks = [(lambda k=k, v=v: score_group(judge, k[1], k[0], str(questions[k[1]]["text"]),
                                                     [model_note.body(str(r["answer_text"])) for r in sorted(v, key=lambda r: int(r.get("repetition") or 1))], run_id))
                       for k, v in group_todo]
-            more, stopped = pool_run(gtasks, args.workers, None if max_cost is None else max(0.0, max_cost - spent), writer(cons_path), pace=pace)
+            more, stopped = pool_run(gtasks, args.workers, None if max_cost is None else max(0.0, max_cost - spent), writer(cons_path), pace=pace, pulse=pulse)
             spent += more
     if stopped:
         print("STOPPED at the spend cap ($%.2f): run the same command again to continue with what is left." % spent)
@@ -831,7 +841,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     stats = run_stats(score_rows, cons_rows, judge_rows)
     if pace.get("units") or pace.get("http_429"):                      # D57: what the pool did in THIS call (the host figures above cover every call of the run)
         stats["workers_this_call"] = {"asked": pace["workers_asked"], "at_end": pace["workers_now"], "answers_judged_this_call": pace["units"],
-                                      "http_429": pace["http_429"], "fell_back_after_units": pace.get("fell_back_after_units")}
+                                      "http_429": pace["http_429"], "fell_back_after_units": pace.get("fell_back_after_units"), "steps": pace.get("steps") or []}
     result: dict[str, Any] = {}
     rows = build_rows(score_rows, cons_rows, [p for p in value_index.PARAMS if table is not None and p in table.params])
     if table is not None and rows:
