@@ -196,7 +196,7 @@ def caveats(results: dict[str, Any], check: Optional[dict[str, Any]], judge_mode
     if shaky:                                                                  # 22 Dec (mock rehearsal): Gemini 51% of the quotes in its marked scores were not found in its answer
         out.append("Quote check: in %s the judge's quotes were often NOT found in the answer (the mean share of missing quotes in the scores marked `quote not found`: %s). "
                    "Those scores rest on verdicts whose quoted sentence the answer does not contain (the judge may have paraphrased, or the answer is long with many items). "
-                   "A mark only: no score was changed or dropped (D35). The count of marked scores per cell is in the judge table of the integrity section." % (
+                   "A mark only: no score was changed or dropped (D35)." % (
                        "; ".join("%s (%d%%, %d score%s)" % (cell_label(c), round(100 * share), n, "" if n == 1 else "s") for share, c, n in shaky),
                        "at least %d%%" % round(100 * QUOTE_NOT_FOUND_NOTE_SHARE)))
     uns = stats.get("unscorable_by_parameter") or {}
