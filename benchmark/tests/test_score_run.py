@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:26 UTC · Claude (Sonnet 5.5, A/B-feedback session) for Lior · scoring-code audit: type, source-id and warning tests (6) · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 JudgeModelOptionTests (58 tests) · earlier 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 shared_quote per cell, version in the stats (53 tests) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 a calibration-only run (4 tests in CalibrationCellTests; 51 in the file) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationCellTests (3 tests) · earlier 2026-12-21 18:16 UTC · Claude (Sonnet 5.5, advisory) · D80: inputs_for marks the vendor that lists only cited pages · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: PoolPaceTests, 32 maximum, shared pace (46 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: 2 tests of scoring cut-off answers (36 tests) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: flags, views, host stats, cap (34 tests) · earlier 2026-12-20 16:38 UTC · Claude (Sonnet 5.5, advisory 2) · test: inputs_for reads the answer through the citation view (D50) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 6 tests of the references wiring (load, hashes, no dir, wrong question or persona, tampered file, missing kind) · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40 tests: source text only with --source-texts · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · test: stored passages become source text · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/score_run.py (the whole-run scorer: worker pool, resume, spend cap, ST-S6 groups, the summary)
+# Last updated: 2026-12-22 16:11 UTC · Claude (Sonnet 5.5, advisory) · D101: RulesFromPromptTests (8 tests: rules read from the prompt text, the note limit is not a cap, order of sources, the plan line, ST-B1 weight with and without the line) · earlier 2026-12-21 23:26 UTC · Claude (Sonnet 5.5, A/B-feedback session) for Lior · scoring-code audit: type, source-id and warning tests (6) · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 JudgeModelOptionTests (58 tests) · earlier 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 shared_quote per cell, version in the stats (53 tests) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 a calibration-only run (4 tests in CalibrationCellTests; 51 in the file) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationCellTests (3 tests) · earlier 2026-12-21 18:16 UTC · Claude (Sonnet 5.5, advisory) · D80: inputs_for marks the vendor that lists only cited pages · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: PoolPaceTests, 32 maximum, shared pace (46 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: 2 tests of scoring cut-off answers (36 tests) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: flags, views, host stats, cap (34 tests) · earlier 2026-12-20 16:38 UTC · Claude (Sonnet 5.5, advisory 2) · test: inputs_for reads the answer through the citation view (D50) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 6 tests of the references wiring (load, hashes, no dir, wrong question or persona, tampered file, missing kind) · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40 tests: source text only with --source-texts · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · test: stored passages become source text · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/score_run.py (the whole-run scorer: worker pool, resume, spend cap, ST-S6 groups, the summary)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_score_run.py   (from anywhere)"""
 import contextlib
 import io
@@ -688,6 +688,83 @@ class MainTests(Case):
         res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))
         self.assertEqual((res["rules"], res["references"]), (["reading_line"], ["type_tag", "persona_flags"]))
         self.assertEqual(res["summary"]["rules_in_prompt"], ["reading_line"])
+
+
+class RulesFromPromptTests(Case):
+    """D101 (Lior, 22 Dec 2026): the prompt rules that count are read from the text of the shared prompt, so a prompt edit changes what is scored without a code change."""
+
+    WITH_LINE = "Open with one line that starts \"We read this as:\".\nUse your own wording. Paraphrase; no quotation marks.\n"
+    NOTE = "END WITH YOUR OWN NOTE\n- Write at most 80 words under it.\n"
+
+    def test_the_rules_are_the_ones_the_prompt_states(self):
+        both = score_run.rules_in_prompt(self.WITH_LINE + self.NOTE)
+        self.assertEqual(both, ("reading_line", "paraphrase_only"))
+        self.assertEqual(score_run.rules_in_prompt("Use your own wording. Paraphrase.\n" + self.NOTE), ("paraphrase_only",))
+        self.assertEqual(score_run.rules_in_prompt("Plain English.\n" + self.NOTE), ())
+        self.assertEqual(score_run.rules_in_prompt(""), ())
+        self.assertEqual(score_run.rules_in_prompt("OPEN WITH WE READ THIS AS: x"), ("reading_line",))       # case does not matter
+
+    def test_the_word_limit_of_the_models_own_note_is_not_an_answer_cap(self):
+        self.assertNotIn("word_cap", score_run.rules_in_prompt("Plain.\n" + self.NOTE))
+        self.assertIn("word_cap", score_run.rules_in_prompt("Keep the answer to at most 300 words.\n" + self.NOTE))
+        self.assertIn("word_cap", score_run.rules_in_prompt("No more than 1,200 words.\n"))                  # no note section: the whole text counts
+
+    def test_a_prompt_that_allows_quotes_does_not_state_the_paraphrase_rule(self):
+        self.assertEqual(score_run.rules_in_prompt("Use quotation marks for exact wording."), ())
+
+    def test_the_rules_come_from_the_command_line_then_the_prompt_then_the_old_pair(self):
+        self.assertEqual(score_run.resolve_rules("reading_line, word_cap", self.WITH_LINE), (["reading_line", "word_cap"], "--rules"))
+        self.assertEqual(score_run.resolve_rules("", self.WITH_LINE), ([], "--rules"))                      # an empty list is a choice: no rule counts
+        rules, source = score_run.resolve_rules(None, "Paraphrase.")
+        self.assertEqual((rules, source), (["paraphrase_only"], "the text of the shared prompt"))
+        for nothing in (None, "", "   \n"):
+            rules, source = score_run.resolve_rules(None, nothing)
+            self.assertEqual(rules, list(score_run.DEFAULT_RULES))
+            self.assertIn("default", source)
+
+    def test_the_line_names_the_rules_and_the_parameters_that_leave_the_index(self):
+        table = score_run.scoring.table_from_dict({"version": "t", "types": ["AP"], "params": [
+            {"id": "ST-B1", "tab": "x", "weights": {"AP": 1}, "requires": ["reading_line"]}, {"id": "ST-B3", "tab": "x", "weights": {"AP": 1}, "requires": ["paraphrase_only"]},
+            {"id": "ST-B6", "tab": "x", "weights": {"AP": 1}, "requires": ["word_cap"]}, {"id": "ST-B2", "tab": "x", "weights": {"AP": 1}}]}, "h")
+        line = score_run.describe_rules(["paraphrase_only"], table)
+        self.assertEqual(line, "rules counted: paraphrase_only / not counted (the prompt does not state them): reading_line, word_cap -> out of the index: ST-B1, ST-B6")
+        self.assertEqual(score_run.describe_rules(["reading_line", "paraphrase_only", "word_cap"], table), "rules counted: paraphrase_only, reading_line, word_cap")
+        self.assertIn("not counted", score_run.describe_rules([], None))                                     # no table: the three known rules, no parameter names
+
+    def test_a_prompt_without_the_reading_line_takes_st_b1_out_of_the_weights_and_with_it_puts_it_back(self):
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        table_dict = json.loads(w.read_text(encoding="utf-8"))
+        for p in table_dict["params"]:
+            p["requires"] = {"ST-B1": ["reading_line"], "ST-B3": ["paraphrase_only"], "ST-B6": ["word_cap"]}.get(p["id"], [])
+        w.write_text(json.dumps(table_dict), encoding="utf-8")
+        table = score_run.scoring.load_weights(w)
+        for text, expected_b1 in ((self.WITH_LINE + self.NOTE, 2.0), ("Use your own wording. Paraphrase.\n" + self.NOTE, 0.0)):
+            persona = self.d / "persona.txt"
+            persona.write_text(text, encoding="utf-8")
+            out_dir = self.d / ("scored-b1-weight-%s" % expected_b1)
+            rc, out, err = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--system-file", str(persona), "--out", str(out_dir)])
+            self.assertEqual(rc, 0, out + err)
+            res = json.loads((out_dir / "results.json").read_text(encoding="utf-8"))
+            self.assertEqual(res["rules_source"], "the text of the shared prompt")
+            self.assertEqual(res["summary"]["rules_in_prompt"], res["rules"])
+            self.assertIn("rules counted", out)
+            self.assertEqual(score_run.scoring.question_weights(table, "AP", rules=res["rules"], test=2)["ST-B1"], expected_b1)
+            self.assertEqual(score_run.scoring.question_weights(table, "AP", rules=res["rules"], test=2)["ST-B3"], 2.0)      # the paraphrase rule stays in both
+
+    def test_the_rules_option_still_wins_over_the_prompt(self):
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        persona = self.d / "persona.txt"
+        persona.write_text("Paraphrase.\n", encoding="utf-8")
+        quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--system-file", str(persona), "--rules", "reading_line"])
+        res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual((res["rules"], res["rules_source"]), (["reading_line"], "--rules"))
+
+    def test_without_a_prompt_file_the_old_pair_is_the_fallback_and_the_results_say_so(self):
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w)])
+        res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual(res["rules"], list(score_run.DEFAULT_RULES))
+        self.assertIn("default", res["rules_source"])
 
 
 class ReferenceWiringTests(Case):

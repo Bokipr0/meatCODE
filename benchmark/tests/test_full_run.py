@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:40 UTC · Claude (Sonnet 5.5, advisory 2) · D94: default plan is 13 cells (39 x questions answers) · earlier 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · default-plan tests follow the question file (7 since 21 Dec); references per question · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 plan line wording (105 tests) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 the real calibration cell spec plans as one calibration cell (105 tests) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationGridTests (3 tests) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 ScoresSheetWiringTests (3 tests; 101 in the file) · earlier 2026-12-21 18:17 UTC · Claude (Sonnet 5.5, advisory 2) · D73 FrozenTermsTests (4 tests; 98 in the file) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condenser cost in the plan tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance wiring tests; per-cell merge of smoke runs (7 tests) · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32-worker plan, per-question worst case, auto-report tests, probes clamp (78 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: worst case and 32-worker plan tests (75 tests) · earlier 2026-12-20 21:03 UTC · Claude (Sonnet 5.5, advisory 2) · D55: 3 tests (cut-off cell counted and labelled, failed cell not counted, folder accepted); 71 tests · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: ThreePassPlanTests, JudgeCompareStageTests (68 tests) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: tests of the score hand-over to the sheet (the 4 mutations that survived advisory's harness), the plan's real costs, 16 workers / 43 s · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · tests for --sheet, the plan line, Langfuse on by default (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · live preflight tests patch the connect step (D44) · earlier 2026-12-20 13:45 UTC · Claude (Sonnet 5.5, advisory) · tests for the probes keys-file guard, the no-references plan totals and both reference calls failing · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 11 tests for the references, pool and probes stages, the preflight must-not check and the estimate with references · earlier 2026-12-20 11:35 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/full_run.py (live guard, keys file, plan, preflight, each stage, all, resume, no question text)
+# Last updated: 2026-12-22 16:11 UTC · Claude (Sonnet 5.5, advisory) · D101: PromptRulesTests (4 tests: the plan line, the rules passed to the scorer, an edited prompt is picked up, --rules and a missing file) · earlier 2026-12-21 23:40 UTC · Claude (Sonnet 5.5, advisory 2) · D94: default plan is 13 cells (39 x questions answers) · earlier 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · default-plan tests follow the question file (7 since 21 Dec); references per question · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 plan line wording (105 tests) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 the real calibration cell spec plans as one calibration cell (105 tests) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationGridTests (3 tests) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 ScoresSheetWiringTests (3 tests; 101 in the file) · earlier 2026-12-21 18:17 UTC · Claude (Sonnet 5.5, advisory 2) · D73 FrozenTermsTests (4 tests; 98 in the file) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condenser cost in the plan tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance wiring tests; per-cell merge of smoke runs (7 tests) · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32-worker plan, per-question worst case, auto-report tests, probes clamp (78 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: worst case and 32-worker plan tests (75 tests) · earlier 2026-12-20 21:03 UTC · Claude (Sonnet 5.5, advisory 2) · D55: 3 tests (cut-off cell counted and labelled, failed cell not counted, folder accepted); 71 tests · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: ThreePassPlanTests, JudgeCompareStageTests (68 tests) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: tests of the score hand-over to the sheet (the 4 mutations that survived advisory's harness), the plan's real costs, 16 workers / 43 s · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · tests for --sheet, the plan line, Langfuse on by default (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · live preflight tests patch the connect step (D44) · earlier 2026-12-20 13:45 UTC · Claude (Sonnet 5.5, advisory) · tests for the probes keys-file guard, the no-references plan totals and both reference calls failing · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 11 tests for the references, pool and probes stages, the preflight must-not check and the estimate with references · earlier 2026-12-20 11:35 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/full_run.py (live guard, keys file, plan, preflight, each stage, all, resume, no question text)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_full_run.py   (from anywhere)"""
 import contextlib
 import io
@@ -1094,6 +1094,53 @@ class MeasuredCostTests(Case):
         self.assertLessEqual(full_run.DEFAULT_JUDGE_WORKERS, score_run.MAX_WORKERS)
         self.assertEqual(full_run.JUDGE_ASSUMED_CALL_S, 43.0)
         self.assertEqual(full_run.build_parser().parse_args(["score"]).workers, 32)
+
+
+class PromptRulesTests(Case):
+    """D101 (Lior, 22 Dec 2026): the shared prompt's own text decides which prompt rules count; the plan says it and the score stage passes it on."""
+
+    LINE = "Open with one line that starts \"We read this as:\".\n"
+    OWN = "Use your own wording. Paraphrase; no quotation marks.\n"
+    NOTE = "END WITH YOUR OWN NOTE\n- At most 80 words.\n"
+
+    def prompt(self, text):
+        self.sys.write_text(text, encoding="utf-8")
+        table = json.loads(self.w.read_text(encoding="utf-8"))
+        for p in table["params"]:
+            p["requires"] = {"ST-B1": ["reading_line"], "ST-B3": ["paraphrase_only"], "ST-B6": ["word_cap"]}.get(p["id"], [])
+        self.w.write_text(json.dumps(table), encoding="utf-8")
+
+    def score_argv(self, *extra):
+        with mock.patch.object(score_run, "main", return_value=0) as sc:
+            run(self.args("score", *extra))
+        sc.assert_called_once()
+        argv = sc.call_args[0][0]
+        return argv[argv.index("--rules") + 1]
+
+    def test_a_prompt_without_the_reading_line_leaves_st_b1_out_and_the_plan_says_so(self):
+        self.prompt(self.OWN + self.NOTE)
+        rc, out, err = run(self.args("plan"))
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("rules counted: paraphrase_only / not counted (the prompt does not state them): reading_line, word_cap -> out of the index: ST-B1, ST-B6 (from the text of the shared prompt)", out)
+        self.assertEqual(self.score_argv(), "paraphrase_only")
+
+    def test_a_prompt_with_the_reading_line_keeps_it(self):
+        self.prompt(self.LINE + self.OWN + self.NOTE)
+        rc, out, err = run(self.args("plan"))
+        self.assertIn("rules counted: paraphrase_only, reading_line / not counted (the prompt does not state them): word_cap -> out of the index: ST-B6", out)
+        self.assertEqual(self.score_argv(), "reading_line,paraphrase_only")
+
+    def test_an_edit_of_the_prompt_between_two_stages_is_picked_up(self):
+        self.prompt(self.OWN)
+        self.assertEqual(self.score_argv(), "paraphrase_only")
+        self.prompt(self.LINE + self.OWN)
+        self.assertEqual(self.score_argv(), "reading_line,paraphrase_only")
+
+    def test_the_rules_option_wins_and_a_missing_prompt_file_falls_back_to_the_old_pair(self):
+        self.prompt(self.OWN)
+        self.assertEqual(self.score_argv("--rules", "word_cap"), "word_cap")
+        self.sys.unlink()
+        self.assertEqual(self.score_argv(), ",".join(score_run.DEFAULT_RULES))
 
 
 class AllTests(Case):
