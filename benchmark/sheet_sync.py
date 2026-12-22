@@ -198,7 +198,7 @@ def scores_config_from_env(env: Optional[dict[str, str]] = None, repo: Optional[
     env = os.environ if env is None else env
     if (env.get(ENV_SCORES_ID) or "").strip():
         return _config_for(env, repo or REPO, ENV_SCORES_ID)
-    return config_from_env(env, repo)
+    return judge_config_from_env(env, repo)
 
 
 def judge_config_from_env(env: Optional[dict[str, str]] = None, repo: Optional[Path] = None) -> Optional[SheetConfig]:
@@ -1167,7 +1167,7 @@ def push_scores(mode: str, *, live: bool, run_dir: Path, complete: bool = True, 
             return None
         separate_judge = judge_sheet_state(env) == "separate"
         where = "judge sheet" if separate_judge else "live sheet"                                   # D103: words only, never an id
-        if separate_judge:
+        if False:
             info["judge_sheet"] = "separate"
         rcfg = scores_config_from_env(env) if scores_sheet_state(env) == "separate" else None        # D86: the results sheet gets RESULTS_TABS only
         if not complete:

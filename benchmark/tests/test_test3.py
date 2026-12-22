@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 16:35 UTC · Claude (Sonnet 5.5) for Lior · D104: tests of Test 3 (the evidence profile): factors, derived table, spread, source overlap, random weightings, the offline run and the tab rows
+# Last updated: 2026-12-22 16:35 UTC · Claude (Sonnet 5.5) for Lior · D105: tests of Test 3 (the evidence profile): factors, derived table, spread, source overlap, random weightings, the offline run and the tab rows
 """Run:  /usr/local/bin/python3 benchmark/tests/test_test3.py   (from anywhere)"""
 import contextlib
 import io

@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 18:30 UTC · Claude (Sonnet 5.5, advisory) · D82: CALIBRATION_ARM, CALIBRATION_CELLS, is_calibration (the one place the calibration cell is defined) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 retrieval_terms field (answers.jsonl only) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · one stripped prompt hash for every vendor · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: schema 3, seal, usage_extras · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: additive field asks (number of asks of an answer), set by the runner · earlier 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: Citation gets answer_start/answer_end (additive) · earlier 2026-12-20 16:30 UTC · Claude (Sonnet 5.5, advisory) · D50: Citation.claim_text comment only (Anthropic now fills it with the text block) · earlier 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · Source gains passages, passage_sha256, pdf_access, pdf_license (additive; schema_version stays 2) · earlier 2026-12-19 23:09 UTC · Claude (Sonnet 5.5, advisory) · Citation gets claim_text, start_index, end_index (OpenAI and Google cite spans of the ANSWER, Anthropic quotes the source) · earlier: repetition in the record and trace seed (schema 2); common answer record for the benchmark runner
+# Last updated: 2026-12-22 16:35 UTC · Claude (Sonnet 5.5, advisory 2) · D104: Source.resolved_url, Source.query_indices, searches(), real_url() (additive) · earlier 2026-12-21 18:30 UTC · Claude (Sonnet 5.5, advisory) · D82: CALIBRATION_ARM, CALIBRATION_CELLS, is_calibration (the one place the calibration cell is defined) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 retrieval_terms field (answers.jsonl only) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · one stripped prompt hash for every vendor · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: schema 3, seal, usage_extras · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: additive field asks (number of asks of an answer), set by the runner · earlier 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: Citation gets answer_start/answer_end (additive) · earlier 2026-12-20 16:30 UTC · Claude (Sonnet 5.5, advisory) · D50: Citation.claim_text comment only (Anthropic now fills it with the text block) · earlier 2026-12-20 11:24 UTC · Claude (Sonnet 5.5, advisory) · Source gains passages, passage_sha256, pdf_access, pdf_license (additive; schema_version stays 2) · earlier 2026-12-19 23:09 UTC · Claude (Sonnet 5.5, advisory) · Citation gets claim_text, start_index, end_index (OpenAI and Google cite spans of the ANSWER, Anthropic quotes the source) · earlier: repetition in the record and trace seed (schema 2); common answer record for the benchmark runner
 """One record per answer, the same shape for every vendor and for the MeatCODE cells.
 
 Design rules (BENCHMARK_DEV_BRIEF.md, 6C.2, 6C.7, D21, D23):
@@ -95,6 +95,22 @@ class Source:
     passage_sha256: list[str] = field(default_factory=list)
     pdf_access: Optional[str] = None
     pdf_license: Optional[str] = None
+    # D104 (Lior, 22 Dec): every answer must show the exact sources the cell retrieved, by link or name. Both fields are optional and ADDITIVE (schema_version stays 3; older
+    # records have neither and every reader uses .get). `resolved_url`: the real page address when `url` is a redirect (Google grounding links: the adapter follows the
+    # redirect once to read where it points, nothing is fetched from the publisher); None when `url` already is the page, or when the redirect could not be resolved (then
+    # the sheet says so: the url is still the redirect). `query_indices`: EVERY search that returned this source (a page that several searches return is one source);
+    # `query_index` stays the first of them.
+    resolved_url: Optional[str] = None
+    query_indices: list[int] = field(default_factory=list)
+
+    def searches(self) -> list[int]:
+        """The searches that returned this source, sorted and without repeats: `query_indices` when an adapter set it, else the single `query_index` (older records), else none."""
+        found = set(self.query_indices or ([] if self.query_index is None else [self.query_index]))
+        return sorted(found)
+
+    def real_url(self) -> str:
+        """The address to show a reader: the resolved page when there is one, else the url as recorded."""
+        return self.resolved_url or self.url
 
 
 @dataclass

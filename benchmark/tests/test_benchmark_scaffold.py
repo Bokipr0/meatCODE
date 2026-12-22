@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:38 UTC · Claude (Sonnet 5.5, advisory 2) · D94: run 1 is 13 cells · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 retrieval_terms field test · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · one stripped hash for all vendors; whitespace-only prompt; RunOneCellsTests (D60) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: the citations column is found by name · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: seal, trace payload and warning filter tests (42 tests) · earlier 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool pinned · earlier 2026-12-19 22:53 UTC · Claude (Sonnet 5.5, advisory) · plan and record tests for repetitions (D33) · earlier 2026-12-19: tests for the benchmark runner scaffold (no network, no cost)
+# Last updated: 2026-12-22 16:35 UTC · Claude (Sonnet 5.5, advisory 2) · D104: SourceFieldsTests (2 tests) · earlier 2026-12-21 23:38 UTC · Claude (Sonnet 5.5, advisory 2) · D94: run 1 is 13 cells · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 retrieval_terms field test · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · one stripped hash for all vendors; whitespace-only prompt; RunOneCellsTests (D60) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: the citations column is found by name · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: seal, trace payload and warning filter tests (42 tests) · earlier 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool pinned · earlier 2026-12-19 22:53 UTC · Claude (Sonnet 5.5, advisory) · plan and record tests for repetitions (D33) · earlier 2026-12-19: tests for the benchmark runner scaffold (no network, no cost)
 """Run:  python3 tests/test_benchmark_scaffold.py   (from the repo root or anywhere)"""
 import contextlib
 import hashlib
@@ -563,6 +563,26 @@ class DryRunTests(unittest.TestCase):
             # a second run with the same id finds nothing left to do
             self.assertEqual(pilot_main(["--out", d, "--run-id", "t1", "--cells", "sonnet-5-5:low"]), 0)
             self.assertEqual(len((Path(d) / "answers.jsonl").read_text().splitlines()), 2)
+
+
+class SourceFieldsTests(unittest.TestCase):                                                  # D104
+    def test_the_new_fields_are_optional_and_an_old_record_shape_still_works(self):
+        src = answer_record.Source(url="https://example.org/a", query_index=2)
+        self.assertEqual((src.resolved_url, src.query_indices), (None, []))
+        self.assertEqual(src.searches(), [2])                                     # an older record: the one query_index
+        self.assertEqual(src.real_url(), "https://example.org/a")
+        self.assertEqual(answer_record.Source(url="u").searches(), [])
+        self.assertEqual(answer_record.SCHEMA_VERSION, 3)                         # additive: the schema number does not move
+
+    def test_a_resolved_link_is_the_one_to_show_and_the_searches_are_all_of_them(self):
+        src = answer_record.Source(url="https://redirect.example/x", resolved_url="https://journal.example/paper", query_index=3, query_indices=[3, 1, 3, 5])
+        self.assertEqual(src.real_url(), "https://journal.example/paper")
+        self.assertEqual(src.searches(), [1, 3, 5])
+        rec = answer_record.AnswerRecord(run_id="r", cell_id="c", arm="models", vendor="google", model_requested="m", level="high", question_id="q",
+                                         trace_id="t", started_at="2026-12-22T00:00:00+00:00")
+        rec.sources = [src]
+        d = json.loads(json.dumps(rec.to_json()))
+        self.assertEqual((d["sources"][0]["resolved_url"], d["sources"][0]["query_indices"]), ("https://journal.example/paper", [3, 1, 3, 5]))
 
 
 if __name__ == "__main__":
