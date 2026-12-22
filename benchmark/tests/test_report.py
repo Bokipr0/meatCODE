@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 QuoteCheckReportTests (54 tests) · earlier 2026-12-21 21:43 UTC · Claude (Sonnet 5.5, advisory 2) · assertions for the no-sources note added to an existing test (still 53 tests) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationReportTests (6 tests) and one end-to-end test with --compare-to · earlier 2026-12-21 18:19 UTC · Claude (Sonnet 5.5, advisory 2) · D73 two tests of the frozen-terms wording (45 tests) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 label, finding, per-question warning tests · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 corpus-evidence caveat tests (40 tests) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 cells-cut wording · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: judge section 429 rows (34 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: cut-off column test (33 tests) · earlier 2026-12-20 20:21 UTC · Claude (Sonnet 5.5, advisory 2) · D51: label 'between the passes' · earlier 2026-12-20 14:41 UTC · Claude (Sonnet 5.5, advisory) · 8 tests of the lane layout section and the speed caption · earlier 2026-12-20 13:45 UTC · Claude (Sonnet 5.5, advisory) · dry banner by either signal, n_done · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · tests of the structured probes section and the automatic probes file · earlier 2026-12-20 11:31 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/report.py (sections, caveats built from facts, D40 four-recipe line, no gate words, no question or answer text)
+# Last updated: 2026-12-22 16:10 UTC · Claude (Sonnet 5.5, advisory 2) · D101: ReadingLineCaveatTests · earlier 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 QuoteCheckReportTests (54 tests) · earlier 2026-12-21 21:43 UTC · Claude (Sonnet 5.5, advisory 2) · assertions for the no-sources note added to an existing test (still 53 tests) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationReportTests (6 tests) and one end-to-end test with --compare-to · earlier 2026-12-21 18:19 UTC · Claude (Sonnet 5.5, advisory 2) · D73 two tests of the frozen-terms wording (45 tests) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 label, finding, per-question warning tests · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 corpus-evidence caveat tests (40 tests) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 cells-cut wording · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: judge section 429 rows (34 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: cut-off column test (33 tests) · earlier 2026-12-20 20:21 UTC · Claude (Sonnet 5.5, advisory 2) · D51: label 'between the passes' · earlier 2026-12-20 14:41 UTC · Claude (Sonnet 5.5, advisory) · 8 tests of the lane layout section and the speed caption · earlier 2026-12-20 13:45 UTC · Claude (Sonnet 5.5, advisory) · dry banner by either signal, n_done · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · tests of the structured probes section and the automatic probes file · earlier 2026-12-20 11:31 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/report.py (sections, caveats built from facts, D40 four-recipe line, no gate words, no question or answer text)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_report.py   (from anywhere)"""
 import contextlib
 import io
@@ -239,6 +239,23 @@ class ReportTests(unittest.TestCase):
         self.assertIn("UNCHECKED", text)
         self.assertIn("no raw readings", text.lower())
         self.assertIn("Run integrity (the run check was not run)", text)
+
+
+class ReadingLineCaveatTests(unittest.TestCase):                                                  # D101
+    def lines(self, rules):
+        res = results()
+        res["summary"]["rules_in_prompt"] = rules
+        return [c for c in report.caveats(res, None, "judge-x") if "ST-B1" in c]
+
+    def test_the_caveat_names_the_dropped_parameter_when_the_prompt_does_not_ask_for_the_reading_line(self):
+        got = self.lines(["paraphrase_only"])
+        self.assertEqual(len(got), 1)
+        self.assertIn("D101", got[0])
+        self.assertIn("left out of every cell's index", got[0])
+
+    def test_no_caveat_when_the_rule_is_in_the_prompt_or_the_rules_were_not_recorded(self):
+        self.assertEqual(self.lines(["reading_line", "paraphrase_only"]), [])
+        self.assertEqual(self.lines(None), [])
 
 
 class CutCellTests(unittest.TestCase):

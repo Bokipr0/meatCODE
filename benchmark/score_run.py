@@ -47,7 +47,7 @@ DEFAULT_RULES = ("reading_line", "paraphrase_only")      # D38: what the shared 
 # `requires` a rule counts only when the prompt states it (scoring.question_weights); the weights table is never edited for this.
 RULE_PATTERNS = {
     "reading_line": re.compile(r"\bwe read this as\b", re.I),                       # the opening line the prompt asks for (ST-B1)
-    "paraphrase_only": re.compile(r"paraphras|quotation marks", re.I),             # own wording, no quotes (ST-B3)
+    "paraphrase_only": re.compile(r"paraphras|\bno quotation marks\b|\bno quotes\b|\bdo not quote\b", re.I),             # own wording, no quotes (ST-B3)
     "word_cap": re.compile(r"\b(?:at most|no more than|up to|maximum of|not more than|under|within|fewer than)\s+\d[\d,]*\s+words\b", re.I),   # a word limit on the ANSWER (ST-B6)
 }
 NOTE_SECTION = re.compile(r"^\s*END WITH YOUR OWN NOTE\b", re.I | re.M)         # the model's own note has its own word limit: not an answer cap
@@ -594,6 +594,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         if not pinned and not args.run_id:
             run_id += "-judge-" + judge_slug(judge_model)                                 # D86: the tab and folder labels say which judge scored
         rules, rules_source = resolve_rules(args.rules, persona if args.system_file else None)
+        print("%s (from %s)" % (describe_rules(rules, table), rules_source))                      # D101: said before any judge call
         references = [] if args.references.strip().lower() == "none" else [s.strip() for s in args.references.split(",") if s.strip()]
         ref_loaded: dict[str, refs_mod.Loaded] = {}
         ref_hashes: dict[str, Any] = {}
