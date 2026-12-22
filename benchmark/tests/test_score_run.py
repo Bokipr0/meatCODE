@@ -506,6 +506,32 @@ class PoolPaceTests(Case):
         self.assertEqual([st["after_units"] for st in pace["steps"]], sorted(st["after_units"] for st in pace["steps"]))
         json.dumps(pace)                                                      # the pace goes into results.json: nothing in it may be an object
 
+    def test_the_pool_looks_between_answers_a_burst_is_seen_while_every_answer_is_still_running(self):
+        # an answer takes the better part of an hour, so the pool must not wait for one to finish before it reads the host's answers
+        clock, release, started = FakeClock(0.0), threading.Event(), threading.Semaphore(0)
+        pulse, pace, notes = score_run.HostPulse(clock), {}, []
+        def task():
+            started.release()
+            release.wait(30)
+            return {}, []
+        with mock.patch.object(score_run, "TICK_S", 0.01):
+            runner = threading.Thread(target=score_run.pool_run, args=([task] * 40, 32, None, lambda r, j: 0.0),
+                                      kwargs={"pace": pace, "notice": notes.append, "pulse": pulse}, daemon=True)
+            runner.start()
+            for _ in range(32):
+                self.assertTrue(started.acquire(timeout=10))                 # 32 answers are running and none has finished
+            pulse.note(33, 10)                                               # the host pushes back
+            for _ in range(500):
+                if pace.get("steps"):
+                    break
+                time.sleep(0.01)
+            seen = list(pace.get("steps") or [])
+            release.set()
+            runner.join(30)
+        self.assertEqual([(st["from"], st["to"], st["after_units"]) for st in seen], [(32, 24, 0)])
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(pace["units"], 40)
+
     def test_without_a_burst_the_pool_never_steps(self):
         pace, notes = self.run_pool_with_a_burst(burst=range(0))
         self.assertEqual((pace["steps"], pace["workers_now"], notes), ([], 32, []))
@@ -834,6 +860,24 @@ class MainTests(Case):
         self.assertIs(pulses[0], pulses[1])
         res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))
         self.assertEqual(pulses[0].window(3600), (res["stats"]["judge_calls"], 0))                 # every judge call went through the client the pool watches (the fake host answers every one)
+
+    def test_the_steps_the_pool_made_reach_the_results_and_the_summary(self):                    # D107
+        run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
+        real = score_run.pool_run
+        def spy(*a, **kw):
+            out = real(*a, **kw)
+            pace = kw["pace"]
+            if not pace["steps"]:
+                pace["steps"].append({"after_units": 1, "at_min": 3.5, "from": 32, "to": 24, "why": "test"})
+                pace["workers_now"] = 24
+            return out
+        with mock.patch.object(score_run, "pool_run", side_effect=spy):
+            rc, out, err = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "32"])
+        self.assertEqual((rc, err), (0, ""), out)
+        pace = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))["stats"]["workers_this_call"]
+        self.assertEqual(pace["steps"], [{"after_units": 1, "at_min": 3.5, "from": 32, "to": 24, "why": "test"}])
+        self.assertEqual((pace["asked"], pace["at_end"]), (32, 24))
+        self.assertIn("judge workers this call: asked 32, down to 24 after 1 answers; 24 at the end; 0 HTTP 429 seen in all", out)
 
     def test_the_workers_line_says_what_the_pool_did(self):
         steps = [{"after_units": 11, "at_min": 40.0, "from": 32, "to": 24, "why": "x"}, {"after_units": 20, "at_min": 50.0, "from": 24, "to": 16, "why": "x"},

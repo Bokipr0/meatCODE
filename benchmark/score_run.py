@@ -335,7 +335,7 @@ class WatchedClient:
 
 def ladder(asked: int) -> list[int]:
     """D107: the levels the pool can stand on, highest first: the asked one, then STEP_LEVELS below it. At or under FALLBACK_WORKERS there is nothing to step to."""
-    return [asked] + [lv for lv in STEP_LEVELS if lv < asked] if asked > FALLBACK_WORKERS else [asked]
+    return [asked] + [lv for lv in STEP_LEVELS if lv < asked]
 
 
 def next_level(levels: list[int], now_level: int, since_change_s: float, pulse: HostPulse) -> tuple[int, str]:
