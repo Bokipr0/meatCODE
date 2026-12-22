@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: the Pydantic serializer warning filtered, nothing else · earlier 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool is the default · earlier 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: citations carry answer_start/answer_end · earlier 2026-12-20 16:30 UTC · Claude (Sonnet 5.5, advisory) · D50: a text-block citation now carries its span (claim_text, start and end) so cite_view can place the marker · earlier 2026-12-19 UTC · new: Anthropic adapter (Sonnet 5.5 / Opus 5.5 with the vendor's own web search) for the model arm
+# Last updated: 2026-12-22 12:32 UTC · Claude (Sonnet 5.5) · docstring only: the one-off older-tool launcher was deleted · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: the Pydantic serializer warning filtered, nothing else · earlier 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool is the default · earlier 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: citations carry answer_start/answer_end · earlier 2026-12-20 16:30 UTC · Claude (Sonnet 5.5, advisory) · D50: a text-block citation now carries its span (claim_text, start and end) so cite_view can place the marker · earlier 2026-12-19 UTC · new: Anthropic adapter (Sonnet 5.5 / Opus 5.5 with the vendor's own web search) for the model arm
 """Anthropic adapter for the model arm (D21: each model on its OWN web search, no Oracle, no corpus).
 
 Settings follow D23 (19 Dec 2026): cap 5 searches, one user_location country on every vendor, everything
@@ -13,8 +13,8 @@ VERIFY in the 5-answer pilot (not stated on the vendor pages read on 17-19 Dec 2
   * the search tool together with adaptive thinking and an explicit effort on both models;
   * tool version: DECIDED by Lior on 20 Dec 2026 (D56): web_search_20250305 (default here, no dynamic filtering). The newer
     web_search_20260318 (dynamic filtering through code execution) sent NO structured citations on any of four answers in smoke
-    test 2 and lists only some results; the older tool sent 10 on each of two answers. The older tool has been seen live on the LOW
-    cells only; the HIGH cells are checked by tools/run_oldtool_high.command before the full run. `allowed_callers` has no meaning
+    test 2 and lists only some results; the older tool sent 10 on each of two answers. The older tool has been seen live on all four
+    Anthropic cells (smoke test 3, D56; the one-off check launcher was deleted on 22 Dec). `allowed_callers` has no meaning
     on the older tool (it has no code-execution caller): leave it unset there;
   * how many searches the model runs on its own and whether max_uses ends the turn when it is hit.
 """
