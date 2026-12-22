@@ -1160,7 +1160,7 @@ def push_scores(mode: str, *, live: bool, run_dir: Path, complete: bool = True, 
     run_dir = Path(run_dir)
     info: dict[str, Any] = {"scores_tab": "", "rows_sent": 0, "stopped": ""}
     try:
-        cfg = config_from_env(env)                            # D86/D103: the judge sheet (the answers sheet when none is set): the scores tab and every tab but the results and live ones
+        cfg = judge_config_from_env(env)                            # D86/D103: the judge sheet (the answers sheet when none is set): the scores tab and every tab but the results and live ones
         if cfg is None:
             if mode == "on":
                 raise SheetError("config", "--sheet on needs %s (the sheet's id or address) in the environment." % ENV_ID)
@@ -1963,7 +1963,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.only in (None, "answers"):
             print("sent %d row(s) to the answers tab" % sync_run(client, folder, texts, qtypes, order)["rows"])
         if args.only in (None, "scores"):
-            done = sync_scores(jclient, folder, results_client=sclient)
+            done = sync_scores(client, folder, results_client=sclient)
             if done["rows"]:
                 print("sent %d row(s) to the scores tab" % done["rows"])
                 for kind, n in (done.get("judge_tabs") or {}).items():
