@@ -1963,7 +1963,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.only in (None, "answers"):
             print("sent %d row(s) to the answers tab" % sync_run(client, folder, texts, qtypes, order)["rows"])
         if args.only in (None, "scores"):
-            done = sync_scores(client, folder, results_client=sclient)
+            done = sync_scores(jclient, folder, results_client=sclient)
             if done["rows"]:
                 print("sent %d row(s) to the scores tab" % done["rows"])
                 for kind, n in (done.get("judge_tabs") or {}).items():
@@ -1978,7 +1978,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 print("STOPPED: no frozen references folder (give --references-dir, or score the run first so its judge setup names one).")
                 return 1
             qids = list(texts) or list(judge_setup.get("question_sha256") or {})
-            done = sync_references(jclient, folder, Path(refs_dir), qids, with_text=text_switch,
+            done = sync_references(client, folder, Path(refs_dir), qids, with_text=text_switch,
                                    must_not_path=Path(args.must_not_include) if args.must_not_include else None)
             print("sent %d row(s) to the references tab" % done["rows"] if done["rows"] else "STOPPED: no frozen reference found for those questions.")
     except SheetError as exc:
