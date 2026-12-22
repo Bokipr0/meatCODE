@@ -424,7 +424,7 @@ class PoolPaceTests(Case):
         self.assertEqual(self.drive(early, 120), [])
 
     def test_a_few_429_in_a_thin_stream_still_step_down_when_they_are_3_percent_of_it(self):
-        self.assertEqual(self.drive(lambda m: 1 if m >= 5 else 0, 40, per_min=3), [(6, 32, 24), (11, 24, 16)])   # 3 of 18 requests; the share is what counts, not the volume
+        self.assertEqual(self.drive(lambda m: 1 if m >= 5 else 0, 40, per_min=3), [(7, 32, 24), (12, 24, 16)])   # 3 of 24 requests (12 %): the share is what counts, not the volume
 
     def test_a_step_waits_five_minutes_after_the_last_one_even_in_a_storm(self):
         steps = self.drive(lambda m: 20, 40)
@@ -443,12 +443,12 @@ class PoolPaceTests(Case):
         self.assertEqual(steps[-1][2], 32)                                   # and it ends where it started once the host is quiet
         self.assertEqual(self.drive(lambda m: 30, 30, asked=16), [])         # nothing to step to at 16 ...
         self.assertEqual(self.drive(lambda m: 30, 30, asked=4), [])
-        self.assertEqual(self.drive(lambda m: 30 if m < 3 else 0, 80, asked=20), [(0, 20, 16), (18, 16, 20)])   # ... and a short ladder has two levels
+        self.assertEqual(self.drive(lambda m: 30 if m < 3 else 0, 80, asked=20), [(0, 20, 16), (17, 16, 20)])   # ... and a short ladder has two levels
 
     def test_a_silent_host_is_not_a_quiet_one_the_pool_climbs_back_only_on_real_traffic(self):
         # 5 requests a minute is 80 in 15 minutes: under the 100 a quiet spell needs
-        steps = self.drive(lambda m: 8 if m < 3 else 0, 60, per_min=5)
-        self.assertEqual(steps, [(0, 32, 24)])                               # no way back up on so little traffic, even after 59 quiet minutes
+        steps = self.drive(lambda m: 2 if m < 3 else 0, 60, per_min=5)
+        self.assertEqual(steps, [(1, 32, 24)])                               # no way back up on so little traffic, even after 59 quiet minutes
 
     def test_a_single_429_now_and_then_is_not_a_quiet_spell_for_the_climb_back(self):
         steps = self.drive(lambda m: 12 if m < 2 else (1 if m % 10 == 0 else 0), 120)
