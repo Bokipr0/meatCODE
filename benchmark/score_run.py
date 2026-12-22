@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:47 UTC · Claude (Sonnet 5.5, advisory 2) · --max-cost help says the cap only stops new answers, so workers must be fewer than answers for it to bite (asked for by the BM folder session after the Pro re-score) · earlier 2026-12-21 23:26 UTC · Claude (Sonnet 5.5, A/B-feedback session) for Lior · scoring-code audit (decided by Lior): unknown class or type tag stops the run, source ids that do not fit their sources are warned about and listed in results.json · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 --judge-model (another judge for a comparison run: own folder, run-id suffix, setup and results say which judge; live needs an explicit --max-cost) · earlier 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 shared_quote counted per cell and printed; normaliser version in judge_setup.json and the stats · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 a run of calibration cell(s) only says there is no order to compare (no empty 'NOT the same' line) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 passes the calibration set (arm, answer_record set or record flag) to summarise; the printed table marks the cell · earlier 2026-12-21 18:16 UTC · Claude (Sonnet 5.5, advisory) · D80: inputs_for marks a vendor that lists only the cited pages (QN-S4) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: per-pass scores and units in scores.jsonl; judge_setup.json beside the scores · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32 workers, fall-back to 16 at the first HTTP 429 (pool_run pace), 429 counts in results and summary · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: cut-off answers scored and counted per cell with a caveat · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: flags and per-cell counts, host stats, comparison views, judge cap 18 USD, first attempts in the cost · earlier 2026-12-20 16:36 UTC · Claude (Sonnet 5.5, advisory 2) · inputs_for reads the answer with the [n] citation markers (cite_view.marked_text, built by advisory, asked for in D50 hand-off) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · references wired: --references-dir and --must-not-include load and verify the frozen files, kinds derived, reference_hashes in results.json · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40: no source text goes to the judge by default (--source-texts switches the stored classic excerpts on) · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · source_views uses the stored passages of the classic MeatCODE cells as source text · earlier 2026-12-20 10:50 UTC · Claude (Sonnet 5.5, advisory) · NEW: the score-run, one command from a run's answers.jsonl through the recipes (judge worker pool, judge.jsonl, scores.jsonl, ST-S6 per question and cell) to the Test 1 / Test 2 report of scoring.summarise
+# Last updated: 2026-12-22 13:10 UTC · Claude (Fable 5.2) for Lior · D96: cost, speed and source economy scored by code per answer (value_index.py), the value index block in results.json and in the printed summary; the quality index is unchanged · earlier 2026-12-21 23:47 UTC · Claude (Sonnet 5.5, advisory 2) · --max-cost help says the cap only stops new answers, so workers must be fewer than answers for it to bite (asked for by the BM folder session after the Pro re-score) · earlier 2026-12-21 23:26 UTC · Claude (Sonnet 5.5, A/B-feedback session) for Lior · scoring-code audit (decided by Lior): unknown class or type tag stops the run, source ids that do not fit their sources are warned about and listed in results.json · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 --judge-model (another judge for a comparison run: own folder, run-id suffix, setup and results say which judge; live needs an explicit --max-cost) · earlier 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 shared_quote counted per cell and printed; normaliser version in judge_setup.json and the stats · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 a run of calibration cell(s) only says there is no order to compare (no empty 'NOT the same' line) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 passes the calibration set (arm, answer_record set or record flag) to summarise; the printed table marks the cell · earlier 2026-12-21 18:16 UTC · Claude (Sonnet 5.5, advisory) · D80: inputs_for marks a vendor that lists only the cited pages (QN-S4) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: per-pass scores and units in scores.jsonl; judge_setup.json beside the scores · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32 workers, fall-back to 16 at the first HTTP 429 (pool_run pace), 429 counts in results and summary · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: cut-off answers scored and counted per cell with a caveat · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: flags and per-cell counts, host stats, comparison views, judge cap 18 USD, first attempts in the cost · earlier 2026-12-20 16:36 UTC · Claude (Sonnet 5.5, advisory 2) · inputs_for reads the answer with the [n] citation markers (cite_view.marked_text, built by advisory, asked for in D50 hand-off) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · references wired: --references-dir and --must-not-include load and verify the frozen files, kinds derived, reference_hashes in results.json · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40: no source text goes to the judge by default (--source-texts switches the stored classic excerpts on) · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · source_views uses the stored passages of the classic MeatCODE cells as source text · earlier 2026-12-20 10:50 UTC · Claude (Sonnet 5.5, advisory) · NEW: the score-run, one command from a run's answers.jsonl through the recipes (judge worker pool, judge.jsonl, scores.jsonl, ST-S6 per question and cell) to the Test 1 / Test 2 report of scoring.summarise
 """Score a whole run: every answer through the recipes, every (question, cell) through ST-S6, then the index of every cell.
 
     python3 -m benchmark.score_run --answers data/benchmark/runs/<run> --questions <private questions file> --weights <private weights json> \\
@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 from urllib.parse import urlsplit
 
-from . import answer_store, calibration as calibration_mod, cite_view, judge as judge_mod, model_note, recipes, references as refs_mod, scoring
+from . import answer_store, calibration as calibration_mod, cite_view, judge as judge_mod, model_note, recipes, references as refs_mod, scoring, value_index
 from .answer_store import latest_rows, read_jsonl      # the one reader of the answers (D44)
 from .fakes import FakeDeepInfraServer, schema_reply
 
@@ -191,7 +191,12 @@ def score_one(judge: judge_mod.Judge, rec: dict[str, Any], inp: recipes.AnswerIn
     except Exception as exc:
         return {**base, "error": "%s: %s" % (type(exc).__name__, str(exc)[:200])}, []
     records = [j for r in res.results for j in r.judge_records]
-    return ({**base, "scores": res.scores, "unscorable": res.unscorable, "recipe_status": {r.param: r.status for r in res.results},
+    status = {r.param: r.status for r in res.results}
+    v_scores, v_notes = value_index.answer_scores(rec, res.scores.get("QN-S3"), len(inp.sources))      # D96: code only, weight 0 in the quality index
+    res.scores.update(v_scores)
+    res.notes.update(v_notes)
+    status.update({p: "scored" if v is not None else "na" for p, v in v_scores.items()})
+    return ({**base, "scores": res.scores, "unscorable": res.unscorable, "recipe_status": status,
              "notes": res.notes, "checks": res.checks, "graded_scores": res.graded, "flags": res.flags,
              "pass_scores": pass_scores_of(res.results), "units": {r.param: r.units for r in res.results if r.units},
              "judge_cost_usd": judge_cost(records)}, [j.to_json() for j in records])
@@ -274,9 +279,11 @@ def pool_run(tasks: Iterable[Callable[[], tuple[dict[str, Any], list[dict[str, A
 
 
 # ------------------------------------------------------------------------------------------------------------------------ the summary
-def build_rows(score_rows: list[dict[str, Any]], consistency_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def build_rows(score_rows: list[dict[str, Any]], consistency_rows: list[dict[str, Any]], value_params: Iterable[str] = ()) -> list[dict[str, Any]]:
     """The rows scoring.summarise reads: the scored answers (the last line of an answer wins), each with its ST-S6 value when the
-    (question, cell) group has one."""
+    (question, cell) group has one. D96: the code scores of value_index.PARAMS are passed on only for the ids in `value_params` (the ones the
+    weights table knows), so a table without them still scores the run."""
+    drop = set(value_index.PARAMS) - set(value_params)
     st_s6 = {(r["cell"], r["question_id"]): r["score"] for r in consistency_rows if r.get("status") == "scored" and r.get("score") is not None}
     latest: dict[str, dict[str, Any]] = {}
     for r in score_rows:
@@ -284,7 +291,7 @@ def build_rows(score_rows: list[dict[str, Any]], consistency_rows: list[dict[str
             latest[r["trace_id"]] = r
     rows = []
     for r in latest.values():
-        scores = dict(r["scores"])
+        scores = {k: v for k, v in r["scores"].items() if k not in drop}
         if (r["cell"], r["question_id"]) in st_s6:
             scores["ST-S6"] = st_s6[(r["cell"], r["question_id"])]
         rows.append({"cell": r["cell"], "question_id": r["question_id"], "repetition": r["repetition"], "scores": scores, "checks": r.get("checks"),
@@ -411,6 +418,21 @@ def print_views(result: dict[str, Any]) -> None:
             "%s: %s" % (c, "/".join(str(r[k]) for k in order["views"])) for c, r in sorted(order["cells_whose_rank_differs"].items())))
 
 
+def print_value(block: dict[str, Any]) -> None:
+    """D96: the value index of every cell (quality index plus cost, speed and source economy), printed beside the quality index."""
+    cells = block.get("cells") or {}
+    if not any(c.get("index") is not None for c in cells.values()):
+        return
+    num = lambda v: "-" if v is None else "%.1f" % v      # noqa: E731
+    print("\nvalue index (D96; quality %d%%, cost %d%%, speed %d%%, source economy %d%%; the quality index above is unchanged)" % tuple(
+        round(100 * block["shares"][k]) for k in ("quality", "QN-S7", "QN-S6", "QN-S8")))
+    print("%-40s %7s %8s %7s %7s %8s %5s" % ("cell", "value", "quality", "cost", "speed", "economy", "rank"))
+    for cell, c in cells.items():
+        p = c.get("parts") or {}
+        print("%-40s %7s %8s %7s %7s %8s %5s" % (cell + (calibration_mod.LABEL_SUFFIX if c.get("calibration") else ""), num(c.get("index")), num(p.get("quality")),
+                                                 num(p.get("QN-S7")), num(p.get("QN-S6")), num(p.get("QN-S8")), block.get("ranks", {}).get(cell, "-")))
+
+
 def print_flags(flags_by_cell: dict[str, dict[str, Any]]) -> None:
     """D51: marks per cell (how many recipe scores were built from fewer than three passes, needed a second ask, quoted a sentence that was not found, ...)."""
     if not flags_by_cell:
@@ -454,6 +476,7 @@ def print_summary(result: dict[str, Any], stats: dict[str, Any], skipped: dict[s
     if result["rank_changes_test1_to_test2"]:
         print("rank changes Test 1 -> Test 2: %s" % json.dumps(result["rank_changes_test1_to_test2"]))
     print_views(result)
+    print_value(result.get("value_index") or {})
     print_flags(stats.get("flags_by_cell") or {})
     print_cut_off(stats.get("answers_cut_off_by_cell") or {})
     print("\njudge: %d calls (%d asks, %d re-asked), %d not ok, %d quote problem(s), %d schema problem(s), %d flipped verdict(s) between passes, $%.2f%s" % (
@@ -641,7 +664,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         stats["workers_this_call"] = {"asked": pace["workers_asked"], "at_end": pace["workers_now"], "answers_judged_this_call": pace["units"],
                                       "http_429": pace["http_429"], "fell_back_after_units": pace.get("fell_back_after_units")}
     result: dict[str, Any] = {}
-    rows = build_rows(score_rows, cons_rows)
+    rows = build_rows(score_rows, cons_rows, [p for p in value_index.PARAMS if table is not None and p in table.params])
     if table is not None and rows:
         try:
             result = scoring.summarise(rows, table, types, rules=rules, references=references, run_id=run_id, bootstrap=args.bootstrap,
@@ -649,6 +672,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         except scoring.ScoringError as exc:
             sys.stderr.write("STOPPED before the summary: %s\n" % exc)
             return 2
+        result["value_index"] = value_index.summarise(result)                      # D96: beside the quality index, never part of it
         print_summary(result, stats, skipped, dry=not args.live)
     else:
         print("scored %d answer(s)%s; no index computed (give --weights)" % (stats["answers_scored"], "" if table is None else " (no scored answers)"))
