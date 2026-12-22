@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 16:11 UTC · Claude (Sonnet 5.5, advisory) · D101: PromptRulesTests (4 tests: the plan line, the rules passed to the scorer, an edited prompt is picked up, --rules and a missing file) · earlier 2026-12-21 23:40 UTC · Claude (Sonnet 5.5, advisory 2) · D94: default plan is 13 cells (39 x questions answers) · earlier 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · default-plan tests follow the question file (7 since 21 Dec); references per question · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 plan line wording (105 tests) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 the real calibration cell spec plans as one calibration cell (105 tests) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationGridTests (3 tests) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 ScoresSheetWiringTests (3 tests; 101 in the file) · earlier 2026-12-21 18:17 UTC · Claude (Sonnet 5.5, advisory 2) · D73 FrozenTermsTests (4 tests; 98 in the file) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condenser cost in the plan tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance wiring tests; per-cell merge of smoke runs (7 tests) · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32-worker plan, per-question worst case, auto-report tests, probes clamp (78 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: worst case and 32-worker plan tests (75 tests) · earlier 2026-12-20 21:03 UTC · Claude (Sonnet 5.5, advisory 2) · D55: 3 tests (cut-off cell counted and labelled, failed cell not counted, folder accepted); 71 tests · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: ThreePassPlanTests, JudgeCompareStageTests (68 tests) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: tests of the score hand-over to the sheet (the 4 mutations that survived advisory's harness), the plan's real costs, 16 workers / 43 s · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · tests for --sheet, the plan line, Langfuse on by default (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · live preflight tests patch the connect step (D44) · earlier 2026-12-20 13:45 UTC · Claude (Sonnet 5.5, advisory) · tests for the probes keys-file guard, the no-references plan totals and both reference calls failing · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 11 tests for the references, pool and probes stages, the preflight must-not check and the estimate with references · earlier 2026-12-20 11:35 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/full_run.py (live guard, keys file, plan, preflight, each stage, all, resume, no question text)
+# Last updated: 2026-12-22 16:31 UTC · Claude (Sonnet 5.5, advisory) · D103: plan line and preflight check of the separate judge sheet (2 tests); the scores-sheet plan tests follow the models wording · earlier 2026-12-22 16:11 UTC · Claude (Sonnet 5.5, advisory) · D101: PromptRulesTests (4 tests: the plan line, the rules passed to the scorer, an edited prompt is picked up, --rules and a missing file) · earlier 2026-12-21 23:40 UTC · Claude (Sonnet 5.5, advisory 2) · D94: default plan is 13 cells (39 x questions answers) · earlier 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · default-plan tests follow the question file (7 since 21 Dec); references per question · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 plan line wording (105 tests) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 the real calibration cell spec plans as one calibration cell (105 tests) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationGridTests (3 tests) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 ScoresSheetWiringTests (3 tests; 101 in the file) · earlier 2026-12-21 18:17 UTC · Claude (Sonnet 5.5, advisory 2) · D73 FrozenTermsTests (4 tests; 98 in the file) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condenser cost in the plan tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance wiring tests; per-cell merge of smoke runs (7 tests) · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32-worker plan, per-question worst case, auto-report tests, probes clamp (78 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: worst case and 32-worker plan tests (75 tests) · earlier 2026-12-20 21:03 UTC · Claude (Sonnet 5.5, advisory 2) · D55: 3 tests (cut-off cell counted and labelled, failed cell not counted, folder accepted); 71 tests · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: ThreePassPlanTests, JudgeCompareStageTests (68 tests) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: tests of the score hand-over to the sheet (the 4 mutations that survived advisory's harness), the plan's real costs, 16 workers / 43 s · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · tests for --sheet, the plan line, Langfuse on by default (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · live preflight tests patch the connect step (D44) · earlier 2026-12-20 13:45 UTC · Claude (Sonnet 5.5, advisory) · tests for the probes keys-file guard, the no-references plan totals and both reference calls failing · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 11 tests for the references, pool and probes stages, the preflight must-not check and the estimate with references · earlier 2026-12-20 11:35 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/full_run.py (live guard, keys file, plan, preflight, each stage, all, resume, no question text)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_full_run.py   (from anywhere)"""
 import contextlib
 import io
@@ -647,6 +647,43 @@ class ScoresSheetWiringTests(Case):
                 full_run.stage_plan(s)
             self.assertNotIn("BENCHMARK_SHEET_ID", os.environ)
             self.assertNotIn("BENCHMARK_SCORES_SHEET_ID", os.environ)
+
+    JUDGE = "j" * 30
+
+    def test_the_plan_names_a_separate_judge_sheet_in_words_and_says_where_the_other_tabs_stay(self):      # D103
+        three = {"BENCHMARK_SHEET_ID": self.MAIN, "BENCHMARK_JUDGE_SHEET_ID": self.JUDGE, "BENCHMARK_SCORES_SHEET_ID": self.SCORES}
+        rc, out, lines = self.lines(("plan",), env=three)
+        judge = [l for l in lines if l.startswith("judge sheet")]
+        self.assertEqual(len(judge), 1)
+        self.assertIn("SEPARATE", judge[0])
+        self.assertIn("ONLY the answers and lane tabs stay in the answers sheet", judge[0])
+        scores = [l for l in lines if l.startswith("scores sheet")]
+        self.assertEqual(len(scores), 1)
+        self.assertIn("tabs stay in the judge sheet, the answers and lane tabs in the answers sheet", scores[0])
+        for secret in (self.MAIN, self.JUDGE, self.SCORES):
+            self.assertNotIn(secret, out)
+        for env in ({"BENCHMARK_SHEET_ID": self.MAIN}, {}, {"BENCHMARK_SHEET_ID": self.MAIN, "BENCHMARK_JUDGE_SHEET_ID": self.MAIN}, {"BENCHMARK_SHEET_ID": self.MAIN, "BENCHMARK_SCORES_SHEET_ID": self.SCORES}):
+            self.assertFalse([l for l in self.lines(("plan",), env=env)[2] if l.startswith("judge sheet")], env)          # one sheet, the same sheet, or no judge sheet: no line
+        self.assertFalse([l for l in self.lines(("plan", "--sheet", "off"), env=three)[2] if l.startswith("judge sheet")])  # --sheet off: no sheet at all
+
+    def test_a_dry_preflight_lists_the_judge_sheet_check_and_a_live_failure_blocks_naming_the_judge_sheet(self):      # D103
+        env = {"BENCHMARK_SHEET_ID": self.MAIN, "BENCHMARK_JUDGE_SHEET_ID": self.JUDGE, "BENCHMARK_SCORES_SHEET_ID": self.SCORES}
+        rc, out, lines = self.lines(("preflight",), env=env)
+        self.assertTrue([l for l in lines if "lane sheet:google-judge · judge sheet:" in l], out)
+        self.assertTrue([l for l in lines if "lane sheet:google-scores · scores sheet:" in l], out)
+        for secret in (self.MAIN, self.JUDGE, self.SCORES):
+            self.assertNotIn(secret, out)
+        bad = full_run.connect_mod.LaneCheck("sheet:google-judge")
+        bad.checks.append(("judge sheet", full_run.connect_mod.FAIL, "the judge sheet was not shared with the service account"))
+        s = full_run.Setup(full_run.build_parser().parse_args(self.args("preflight", "--live", "--confirm-spend", "--no-langfuse", cells="sonnet-5-5:low")))
+        with mock.patch.object(full_run.connect_mod, "check_lanes", return_value=[]), mock.patch.object(full_run.connect_mod, "check_sheet", return_value=None), \
+                mock.patch.object(full_run.connect_mod, "check_judge_sheet", return_value=bad), mock.patch.object(full_run.connect_mod, "check_scores_sheet", return_value=None), \
+                mock.patch.object(run_pilot, "env_report", return_value=[]), mock.patch.object(full_run, "load_keys_file", return_value=[]):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = full_run.stage_preflight(s)
+        self.assertEqual(rc, 2)
+        self.assertIn("lane sheet:google-judge · judge sheet: the judge sheet was not shared with the service account", buf.getvalue())
 
     def test_a_dry_preflight_lists_the_scores_sheet_check_and_a_live_failure_blocks(self):
         rc, out, lines = self.lines(("preflight",), env={"BENCHMARK_SHEET_ID": self.MAIN, "BENCHMARK_SCORES_SHEET_ID": self.SCORES})

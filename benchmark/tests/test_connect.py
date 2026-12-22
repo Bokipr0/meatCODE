@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 11:09 UTC · Claude (Sonnet 5.5, advisory 2) · the dry questions have real words (the fake keyword condenser needs three; with one-word texts the dry answers stage failed on any run id whose shuffle put three classic cells in a row on the Oracle lane, e.g. the default id of 22 Dec) · earlier 2026-12-21 23:38 UTC · Claude (Sonnet 5.5, advisory 2) · D94: the grid of these tests is the 12 cells of D60 plus Carbon high (run 1 now has a 13th cell) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 ScoresSheetCheck (3 tests; 26 in the file) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · 13-cell grid with Carbon high for the per-question lane tests · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: plan shows 32 workers and the five Carbon high lanes (23 tests) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: the plan's judge line is the three-pass wording · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: plan shows 16 judge workers, 43 s a call and the two Carbon lanes · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · Langfuse check tests (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44): tests of the free connect check per lane, the plan's lane lines and the answers cap
+# Last updated: 2026-12-22 16:31 UTC · Claude (Sonnet 5.5, advisory) · D103: JudgeSheetCheck (3 tests) · earlier 2026-12-22 11:09 UTC · Claude (Sonnet 5.5, advisory 2) · the dry questions have real words (the fake keyword condenser needs three; with one-word texts the dry answers stage failed on any run id whose shuffle put three classic cells in a row on the Oracle lane, e.g. the default id of 22 Dec) · earlier 2026-12-21 23:38 UTC · Claude (Sonnet 5.5, advisory 2) · D94: the grid of these tests is the 12 cells of D60 plus Carbon high (run 1 now has a 13th cell) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 ScoresSheetCheck (3 tests; 26 in the file) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · 13-cell grid with Carbon high for the per-question lane tests · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: plan shows 32 workers and the five Carbon high lanes (23 tests) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: the plan's judge line is the three-pass wording · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: plan shows 16 judge workers, 43 s a call and the two Carbon lanes · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · Langfuse check tests (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D44): tests of the free connect check per lane, the plan's lane lines and the answers cap
 """Run:  /usr/local/bin/python3 benchmark/tests/test_connect.py   (from anywhere)"""
 import contextlib
 import io
@@ -289,6 +289,30 @@ class ScoresSheetCheck(unittest.TestCase):
             self.assertEqual((lc.level, lc.checks[0][0], lc.checks[0][2]), (want, "scores sheet", "detail %s" % given))
         with mock.patch.object(connect.sheet_sync, "scores_sheet_state", return_value="separate"), mock.patch.object(connect.sheet_sync, "check_scores", return_value=None):
             self.assertIsNone(connect.check_scores_sheet(True, {}))
+
+
+class JudgeSheetCheck(unittest.TestCase):
+    """D103: the separate JUDGE sheet is checked like the scores sheet (free), only when there is one, and the check says "judge sheet" in words."""
+    def test_nothing_to_check_when_the_judge_tabs_go_to_the_answers_sheet_or_no_sheet_is_set(self):
+        for state in ("same", "none"):
+            with mock.patch.object(connect.sheet_sync, "judge_sheet_state", return_value=state), mock.patch.object(connect.sheet_sync, "check_judge", side_effect=AssertionError("called")):
+                self.assertIsNone(connect.check_judge_sheet(True, {}), state)
+                self.assertIsNone(connect.check_judge_sheet(False, {}), state)
+
+    def test_a_dry_run_only_says_it_is_configured_and_never_calls_the_sheet(self):
+        with mock.patch.object(connect.sheet_sync, "judge_sheet_state", return_value="separate"), mock.patch.object(connect.sheet_sync, "check_judge", side_effect=AssertionError("called")):
+            lc = connect.check_judge_sheet(False, {})
+        self.assertEqual((lc.lane, lc.level, lc.checks[0][0]), ("sheet:google-judge", connect.PASS, "judge sheet"))
+        self.assertIn("not tested in a dry run", lc.checks[0][2])
+
+    def test_a_live_run_passes_warns_or_fails_with_the_sheets_own_words(self):
+        for given, want in (("pass", connect.PASS), ("warn", connect.WARN), ("FAIL", connect.FAIL)):
+            with mock.patch.object(connect.sheet_sync, "judge_sheet_state", return_value="separate"), \
+                    mock.patch.object(connect.sheet_sync, "check_judge", return_value=(given, "judge sheet", "detail %s" % given)):
+                lc = connect.check_judge_sheet(True, {})
+            self.assertEqual((lc.level, lc.checks[0][0], lc.checks[0][2]), (want, "judge sheet", "detail %s" % given))
+        with mock.patch.object(connect.sheet_sync, "judge_sheet_state", return_value="separate"), mock.patch.object(connect.sheet_sync, "check_judge", return_value=None):
+            self.assertIsNone(connect.check_judge_sheet(True, {}))
 
 
 if __name__ == "__main__":
