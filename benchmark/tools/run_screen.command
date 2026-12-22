@@ -1,5 +1,5 @@
 #!/bin/bash
-# Last updated: 2026-12-22 23:58 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: D99 screening test launcher (answers of three MeatCODE cells on the screened questions, focused judge on two parameters, retrieval-only look at the improved graph cell, pass-rule report)
+# Last updated: 2026-12-22 23:45 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: D99 screening test launcher (answers of three MeatCODE cells on the screened questions, focused judge on two parameters, retrieval-only look at the improved graph cell, pass-rule report)
 # ============================================================================
 # run_screen.command: the SCREENING TEST of the answerable questions of run 1 (D99, decided by Lior, 22 Dec 2026: "screen now, fixes in parallel"). It is NOT run 1 and its
 # numbers are never ranked: its own run folder, its answers are never used for the references or the key-point pool of run 1. It spends real money (the plan below prints

@@ -367,6 +367,39 @@ class ScoreCommandTests(Case):
         self.assertIn("--confirm-spend", out.getvalue())
 
 
+class LauncherTests(unittest.TestCase):
+    PATH = REPO / "benchmark" / "tools" / "run_screen.command"
+
+    def setUp(self):
+        self.text = self.PATH.read_text(encoding="utf-8")
+
+    def test_it_is_executable_and_its_shell_syntax_is_valid(self):
+        self.assertTrue(self.PATH.stat().st_mode & 0o111)
+        import subprocess
+        self.assertEqual(subprocess.run(["bash", "-n", str(self.PATH)]).returncode, 0)
+
+    def test_nothing_runs_before_the_typed_word(self):
+        word_prompt = self.text.index('read -r -p "Word: "')
+        self.assertIn('[ "$WORD" = "SCREEN" ] ||', self.text)
+        for needle in ("for STAGE in preflight answers check", "benchmark.screen retrieval --live", "benchmark.screen score --live"):
+            self.assertGreater(self.text.index(needle), word_prompt, needle)
+
+    def test_plan_mode_stops_before_the_prompt(self):
+        self.assertLess(self.text.index("Plan only: nothing was started"), self.text.index('read -r -p "Word: "'))
+
+    def test_the_grid_the_caps_and_the_switches_are_the_decided_ones(self):
+        for needle in ("--repetitions 1", "--no-references", "--sheet off", "--answers-max-cost 4", "--max-cost 1", 'CELLS="oracle:classic-full,oracle:classic-partial,oracle:graph"'):
+            self.assertIn(needle, self.text)
+
+    def test_the_judge_is_the_focused_one_never_the_full_score_stage(self):
+        self.assertIn("benchmark.screen score", self.text)
+        self.assertNotIn("full_run score", self.text)
+        self.assertNotIn("full_run all", self.text)
+
+    def test_it_tests_the_database_port_before_asking_for_the_word(self):
+        self.assertLess(self.text.index("create_connection"), self.text.index('read -r -p "Word: "'))
+
+
 class PublicTextTests(unittest.TestCase):
     """The module, this test and the launcher are public text: no question id of the real inventory may appear in them."""
     PATTERN = re.compile("in" + "v-\\d")
