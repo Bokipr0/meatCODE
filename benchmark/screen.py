@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 23:45 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: D99 screening test of the answerable run-1 questions: prepare (terms), retrieval check of the improved graph cell, focused scoring, pass-rule report
+# Last updated: 2026-12-22 23:48 UTC · Claude (Sonnet 5.5, advisory 2) · the report prints the types of the passing questions and the human-step sentence · earlier 2026-12-22 23:45 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: D99 screening test of the answerable run-1 questions: prepare (terms), retrieval check of the improved graph cell, focused scoring, pass-rule report
 """D99: the SCREENING TEST of the answerable questions of run 1 (Lior, 22 Dec 2026). Code only, and public text: no question id, text, term or per-question
 count appears here or in its tests. Everything about the questions is read from the private files at run time, and the report is written inside the
 run folder (`data/`, git-ignored).
@@ -307,6 +307,10 @@ def render_report(run_id: str, questions: Sequence[dict[str, Any]], verdicts: Se
             "%s %s" % (v["question_id"], "passes the answer rule: it may enter" if v["passes"] else "does NOT pass: it goes back to Lior, no silent replacement") for v in verdicts if v["exception"])))
     if len(passing) < len(verdicts):
         lines.append("- **Fewer questions pass than were screened (%d of %d): ask Lior; no threshold is lowered.**" % (len(passing), len(verdicts)))
+    types = {str(q["id"]): "/".join(str(t) for t in (q.get("types") or [])) or str(q.get("class") or "?") for q in questions}
+    lines.append("- Types of the passing questions: %s" % (", ".join("%s (%s)" % (i, types.get(i, "?")) for i in passing) or "none"))
+    lines.append("- Human step after this report (D99): keep the best passing questions with a spread of types (at least one MECH, and one PRAC or NU if any passes); "
+                 "if fewer pass than were screened, ask Lior. Nothing here picks, drops or replaces a question.")
     if retrieval is not None:
         lines += ["", "## Improved local graph cell: retrieval only (no answer call)", "",
                   "Rule: at least %d distinct papers in the kept passages and at most %d held back. A question that fails only here is reported to Lior." % (RETRIEVAL_MIN_PAPERS, RETRIEVAL_MAX_HELD_BACK), "",

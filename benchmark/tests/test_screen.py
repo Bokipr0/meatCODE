@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 23:45 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: tests of the D99 screening test module (terms, pass rule, retrieval rows, report, commands); synthetic ids only
+# Last updated: 2026-12-22 23:48 UTC · Claude (Sonnet 5.5, advisory 2) · test of the human-step sentence and the types line · earlier 2026-12-22 23:45 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: tests of the D99 screening test module (terms, pass rule, retrieval rows, report, commands); synthetic ids only
 """Run:  /usr/local/bin/python3 benchmark/tests/test_screen.py   (from anywhere)
 
 Synthetic question ids and texts only: the real questions are private and never appear in a public test."""
@@ -303,6 +303,15 @@ class ReportTests(Case):
         self.assertIn("does NOT pass: it goes back to Lior, no silent replacement", text)
         self.assertIn("Fewer questions pass than were screened (1 of 2): ask Lior", text)
         self.assertIn("Fail on a classic cell (with or without the graph cell): sq-2", text)
+
+    def test_the_report_names_the_human_step_and_the_types_of_the_passing_questions(self):
+        run = self.make_run()
+        qs = [dict(question(1), types=["MECH", "AP"]), dict(question(2, status="screening candidate (extra)"), **{"class": "answerable"})]
+        write_jsonl(self.d / "q.jsonl", qs)
+        text, _ = screen.build_report(run, self.d / "q.jsonl")
+        self.assertIn("Types of the passing questions: sq-1 (MECH/AP), sq-2 (answerable)", text)
+        self.assertIn("Human step after this report (D99): keep the best passing questions with a spread of types", text)
+        self.assertIn("Nothing here picks, drops or replaces a question.", text)
 
     def test_a_graph_only_failure_is_listed_apart(self):
         run = self.make_run(bad=("sq-1", GRAPH))
