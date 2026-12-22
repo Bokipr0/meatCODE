@@ -121,19 +121,28 @@ class SectionTests(unittest.TestCase):
         self.assertIn("planted › caught: 0.800", probes)
         self.assertIn("padding › delta: 1.500", probes)
 
-    def test_the_judge_section_reports_the_429s_and_what_the_worker_pool_did(self):                  # D57 (Lior): the judge runs at 32, dropping to 16 at the first 429
+    def test_the_judge_section_reports_the_429s_and_what_the_worker_pool_did(self):                  # D57 (Lior): the judge runs at 32; D107: it steps down on a burst of 429 and back up when quiet
         res = results()
         self.assertNotIn("HTTP 429", report.judge_section(res, "j"))                                  # a run scored before D57 has neither: nothing is made up
-        res["stats"]["judge_host"] = {"http_429": 3, "requests_made": 8790}
-        res["stats"]["workers_this_call"] = {"asked": 32, "at_end": 16, "answers_judged_this_call": 195, "http_429": 3, "fell_back_after_units": 41}
+        res["stats"]["judge_host"] = {"http_429": 41, "requests_made": 1293}
+        steps = [{"after_units": 41, "at_min": 40.0, "from": 32, "to": 24, "why": "x"}, {"after_units": 52, "at_min": 45.0, "from": 24, "to": 16, "why": "x"},
+                 {"after_units": 90, "at_min": 90.0, "from": 16, "to": 24, "why": "x"}]
+        res["stats"]["workers_this_call"] = {"asked": 32, "at_end": 24, "answers_judged_this_call": 195, "http_429": 41, "fell_back_after_units": 41, "steps": steps}
         text = report.judge_section(res, "j")
-        self.assertIn("| HTTP 429 from the judge host (every call of the run) | 3 of 8790 requests |", text)
-        self.assertIn("| judge workers in the last scoring call | 32 asked, 16 at the end (dropped to 16 at the first HTTP 429, after 41 answers and groups) |", text)
-        res["stats"]["workers_this_call"] = {"asked": 32, "at_end": 32, "answers_judged_this_call": 195, "http_429": 0, "fell_back_after_units": None}
+        self.assertIn("| HTTP 429 from the judge host (every call of the run) | 41 of 1293 requests |", text)
+        self.assertIn("| judge workers in the last scoring call | 32 asked, 24 at the end (down to 24 after 41 answers and groups, down to 16 after 52 answers and groups, "
+                      "back up to 24 after 90 answers and groups) |", text)
+        res["stats"]["workers_this_call"] = {"asked": 32, "at_end": 32, "answers_judged_this_call": 195, "http_429": 0, "fell_back_after_units": None, "steps": []}
         res["stats"]["judge_host"] = {"http_429": 0, "requests_made": 8775}
         text = report.judge_section(res, "j")
         self.assertIn("0 of 8775 requests", text)
-        self.assertIn("| judge workers in the last scoring call | 32 asked, no drop |", text)
+        self.assertIn("| judge workers in the last scoring call | 32 asked, no step down |", text)
+
+    def test_the_judge_section_still_reads_a_record_made_before_the_ladder(self):                     # the mock's results.json: one drop to 16, no steps key
+        res = results()
+        res["stats"]["judge_host"] = {"http_429": 3, "requests_made": 8790}
+        res["stats"]["workers_this_call"] = {"asked": 32, "at_end": 16, "answers_judged_this_call": 195, "http_429": 3, "fell_back_after_units": 41}
+        self.assertIn("| judge workers in the last scoring call | 32 asked, 16 at the end (dropped to 16 at the first HTTP 429, after 41 answers and groups) |", report.judge_section(res, "j"))
 
     def test_the_structured_probes_file_is_read_as_defects_padding_and_order(self):
         doc = {"mode": "live", "numbers_are_meaningful": True, "partial": False, "stopped_by_spend_cap": False, "seeds": {"sample_and_mutations": 2026}, "sample": {"n_done": 28, "n_drawn": 40},

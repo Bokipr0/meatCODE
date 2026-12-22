@@ -392,8 +392,8 @@ def pool_run(tasks: Iterable[Callable[[], tuple[dict[str, Any], list[dict[str, A
         pace["steps"].append({"after_units": pace["units"], "at_min": round((last_change[0] - t_start) / 60, 1), "from": now_level, "to": level, "why": why})
         if level < now_level and pace.get("fell_back_after_units") is None:
             pace["fell_back_after_units"] = pace["units"]
-        notice("judge host: %s -> %s %d answers at a time (after %d answers; %s). What is running finishes; each 429 is retried with a back-off, so nothing is lost." % (
-            "stepping down" if level < now_level else "back up", "now" if level < now_level else "to", level, pace["units"], why))
+        notice("judge host: %s %d answers at a time after %d answers done (%s). What is running finishes; each 429 is retried with a back-off, so nothing is lost." % (
+            "stepping down to" if level < now_level else "back up to", level, pace["units"], why))
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         def fill() -> None:

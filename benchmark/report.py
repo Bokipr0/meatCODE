@@ -419,8 +419,15 @@ def judge_section(results: dict[str, Any], judge_model: Optional[str]) -> str:
     if host:                                                                                  # D57 (Lior): the judge runs at 32 workers, so the run says how often the host pushed back
         rows.append(["HTTP 429 from the judge host (every call of the run)", "%s of %s requests" % (host.get("http_429"), host.get("requests_made"))])
     if pace:
-        rows.append(["judge workers in the last scoring call", ("%d asked, %d at the end (dropped to %d at the first HTTP 429, after %d answers and groups)" % (
-            pace["asked"], pace["at_end"], pace["at_end"], pace["fell_back_after_units"])) if pace.get("fell_back_after_units") is not None else "%d asked, no drop" % pace["asked"]])
+        steps = pace.get("steps") or []                                                       # D107: the pool steps down on a burst of 429 and back up after a quiet spell
+        if steps:
+            words = ", ".join("%s %d after %d answers and groups" % ("down to" if st["to"] < st["from"] else "back up to", st["to"], st["after_units"]) for st in steps)
+            value = "%d asked, %d at the end (%s)" % (pace["asked"], pace["at_end"], words)
+        elif pace.get("fell_back_after_units") is not None:                                   # a record from before D107: one drop at the first 429
+            value = "%d asked, %d at the end (dropped to %d at the first HTTP 429, after %d answers and groups)" % (pace["asked"], pace["at_end"], pace["at_end"], pace["fell_back_after_units"])
+        else:
+            value = "%d asked, no step down" % pace["asked"]
+        rows.append(["judge workers in the last scoring call", value])
     return table(["check", "value"], rows)
 
 
