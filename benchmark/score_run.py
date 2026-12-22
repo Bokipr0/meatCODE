@@ -32,7 +32,9 @@ import json
 import math
 import re
 import sys
+import threading
 import time
+from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
@@ -82,7 +84,17 @@ def describe_rules(rules: Iterable[str], table: Optional[scoring.WeightTable] = 
     return out
 PASSFAIL_PARAMS = tuple(sorted(p for p, r in recipes.RECIPES.items() if r.shape == "passfail"))   # D51: the pass/fail recipes: the two comparison views read them
 MAX_WORKERS = 32                                         # D57 (Lior): the judge stage runs 32 answers at once (the maximum was 16)
-FALLBACK_WORKERS = 16                                    # D57: ... and drops to this for the rest of the stage at the first HTTP 429 from the judge host
+FALLBACK_WORKERS = 16                                    # D57: the lowest level the pool steps down to (D107: it steps 32 -> 24 -> 16 on a burst of HTTP 429 from the judge host and climbs back after a quiet spell)
+# D107 (Lior): the adaptive pool. FIRST CALIBRATION from ONE rehearsal (the mock, 22 Dec: 1,293 judge calls, 41 HTTP 429 = 3 %; 7 of them in the first 30 minutes at about
+# 30 calls in flight, then 34 in ten minutes in the tail): the numbers below are a starting point, to be re-read from run 1's own record (workers_this_call.steps).
+STEP_LEVELS = (24, FALLBACK_WORKERS)                     # the levels below the asked one, in order (a level at or above the asked one is left out)
+WINDOW_S = 600.0                                         # a step down looks at the host's answers of the last 10 minutes (or since the last step, if that is shorter)
+STEP_DOWN_MIN_429 = 3                                    # ... needs at least this many HTTP 429 in that window ...
+STEP_DOWN_SHARE = 0.03                                   # ... and at least this share of the requests in it (the mock's early rate was 0.7 %)
+STEP_COOLDOWN_S = 300.0                                  # at least this long after any step before the next one (so a step has time to show its effect)
+QUIET_S = 900.0                                          # a step back up needs this long without a single HTTP 429 ...
+QUIET_MIN_REQUESTS = 100                                 # ... with at least this many requests in it (a silent host is not a quiet one)
+TICK_S = 15.0                                            # the pool looks at the host's answers at least this often, not only when an answer finishes
 DEFAULT_MAX_COST = 18.0                                  # USD; D51: three passes on 195 answers (180 since D60) is about 13.3 USD (12.3) at the measured figures, so this is a stop for a runaway
 CLASS_TYPES = {"answerable": "AP", "trap": "TRAP"}       # sheet_sync.CLASS_TYPES must stay equal (a test checks); any other class needs a `types` list
 
@@ -278,21 +290,110 @@ def count_429(judge_rows: list[dict[str, Any]]) -> int:
     return sum(1 for j in judge_rows for e in (j.get("errors") or []) if "HTTP 429" in str(e))
 
 
+class HostPulse:
+    """D107: a live tally of what the judge host answered: one entry per request (time, requests, HTTP 429), written from any thread. The pool reads
+    it to see a burst of 429 while the answers are still running (an answer takes the better part of an hour; its record shows its 429 only when it ends)."""
+    KEEP_S = 3600.0
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic):
+        self.clock, self._lock, self._events = clock, threading.Lock(), deque()
+
+    def note(self, requests: int = 1, http_429: int = 0) -> None:
+        now = self.clock()
+        with self._lock:
+            self._events.append((now, requests, http_429))
+            while self._events and now - self._events[0][0] > self.KEEP_S:
+                self._events.popleft()
+
+    def window(self, seconds: float) -> tuple[int, int]:
+        """-> (requests, HTTP 429) in the last `seconds`."""
+        edge = self.clock() - seconds
+        with self._lock:
+            kept = [e for e in self._events if e[0] >= edge]
+        return sum(e[1] for e in kept), sum(e[2] for e in kept)
+
+
+class WatchedClient:
+    """D107: the judge's HTTP client, with every request noted in a HostPulse (a refused or timed-out request counts as a request, not as a 429).
+    Everything else is passed straight through, so the judge cannot tell the difference."""
+
+    def __init__(self, client: Any, pulse: HostPulse):
+        self._client, self.pulse = client, pulse
+
+    def request(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, str], str]:
+        try:
+            status, headers, text = self._client.request(*args, **kwargs)
+        except BaseException:
+            self.pulse.note(1, 0)
+            raise
+        self.pulse.note(1, 1 if status == 429 else 0)
+        return status, headers, text
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
+
+
+def ladder(asked: int) -> list[int]:
+    """D107: the levels the pool can stand on, highest first: the asked one, then STEP_LEVELS below it. At or under FALLBACK_WORKERS there is nothing to step to."""
+    return [asked] + [lv for lv in STEP_LEVELS if lv < asked] if asked > FALLBACK_WORKERS else [asked]
+
+
+def next_level(levels: list[int], now_level: int, since_change_s: float, pulse: HostPulse) -> tuple[int, str]:
+    """D107: the level the pool should stand on given what the host answered lately -> (level, why); (now_level, "") when nothing changes.
+    DOWN one level: at least STEP_DOWN_MIN_429 HTTP 429 and STEP_DOWN_SHARE of the requests in the last WINDOW_S (or since the last step), and STEP_COOLDOWN_S since the last step.
+    UP one level: QUIET_S since the last step with no HTTP 429 at all in that time and at least QUIET_MIN_REQUESTS requests in it."""
+    i = levels.index(now_level) if now_level in levels else 0
+    if since_change_s >= STEP_COOLDOWN_S and i < len(levels) - 1:
+        reqs, n = pulse.window(min(WINDOW_S, since_change_s))
+        if n >= STEP_DOWN_MIN_429 and n >= STEP_DOWN_SHARE * reqs:
+            return levels[i + 1], "%d HTTP 429 in %d requests in the last %d minutes" % (n, reqs, round(min(WINDOW_S, since_change_s) / 60))
+    if since_change_s >= QUIET_S and i > 0:
+        reqs, n = pulse.window(QUIET_S)
+        if n == 0 and reqs >= QUIET_MIN_REQUESTS:
+            return levels[i - 1], "no HTTP 429 in %d requests in the last %d minutes" % (reqs, round(QUIET_S / 60))
+    return now_level, ""
+
+
 def pool_run(tasks: Iterable[Callable[[], tuple[dict[str, Any], list[dict[str, Any]]]]], workers: int, max_cost: Optional[float],
              handle: Callable[[dict[str, Any], list[dict[str, Any]]], float], *, pace: Optional[dict[str, Any]] = None,
-             notice: Callable[[str], None] = print) -> tuple[float, bool]:
-    """Run the tasks on `workers` threads. `handle(row, judge_rows)` runs on the calling thread (the only writer) and returns the cost of
+             notice: Callable[[str], None] = print, pulse: Optional[HostPulse] = None) -> tuple[float, bool]:
+    """Run the tasks on up to `workers` threads. `handle(row, judge_rows)` runs on the calling thread (the only writer) and returns the cost of
     that unit. New work is taken only while the spend is under `max_cost`. -> (spend, stopped_by_the_cap).
-    D57 (Lior): with more than FALLBACK_WORKERS workers, the first HTTP 429 in a unit's judge records drops the pool to FALLBACK_WORKERS answers at a time
-    for the rest of the stage (what is running finishes; the judge retries each 429 with a back-off, so no answer is lost). `pace` is a dict the caller
-    keeps: it carries the lowered level into the next pool_run of the same stage and says what happened (workers_asked, workers_now, units, http_429,
-    fell_back_after_units)."""
+    D107 (Lior), the adaptive pool (it replaced D57's one-way drop to 16 at the first HTTP 429): above FALLBACK_WORKERS the pool stands on a ladder (`ladder`: 32, 24, 16)
+    and moves ONE step at a time, by what the judge host answered lately (`next_level`): down on a burst of HTTP 429, back up after a quiet spell. It looks at least every
+    TICK_S seconds, not only when an answer finishes. A step changes how many NEW answers start (what is running is never cut; each 429 is retried with the host's
+    Retry-After back-off, so no answer is lost), so a step down shows as running answers finish. `pulse` is the live tally of the host's answers (score_run builds the judge on a
+    WatchedClient that fills it); without one, the pool fills its own from each finished answer's records (the calls and the 429 they list). `pace` is a dict the caller keeps:
+    it carries the level into the next pool_run of the same stage and says what happened (workers_asked, workers_now, units, http_429, fell_back_after_units = the answers done
+    at the first step down, steps = every step as {after_units, at_min, from, to, why})."""
     pace = pace if pace is not None else {}
     pace.setdefault("workers_asked", workers)
     pace.setdefault("workers_now", workers)
     pace.setdefault("units", 0)
     pace.setdefault("http_429", 0)
+    pace.setdefault("steps", [])
+    own = pulse is None
+    pulse = pulse if pulse is not None else HostPulse()
+    levels = ladder(workers)
+    if int(pace["workers_now"]) not in levels:
+        levels = sorted(set(levels + [int(pace["workers_now"])]), reverse=True)
+    t_start = pulse.clock()
+    last_change = [t_start]
     spent, stopped, pending, it = 0.0, False, set(), iter(tasks)
+
+    def adapt() -> None:
+        now_level = int(pace["workers_now"])
+        level, why = next_level(levels, now_level, pulse.clock() - last_change[0], pulse)
+        if level == now_level:
+            return
+        pace["workers_now"] = level
+        last_change[0] = pulse.clock()
+        pace["steps"].append({"after_units": pace["units"], "at_min": round((last_change[0] - t_start) / 60, 1), "from": now_level, "to": level, "why": why})
+        if level < now_level and pace.get("fell_back_after_units") is None:
+            pace["fell_back_after_units"] = pace["units"]
+        notice("judge host: %s -> %s %d answers at a time (after %d answers; %s). What is running finishes; each 429 is retried with a back-off, so nothing is lost." % (
+            "stepping down" if level < now_level else "back up", "now" if level < now_level else "to", level, pace["units"], why))
+
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         def fill() -> None:
             while len(pending) < max(1, min(workers, int(pace["workers_now"]))) and not stopped:
@@ -302,19 +403,17 @@ def pool_run(tasks: Iterable[Callable[[], tuple[dict[str, Any], list[dict[str, A
                     return
         fill()
         while pending:
-            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            done, _ = wait(pending, timeout=TICK_S, return_when=FIRST_COMPLETED)
             for fut in done:
                 pending.discard(fut)
                 row, judge_rows = fut.result()
                 spent += handle(row, judge_rows)
                 pace["units"] += 1
                 n = count_429(judge_rows)
-                if n:
-                    pace["http_429"] += n
-                    if int(pace["workers_now"]) > FALLBACK_WORKERS and workers > FALLBACK_WORKERS:
-                        pace["workers_now"], pace["fell_back_after_units"] = FALLBACK_WORKERS, pace["units"]
-                        notice("HTTP 429 from the judge host with up to %d answers at once (after %d answers): from now on at most %d at a time; each 429 is retried "
-                               "with a back-off, so nothing is lost." % (workers, pace["units"], FALLBACK_WORKERS))
+                pace["http_429"] += n
+                if own:                                                   # no live tally: the finished answer's records are the evidence
+                    pulse.note(len(judge_rows), n)
+            adapt()
             if max_cost is not None and spent >= max_cost:
                 stopped = True
             fill()
