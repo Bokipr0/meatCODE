@@ -244,9 +244,7 @@ def compute(run_dir: str | Path, *, weights_path: str | Path, factors_path: str 
     if not summary.get("cells"):
         raise Test3Error("No scored run found (no summary in results.json): run the score stage with --weights first.")
     base, table3, info = derive_table(weights_path, factors_path)
-    if summary.get("weights_sha256") and summary["weights_sha256"] != base.sha256:
-        info["matches_official_test2"] = False
-        info["note_weights"] = "the weights table given is not the one the score stage used (hash differs): Test 2 below is recomputed from the given table"
+    info["weights_same_as_score_stage"] = (not summary.get("weights_sha256")) or summary["weights_sha256"] == base.sha256     # the table may have been edited since the run was scored
     rules, references, cal = summary.get("rules_in_prompt"), summary.get("references_available"), summary.get("calibration_cells") or []
     questions = {str(r["id"]): r for r in answer_store.read_jsonl(questions_path) if r.get("id")}
     try:
@@ -264,7 +262,7 @@ def compute(run_dir: str | Path, *, weights_path: str | Path, factors_path: str 
         raise Test3Error(str(exc)) from None
     # the official Test 2 index the score stage wrote must equal the one recomputed here from the same verdicts and table
     diffs = [c for c, v in r2["cells"].items() if abs((v["test2"]["index"] or 0.0) - (((summary["cells"].get(c) or {}).get("test2") or {}).get("index") or 0.0)) > 1e-6]
-    info["matches_official_test2"] = not diffs and info.get("matches_official_test2", True)
+    info["matches_official_test2"] = not diffs
     if diffs:
         info["test2_differs_in_cells"] = sorted(diffs)
     ranked = [c for c in r3["cells"] if c not in set(cal)]
@@ -321,7 +319,8 @@ def tab_rows(run_dir: str | Path) -> Optional[tuple[list[str], list[list[Any]]]]
              ["name", d.get("name")], ["Test 3 version", d.get("test3_version")], ["factors version", d.get("factors_version")],
              ["factors file hash (first 12)", str(d.get("factors_sha256", ""))[:12]], ["base weights version", d.get("base_weights_version")],
              ["base weights hash (first 12)", str(d.get("base_weights_sha256", ""))[:12]], ["Test 3 weights hash (first 12)", str(d.get("test3_weights_sha256", ""))[:12]],
-             ["Test 2 recomputed equals the official Test 2", "yes" if d.get("matches_official_test2") else "NO: see the run's test3.json"],
+             ["Test 2 recomputed here equals the official Test 2 of the score stage", "yes" if d.get("matches_official_test2") else "NO: see the run's test3.json"],
+             ["weights file is the one the score stage used", "yes" if d.get("weights_same_as_score_stage", True) else "NO (edited since the run was scored)"],
              ["ceiling parameters (mean 95+ for every ranked cell: they separate nothing)", ", ".join(d.get("ceiling_parameters") or []) or "none"],
              ["how to read it", d.get("meaning", "")], blank, ["Factors (Test 3 weight = Test 2 weight x factor; parameters not listed have factor 1)"],
              ["parameter", "factor", "reason"]]
@@ -342,7 +341,8 @@ def _print_cells(d: Mapping[str, Any]) -> None:
     if s.get("best_meatcode_beats_pct"):
         print("best MeatCODE cell beats, under %d random weightings: %s" % (s["draws"], ", ".join("%s %.1f%%" % (c.split(":", 2)[-1], p) for c, p in s["best_meatcode_beats_pct"].items())))
     print("ceiling parameters: %s" % (", ".join(d.get("ceiling_parameters") or []) or "none"))
-    print("matches the official Test 2: %s" % ("yes" if d.get("matches_official_test2") else "NO"))
+    print("recomputed Test 2 equals the official Test 2: %s ; weights file same as the score stage's: %s" % (
+        "yes" if d.get("matches_official_test2") else "NO", "yes" if d.get("weights_same_as_score_stage", True) else "NO"))
 
 
 def main(argv: Optional[list[str]] = None) -> int:
