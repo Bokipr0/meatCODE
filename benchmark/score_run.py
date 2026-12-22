@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 13:10 UTC · Claude (Fable 5.2) for Lior · D96: cost, speed and source economy scored by code per answer (value_index.py), the value index block in results.json and in the printed summary; the quality index is unchanged · earlier 2026-12-21 23:47 UTC · Claude (Sonnet 5.5, advisory 2) · --max-cost help says the cap only stops new answers, so workers must be fewer than answers for it to bite (asked for by the BM folder session after the Pro re-score) · earlier 2026-12-21 23:26 UTC · Claude (Sonnet 5.5, A/B-feedback session) for Lior · scoring-code audit (decided by Lior): unknown class or type tag stops the run, source ids that do not fit their sources are warned about and listed in results.json · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 --judge-model (another judge for a comparison run: own folder, run-id suffix, setup and results say which judge; live needs an explicit --max-cost) · earlier 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 shared_quote counted per cell and printed; normaliser version in judge_setup.json and the stats · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 a run of calibration cell(s) only says there is no order to compare (no empty 'NOT the same' line) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 passes the calibration set (arm, answer_record set or record flag) to summarise; the printed table marks the cell · earlier 2026-12-21 18:16 UTC · Claude (Sonnet 5.5, advisory) · D80: inputs_for marks a vendor that lists only the cited pages (QN-S4) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: per-pass scores and units in scores.jsonl; judge_setup.json beside the scores · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32 workers, fall-back to 16 at the first HTTP 429 (pool_run pace), 429 counts in results and summary · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: cut-off answers scored and counted per cell with a caveat · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: flags and per-cell counts, host stats, comparison views, judge cap 18 USD, first attempts in the cost · earlier 2026-12-20 16:36 UTC · Claude (Sonnet 5.5, advisory 2) · inputs_for reads the answer with the [n] citation markers (cite_view.marked_text, built by advisory, asked for in D50 hand-off) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · references wired: --references-dir and --must-not-include load and verify the frozen files, kinds derived, reference_hashes in results.json · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40: no source text goes to the judge by default (--source-texts switches the stored classic excerpts on) · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · source_views uses the stored passages of the classic MeatCODE cells as source text · earlier 2026-12-20 10:50 UTC · Claude (Sonnet 5.5, advisory) · NEW: the score-run, one command from a run's answers.jsonl through the recipes (judge worker pool, judge.jsonl, scores.jsonl, ST-S6 per question and cell) to the Test 1 / Test 2 report of scoring.summarise
+# Last updated: 2026-12-22 16:10 UTC · Claude (Sonnet 5.5, advisory) · D101: the prompt rules are read from the shared prompt text (rules_in_prompt, resolve_rules, describe_rules); --rules defaults to that; the fixed pair is only the fallback · earlier 2026-12-22 13:10 UTC · Claude (Fable 5.2) for Lior · D96: cost, speed and source economy scored by code per answer (value_index.py), the value index block in results.json and in the printed summary; the quality index is unchanged · earlier 2026-12-21 23:47 UTC · Claude (Sonnet 5.5, advisory 2) · --max-cost help says the cap only stops new answers, so workers must be fewer than answers for it to bite (asked for by the BM folder session after the Pro re-score) · earlier 2026-12-21 23:26 UTC · Claude (Sonnet 5.5, A/B-feedback session) for Lior · scoring-code audit (decided by Lior): unknown class or type tag stops the run, source ids that do not fit their sources are warned about and listed in results.json · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 --judge-model (another judge for a comparison run: own folder, run-id suffix, setup and results say which judge; live needs an explicit --max-cost) · earlier 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 shared_quote counted per cell and printed; normaliser version in judge_setup.json and the stats · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 a run of calibration cell(s) only says there is no order to compare (no empty 'NOT the same' line) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 passes the calibration set (arm, answer_record set or record flag) to summarise; the printed table marks the cell · earlier 2026-12-21 18:16 UTC · Claude (Sonnet 5.5, advisory) · D80: inputs_for marks a vendor that lists only the cited pages (QN-S4) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: per-pass scores and units in scores.jsonl; judge_setup.json beside the scores · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32 workers, fall-back to 16 at the first HTTP 429 (pool_run pace), 429 counts in results and summary · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: cut-off answers scored and counted per cell with a caveat · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: flags and per-cell counts, host stats, comparison views, judge cap 18 USD, first attempts in the cost · earlier 2026-12-20 16:36 UTC · Claude (Sonnet 5.5, advisory 2) · inputs_for reads the answer with the [n] citation markers (cite_view.marked_text, built by advisory, asked for in D50 hand-off) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · references wired: --references-dir and --must-not-include load and verify the frozen files, kinds derived, reference_hashes in results.json · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40: no source text goes to the judge by default (--source-texts switches the stored classic excerpts on) · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · source_views uses the stored passages of the classic MeatCODE cells as source text · earlier 2026-12-20 10:50 UTC · Claude (Sonnet 5.5, advisory) · NEW: the score-run, one command from a run's answers.jsonl through the recipes (judge worker pool, judge.jsonl, scores.jsonl, ST-S6 per question and cell) to the Test 1 / Test 2 report of scoring.summarise
 """Score a whole run: every answer through the recipes, every (question, cell) through ST-S6, then the index of every cell.
 
     python3 -m benchmark.score_run --answers data/benchmark/runs/<run> --questions <private questions file> --weights <private weights json> \\
@@ -19,7 +19,8 @@ result). D56 (Lior, 20 Dec): a cut-off answer is asked once more at the same cap
 (D35): the judge's checks are numbers beside the scores and never change them.
 
 Question types come from the questions file (a `types` list [primary, secondary] per row, else its `class`: answerable -> AP, trap -> TRAP), or
-from --types-file {question_id: [primary, secondary]}. Prompt rules default to the two the shared prompt states (D38); references default to none
+from --types-file {question_id: [primary, secondary]}. Prompt rules are read from the text of the shared prompt (--system-file, D101: a rule the prompt does not state does not count, and the
+parameter that needs it leaves the index); without a prompt file they default to the two of D38; references default to none
 (a keyless run: only the parameters that need no reference are in the index).
 """
 from __future__ import annotations
@@ -41,7 +42,44 @@ from . import answer_store, calibration as calibration_mod, cite_view, judge as 
 from .answer_store import latest_rows, read_jsonl      # the one reader of the answers (D44)
 from .fakes import FakeDeepInfraServer, schema_reply
 
-DEFAULT_RULES = ("reading_line", "paraphrase_only")      # D38: the shared prompt states both
+DEFAULT_RULES = ("reading_line", "paraphrase_only")      # D38: what the shared prompt stated on 21 Dec; since D101 only the fallback when no prompt text is given
+# D101 (Lior, 22 Dec 2026): the rules follow the TEXT of the shared prompt, so an edit of the prompt changes what is scored without a code change. A parameter that
+# `requires` a rule counts only when the prompt states it (scoring.question_weights); the weights table is never edited for this.
+RULE_PATTERNS = {
+    "reading_line": re.compile(r"\bwe read this as\b", re.I),                       # the opening line the prompt asks for (ST-B1)
+    "paraphrase_only": re.compile(r"paraphras|quotation marks", re.I),             # own wording, no quotes (ST-B3)
+    "word_cap": re.compile(r"\b(?:at most|no more than|up to|maximum of|not more than|under|within|fewer than)\s+\d[\d,]*\s+words\b", re.I),   # a word limit on the ANSWER (ST-B6)
+}
+NOTE_SECTION = re.compile(r"^\s*END WITH YOUR OWN NOTE\b", re.I | re.M)         # the model's own note has its own word limit: not an answer cap
+
+
+def rules_in_prompt(text: str) -> tuple[str, ...]:
+    """The prompt rules the shared prompt text really states (D101). The section that asks for the model's own note is left out first: its "at most 80 words"
+    is not a cap on the answer."""
+    m = NOTE_SECTION.search(text or "")
+    body = (text or "")[:m.start()] if m else (text or "")
+    return tuple(rule for rule, pattern in RULE_PATTERNS.items() if pattern.search(body))
+
+
+def resolve_rules(arg: Optional[str], persona: Optional[str] = None) -> tuple[list[str], str]:
+    """(rules, where they came from). `--rules` given: exactly that list. Else the prompt text, when there is one. Else the D38 pair, and the second value says so."""
+    if arg is not None:
+        return [s.strip() for s in arg.split(",") if s.strip()], "--rules"
+    if persona is not None and persona.strip():
+        return list(rules_in_prompt(persona)), "the text of the shared prompt"
+    return list(DEFAULT_RULES), "the default (no prompt text was given)"
+
+
+def describe_rules(rules: Iterable[str], table: Optional[scoring.WeightTable] = None) -> str:
+    """One line for the plan and the scoring log: which prompt rules count, which do not, and which parameters leave the index because of that."""
+    have = set(rules)
+    known = set(RULE_PATTERNS) | {r for spec in (table.params.values() if table is not None else ()) for r in spec.requires}
+    off = sorted(known - have)
+    out = "rules counted: %s" % (", ".join(sorted(have)) or "none")
+    if off:
+        gated = sorted(pid for pid, spec in (table.params.items() if table is not None else ()) if any(r in off for r in spec.requires))
+        out += " / not counted (the prompt does not state them): %s%s" % (", ".join(off), (" -> out of the index: " + ", ".join(gated)) if gated else "")
+    return out
 PASSFAIL_PARAMS = tuple(sorted(p for p, r in recipes.RECIPES.items() if r.shape == "passfail"))   # D51: the pass/fail recipes: the two comparison views read them
 MAX_WORKERS = 32                                         # D57 (Lior): the judge stage runs 32 answers at once (the maximum was 16)
 FALLBACK_WORKERS = 16                                    # D57: ... and drops to this for the rest of the stage at the first HTTP 429 from the judge host
@@ -505,7 +543,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--types-file", help="JSON {question_id: [primary, secondary]}")
     ap.add_argument("--system-file", help="persona prompt text file (private); some recipes grade the answer against it")
     ap.add_argument("--banned-labels", help="private text file, one banned label per line")
-    ap.add_argument("--rules", default=",".join(DEFAULT_RULES), help="prompt rules that were really in the prompt (default: the two of the shared prompt, D38)")
+    ap.add_argument("--rules", default=None, help="prompt rules that were really in the prompt, comma list (default, D101: read from the text of --system-file; without it the two of D38)")
     ap.add_argument("--references", default="none", help="kinds of reference that exist: none | a comma list (default none: a keyless run; with --references-dir the kinds are read from the frozen files)")
     ap.add_argument("--references-dir", help="folder of frozen references (python3 -m benchmark.references ...): pooled key points, persona flags, question lists")
     ap.add_argument("--must-not-include", help="private JSON {question id: [entries]} for QN-B3")
@@ -555,7 +593,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         run_id = args.run_id or str(answers[0].get("run_id") or "run")
         if not pinned and not args.run_id:
             run_id += "-judge-" + judge_slug(judge_model)                                 # D86: the tab and folder labels say which judge scored
-        rules = [s for s in args.rules.split(",") if s.strip()]
+        rules, rules_source = resolve_rules(args.rules, persona if args.system_file else None)
         references = [] if args.references.strip().lower() == "none" else [s.strip() for s in args.references.split(",") if s.strip()]
         ref_loaded: dict[str, refs_mod.Loaded] = {}
         ref_hashes: dict[str, Any] = {}
@@ -681,7 +719,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                                                       "summary": result, "stats": stats,
                                                       "skipped_by_status": skipped, "stopped_by_cap": stopped, "judge_spend_usd_this_call": spent,
                                                       "source_id_problems": id_problems,
-                                                      "rules": rules, "references": references, "reference_hashes": ref_hashes}, indent=1, default=str), encoding="utf-8")
+                                                      "rules": rules, "rules_source": rules_source, "references": references, "reference_hashes": ref_hashes}, indent=1, default=str), encoding="utf-8")
     return 1 if stopped else 0
 
 
