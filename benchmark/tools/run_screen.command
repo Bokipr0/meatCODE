@@ -84,7 +84,8 @@ echo
 echo "=== what the screen really spends (read this instead of the judge lines of the plan above) ==="
 echo "  The plan above prices the FULL three-pass judge of run 1; the screen does not use it. The judge here is asked about two parameters only:"
 "$PY" -B -m benchmark.focus plan --params QL-B1,QN-S3 --answers "$((NQ * NC))" --groups "$NQ" || true
-echo "  Hard caps: answers 4.00 USD, judge 1.00 USD, 5.00 USD in all. The keyword terms are copied, not made again (no model call). The retrieval look adds cents."
+echo "  Hard caps: answers 4.00 USD, judge 1.00 USD, 5.00 USD in all. The keyword terms are copied, not made again (no model call): ignore the NOT FROZEN line of the plan, the"
+echo "  answers stage reads the copied files as its cache. The retrieval look adds cents."
 echo "  The pass rule and the report are in benchmark/screen.py; the report is written to $RUN_DIR/screen_report.md."
 if [ "${1:-}" = "plan" ]; then echo; echo "Plan only: nothing was started and nothing was spent."; exit 0; fi
 echo
