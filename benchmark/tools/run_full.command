@@ -1,5 +1,5 @@
 #!/bin/bash
-# Last updated: 2026-12-21 23:44 UTC · Claude (Sonnet 5.5, advisory 2) · D94: 13 cells x 7 questions = 273 answers; fetches the graph store's and the sources database's addresses and checks the card table for the improved graph cell · earlier 2026-12-21 18:18 UTC · Claude (Sonnet 5.5, advisory 2) · D73 first step freezes the classic cells' keyword terms from draft 3 before the plan · earlier 2026-12-21 09:36 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher of the REAL run (about 49 USD): shows the plan, power and lid notes, needs a typed word before any spend; contains no secret
+# Last updated: 2026-12-22 23:07 UTC · Claude (Sonnet 5.5, advisory 2) · D105: passes the frozen Test 3 factors hash (read from a private file, never written here) to the plan and every stage · earlier 2026-12-21 23:44 UTC · Claude (Sonnet 5.5, advisory 2) · D94: 13 cells x 7 questions = 273 answers; fetches the graph store's and the sources database's addresses and checks the card table for the improved graph cell · earlier 2026-12-21 18:18 UTC · Claude (Sonnet 5.5, advisory 2) · D73 first step freezes the classic cells' keyword terms from draft 3 before the plan · earlier 2026-12-21 09:36 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher of the REAL run (about 49 USD): shows the plan, power and lid notes, needs a typed word before any spend; contains no secret
 # ============================================================================
 # run_full.command: the real benchmark run (run 1: 13 cells x 7 questions x 3 repetitions = 273 answers, then the judge). It spends real money (the plan below
 # prints the estimate: about 67 to 72 USD on the smoke measurements of 21 Dec) and takes a few hours with the judge (the answers alone about
@@ -57,12 +57,22 @@ echo
 DRAFT_DIR="$REPO/benchmark/private/probes/condensed_terms_draft3_21dec"
 DRAFT_HISTORY="$REPO/benchmark/private/probes/condenser_selection_history_21dec.json"
 QUESTIONS="$REPO/benchmark/private/questions/oracle_run1_questions_DRAFT.jsonl"
+# D105: Test 3 (the evidence profile: offline, free, a third weighting of the same verdicts) checks the frozen sha256 of its factors file. The hash is NOT written in this
+# public file: it is read from the private file benchmark/private/parameters/test3_factors_v0.1.sha256 (written at the freeze of 22 Dec). No such file = not frozen:
+# Test 3 still runs and the plan says "hash not frozen yet". A file that does not hold a 64-character hash stops the launcher (a half-written freeze must not pass).
+T3_HASH_FILE="$REPO/benchmark/private/parameters/test3_factors_v0.1.sha256"
+T3=()
+if [ -f "$T3_HASH_FILE" ]; then
+  T3_HASH="$(awk 'NR==1 {print $1}' "$T3_HASH_FILE")"
+  [[ "$T3_HASH" =~ ^[0-9a-f]{64}$ ]] || { echo "STOPPED: $T3_HASH_FILE does not start with a 64-character sha256 (the Test 3 freeze record)."; exit 1; }
+  T3=(--test3-expect-sha256 "$T3_HASH")
+fi
 [ -d "$DRAFT_DIR" ] && [ -f "$DRAFT_HISTORY" ] && [ -f "$QUESTIONS" ] || { echo "STOPPED: the draft 3 keyword files, their selection history or the question file are missing under benchmark/private/."; exit 1; }
 echo "=== freezing the keyword terms of the classic cells (free; no model call) ==="
 "$PY" -B -m benchmark.condenser freeze --from "$DRAFT_DIR" --questions "$QUESTIONS" --run-dir "data/benchmark/runs/$RUN_ID" --label "draft 3" --history "$DRAFT_HISTORY" || { echo "STOPPED: the keyword terms could not be frozen (see above); nothing was spent."; exit 1; }
 echo
 echo "=== the plan (free; nothing is spent by this) ==="
-"$PY" -B -m benchmark.full_run plan --live --confirm-spend --run-id "$RUN_ID" || { echo "STOPPED: the plan failed (see above)."; exit 1; }
+"$PY" -B -m benchmark.full_run plan --live --confirm-spend --run-id "$RUN_ID" ${T3[@]+"${T3[@]}"} || { echo "STOPPED: the plan failed (see above)."; exit 1; }
 echo
 echo "Keep the lid OPEN and the Mac on POWER until this window says finished."
 # The battery check: on battery the warning waits for your Enter (plug in first, or press Enter again to go on anyway). Free, reads only the power state.
@@ -83,7 +93,7 @@ esac
 
 CAFFEINATE=""
 command -v caffeinate >/dev/null 2>&1 && CAFFEINATE="caffeinate -is"      # -i: no idle sleep, -s: no system sleep while on power; both end with the run
-COMMON=(--live --confirm-spend --run-id "$RUN_ID")
+COMMON=(--live --confirm-spend --run-id "$RUN_ID" ${T3[@]+"${T3[@]}"})
 rc=0
 if [ "$WORD" = "ALL" ]; then
   $CAFFEINATE "$PY" -B -m benchmark.full_run all "${COMMON[@]}"

@@ -312,15 +312,146 @@ class PoolTests(Case):
         score_run.pool_run([task, task, task], 3, None, lambda r, j: 0.0)
 
 
+class FakeClock:
+    """A clock the test moves by hand (seconds)."""
+    def __init__(self, t: float = 1000.0):
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
 class PoolPaceTests(Case):
-    """D57 (Lior): the judge stage runs 32 answers at once and drops to 16 at the first HTTP 429 from the judge host."""
+    """D57 (Lior): the judge stage runs 32 answers at once. D107: it steps 32 -> 24 -> 16 on a burst of HTTP 429 from the judge host and back up after a quiet spell
+    (it used to drop to 16 for good at the first 429)."""
     R429 = [{"errors": ["HTTP 429 (attempt 1)"]}]
+    PER_MIN = 33                                                           # requests a minute at 32 answers at once (the mock: 33)
 
     def test_the_count_reads_only_http_429_entries(self):
         rows = [{"errors": ["HTTP 429 (attempt 1)", "HTTP 429 (attempt 2)"]}, {"errors": ["HTTP 503 (attempt 1)", "timed out (attempt 429)"]}, {"errors": None}, {}]
         self.assertEqual(score_run.count_429(rows), 2)
         self.assertEqual(score_run.count_429([]), 0)
 
+    def test_the_ladder_is_the_asked_level_then_24_then_16_and_nothing_at_16_or_less(self):
+        self.assertEqual(score_run.ladder(32), [32, 24, 16])
+        self.assertEqual(score_run.ladder(24), [24, 16])
+        self.assertEqual(score_run.ladder(20), [20, 16])
+        self.assertEqual(score_run.ladder(17), [17, 16])
+        self.assertEqual((score_run.ladder(16), score_run.ladder(4), score_run.ladder(1)), ([16], [4], [1]))
+        self.assertEqual(score_run.FALLBACK_WORKERS, 16)
+
+    # ---- the live tally
+    def test_the_pulse_counts_what_is_inside_the_window_and_forgets_what_is_older_than_an_hour(self):
+        clock = FakeClock()
+        pulse = score_run.HostPulse(clock)
+        pulse.note(10, 2)
+        clock.t += 400
+        pulse.note(5, 0)
+        clock.t += 400
+        pulse.note(1, 1)
+        self.assertEqual(pulse.window(100), (1, 1))
+        self.assertEqual(pulse.window(500), (6, 1))
+        self.assertEqual(pulse.window(900), (16, 3))
+        clock.t += 3600
+        pulse.note(1, 0)
+        self.assertEqual(pulse.window(7200), (1, 0))                       # the older ones were dropped
+
+    def test_the_pulse_can_be_written_from_many_threads(self):
+        pulse = score_run.HostPulse()
+        def work():
+            for _ in range(500):
+                pulse.note(1, 1)
+        ts = [threading.Thread(target=work) for _ in range(8)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(pulse.window(60), (4000, 4000))
+
+    class _Inner:
+        host = "inner-host"
+        def __init__(self, statuses):
+            self.statuses, self.calls = list(statuses), []
+        def request(self, *a, **kw):
+            self.calls.append((a, kw))
+            st = self.statuses.pop(0)
+            if isinstance(st, BaseException):
+                raise st
+            return st, {"retry-after": "7"}, "text"
+
+    def test_the_watched_client_passes_every_request_through_and_tallies_it(self):
+        pulse = score_run.HostPulse()
+        inner = self._Inner([200, 429, 500, 429])
+        client = score_run.WatchedClient(inner, pulse)
+        self.assertEqual(client.request("POST", "/x", {"a": 1}, timeout=9.0), (200, {"retry-after": "7"}, "text"))
+        self.assertEqual(inner.calls[0], (("POST", "/x", {"a": 1}), {"timeout": 9.0}))
+        for _ in range(3):
+            client.request("POST", "/x")
+        self.assertEqual(pulse.window(60), (4, 2))                           # the 500 is a request, not a 429
+        self.assertEqual(client.host, "inner-host")                          # everything else is passed on
+
+    def test_a_request_that_times_out_counts_as_a_request_and_the_error_still_reaches_the_judge(self):
+        pulse = score_run.HostPulse()
+        client = score_run.WatchedClient(self._Inner([TimeoutError("DeepInfra did not answer in time."), ConnectionError("OSError")]), pulse)
+        with self.assertRaises(TimeoutError):
+            client.request("POST", "/x")
+        with self.assertRaises(ConnectionError):
+            client.request("POST", "/x")
+        self.assertEqual(pulse.window(60), (2, 0))
+
+    # ---- the rule, on its own
+    def drive(self, schedule, minutes, asked=32, per_min=None):
+        """One tick a minute: note that minute's requests (`schedule(minute)` -> HTTP 429 that minute), ask next_level, apply it. -> [(minute, from, to)]"""
+        clock = FakeClock(0.0)
+        pulse, levels, level, last, steps = score_run.HostPulse(clock), score_run.ladder(asked), asked, 0.0, []
+        for m in range(minutes + 1):
+            clock.t = m * 60.0
+            pulse.note(self.PER_MIN if per_min is None else per_min, schedule(m))
+            new, why = score_run.next_level(levels, level, clock.t - last, pulse)
+            if new != level:
+                self.assertTrue(why)
+                steps.append((m, level, new))
+                level, last = new, clock.t
+        return steps
+
+    def test_a_burst_steps_the_pool_down_one_level_at_a_time_and_quiet_brings_it_back_up_one_level_at_a_time(self):
+        burst = lambda m: 5 if 10 <= m < 20 else 0                         # ten minutes at 15 % (the mock's burst was 26 % for ten minutes)
+        # 10 429 are needed in the 10-minute window to reach 3 % (minute 12); 5 minutes later the burst still goes on: the second step; then 15 quiet minutes for each step up
+        self.assertEqual(self.drive(burst, 70), [(12, 32, 24), (17, 24, 16), (35, 16, 24), (50, 24, 32)])
+
+    def test_the_mocks_early_rate_of_about_one_percent_does_not_step_the_pool_down(self):
+        early = lambda m: 1 if m % 3 == 0 else 0                           # 11 in 33 minutes of 33 requests a minute: 1 %, up to 4 in a window
+        self.assertEqual(self.drive(early, 120), [])
+
+    def test_a_few_429_in_a_thin_stream_still_step_down_when_they_are_3_percent_of_it(self):
+        self.assertEqual(self.drive(lambda m: 1 if m >= 5 else 0, 40, per_min=3), [(7, 32, 24), (12, 24, 16)])   # 3 of 18 requests; the share is what counts, not the volume
+
+    def test_a_step_waits_five_minutes_after_the_last_one_even_in_a_storm(self):
+        steps = self.drive(lambda m: 20, 40)
+        self.assertEqual([m for m, _, _ in steps], [1, 6])                  # first as soon as the window shows it; the second 5 minutes later; 16 is the floor
+        self.assertEqual([(a, b) for _, a, b in steps], [(32, 24), (24, 16)])
+
+    def test_the_evidence_for_the_next_step_is_only_what_came_after_the_last_step(self):
+        # a burst just before a step must not count again afterwards: it ends in minute 4; the step comes at 3; at 8 (5 minutes later) nothing new has happened
+        self.assertEqual(self.drive(lambda m: 20 if m < 4 else 0, 9), [(1, 32, 24)])
+
+    def test_the_pool_never_goes_below_16_or_above_the_asked_level(self):
+        steps = self.drive(lambda m: 30 if m < 60 else 0, 200)
+        self.assertTrue(all(16 <= a <= 32 and 16 <= b <= 32 for _, a, b in steps))
+        self.assertEqual(steps[-1][2], 32)                                   # and it ends where it started once the host is quiet
+        self.assertEqual(self.drive(lambda m: 30, 30, asked=16), [])         # nothing to step to at 16 ...
+        self.assertEqual(self.drive(lambda m: 30, 30, asked=4), [])
+        self.assertEqual(self.drive(lambda m: 30 if m < 3 else 0, 80, asked=20), [(1, 20, 16), (17, 16, 20)])   # ... and a short ladder has two levels
+
+    def test_a_silent_host_is_not_a_quiet_one_the_pool_climbs_back_only_on_real_traffic(self):
+        # 5 requests a minute is 80 in 15 minutes: under the 100 a quiet spell needs
+        steps = self.drive(lambda m: 8 if m < 3 else 0, 60, per_min=5)
+        self.assertEqual(steps, [(1, 32, 24)])                               # no way back up on so little traffic, even after 59 quiet minutes
+
+    def test_a_single_429_now_and_then_is_not_a_quiet_spell_for_the_climb_back(self):
+        steps = self.drive(lambda m: 12 if m < 2 else (1 if m % 10 == 0 else 0), 120)
+        self.assertEqual([(a, b) for _, a, b in steps[:1]], [(32, 24)])
+        self.assertTrue(all(b < a for _, a, b in steps))                    # a 429 in every 15 minutes: it never climbs back
+
+    # ---- the pool
     def test_32_workers_really_run_32_answers_at_once_and_stay_there_without_a_429(self):
         gate = threading.Barrier(32, timeout=10)
         pace = {}
@@ -328,50 +459,54 @@ class PoolPaceTests(Case):
             gate.wait()                                          # 32 threads must be inside at the same time
             return {}, []
         score_run.pool_run([task] * 32, 32, None, lambda r, j: 0.0, pace=pace, notice=lambda m: self.fail("no 429: no notice"))
-        self.assertEqual((pace["workers_asked"], pace["workers_now"], pace["units"], pace["http_429"]), (32, 32, 32, 0))
+        self.assertEqual((pace["workers_asked"], pace["workers_now"], pace["units"], pace["http_429"], pace["steps"]), (32, 32, 32, 0, []))
         self.assertNotIn("fell_back_after_units", pace)
 
-    def run_with_a_429_at(self, first, total=240, workers=32):
-        """total tasks; the task numbered `first` reports a 429. -> (pace, notes, peak in flight among the tasks that START after task 150)"""
-        lock, inflight, late_peak, notes, pace = threading.Lock(), [0], [0], [], {}
-        def task(i):
-            with lock:
-                inflight[0] += 1
-                if i >= 150:
-                    late_peak[0] = max(late_peak[0], inflight[0])
-            time.sleep(0.004)
-            with lock:
-                inflight[0] -= 1
-            return {"i": i}, (self.R429 if i == first else [])
-        score_run.pool_run([(lambda i=i: task(i)) for i in range(total)], workers, None, lambda r, j: 0.0, pace=pace, notice=notes.append)
-        return pace, notes, late_peak[0]
+    def run_pool_with_a_burst(self, burst=range(5, 15), total=240):
+        """The tally is the test's: every finished answer moves the clock 30 s and notes 33 requests (what the live client would have noted), `burst` of them with 6 HTTP 429 each."""
+        clock = FakeClock(0.0)
+        pulse, pace, notes, k = score_run.HostPulse(clock), {}, [], [0]
+        def handle(row, jr):
+            clock.t += 30.0
+            pulse.note(33, 6 if k[0] in burst else 0)
+            k[0] += 1
+            return 0.0
+        score_run.pool_run([(lambda i=i: ({"i": i}, [])) for i in range(total)], 32, None, handle, pace=pace, notice=notes.append, pulse=pulse)
+        return pace, notes
 
-    def test_the_first_429_drops_32_to_16_for_the_rest_of_the_stage_and_says_so_once(self):
-        pace, notes, late_peak = self.run_with_a_429_at(first=3)
-        self.assertEqual((pace["workers_asked"], pace["workers_now"]), (32, 16))
-        self.assertEqual(pace["http_429"], 1)
-        self.assertGreaterEqual(pace["fell_back_after_units"], 1)
-        self.assertEqual(pace["units"], 240)                                  # nothing was dropped: every answer was still judged
-        self.assertLessEqual(late_peak, 16)
-        self.assertEqual(len(notes), 1)
-        self.assertIn("HTTP 429", notes[0])
-        self.assertIn("at most 16 at a time", notes[0])
+    def test_a_burst_steps_the_pool_down_says_so_and_loses_no_answer(self):
+        pace, notes = self.run_pool_with_a_burst()
+        steps = pace["steps"]
+        self.assertGreaterEqual(len(steps), 1)
+        self.assertEqual((steps[0]["from"], steps[0]["to"]), (32, 24))
+        self.assertEqual(pace["fell_back_after_units"], steps[0]["after_units"])
+        self.assertEqual(pace["units"], 240)                                  # every answer was still judged
+        self.assertEqual(len(notes), len(steps))                              # one notice a step
+        self.assertIn("stepping down", notes[0])
+        self.assertIn("24 answers at a time", notes[0])
+        self.assertIn("HTTP 429 in", notes[0])
+        self.assertEqual(pace["workers_asked"], 32)
 
-    def test_without_a_429_the_same_run_goes_past_16_at_once(self):         # the control for the test above: the limit is the fall-back, not the machine
-        pace, notes, late_peak = self.run_with_a_429_at(first=-1)
-        self.assertGreater(late_peak, 16)
-        self.assertEqual((pace["workers_now"], pace["http_429"], notes), (32, 0, []))
+    def test_every_step_moves_one_level_and_a_quiet_stretch_after_the_burst_brings_the_pool_back_to_32(self):
+        pace, notes = self.run_pool_with_a_burst(total=400)
+        levels = [32] + [st["to"] for st in pace["steps"]]
+        self.assertTrue(all(abs(levels.index(b) - levels.index(a)) <= 2 for a, b in zip(levels, levels[1:])))
+        for st in pace["steps"]:
+            self.assertIn((st["from"], st["to"]), [(32, 24), (24, 16), (16, 24), (24, 32)])
+            self.assertTrue(st["why"])
+        self.assertGreater(len(pace["steps"]), 1)
+        self.assertEqual(pace["steps"][-1]["to"], 32)
+        self.assertEqual(pace["workers_now"], 32)
+        self.assertTrue(any("back up" in n for n in notes))
+        self.assertEqual([st["after_units"] for st in pace["steps"]], sorted(st["after_units"] for st in pace["steps"]))
+        json.dumps(pace)                                                      # the pace goes into results.json: nothing in it may be an object
 
-    def test_at_16_workers_or_fewer_a_429_is_counted_but_there_is_no_lower_level(self):
-        pace, notes, late_peak = self.run_with_a_429_at(first=3, workers=16)
-        self.assertEqual((pace["workers_now"], pace["http_429"], notes), (16, 1, []))
-        self.assertNotIn("fell_back_after_units", pace)
-        self.assertLessEqual(late_peak, 16)
+    def test_without_a_burst_the_pool_never_steps(self):
+        pace, notes = self.run_pool_with_a_burst(burst=range(0))
+        self.assertEqual((pace["steps"], pace["workers_now"], notes), ([], 32, []))
 
-    def test_the_lowered_level_carries_into_the_next_pool_of_the_same_stage(self):
-        pace, notes, started = {}, [], []
-        score_run.pool_run([lambda: ({}, self.R429)] + [lambda: ({}, [])] * 5, 32, None, lambda r, j: 0.0, pace=pace, notice=notes.append)
-        self.assertEqual(pace["workers_now"], 16)
+    def run_at_a_carried_level(self, level, total=100):
+        pace = {"workers_asked": 32, "workers_now": level, "units": 5, "http_429": 1, "steps": [{"after_units": 5, "at_min": 1.0, "from": 32, "to": level, "why": "x"}]}
         lock, inflight, peak = threading.Lock(), [0], [0]
         def task():
             with lock:
@@ -381,9 +516,37 @@ class PoolPaceTests(Case):
             with lock:
                 inflight[0] -= 1
             return {}, []
-        score_run.pool_run([task] * 100, 32, None, lambda r, j: 0.0, pace=pace, notice=notes.append)
-        self.assertLessEqual(peak[0], 16)                                    # the consistency groups of the stage do not climb back to 32
-        self.assertEqual(len(notes), 1)
+        notes = []
+        score_run.pool_run([task] * total, 32, None, lambda r, j: 0.0, pace=pace, notice=notes.append, pulse=score_run.HostPulse(FakeClock()))
+        return peak[0], pace, notes
+
+    def test_the_lowered_level_carries_into_the_next_pool_of_the_same_stage(self):
+        peak, pace, notes = self.run_at_a_carried_level(24)
+        self.assertLessEqual(peak, 24)                                        # the consistency groups of the stage do not jump back to 32 ...
+        self.assertEqual((pace["workers_now"], len(pace["steps"]), notes), (24, 1, []))    # ... and nothing changes without evidence
+        peak16, _, _ = self.run_at_a_carried_level(16)
+        self.assertLessEqual(peak16, 16)
+
+    def test_the_control_without_a_lowered_level_the_same_pool_goes_past_24_at_once(self):
+        peak, pace, notes = self.run_at_a_carried_level(32)
+        self.assertGreater(peak, 24)
+
+    def test_without_a_live_tally_the_pool_reads_the_calls_and_429_in_each_finished_answers_records(self):
+        calls = [{"errors": ["HTTP 429 (attempt 1)"]}] * 3 + [{"errors": []}] * 7                 # 3 in 10: 30 %
+        with mock.patch.object(score_run, "STEP_COOLDOWN_S", 0.0):
+            pace, notes = {}, []
+            score_run.pool_run([(lambda: ({}, calls))] + [(lambda: ({}, []))] * 40, 32, None, lambda r, j: 0.0, pace=pace, notice=notes.append)
+        self.assertEqual(pace["http_429"], 3)
+        self.assertEqual((pace["steps"][0]["from"], pace["steps"][0]["to"]), (32, 24))
+        self.assertEqual(len(notes), len(pace["steps"]))
+
+    def test_at_16_workers_or_fewer_a_429_is_counted_but_there_is_no_lower_level(self):
+        calls = [{"errors": ["HTTP 429 (attempt 1)"]}] * 5
+        with mock.patch.object(score_run, "STEP_COOLDOWN_S", 0.0):
+            pace, notes = {}, []
+            score_run.pool_run([(lambda: ({}, calls))] * 10, 16, None, lambda r, j: 0.0, pace=pace, notice=notes.append)
+        self.assertEqual((pace["workers_now"], pace["http_429"], pace["steps"], notes), (16, 50, [], []))
+        self.assertNotIn("fell_back_after_units", pace)
 
     def test_the_spend_cap_still_stops_new_work_at_32(self):
         started = []
@@ -632,6 +795,7 @@ class MainTests(Case):
         res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))
         pace = res["stats"]["workers_this_call"]
         self.assertEqual((pace["asked"], pace["at_end"], pace["http_429"], pace["fell_back_after_units"]), (32, 32, 0, None))
+        self.assertEqual(pace["steps"], [])
         self.assertGreaterEqual(pace["answers_judged_this_call"], 1)
         self.assertIn("judge workers this call: 32, no HTTP 429 seen by the pool", out)
         self.assertEqual(res["stats"]["judge_host"]["http_429"], 0)
@@ -650,11 +814,35 @@ class MainTests(Case):
         self.assertIsNotNone(paces[0])
         self.assertIs(paces[0], paces[1])
 
-    def test_the_workers_line_says_when_the_pool_dropped_to_16_and_when_it_could_not(self):
+    def test_the_judge_is_built_on_a_watched_client_and_both_pools_share_its_tally(self):          # D107
+        run, q, w = self.make_run(reps=2, cells="sonnet-5-5:low")
+        pulses = []
+        real = score_run.pool_run
+        def spy(*a, **kw):
+            pulses.append(kw.get("pulse"))
+            return real(*a, **kw)
+        with mock.patch.object(score_run, "pool_run", side_effect=spy):
+            rc, out, err = quiet(["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "32"])
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertEqual(len(pulses), 2)
+        self.assertIsInstance(pulses[0], score_run.HostPulse)
+        self.assertIs(pulses[0], pulses[1])
+        res = json.loads((run / "scoring" / "results.json").read_text(encoding="utf-8"))
+        self.assertEqual(pulses[0].window(3600), (res["stats"]["judge_calls"], 0))                 # every judge call went through the client the pool watches (the fake host answers every one)
+
+    def test_the_workers_line_says_what_the_pool_did(self):
+        steps = [{"after_units": 11, "at_min": 40.0, "from": 32, "to": 24, "why": "x"}, {"after_units": 20, "at_min": 50.0, "from": 24, "to": 16, "why": "x"},
+                 {"after_units": 31, "at_min": 70.0, "from": 16, "to": 24, "why": "x"}]
+        self.assertEqual(score_run.workers_line({"asked": 32, "at_end": 24, "http_429": 41, "fell_back_after_units": 11, "steps": steps}),
+                         "asked 32, down to 24 after 11 answers, down to 16 after 20 answers, back up to 24 after 31 answers; 24 at the end; 41 HTTP 429 seen in all")
+        self.assertEqual(score_run.workers_line({"asked": 32, "at_end": 32, "http_429": 0, "fell_back_after_units": None, "steps": []}), "32, no HTTP 429 seen by the pool")
+        self.assertEqual(score_run.workers_line({"asked": 32, "at_end": 32, "http_429": 4, "fell_back_after_units": None, "steps": []}), "32, 4 HTTP 429 seen (not enough of them to step down)")
+        self.assertEqual(score_run.workers_line({"asked": 16, "at_end": 16, "http_429": 2, "fell_back_after_units": None, "steps": []}), "16, 2 HTTP 429 seen (no lower level to drop to)")
+
+    def test_the_workers_line_still_reads_a_record_made_before_the_ladder(self):                 # the mock's results.json has no steps
         self.assertEqual(score_run.workers_line({"asked": 32, "at_end": 16, "http_429": 3, "fell_back_after_units": 11}),
                          "asked 32, dropped to 16 after the first HTTP 429 (11 answers and groups done by then); 3 HTTP 429 seen in all")
         self.assertEqual(score_run.workers_line({"asked": 32, "at_end": 32, "http_429": 0, "fell_back_after_units": None}), "32, no HTTP 429 seen by the pool")
-        self.assertEqual(score_run.workers_line({"asked": 16, "at_end": 16, "http_429": 2, "fell_back_after_units": None}), "16, 2 HTTP 429 seen (no lower level to drop to)")
 
     def test_stops_and_refusals(self):
         run, q, w = self.make_run(reps=1, cells="sonnet-5-5:low")
