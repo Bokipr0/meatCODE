@@ -719,5 +719,101 @@ class NestedSettingsTests(unittest.TestCase):
         self.assertEqual(self.level(self.recs(improved=("retry_step", True))), "FAIL")
 
 
+PQ = "prompt (one for every answer)"
+QQ = "questions (one text for every question id)"
+SS = "sessions (same prompt and question file)"
+
+
+class PromptAndQuestionTests(Case):
+    """22 Dec (advisory, two-phase run 1): the shared prompt and each question must be the same for every answer of the run, also across phases on one run id."""
+
+    def stamp(self, prompt="p" * 64, question=True):
+        def fn(r):
+            r["prompt_sha256"] = prompt
+            if question:
+                r["question_sha256"] = ("q-" + str(r["question_id"])).ljust(64, "0")
+        self.edit(fn)
+
+    def test_one_prompt_and_one_text_per_question_pass(self):
+        self.stamp()
+        rc, _, _, res = self.check()
+        self.assertEqual(self.level(res, PQ), "pass")
+        self.assertIn("pppppppppppp", self.detail(res, PQ))
+        self.assertEqual(self.level(res, QQ), "pass")
+
+    def test_a_prompt_that_changed_between_two_phases_fails_and_names_the_cells(self):
+        self.stamp()
+        self.edit(lambda r: r.update(prompt_sha256="n" * 64), where=lambda r: r["cell_id"] in (FULL, PARTIAL, GRAPH))        # the second phase was asked with an edited prompt
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.level(res, PQ), "FAIL")
+        d = self.detail(res, PQ)
+        self.assertIn("2 different prompts", d)
+        self.assertIn("pppppppppppp", d)
+        self.assertIn("nnnnnnnnnnnn", d)
+        self.assertIn("classic-full", d)
+
+    def test_a_question_whose_text_changed_between_phases_fails_and_names_it(self):
+        self.stamp()
+        self.edit(lambda r: r.update(question_sha256="z" * 64), where=lambda r: r["cell_id"] == GRAPH and r["question_id"] == "sample-q2")
+        rc, _, _, res = self.check()
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.level(res, QQ), "FAIL")
+        self.assertIn("sample-q2", self.detail(res, QQ))
+        self.assertEqual(self.level(res, PQ), "pass")
+
+    def test_answers_with_no_recorded_hash_are_a_note_and_never_a_failure(self):
+        self.edit(lambda r: (r.pop("prompt_sha256", None), r.pop("question_sha256", None)))
+        rc, _, _, res = self.check()
+        self.assertEqual(self.level(res, PQ), "pass")
+        self.assertIn("no answer records a prompt hash", self.detail(res, PQ))
+        self.assertEqual(self.level(res, QQ), "pass")
+        self.assertIn("no answer records a question hash", self.detail(res, QQ))
+
+    def test_an_answer_without_a_hash_is_not_counted_as_a_second_prompt(self):
+        self.stamp()
+        self.edit(lambda r: r.pop("prompt_sha256", None), where=lambda r: r["cell_id"] == SONNET)
+        _, _, _, res = self.check()
+        self.assertEqual(self.level(res, PQ), "pass")
+
+    def test_only_the_latest_line_of_a_re_asked_answer_counts(self):
+        self.stamp()
+        rows = self.rows()
+        old = dict(rows[0])
+        old["prompt_sha256"] = "o" * 64                       # an earlier line of the same answer, asked again later with the right prompt
+        self.save([old] + rows)
+        _, _, _, res = self.check()
+        self.assertEqual(self.level(res, PQ), "pass")
+
+    def run_json(self, sessions):
+        (self.run_dir / "run.json").write_text(json.dumps({"run_id": "r1", "sessions": sessions}), encoding="utf-8")
+
+    def test_sessions_that_recorded_another_prompt_are_a_warning_when_the_answers_agree(self):
+        self.stamp()
+        self.run_json([{"system_prompt_sha256": "a" * 64, "questions_file_sha256": "f" * 64}, {"system_prompt_sha256": "b" * 64, "questions_file_sha256": "f" * 64}])
+        rc, _, _, res = self.check()
+        self.assertEqual(self.level(res, SS), "warn")
+        self.assertIn("shared prompt", self.detail(res, SS))
+        self.assertNotIn("question file", self.detail(res, SS))
+        self.assertEqual(self.level(res, PQ), "pass")
+
+    def test_sessions_with_another_question_file_are_a_warning(self):
+        self.stamp()
+        self.run_json([{"system_prompt_sha256": "a" * 64, "questions_file_sha256": "1" * 64}, {"system_prompt_sha256": "a" * 64, "questions_file_sha256": "2" * 64}])
+        _, _, _, res = self.check()
+        self.assertEqual(self.level(res, SS), "warn")
+        self.assertIn("question file", self.detail(res, SS))
+
+    def test_sessions_that_agree_pass_and_a_run_with_no_sessions_has_no_line(self):
+        self.stamp()
+        self.run_json([{"system_prompt_sha256": "a" * 64, "questions_file_sha256": "f" * 64}] * 2)
+        _, _, _, res = self.check()
+        self.assertEqual(self.level(res, SS), "pass")
+        self.assertIn("2 session(s)", self.detail(res, SS))
+        (self.run_dir / "run.json").write_text("{not json", encoding="utf-8")
+        _, _, _, res = self.check()
+        self.assertNotIn(SS, [c["name"] for c in res["checks"]])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
