@@ -10,8 +10,8 @@
 #   2. prints the plan (free), then waits for your word,
 #   3. SCREEN: the read-only provenance proof, the answers of the three cells (classic full corpus, classic partial corpus, the SERVER graph cell) at one repetition on the
 #      shared prompt as the file stands now, the run check, the retrieval-only look at the improved local graph cell on all the candidates (no answer call: embedding and
-#      reranker calls, cents), the judge on two parameters only (QL-B1 and QN-S3), and the report with the pass rule: benchmark/private is not touched; the report is
-#      <run folder>/screen_report.md (private; the run folder is git-ignored).
+#      reranker calls, cents), the judge on two parameters only (QL-B1 and QN-S3), and the report with the pass rule. The report is <run folder>/screen_report.md
+#      (private: the run folder is git-ignored and nothing here is committed).
 #
 # Before you start (the same as the mock and run 1):
 #   1. The local Oracle must be running in its own window (benchmark/tools/run_oracle_local.command, left open). The first step is the read-only provenance proof; a FAIL
@@ -79,11 +79,11 @@ echo "=== the keyword terms (free; no model call) ==="
 echo
 echo "=== the plan (free; nothing is spent by this) ==="
 "$PY" -B -m benchmark.full_run plan "${COMMON[@]}" || { echo "STOPPED: the plan failed (see above)."; exit 1; }
-NQ="$(grep -c . "$QUESTIONS")"
+NQ="$(grep -c . "$QUESTIONS")"; NC="$(echo "$CELLS" | awk -F, '{print NF}')"
 echo
 echo "=== what the screen really spends (read this instead of the judge lines of the plan above) ==="
 echo "  The plan above prices the FULL three-pass judge of run 1; the screen does not use it. The judge here is asked about two parameters only:"
-"$PY" -B -m benchmark.focus plan --params QL-B1,QN-S3 --answers "$((NQ * 3))" --groups "$NQ" || true
+"$PY" -B -m benchmark.focus plan --params QL-B1,QN-S3 --answers "$((NQ * NC))" --groups "$NQ" || true
 echo "  Hard caps: answers 4.00 USD, judge 1.00 USD, 5.00 USD in all. The keyword terms are copied, not made again (no model call). The retrieval look adds cents."
 echo "  The pass rule and the report are in benchmark/screen.py; the report is written to $RUN_DIR/screen_report.md."
 if [ "${1:-}" = "plan" ]; then echo; echo "Plan only: nothing was started and nothing was spent."; exit 0; fi
