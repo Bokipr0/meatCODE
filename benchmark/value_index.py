@@ -1,9 +1,10 @@
-# Last updated: 2026-12-22 13:10 UTC · Claude (Fable 5.2) for Lior · NEW (D96): cost, speed and source economy scored 0-100 by code, and the value index beside the quality index
+# Last updated: 2026-12-22 13:45 UTC · Claude (Fable 5.2) for Lior · D96 second dialog: shares and list cap DECIDED, QN-S8 also in the quality index at weight 1 (weights table) · earlier 2026-12-22 13:10 UTC · NEW (D96): cost, speed and source economy scored 0-100 by code, and the value index beside the quality index
 """Cost, speed and source economy as scores, and the VALUE INDEX (D96, Lior, 22 Dec 2026). Code only: no model, no network, no key, no cost.
 
 Decided by Lior: cost (QN-S7) and speed (QN-S6) get a 0 to 100 score with fixed thresholds, a new parameter QN-S8 (source economy) is scored, and
-all three feed a SECOND headline number, the value index. The quality index (Test 1, Test 2 and their views) is NOT changed: the three
-parameters carry weight 0 in the weights table, so they appear in the parameter table and move no quality number.
+all three feed a SECOND headline number, the value index. Cost and speed carry weight 0 in the weights table, so they move no quality number.
+QN-S8 is ALSO in the quality index at weight 1 (Lior's second dialog answer, 22 Dec): the weights table says so, not this file. It reads the
+QN-S3 verdicts, so source relevance counts twice there, and QN-S8 counts both inside the quality part and as its own share of the value index.
 
 The three scores (one per answer, from the answer record and the QN-S3 score; no judge call of their own):
 
@@ -14,7 +15,7 @@ The three scores (one per answer, from the answer record and the QN-S3 score; no
                    the full answer. No time in the record: N/A. Cells run in lanes at the same time, so the seconds are not stand-alone.
   * QN-S8 economy  QN-S3 (the share of the shown sources that are relevant, 0 to 100) x min(1, LIST_CAP / sources shown). A list of
                    LIST_CAP sources or fewer keeps its QN-S3 score; a longer list loses in proportion to its length. No source shown or no
-                   QN-S3 score: N/A (QN-S3 already scores an empty list). It reads the QN-S3 verdicts, so it must never enter the quality index.
+                   QN-S3 score: N/A (QN-S3 already scores an empty list).
 
 The value index of a cell = SHARES["quality"] x its quality index (Test 2) + the shares of the three parameter means of the cell. A part that
 has no value (N/A in every answer) is left out and the other shares are renormalised; the block names the missing parts.
@@ -29,14 +30,15 @@ from typing import Any, Mapping, Optional
 
 COST_GOOD_USD, COST_BAD_USD = 0.01, 1.00       # DECIDED (Lior, 22 Dec): "wide, user-based"
 SPEED_GOOD_S, SPEED_BAD_S = 10.0, 120.0        # DECIDED (Lior, 22 Dec)
-LIST_CAP = 10                                  # PROPOSED: the longest source list that carries no penalty
-SHARES = {"quality": 0.70, "QN-S7": 0.10, "QN-S6": 0.10, "QN-S8": 0.10}     # PROPOSED: the parts of the value index
+LIST_CAP = 10                                  # DECIDED (Lior, 22 Dec): the longest source list that carries no penalty
+SHARES = {"quality": 0.70, "QN-S7": 0.10, "QN-S6": 0.10, "QN-S8": 0.10}     # DECIDED (Lior, 22 Dec): the parts of the value index
 PARAMS = ("QN-S6", "QN-S7", "QN-S8")
 NAMES = {"QN-S6": "Speed (time to the full answer)", "QN-S7": "Cost (dollars per answer)", "QN-S8": "Source economy"}
 DISCLOSURE = ("The value index is a second headline number beside the quality index. Its thresholds (cost: %g USD = 100, %g USD = 0, log scale; "
               "time to the full answer: %g s = 100, %g s = 0), its list cap (%d sources) and its shares (quality %d%%, cost %d%%, speed %d%%, source economy %d%%) "
               "were set before run 1 and after the smoke tests' cost and time figures had been seen. Cost is the marginal model and search cost of one answer: "
-              "hosting and the corpus work are not in it. Source economy reads the same verdicts as QN-S3 and favours short source lists by design." % (
+              "hosting and the corpus work are not in it. Source economy (QN-S8) reads the same verdicts as QN-S3 and favours short source lists by design; where the weights table "
+              "gives it a weight (D96: 1), it also counts inside the quality index, so it enters the value index twice." % (
                   COST_GOOD_USD, COST_BAD_USD, SPEED_GOOD_S, SPEED_BAD_S, LIST_CAP, round(100 * SHARES["quality"]), round(100 * SHARES["QN-S7"]),
                   round(100 * SHARES["QN-S6"]), round(100 * SHARES["QN-S8"])))
 

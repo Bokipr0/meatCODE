@@ -409,7 +409,8 @@ class RealTableTests(unittest.TestCase):
     def test_the_private_table_loads_and_keeps_the_decisions_that_are_already_made(self):
         t = load_weights(self.PATH)
         self.assertEqual(len(t.params), 41)                                                # D96: QN-S8 (source economy) added
-        self.assertEqual([sum(t.params[p].weights.values()) for p in ("QN-S6", "QN-S7", "QN-S8")], [0, 0, 0])   # D96: they feed the value index only
+        self.assertEqual([sum(t.params[p].weights.values()) for p in ("QN-S6", "QN-S7")], [0, 0])   # D96: cost and speed feed the value index only
+        self.assertEqual(question_weights(t, "AP")["QN-S8"], 1)                            # D96: source economy is in the quality index at weight 1 (Lior)
         self.assertEqual(sum(t.params["ST-B6"].weights.values()), 0)                       # D34(b): no word cap
         self.assertEqual(question_weights(t, "AP", rules=[])["ST-B1"], 0)                  # a rule that is not in the prompt cannot count
         self.assertTrue(all(w >= 0 for s in t.params.values() for w in s.weights.values()))
