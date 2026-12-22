@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: citations carry answer_start/answer_end · earlier 2026-12-19 23:15 UTC · Claude (Sonnet 5.5, advisory) · NEW: Google adapter (Gemini 4 Carbon and Hydrogen with Grounding with Google Search, through the Interactions API) for the model arm; plain HTTPS from the standard library
+# Last updated: 2026-12-22 21:25 UTC · Claude (Sonnet 5.5, advisory) · D104: each Google redirect link is followed ONCE (to Google's own host only, nothing fetched from the publisher) and the real page address is kept beside the redirect · earlier 2026-12-19 23:15 UTC · Claude (Sonnet 5.5, advisory) · NEW: Google adapter (Gemini 4 Carbon and Hydrogen with Grounding with Google Search, through the Interactions API) for the model arm; plain HTTPS from the standard library
 """Google adapter for the model arm (D21: each model on its OWN web search, no Oracle, no corpus).
 
 Written from Google's pages read on 19 Dec 2026 (ai.google.dev: google-search, interactions, thinking, models, pricing),
@@ -29,11 +29,15 @@ from __future__ import annotations
 import json
 import os
 import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
+from urllib.parse import urlsplit
 
 from . import cite_view
 from .answer_record import (AnswerRecord, Citation, SearchQuery, Source, cell_id, doi_from_url, domain_of, sha256_text,
@@ -52,6 +56,68 @@ SEARCH_USD_PER_QUERY = 0.014    # 14 USD per 1,000 queries after 5,000 free a mo
 LEVELS = {"gemini-4-carbon": ("low", "medium", "high"), "gemini-4-hydrogen": ("low", "medium", "high", "xhigh")}
 RETRYABLE_STATUS = (408, 409, 429, 500, 502, 503, 504)
 REDIRECT_MARKERS = ("vertexaisearch.cloud.google.com", "grounding-api-redirect")
+REDIRECT_HOST = "vertexaisearch.cloud.google.com"                  # D104: the ONLY host the redirect resolver ever contacts (Google's own); a publisher is never fetched
+REDIRECT_TIMEOUT_S = 8.0
+REDIRECT_WORKERS = 8
+
+
+def is_redirect_url(url: str, host: str = REDIRECT_HOST) -> bool:
+    """True for a Google grounding redirect link (its host is Google's redirect host; `host` is only changed by a test that serves a redirect on a loopback address)."""
+    try:
+        return (urlsplit(url or "").hostname or "").lower() == host
+    except ValueError:
+        return False
+
+
+class _NoFollow(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):            # never follow: the reply is read for its Location header only
+        return None
+
+
+def resolve_redirect_once(url: str, timeout: float = REDIRECT_TIMEOUT_S, host: str = REDIRECT_HOST) -> Optional[str]:
+    """D104 (Lior, 22 Dec): where does one Google grounding redirect point? ONE request to Google's redirect host, redirects NOT followed; the `Location` header is
+    the real page address. Nothing is fetched from the publisher, no cookies, no key sent. -> the address, or None (not a redirect link, no Location, not an
+    http(s) address, still a Google redirect, any network error)."""
+    if not is_redirect_url(url, host):
+        return None
+    opener = urllib.request.build_opener(_NoFollow)
+    req = urllib.request.Request(url, headers={"User-Agent": "benchmark-source-resolver/1", "Accept": "*/*"}, method="GET")
+    try:
+        with opener.open(req, timeout=timeout) as resp:                          # a 2xx reply has no Location: nothing to read
+            loc = resp.headers.get("Location")
+    except urllib.error.HTTPError as exc:
+        loc = exc.headers.get("Location") if exc.code in (301, 302, 303, 307, 308) and exc.headers else None
+        exc.close()
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    return clean_location(loc, host)
+
+
+def clean_location(loc: Optional[str], host: str = REDIRECT_HOST) -> Optional[str]:
+    """The Location header as a page address: absolute http(s) only, and not another Google redirect (one hop is all that is followed)."""
+    loc = (loc or "").strip()
+    if not loc or urlsplit(loc).scheme not in ("http", "https") or is_redirect_url(loc, host):
+        return None
+    return loc
+
+
+def resolve_sources(sources: list[Source], resolver: Callable[[str], Optional[str]], workers: int = REDIRECT_WORKERS) -> tuple[int, int]:
+    """Set `resolved_url` on every source whose url is a Google redirect link. -> (resolved, redirect links tried). A resolver that raises or returns something
+    that is not a page address leaves the source unresolved (the sheet then says so); the answer is never failed by this."""
+    todo = [s for s in sources if is_redirect_url(s.url)]
+    if not todo:
+        return 0, 0
+
+    def one(src: Source) -> Optional[str]:
+        try:
+            return clean_location(resolver(src.url))
+        except Exception:                                                       # a resolver must never break an answer
+            return None
+
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(todo)))) as pool:
+        for src, real in zip(todo, pool.map(one, todo)):
+            src.resolved_url = real
+    return sum(1 for s in todo if s.resolved_url), len(todo)
 
 
 @dataclass(frozen=True)
@@ -199,7 +265,8 @@ def status_of(resp: dict[str, Any], parsed: dict[str, Any]) -> tuple[str, str]:
 
 def build_record(cell: GoogleCell, run_id: str, question_id: str, resp: Optional[dict[str, Any]], *, started_at: str,
                  latency_s: float, attempts: int, trace_id: str, raw_paths: Optional[list[str]] = None,
-                 raw_sha256: Optional[list[str]] = None, errors: Optional[list[str]] = None, repetition: int = 1) -> AnswerRecord:
+                 raw_sha256: Optional[list[str]] = None, errors: Optional[list[str]] = None, repetition: int = 1,
+                 resolver: Optional[Callable[[str], Optional[str]]] = None) -> AnswerRecord:
     rec = AnswerRecord(run_id=run_id, cell_id=cell.cell, arm=ARM, vendor=VENDOR, model_requested=cell.model, level=cell.level,
                        question_id=question_id, trace_id=trace_id, started_at=started_at, repetition=repetition,
                        attempts=attempts, latency_s=round(latency_s, 3), settings=settings_for(cell),
@@ -227,6 +294,9 @@ def build_record(cell: GoogleCell, run_id: str, question_id: str, resp: Optional
                      "Billing console. The cost counts the logged queries before the 5,000 free a month.")
     if parsed["redirected"]:
         rec.notes.append("Google returned redirect links: the real source domains are not visible without following them.")
+        if resolver is not None:                                              # D104: follow each redirect once, only to read where it points
+            ok, tried = resolve_sources(rec.sources, resolver)
+            rec.notes.append("Each Google redirect link was followed once to read the real page address (nothing was fetched from the publisher): %d of %d resolved." % (ok, tried))
     if rec.status == "ok" and not rec.answer_text.strip():
         rec.status = "failed"
         rec.errors.append("The interaction holds no model_output text after the last search.")
@@ -235,10 +305,16 @@ def build_record(cell: GoogleCell, run_id: str, question_id: str, resp: Optional
 
 class GoogleAdapter:
     def __init__(self, client: VendorHTTP, cell: GoogleCell, raw_dir: Path,
-                 sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic):
+                 sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
+                 resolver: Any = None):
+        """`resolver` (D104): None = follow each Google redirect link once ONLY when the client talks to the real Google API (a test's loopback client never
+        touches the network); False = never; a function url -> page address (or None) = use it (tests)."""
         cell.validate()
         self.client, self.cell, self.raw_dir = client, cell, Path(raw_dir)
         self._sleep, self._clock = sleep, clock
+        if resolver is None:
+            resolver = resolve_redirect_once if getattr(client, "host", "") == HOST and getattr(client, "scheme", "") == "https" else False
+        self._resolver = resolver or None
 
     def trace_id(self, run_id: str, question_id: str, repetition: int = 1) -> str:
         return trace_id_for(trace_seed(run_id, self.cell.cell, question_id, repetition))
@@ -295,4 +371,4 @@ class GoogleAdapter:
             hashes.append(h)
         return build_record(self.cell, run_id, question_id, resp, started_at=started, latency_s=self._clock() - t0,
                             attempts=attempts, trace_id=trace_id, raw_paths=paths, raw_sha256=hashes,
-                            errors=errors if resp is None else [], repetition=repetition)
+                            errors=errors if resp is None else [], repetition=repetition, resolver=self._resolver)

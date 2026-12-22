@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 16:10 UTC · Claude (Sonnet 5.5, advisory) · D101: the prompt rules are read from the shared prompt text (rules_in_prompt, resolve_rules, describe_rules); --rules defaults to that; the fixed pair is only the fallback · earlier 2026-12-22 13:10 UTC · Claude (Fable 5.2) for Lior · D96: cost, speed and source economy scored by code per answer (value_index.py), the value index block in results.json and in the printed summary; the quality index is unchanged · earlier 2026-12-21 23:47 UTC · Claude (Sonnet 5.5, advisory 2) · --max-cost help says the cap only stops new answers, so workers must be fewer than answers for it to bite (asked for by the BM folder session after the Pro re-score) · earlier 2026-12-21 23:26 UTC · Claude (Sonnet 5.5, A/B-feedback session) for Lior · scoring-code audit (decided by Lior): unknown class or type tag stops the run, source ids that do not fit their sources are warned about and listed in results.json · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 --judge-model (another judge for a comparison run: own folder, run-id suffix, setup and results say which judge; live needs an explicit --max-cost) · earlier 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 shared_quote counted per cell and printed; normaliser version in judge_setup.json and the stats · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 a run of calibration cell(s) only says there is no order to compare (no empty 'NOT the same' line) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 passes the calibration set (arm, answer_record set or record flag) to summarise; the printed table marks the cell · earlier 2026-12-21 18:16 UTC · Claude (Sonnet 5.5, advisory) · D80: inputs_for marks a vendor that lists only the cited pages (QN-S4) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: per-pass scores and units in scores.jsonl; judge_setup.json beside the scores · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32 workers, fall-back to 16 at the first HTTP 429 (pool_run pace), 429 counts in results and summary · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: cut-off answers scored and counted per cell with a caveat · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: flags and per-cell counts, host stats, comparison views, judge cap 18 USD, first attempts in the cost · earlier 2026-12-20 16:36 UTC · Claude (Sonnet 5.5, advisory 2) · inputs_for reads the answer with the [n] citation markers (cite_view.marked_text, built by advisory, asked for in D50 hand-off) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · references wired: --references-dir and --must-not-include load and verify the frozen files, kinds derived, reference_hashes in results.json · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40: no source text goes to the judge by default (--source-texts switches the stored classic excerpts on) · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · source_views uses the stored passages of the classic MeatCODE cells as source text · earlier 2026-12-20 10:50 UTC · Claude (Sonnet 5.5, advisory) · NEW: the score-run, one command from a run's answers.jsonl through the recipes (judge worker pool, judge.jsonl, scores.jsonl, ST-S6 per question and cell) to the Test 1 / Test 2 report of scoring.summarise
+# Last updated: 2026-12-22 21:40 UTC · Claude (Sonnet 5.5) for Lior · D106: --params / --factors: FOCUSED scoring (benchmark/focus.py), own folder scoring-focus, no weights hash in its record · earlier 2026-12-22 16:10 UTC · Claude (Sonnet 5.5, advisory) · D101: the prompt rules are read from the shared prompt text (rules_in_prompt, resolve_rules, describe_rules); --rules defaults to that; the fixed pair is only the fallback · earlier 2026-12-22 13:10 UTC · Claude (Fable 5.2) for Lior · D96: cost, speed and source economy scored by code per answer (value_index.py), the value index block in results.json and in the printed summary; the quality index is unchanged · earlier 2026-12-21 23:47 UTC · Claude (Sonnet 5.5, advisory 2) · --max-cost help says the cap only stops new answers, so workers must be fewer than answers for it to bite (asked for by the BM folder session after the Pro re-score) · earlier 2026-12-21 23:26 UTC · Claude (Sonnet 5.5, A/B-feedback session) for Lior · scoring-code audit (decided by Lior): unknown class or type tag stops the run, source ids that do not fit their sources are warned about and listed in results.json · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 --judge-model (another judge for a comparison run: own folder, run-id suffix, setup and results say which judge; live needs an explicit --max-cost) · earlier 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 shared_quote counted per cell and printed; normaliser version in judge_setup.json and the stats · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 a run of calibration cell(s) only says there is no order to compare (no empty 'NOT the same' line) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 passes the calibration set (arm, answer_record set or record flag) to summarise; the printed table marks the cell · earlier 2026-12-21 18:16 UTC · Claude (Sonnet 5.5, advisory) · D80: inputs_for marks a vendor that lists only the cited pages (QN-S4) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: per-pass scores and units in scores.jsonl; judge_setup.json beside the scores · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32 workers, fall-back to 16 at the first HTTP 429 (pool_run pace), 429 counts in results and summary · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: cut-off answers scored and counted per cell with a caveat · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: flags and per-cell counts, host stats, comparison views, judge cap 18 USD, first attempts in the cost · earlier 2026-12-20 16:36 UTC · Claude (Sonnet 5.5, advisory 2) · inputs_for reads the answer with the [n] citation markers (cite_view.marked_text, built by advisory, asked for in D50 hand-off) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · reads through answer_store (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · references wired: --references-dir and --must-not-include load and verify the frozen files, kinds derived, reference_hashes in results.json · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40: no source text goes to the judge by default (--source-texts switches the stored classic excerpts on) · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · source_views uses the stored passages of the classic MeatCODE cells as source text · earlier 2026-12-20 10:50 UTC · Claude (Sonnet 5.5, advisory) · NEW: the score-run, one command from a run's answers.jsonl through the recipes (judge worker pool, judge.jsonl, scores.jsonl, ST-S6 per question and cell) to the Test 1 / Test 2 report of scoring.summarise
 """Score a whole run: every answer through the recipes, every (question, cell) through ST-S6, then the index of every cell.
 
     python3 -m benchmark.score_run --answers data/benchmark/runs/<run> --questions <private questions file> --weights <private weights json> \\
@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 from urllib.parse import urlsplit
 
-from . import answer_store, calibration as calibration_mod, cite_view, judge as judge_mod, model_note, recipes, references as refs_mod, scoring, value_index
+from . import answer_store, calibration as calibration_mod, cite_view, focus as focus_mod, judge as judge_mod, model_note, recipes, references as refs_mod, scoring, value_index
 from .answer_store import latest_rows, read_jsonl      # the one reader of the answers (D44)
 from .fakes import FakeDeepInfraServer, schema_reply
 
@@ -220,17 +220,22 @@ def judge_setup(cfg: judge_mod.JudgeConfig, *, run_id: str, workers: int, table:
 
 # ------------------------------------------------------------------------------------------------------------------------ one unit
 def score_one(judge: judge_mod.Judge, rec: dict[str, Any], inp: recipes.AnswerInputs, qtype: str, run_id: str,
-              include_references: bool = False) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+              include_references: bool = False, params: Optional[list[str]] = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """-> (the scores.jsonl row, the judge.jsonl rows). An exception inside a recipe becomes an `error` row, never a crash of the pool."""
     base = {"run_id": run_id, "trace_id": rec.get("trace_id"), "cell": rec.get("cell_id"), "question_id": rec.get("question_id"),
-            "repetition": rec.get("repetition", 1), "qtype": qtype, **({"answer_cut_off": True} if rec.get("status") == "truncated" else {})}
+            "repetition": rec.get("repetition", 1), "qtype": qtype, **({"answer_cut_off": True} if rec.get("status") == "truncated" else {}),
+            **({focus_mod.MARK: list(params)} if params is not None else {})}                    # D106: a focused score row carries the parameters it was asked for
     try:
-        res = recipes.score_answer(judge, inp, run_id=run_id, include_references=include_references)
+        res = recipes.score_answer(judge, inp, run_id=run_id, include_references=include_references,
+                                   params=focus_mod.split(params)["recipe"] if params is not None else None)
     except Exception as exc:
         return {**base, "error": "%s: %s" % (type(exc).__name__, str(exc)[:200])}, []
     records = [j for r in res.results for j in r.judge_records]
     status = {r.param: r.status for r in res.results}
     v_scores, v_notes = value_index.answer_scores(rec, res.scores.get("QN-S3"), len(inp.sources))      # D96: code only, weight 0 in the quality index
+    if params is not None:                                                                              # D106: only the value parameters that were asked for
+        want = set(focus_mod.split(params)["value"])
+        v_scores, v_notes = {k: v for k, v in v_scores.items() if k in want}, {k: v for k, v in v_notes.items() if k in want}
     res.scores.update(v_scores)
     res.notes.update(v_notes)
     status.update({p: "scored" if v is not None else "na" for p, v in v_scores.items()})
@@ -548,7 +553,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--references-dir", help="folder of frozen references (python3 -m benchmark.references ...): pooled key points, persona flags, question lists")
     ap.add_argument("--must-not-include", help="private JSON {question id: [entries]} for QN-B3")
     ap.add_argument("--source-texts", action="store_true", help="OFF by default (D40): give the judge the stored excerpts of the classic MeatCODE cells as source text")
-    ap.add_argument("--out", help="output folder (default <run>/scoring)")
+    ap.add_argument("--out", help="output folder (default <run>/scoring; with --params <run>/scoring-focus)")
+    ap.add_argument("--params", help="D106: FOCUSED scoring: judge only these parameters (a comma list of parameter ids and group names: %s; see `python3 -m benchmark.focus list`). "
+                                     "Its own folder, never mixed with the full scoring; the index covers those parameters only" % ", ".join(focus_mod.GROUP_NAMES))
+    ap.add_argument("--factors", help="the Test 3 factors file; the group `claim` is the parameters it weights above 1")
     ap.add_argument("--run-id", help="default: the run id found in the answers")
     ap.add_argument("--only-cells", help="comma list of cell ids to score")
     ap.add_argument("--limit", type=int, help="score at most this many answers (a trial)")
@@ -580,7 +588,19 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.live and not pinned and args.max_cost is None:
         sys.stderr.write("STOPPED: a live run with a judge other than the pinned one needs an explicit --max-cost.\n")
         return 2
-    out_dir = Path(args.out) if args.out else answers_path.parent / ("scoring" if pinned else "scoring-" + judge_slug(judge_model))
+    focus_params: Optional[list[str]] = None
+    if args.params:
+        try:
+            focus_params = focus_mod.resolve(args.params, args.factors)
+        except focus_mod.FocusError as exc:
+            sys.stderr.write("STOPPED: --params: %s\n" % exc)
+            return 2
+    base_name = focus_mod.FOCUS_DIR if focus_params is not None else "scoring"
+    out_dir = Path(args.out) if args.out else answers_path.parent / (base_name if pinned else base_name + "-" + judge_slug(judge_model))
+    problem = focus_mod.folder_problem(out_dir, focus_params)          # D106: a folder holds full scores or ONE focused set, never a mix
+    if problem:
+        sys.stderr.write("STOPPED: %s\n" % problem)
+        return 2
     try:
         questions = {str(r["id"]): r for r in read_jsonl(Path(args.questions))}
         types = load_types(questions, Path(args.types_file) if args.types_file else None)
@@ -633,10 +653,18 @@ def main(argv: Optional[list[str]] = None) -> int:
         groups.setdefault((str(rec["cell_id"]), str(rec["question_id"])), []).append(rec)
     cons_done = {(r["cell"], r["question_id"]) for r in read_jsonl(cons_path) if r.get("status") in ("scored", "unscorable")}
     group_todo = [(k, v) for k, v in sorted(groups.items()) if k not in cons_done and args.limit is None]
+    if focus_params is not None and focus_mod.CONSISTENCY_PARAM not in focus_params:
+        group_todo = []                                                              # D106: ST-S6 is one extra judge call group per question and cell: only when asked for
     max_cost = args.max_cost if args.max_cost is not None else (DEFAULT_MAX_COST if args.live else None)
     print("%s · run %s · %d answer(s) to score (%d already done), %d consistency group(s), %d skipped by status · %d worker(s) · cap %s · out %s" % (
         "LIVE" if args.live else "DRY RUN (fake judge)", run_id, len(todo), len(todo_all) - len([r for r in todo_all if r["trace_id"] not in done]),
         len(group_todo), sum(skipped.values()), args.workers, "$%.2f" % max_cost if max_cost is not None else "none", out_dir))
+    if focus_params is not None:
+        pl = focus_mod.plan(focus_params, len(todo), len(group_todo))
+        print("FOCUSED scoring (D106) on %d parameter(s): %s. Judged: %s. Code: %s. At most %d judge call(s) an answer (%s of a full pass). The index of this run covers these "
+              "parameters only; it is NOT the benchmark's Test 1 or Test 2 and is not for the sheet." % (
+                  len(focus_params), ", ".join(focus_params), ", ".join(pl["judged_recipes"]) or "none", ", ".join(pl["code_recipes"] + pl["value_params"]) or "none",
+                  pl["calls_per_answer"], "%.0f%%" % (100 * pl["share_of_full_pass"]) if pl["share_of_full_pass"] is not None else "-"))
     id_problems = {str(r.get("trace_id")): problem for r in todo_all for problem in [source_id_problem(r)] if problem}      # audit 21 Dec 2026: said, never silent
     if id_problems:
         first = sorted(id_problems.items())[0]
@@ -649,12 +677,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     with contextlib.ExitStack() as stack:
         cfg = judge_mod.JudgeConfig(model=judge_model).validate()
         try:                                                                         # D62: the judge's setup, for the sheet and the record (hashes and names only)
-            (out_dir / SETUP_FILE).write_text(json.dumps(judge_setup(
+            setup = judge_setup(
                 cfg, run_id=run_id, workers=args.workers, table=table, questions_path=Path(args.questions), questions=questions, persona=persona,
                 persona_path=Path(args.system_file) if args.system_file else None, banned=banned, rules=rules, references=references, ref_hashes=ref_hashes,
                 references_dir=Path(args.references_dir) if args.references_dir else None,
-                must_not_path=Path(args.must_not_include) if args.must_not_include else None, source_texts=args.source_texts, types=types),
-                indent=1, default=str), encoding="utf-8")
+                must_not_path=Path(args.must_not_include) if args.must_not_include else None, source_texts=args.source_texts, types=types)
+            if focus_params is not None:
+                setup["focus"] = focus_mod.setup_block(focus_params)                  # D106: names and a hash only; the table's own hash stays out of a focused record
+                setup["weights"] = {"version": table.version, "sha256": ""} if table is not None else None
+            (out_dir / SETUP_FILE).write_text(json.dumps(setup, indent=1, default=str), encoding="utf-8")
         except (OSError, ValueError, TypeError):                                     # a courtesy file: scoring never stops for it
             pass
         try:
@@ -685,7 +716,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         kw_of = lambda qid: ref_loaded[qid].kwargs if qid in ref_loaded else None   # noqa: E731
         tasks = [(lambda rec=rec: score_one(judge, rec, inputs_for(rec, questions[str(rec["question_id"])], types[str(rec["question_id"])][0], persona, banned,
                                                                    args.source_texts, kw_of(str(rec["question_id"]))),
-                                            types[str(rec["question_id"])][0], run_id, with_refs)) for rec in todo]
+                                            types[str(rec["question_id"])][0], run_id, with_refs, focus_params)) for rec in todo]
         pace: dict[str, Any] = {}
         spent, stopped = pool_run(tasks, args.workers, max_cost, writer(scores_path), pace=pace)
         if not stopped and group_todo:
@@ -712,12 +743,16 @@ def main(argv: Optional[list[str]] = None) -> int:
             sys.stderr.write("STOPPED before the summary: %s\n" % exc)
             return 2
         result["value_index"] = value_index.summarise(result)                      # D96: beside the quality index, never part of it
+        if focus_params is not None:
+            result["weights_sha256"] = None                                        # D106: never a hash that could be mistaken for the run's frozen weights file
+            result["focus"] = focus_mod.setup_block(focus_params)
+            print("\nFOCUSED RUN: %s. The numbers below cover only these parameters (the others are left out on purpose: the 'missing' column counts them)." % ", ".join(focus_params))
         print_summary(result, stats, skipped, dry=not args.live)
     else:
         print("scored %d answer(s)%s; no index computed (give --weights)" % (stats["answers_scored"], "" if table is None else " (no scored answers)"))
     (out_dir / "results.json").write_text(json.dumps({"run_id": run_id, "mode": "live" if args.live else "dry",
                                                       "judge": {"model": judge_model, "pinned": pinned, "pinned_judge": judge_mod.DEFAULT_MODEL},       # D86
-                                                      "summary": result, "stats": stats,
+                                                      "summary": result, "stats": stats, **({"focus": focus_mod.setup_block(focus_params)} if focus_params is not None else {}),
                                                       "skipped_by_status": skipped, "stopped_by_cap": stopped, "judge_spend_usd_this_call": spent,
                                                       "source_id_problems": id_problems,
                                                       "rules": rules, "rules_source": rules_source, "references": references, "reference_hashes": ref_hashes}, indent=1, default=str), encoding="utf-8")

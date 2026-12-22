@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 16:31 UTC · Claude (Sonnet 5.5, advisory) · D103: plan line and preflight check of the separate judge sheet (2 tests); the scores-sheet plan tests follow the models wording · earlier 2026-12-22 16:11 UTC · Claude (Sonnet 5.5, advisory) · D101: PromptRulesTests (4 tests: the plan line, the rules passed to the scorer, an edited prompt is picked up, --rules and a missing file) · earlier 2026-12-21 23:40 UTC · Claude (Sonnet 5.5, advisory 2) · D94: default plan is 13 cells (39 x questions answers) · earlier 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · default-plan tests follow the question file (7 since 21 Dec); references per question · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 plan line wording (105 tests) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 the real calibration cell spec plans as one calibration cell (105 tests) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationGridTests (3 tests) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 ScoresSheetWiringTests (3 tests; 101 in the file) · earlier 2026-12-21 18:17 UTC · Claude (Sonnet 5.5, advisory 2) · D73 FrozenTermsTests (4 tests; 98 in the file) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condenser cost in the plan tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance wiring tests; per-cell merge of smoke runs (7 tests) · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32-worker plan, per-question worst case, auto-report tests, probes clamp (78 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: worst case and 32-worker plan tests (75 tests) · earlier 2026-12-20 21:03 UTC · Claude (Sonnet 5.5, advisory 2) · D55: 3 tests (cut-off cell counted and labelled, failed cell not counted, folder accepted); 71 tests · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: ThreePassPlanTests, JudgeCompareStageTests (68 tests) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: tests of the score hand-over to the sheet (the 4 mutations that survived advisory's harness), the plan's real costs, 16 workers / 43 s · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · tests for --sheet, the plan line, Langfuse on by default (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · live preflight tests patch the connect step (D44) · earlier 2026-12-20 13:45 UTC · Claude (Sonnet 5.5, advisory) · tests for the probes keys-file guard, the no-references plan totals and both reference calls failing · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 11 tests for the references, pool and probes stages, the preflight must-not check and the estimate with references · earlier 2026-12-20 11:35 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/full_run.py (live guard, keys file, plan, preflight, each stage, all, resume, no question text)
+# Last updated: 2026-12-22 22:55 UTC · Claude (Sonnet 5.5, advisory) · D105: Test 3 in the score stage (Test3HandOffTests, 13 tests; the shared args switch Test 3 off unless a test asks) · earlier 2026-12-22 16:31 UTC · Claude (Sonnet 5.5, advisory) · D103: plan line and preflight check of the separate judge sheet (2 tests); the scores-sheet plan tests follow the models wording · earlier 2026-12-22 16:11 UTC · Claude (Sonnet 5.5, advisory) · D101: PromptRulesTests (4 tests: the plan line, the rules passed to the scorer, an edited prompt is picked up, --rules and a missing file) · earlier 2026-12-21 23:40 UTC · Claude (Sonnet 5.5, advisory 2) · D94: default plan is 13 cells (39 x questions answers) · earlier 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · default-plan tests follow the question file (7 since 21 Dec); references per question · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 plan line wording (105 tests) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 the real calibration cell spec plans as one calibration cell (105 tests) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationGridTests (3 tests) · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 ScoresSheetWiringTests (3 tests; 101 in the file) · earlier 2026-12-21 18:17 UTC · Claude (Sonnet 5.5, advisory 2) · D73 FrozenTermsTests (4 tests; 98 in the file) · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condenser cost in the plan tests · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D61 provenance wiring tests; per-cell merge of smoke runs (7 tests) · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: 32-worker plan, per-question worst case, auto-report tests, probes clamp (78 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: worst case and 32-worker plan tests (75 tests) · earlier 2026-12-20 21:03 UTC · Claude (Sonnet 5.5, advisory 2) · D55: 3 tests (cut-off cell counted and labelled, failed cell not counted, folder accepted); 71 tests · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: ThreePassPlanTests, JudgeCompareStageTests (68 tests) · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: tests of the score hand-over to the sheet (the 4 mutations that survived advisory's harness), the plan's real costs, 16 workers / 43 s · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · tests for --sheet, the plan line, Langfuse on by default (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · live preflight tests patch the connect step (D44) · earlier 2026-12-20 13:45 UTC · Claude (Sonnet 5.5, advisory) · tests for the probes keys-file guard, the no-references plan totals and both reference calls failing · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 11 tests for the references, pool and probes stages, the preflight must-not check and the estimate with references · earlier 2026-12-20 11:35 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/full_run.py (live guard, keys file, plan, preflight, each stage, all, resume, no question text)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_full_run.py   (from anywhere)"""
 import contextlib
 import io
@@ -50,7 +50,7 @@ class Case(unittest.TestCase):
     def args(self, stage, *extra, cells=CELLS, reps="2"):
         return [stage, "--questions", str(self.q), "--system-file", str(self.sys), "--weights", str(self.w), "--out", str(self.out), "--cells", cells,
                 "--repetitions", reps, "--keys-file", str(self.keys), "--manifest", "", "--must-not-include", "",
-                "--latency-from", "none", *extra]            # D50: the plan reads real costs from the newest smoke report; a test must not read the real data folder
+                "--latency-from", "none", "--test3-factors", "", *extra]            # D50: the plan reads real costs from the newest smoke report; a test must not read the real data folder
 
     def answers(self):
         p = self.out / "answers.jsonl"
@@ -837,6 +837,133 @@ class ScoreHandOffTests(Case):
             self.assertEqual(run(self.args("score"))[0], 0)
         with mock.patch.object(score_run, "main", return_value=1), mock.patch.object(full_run.sheet_sync, "push_scores", return_value=2):
             self.assertEqual(run(self.args("score"))[0], 1)
+
+
+class Test3HandOffTests(Case):
+    """D105: the score stage computes Test 3 (offline, free, the same verdicts, another weighting) after the scoring and BEFORE the sheet hand-over, so the sheet's test3 tab
+    has its file. It never changes the scores or the stage's result. (The maths lives in test_test3; these tests pin what `full_run` passes and when.)"""
+
+    def factors_file(self, name="f.json"):
+        f = self.d / name
+        f.write_text(json.dumps({"version": "t", "factors": {"QN-S3": 2}}), encoding="utf-8")
+        return f
+
+    def hand_off(self, rc, *extra, compute=None):
+        calls = []
+        fake = mock.Mock(side_effect=(lambda *a, **k: calls.append("test3") or {"cells": {}}) if compute is None else compute)
+        with mock.patch.object(score_run, "main", side_effect=lambda argv: calls.append("score") or rc), \
+                mock.patch.object(full_run.sheet_sync, "push_scores", side_effect=lambda *a, **k: calls.append("push")), \
+                mock.patch.object(full_run.test3_mod, "compute", fake), mock.patch.object(full_run.test3_mod, "_print_cells"):
+            got, out, err = run(self.args("score", *extra))
+        return got, fake, calls, out
+
+    def test_test3_runs_after_the_scoring_and_before_the_sheet_hand_over(self):
+        f = self.factors_file()
+        got, fake, calls, out = self.hand_off(0, "--test3-factors", str(f))
+        self.assertEqual(got, 0)
+        self.assertEqual(calls, ["score", "test3", "push"])
+        fake.assert_called_once()
+        self.assertEqual(fake.call_args[0], (self.out,))
+        kw = fake.call_args[1]
+        self.assertEqual((Path(kw["weights_path"]), Path(kw["factors_path"]), Path(kw["questions_path"])), (self.w, f, self.q))
+        self.assertIsNone(kw["expect_sha256"])                                       # no hash is frozen yet: none is passed unless asked
+        self.assertIn("Test 3 (evidence profile), computed offline", out)
+
+    def test_the_frozen_hash_is_handed_on_when_given(self):
+        f = self.factors_file()
+        _, fake, _, _ = self.hand_off(0, "--test3-factors", str(f), "--test3-expect-sha256", "ab" * 32)
+        self.assertEqual(fake.call_args[1]["expect_sha256"], "ab" * 32)
+
+    def test_a_scoring_stopped_by_the_spend_cap_still_gets_its_test3(self):
+        f = self.factors_file()
+        got, fake, calls, _ = self.hand_off(1, "--test3-factors", str(f))
+        self.assertEqual(got, 1)
+        self.assertEqual(calls, ["score", "test3", "push"])
+
+    def test_a_failed_scoring_computes_no_test3(self):
+        f = self.factors_file()
+        for rc in (2, 3, 130):
+            got, fake, calls, _ = self.hand_off(rc, "--test3-factors", str(f))
+            self.assertEqual(got, rc)
+            fake.assert_not_called()
+            self.assertEqual(calls, ["score"])
+
+    def test_no_factors_file_given_means_test3_is_off_and_silent(self):
+        got, fake, calls, out = self.hand_off(0)
+        self.assertEqual(got, 0)
+        fake.assert_not_called()
+        self.assertEqual(calls, ["score", "push"])
+        self.assertNotIn("Test 3 (evidence profile) NOT computed", out)
+
+    def test_a_missing_factors_file_is_skipped_in_words_and_changes_nothing(self):
+        got, fake, calls, out = self.hand_off(0, "--test3-factors", str(self.d / "nope.json"))
+        self.assertEqual(got, 0)
+        fake.assert_not_called()
+        self.assertEqual(calls, ["score", "push"])
+        self.assertIn("Test 3 (evidence profile) skipped", out)
+        self.assertIn("The scores above are unchanged", out)
+
+    def test_a_test3_error_is_said_once_in_words_and_never_changes_the_result_or_the_sheet_hand_over(self):
+        f = self.factors_file()
+
+        def boom(*a, **k):
+            raise full_run.test3_mod.Test3Error("The factors file is not the frozen one.")
+        got, _, calls, out = self.hand_off(0, "--test3-factors", str(f), compute=boom)
+        self.assertEqual(got, 0)
+        self.assertEqual(calls, ["score", "push"])                                      # Test 3 failed, the hand-over still happened
+        self.assertEqual(out.count("Test 3 (evidence profile) NOT computed"), 1)
+        self.assertIn("The factors file is not the frozen one.", out)
+        self.assertIn("The scores above are unchanged", out)
+
+    def test_an_unexpected_failure_of_test3_does_not_stop_the_stage(self):
+        f = self.factors_file()
+        pushes = []
+        with mock.patch.object(score_run, "main", return_value=0), mock.patch.object(full_run.sheet_sync, "push_scores", side_effect=lambda *a, **k: pushes.append(1)), \
+                mock.patch.object(full_run.test3_mod, "compute", side_effect=RuntimeError("synthetic")):
+            got, out, _ = run(self.args("score", "--test3-factors", str(f)))
+        self.assertEqual(got, 0)
+        self.assertEqual(pushes, [1])
+        self.assertIn("NOT computed: synthetic", out)
+
+    def test_the_plan_names_test3_with_the_factors_hash_and_says_it_is_not_frozen(self):
+        f = self.factors_file()
+        rc, out, _ = run(self.args("plan", "--test3-factors", str(f)))
+        self.assertEqual(rc, 0)
+        line = [l for l in out.splitlines() if "Test 3 (evidence profile)" in l]
+        self.assertEqual(len(line), 1)
+        self.assertIn("offline view of the same verdicts", line[0])
+        self.assertIn("own tab on the results sheet", line[0])
+        self.assertIn(full_run.test3_mod.sha256_of(f)[:12], line[0])
+        self.assertIn("hash not frozen yet", line[0])
+
+    def test_the_plan_checks_the_frozen_hash_against_the_file(self):
+        f = self.factors_file()
+        good = full_run.test3_mod.sha256_of(f)
+        _, out, _ = run(self.args("plan", "--test3-factors", str(f), "--test3-expect-sha256", good))
+        self.assertIn("must equal the frozen hash %s: yes" % good[:12], out)
+        _, out, _ = run(self.args("plan", "--test3-factors", str(f), "--test3-expect-sha256", "cd" * 32))
+        self.assertIn("NO, it will be refused", out)
+
+    def test_the_plan_says_when_test3_is_off_or_its_file_is_missing(self):
+        _, out, _ = run(self.args("plan"))
+        self.assertIn("Test 3 (evidence profile): OFF", out)
+        _, out, _ = run(self.args("plan", "--test3-factors", str(self.d / "nope.json")))
+        self.assertIn("Test 3 (evidence profile): SKIPPED, the factors file is not there", out)
+
+    def test_the_default_factors_file_is_the_private_v01_file_when_it_exists(self):
+        self.assertEqual(full_run.DEFAULT_TEST3_FACTORS.name, "test3_factors_v0.1.json")
+        self.assertEqual(full_run.DEFAULT_TEST3_FACTORS.parent, full_run.PRIVATE / "parameters")
+        ns = full_run.build_parser().parse_args(["plan"])
+        self.assertEqual(ns.test3_factors, str(full_run.DEFAULT_TEST3_FACTORS) if full_run.DEFAULT_TEST3_FACTORS.is_file() else "")
+        self.assertIsNone(ns.test3_expect_sha256)                                     # D105: no default hash; frozen only after the mock
+
+    def test_a_dry_all_run_writes_the_real_test3_file_and_prints_its_table(self):
+        f = self.factors_file()
+        rc, out, err = run(self.args("all", "--test3-factors", str(f)))
+        self.assertEqual(rc, 0, out + err)
+        self.assertNotIn("NOT computed", out)
+        self.assertTrue((self.out / "test3" / "test3.json").is_file())
+        self.assertIn("Test 3", out)
 
 
 class MeasuredCostTests(Case):

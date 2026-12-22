@@ -1,4 +1,4 @@
-# Last updated: 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: citations carry answer_start/answer_end · earlier 2026-12-19 23:15 UTC · Claude (Sonnet 5.5, advisory) · NEW: OpenAI adapter (GPT-6.2 Sol with the Responses API's own web_search tool) for the model arm; plain HTTPS from the standard library
+# Last updated: 2026-12-22 21:30 UTC · Claude (Sonnet 5.5, advisory) · D104: a page that several searches return is ONE source carrying every search number (query_indices) · earlier 2026-12-20 19:46 UTC · Claude (Sonnet 5.5, advisory) · D50: citations carry answer_start/answer_end · earlier 2026-12-19 23:15 UTC · Claude (Sonnet 5.5, advisory) · NEW: OpenAI adapter (GPT-6.2 Sol with the Responses API's own web_search tool) for the model arm; plain HTTPS from the standard library
 """OpenAI adapter for the model arm (D21: each model on its OWN web search, no Oracle, no corpus).
 
 Written from OpenAI's pages read on 19 Dec 2026 (developers.openai.com: tools-web-search, models/gpt-6.2-sol, reasoning, pricing),
@@ -139,16 +139,27 @@ def parse_response(resp: dict[str, Any]) -> dict[str, Any]:
     text_keys: list[int] = []
     block_types: Counter = Counter()
     errors: list[str] = []
-    seen_urls: set[str] = set()
+    by_url: dict[str, Source] = {}                    # D104: a page that several searches return stays ONE source, with every search that returned it
     n_search_actions = 0
     last_search_pos = -1
     refusal = ""
 
     def add_source(url: str, title: str, qidx: Optional[int]) -> None:
-        if not url or url in seen_urls:
+        if not url:
             return
-        seen_urls.add(url)
-        sources.append(Source(url=url, title=title, domain=domain_of(url), doi=doi_from_url(url), query_index=qidx))
+        have = by_url.get(url)
+        if have is not None:
+            if qidx is not None:
+                if qidx not in have.query_indices:
+                    have.query_indices.append(qidx)
+                if have.query_index is None:             # first opened by the model, then returned by a search
+                    have.query_index = qidx
+            if title and not have.title:
+                have.title = title
+            return
+        src = Source(url=url, title=title, domain=domain_of(url), doi=doi_from_url(url), query_index=qidx, query_indices=[] if qidx is None else [qidx])
+        by_url[url] = src
+        sources.append(src)
 
     for pos, item in enumerate(items):
         t = str(item.get("type") or "?")

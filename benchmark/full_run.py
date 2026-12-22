@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 16:29 UTC · Claude (Sonnet 5.5, advisory) · D103: the plan names a separate judge sheet and the preflight checks it (check_judge_sheet) beside the scores sheet · earlier 2026-12-22 16:10 UTC · Claude (Sonnet 5.5, advisory) · D101: the prompt rules follow the text of the shared prompt (Setup.rules, a plan line, --rules only when given) · earlier 2026-12-21 23:44 UTC · Claude (Sonnet 5.5, advisory 2) · docstring: 13 cells / 273 answers (D94) · earlier 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · references estimate per question; docstring says 7 questions / 252 answers · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 plan line: only the parameters and cells tabs go to the results sheet · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 plan grid line counts a calibration cell apart, run 1's plan says it stays 12 cells / 180 answers · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 the plan reads the sheet ids from the keys file (a copy) and names a SEPARATE scores sheet (the word only); the preflight checks it · earlier 2026-12-21 18:17 UTC · Claude (Sonnet 5.5, advisory 2) · D73 frozen keyword terms in the plan (cost 0, selection counts, rc 1 on a bad manifest) and in the preflight · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condenser cost counted once per question in the plan and the total · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 default 12 cells; D61 provenance proof in preflight and after the answers; plan merges the newest smoke runs per cell (costs, latencies, Google queries), only the plan's own cells · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: judge default 32 workers with the 16 fall-back, per-question worst case, auto picks the newest smoke report with cells and the newest host check · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: worst-case re-ask line, 32-worker lines in plan and preflight · earlier 2026-12-20 21:03 UTC · Claude (Sonnet 5.5, advisory 2) · D55: a cut-off smoke answer counts as a lower bound for cost, time and Google queries; --latency-from takes the smoke run's folder · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: three-pass plan lines, judge-compare stage, Google quota line, host line in preflight · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: judge workers 16, judge seconds per call 43 (measured), the plan's cost line from the models smoke run · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): the score stage fills the sheet's scores tab when scoring ends (never changes the stage's result) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · --sheet passed on, plan line and preflight check for the live sheet; Langfuse on by default with --no-langfuse (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · lanes, per-lane connect checks in preflight, time projection in plan, answers cap, --latency-from, 12 judge workers (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · stages references, pool, probes; --no-references, --must-not-include, --with-probes; score gets --references-dir; cost estimate with the reference calls · earlier 2026-12-20 11:34 UTC · Claude (Sonnet 5.5, advisory) · NEW: the one-command run (plan, preflight, answers, check, score, report, all): dry on the fakes by default, nothing live without --live --confirm-spend
+# Last updated: 2026-12-22 22:55 UTC · Claude (Sonnet 5.5, advisory) · D105: the score stage computes Test 3 (the evidence profile, offline, free) from the same verdicts before the sheet push; --test3-factors, --test3-expect-sha256 (no default: the hash is frozen only after the mock); a plan line · earlier 2026-12-22 21:27 UTC · Claude (Sonnet 5.5, advisory) · D105 (edit written 2026-12-22 21:18 UTC): the plan line about the separate scores sheet names the results tabs from sheet_sync.results_tabs_words() (parameters, cells, models and test3) · earlier 2026-12-22 16:29 UTC · Claude (Sonnet 5.5, advisory) · D103: the plan names a separate judge sheet and the preflight checks it (check_judge_sheet) beside the scores sheet · earlier 2026-12-22 16:10 UTC · Claude (Sonnet 5.5, advisory) · D101: the prompt rules follow the text of the shared prompt (Setup.rules, a plan line, --rules only when given) · earlier 2026-12-21 23:44 UTC · Claude (Sonnet 5.5, advisory 2) · docstring: 13 cells / 273 answers (D94) · earlier 2026-12-21 22:45 UTC · Claude (Sonnet 5.5, advisory 2) · references estimate per question; docstring says 7 questions / 252 answers · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 plan line: only the parameters and cells tabs go to the results sheet · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 plan grid line counts a calibration cell apart, run 1's plan says it stays 12 cells / 180 answers · earlier 2026-12-21 18:24 UTC · Claude (Sonnet 5.5, advisory 2) · D81 the plan reads the sheet ids from the keys file (a copy) and names a SEPARATE scores sheet (the word only); the preflight checks it · earlier 2026-12-21 18:17 UTC · Claude (Sonnet 5.5, advisory 2) · D73 frozen keyword terms in the plan (cost 0, selection counts, rc 1 on a bad manifest) and in the preflight · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 condenser cost counted once per question in the plan and the total · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 default 12 cells; D61 provenance proof in preflight and after the answers; plan merges the newest smoke runs per cell (costs, latencies, Google queries), only the plan's own cells · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: judge default 32 workers with the 16 fall-back, per-question worst case, auto picks the newest smoke report with cells and the newest host check · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: worst-case re-ask line, 32-worker lines in plan and preflight · earlier 2026-12-20 21:03 UTC · Claude (Sonnet 5.5, advisory 2) · D55: a cut-off smoke answer counts as a lower bound for cost, time and Google queries; --latency-from takes the smoke run's folder · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: three-pass plan lines, judge-compare stage, Google quota line, host line in preflight · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50: judge workers 16, judge seconds per call 43 (measured), the plan's cost line from the models smoke run · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): the score stage fills the sheet's scores tab when scoring ends (never changes the stage's result) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · --sheet passed on, plan line and preflight check for the live sheet; Langfuse on by default with --no-langfuse (D46) · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · lanes, per-lane connect checks in preflight, time projection in plan, answers cap, --latency-from, 12 judge workers (D44) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · stages references, pool, probes; --no-references, --must-not-include, --with-probes; score gets --references-dir; cost estimate with the reference calls · earlier 2026-12-20 11:34 UTC · Claude (Sonnet 5.5, advisory) · NEW: the one-command run (plan, preflight, answers, check, score, report, all): dry on the fakes by default, nothing live without --live --confirm-spend
 """The whole benchmark run, one command per stage or all of them.
 
     python3 -m benchmark.full_run plan       # what would run and what it would cost: 13 cells x 7 questions x 3 repetitions = 273 answers (D60; 7 questions since 21 Dec, 5 before; D94: the improved local graph cell is the 13th)
@@ -7,7 +7,7 @@
     python3 -m benchmark.full_run answers    # generate the answers: 273 for run 1 (resumable: a second call only does what is missing or failed)
     python3 -m benchmark.full_run check      # run_check: complete, same settings, one corpus pin; exit 1 if the run is not valid
     python3 -m benchmark.full_run pool       # after the check: the pooled key points (QN-S1, QN-B5), built blind and frozen (judge, a few cents)
-    python3 -m benchmark.full_run score      # score_run: the recipes through the judge (worker pool, spend cap, resumable), with the frozen references
+    python3 -m benchmark.full_run score      # score_run: the recipes through the judge (worker pool, spend cap, resumable), with the frozen references; then Test 3 (D105, offline, free)
     python3 -m benchmark.full_run probes     # optional: judge probes (planted defects, padding, order), numbers only
     python3 -m benchmark.full_run judge-compare --out <smoke run folder>   # D53: the probes with two judge models on the SAME stored answers, one table (+ a sheet tab)
     python3 -m benchmark.full_run report     # report.md in the run folder
@@ -38,7 +38,7 @@ from typing import Any, Iterable, Optional
 from . import judge as judge_mod
 from . import condenser as condenser_mod
 from . import report as report_mod
-from . import calibration as calibration_mod, connect as connect_mod, lanes as lanes_mod, model_note, probes as probes_mod, references as refs_mod, run_check, run_pilot, score_run, scoring, sheet_sync
+from . import calibration as calibration_mod, connect as connect_mod, lanes as lanes_mod, model_note, probes as probes_mod, references as refs_mod, run_check, run_pilot, score_run, scoring, sheet_sync, test3 as test3_mod
 from .oracle_adapter import (OracleClient, OracleError, OracleCell, load_run_env, parse_env_text, preflight as oracle_preflight)
 from .fakes import FakeOracleServer
 
@@ -47,6 +47,7 @@ PRIVATE = REPO / "benchmark" / "private"
 DEFAULT_QUESTIONS = PRIVATE / "questions" / "oracle_run1_questions_DRAFT.jsonl"
 DEFAULT_SYSTEM = PRIVATE / "prompts" / "shared_prompt_DRAFT.txt"
 DEFAULT_WEIGHTS = PRIVATE / "parameters" / "weights_v0.2_PROPOSED.json"
+DEFAULT_TEST3_FACTORS = PRIVATE / "parameters" / "test3_factors_v0.1.json"      # D105: the Test 3 factors (confirmed by Lior 22 Dec); its hash is frozen only after the mock rehearsal
 DEFAULT_MANIFEST = PRIVATE / "corpus" / "classic_partial_manifest_PRIVATE.json"
 DEFAULT_KEYS = PRIVATE / "benchmark_keys.env"
 DEFAULT_MUST_NOT = PRIVATE / "questions" / "trap_must_not_include_DRAFT.json"
@@ -453,6 +454,7 @@ def stage_plan(s: Setup) -> int:
     except (OSError, ValueError, scoring.ScoringError):
         rules_table = None
     print("  %s (from %s)" % (score_run.describe_rules(s.rules, rules_table), s.rules_source))
+    print("  %s" % test3_plan_line(s.args))
     serial, max_parallel = run_pilot.parse_lanes(s.args.lanes)
     lat, lat_from = load_latencies(s.args.latency_from, [c.cell for c in s.cells])
     proj = lanes_mod.project(s.cells, len(s.questions), s.repetitions, max_parallel=max_parallel, latency_by_cell=lat, split_oracle=s.args.split_oracle,
@@ -777,6 +779,42 @@ def stage_check(s: Setup) -> int:
     return run_check.main(argv)
 
 
+def test3_plan_line(a: argparse.Namespace) -> str:
+    """D105: one plan line about Test 3 (the evidence profile): offline, free, a third weighting of the SAME verdicts, its own tab on the results sheet."""
+    factors = str(getattr(a, "test3_factors", "") or "")
+    if not factors:
+        return "Test 3 (evidence profile): OFF (no factors file given)"
+    if not Path(factors).is_file():
+        return "Test 3 (evidence profile): SKIPPED, the factors file is not there"
+    frozen = str(getattr(a, "test3_expect_sha256", "") or "")
+    try:
+        digest = test3_mod.sha256_of(factors)
+    except OSError:
+        return "Test 3 (evidence profile): SKIPPED, the factors file cannot be read"
+    state = ("must equal the frozen hash %s: %s" % (frozen[:12], "yes" if digest == frozen else "NO, it will be refused")) if frozen else "hash not frozen yet"
+    return "Test 3 (evidence profile): offline view of the same verdicts, no model call, own tab on the results sheet; factors file %s (%s)" % (digest[:12], state)
+
+
+def run_test3(s: Setup) -> None:
+    """D105: after the scoring and before the sheet hand-over: Test 3 from the same verdicts. It NEVER changes the scores or the stage's result: whatever goes wrong
+    is said once in words and the run goes on (Tests 1 and 2 are the official result; Test 3 is a third view, never retuned after a run)."""
+    a = s.args
+    factors = str(getattr(a, "test3_factors", "") or "")
+    if not factors:
+        return
+    if not Path(factors).is_file():
+        print("  Test 3 (evidence profile) skipped: the factors file is not there. The scores above are unchanged.")
+        return
+    try:
+        d = test3_mod.compute(s.out, weights_path=s.weights_path, factors_path=factors, questions_path=s.questions_path,
+                              expect_sha256=(str(getattr(a, "test3_expect_sha256", "") or "") or None))
+    except Exception as exc:                                  # Test3Error with a plain reason, or anything unexpected: never stops the run
+        print("  Test 3 (evidence profile) NOT computed: %s. The scores above are unchanged." % (exc,))
+        return
+    print("  Test 3 (evidence profile), computed offline from the same verdicts -> %s" % (s.out / test3_mod.OUT_DIR / test3_mod.OUT_FILE))
+    test3_mod._print_cells(d)
+
+
 def stage_score(s: Setup) -> int:
     a = s.args
     if s.live:
@@ -793,6 +831,7 @@ def stage_score(s: Setup) -> int:
         argv += ["--live", "--confirm-spend"]
     rc = score_run.main(argv)
     if rc in (0, 1):                                        # D47b: the scores tab of the live sheet, once, when scoring is over; never changes rc
+        run_test3(s)                                        # D105: first Test 3 (its file feeds the sheet's test3 tab), then the hand-over
         sheet_sync.push_scores(a.sheet, live=s.live, run_dir=s.out, complete=(rc == 0))
     return rc
 
@@ -841,6 +880,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--repetitions", type=int, default=3)
     ap.add_argument("--max-answers", type=int, default=None, help="a trial: stop the answers stage after this many (default: the whole grid)")
     ap.add_argument("--max-cost", type=float, default=score_run.DEFAULT_MAX_COST, help="USD cap on the judge spend of the score stage")
+    ap.add_argument("--test3-factors", default=str(DEFAULT_TEST3_FACTORS) if DEFAULT_TEST3_FACTORS.is_file() else "",
+                    help="D105: the Test 3 factors file (default: the private v0.1 file when it exists); '' turns Test 3 off. Test 3 is offline and free: a third weighting of the same verdicts")
+    ap.add_argument("--test3-expect-sha256", default=None, help="D105: the frozen sha256 of the factors file; a different file is refused (no default: the hash is frozen only after the mock rehearsal)")
     ap.add_argument("--workers", type=int, default=DEFAULT_JUDGE_WORKERS, help="answers judged at once in the score stage (1 to 32; default 32, which drops to 16 at the first HTTP 429, D57) and the probes (at most 16)")
     ap.add_argument("--lanes", default="auto", help="answers stage (D44): auto = one sequential lane per provider and model, all at the same time (default); "
                     "1 = one answer after another; N = the lanes, at most N at once")

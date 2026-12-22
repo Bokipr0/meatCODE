@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 16:29 UTC · Claude (Sonnet 5.5, advisory) · D103: three sheets (answers+lanes, judge tabs, results); route() by kind with LIVE_TABS and RESULTS_TABS; BENCHMARK_JUDGE_SHEET_ID; judge_config_from_env, judge_sheet_state, check_judge, use_judge_sheet; push_scores and push_judge_comparison send the judge tabs to the judge sheet · earlier 2026-12-22 13:10 UTC · Claude (Fable 5.2) for Lior · D96: QN-S8 (source economy) in the parameter order · earlier 2026-12-21 23:41 UTC · Claude (Sonnet 5.5, advisory 2) · D94: the improved local graph cell is a condensed cell · earlier 2026-12-21 22:39 UTC · Claude (Sonnet 5.5, advisory) · D91: tab `<run id>-models` (model_rows, MODELS_HEADER): one row per model, its levels averaged, the total averaged score and a rank; sent to the results sheet (RESULTS_TABS) · earlier 2026-12-21 22:27 UTC · Claude (Sonnet 5.5, advisory) · D87: cells tab keyword columns also for the local graph cell (`:graph-curated:`; used_fallback stays classic only) · earlier 2026-12-21 22:11 UTC · Claude (Sonnet 5.5, advisory) · D86: the results sheet gets only the parameters and cells tabs (RESULTS_TABS, route()); every other tab goes to the Judge sheet · earlier 2026-12-21 21:20 UTC · Claude (Sonnet 5.5, advisory) · D82: cells tab columns `keyword terms frozen from` and `calibration`; the calibration cell shows n/a for searches · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory) · D81: a second sheet for the score stage (BENCHMARK_SCORES_SHEET_ID): scores_config_from_env, scores_sheet_state, check_scores, use-scores-sheet · earlier 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: NO_RECIPE_YET is empty, QN-S4 has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: parameters and by-cell tabs (every parameter score per answer and per cell) with the judge tabs · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 cells tab: keyword condensing (answers) column · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab: answers with no corpus evidence and used_fallback (classic cells) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 lane-tab notes rows (LaneBoard notes) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: judge columns on the answers tab, answers sorted, grid widening, references / judge-setup / cells tabs, per-pass score columns · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: five columns appended, widen_header, lanes total state · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: CUT OFF flag in the answers tab; lane board counts it as done after the re-ask · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: tab <run id>-judge-comparison (sync_judge_comparison, push_judge_comparison) · earlier 2026-12-20 16:22 UTC · Claude (Sonnet 5.5, advisory 2) · the guided setup also finds a key downloaded up to 30 minutes before the window opened (run it again after downloading) · earlier 2026-12-20 15:58 UTC · Claude (Sonnet 5.5, advisory 2) · guided one-time setup (`sheet_sync setup`, setup_sheet.command): installs the downloaded service-account key, saves the sheet address from the clipboard, checks · earlier 2026-12-20 15:49 UTC · Claude (Sonnet 5.5, advisory 2) · the lanes tab is cleared when a session starts, so a later session of the same run (split run) leaves no stale lane rows · earlier 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · an OAuth-client file given as the key is named as the wrong credential (D47b follow-up) · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): a third tab `<run id>-scores`, filled once the score stage has finished (score_rows, sync_scores, push_scores; sync rebuilds it) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
+# Last updated: 2026-12-22 21:27 UTC · Claude (Sonnet 5.5, advisory) · D104: answers-tab column "sources retrieved (name | link)" (retrieved_sources_text: one line per distinct source, real link, searches, cited or not); D105 (written 2026-12-22 21:18 UTC): tab kind test3 in RESULTS_TABS, results_tabs_words, the test3 job in sync_judge_tabs · earlier 2026-12-22 16:29 UTC · Claude (Sonnet 5.5, advisory) · D103: three sheets (answers+lanes, judge tabs, results); route() by kind with LIVE_TABS and RESULTS_TABS; BENCHMARK_JUDGE_SHEET_ID; judge_config_from_env, judge_sheet_state, check_judge, use_judge_sheet; push_scores and push_judge_comparison send the judge tabs to the judge sheet · earlier 2026-12-22 13:10 UTC · Claude (Fable 5.2) for Lior · D96: QN-S8 (source economy) in the parameter order · earlier 2026-12-21 23:41 UTC · Claude (Sonnet 5.5, advisory 2) · D94: the improved local graph cell is a condensed cell · earlier 2026-12-21 22:39 UTC · Claude (Sonnet 5.5, advisory) · D91: tab `<run id>-models` (model_rows, MODELS_HEADER): one row per model, its levels averaged, the total averaged score and a rank; sent to the results sheet (RESULTS_TABS) · earlier 2026-12-21 22:27 UTC · Claude (Sonnet 5.5, advisory) · D87: cells tab keyword columns also for the local graph cell (`:graph-curated:`; used_fallback stays classic only) · earlier 2026-12-21 22:11 UTC · Claude (Sonnet 5.5, advisory) · D86: the results sheet gets only the parameters and cells tabs (RESULTS_TABS, route()); every other tab goes to the Judge sheet · earlier 2026-12-21 21:20 UTC · Claude (Sonnet 5.5, advisory) · D82: cells tab columns `keyword terms frozen from` and `calibration`; the calibration cell shows n/a for searches · earlier 2026-12-21 18:20 UTC · Claude (Sonnet 5.5, advisory) · D81: a second sheet for the score stage (BENCHMARK_SCORES_SHEET_ID): scores_config_from_env, scores_sheet_state, check_scores, use-scores-sheet · earlier 2026-12-21 18:13 UTC · Claude (Sonnet 5.5, advisory) · D80: NO_RECIPE_YET is empty, QN-S4 has a recipe · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D74: parameters and by-cell tabs (every parameter score per answer and per cell) with the judge tabs · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 cells tab: keyword condensing (answers) column · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 cells tab: answers with no corpus evidence and used_fallback (classic cells) · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 lane-tab notes rows (LaneBoard notes) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: judge columns on the answers tab, answers sorted, grid widening, references / judge-setup / cells tabs, per-pass score columns · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: five columns appended, widen_header, lanes total state · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: CUT OFF flag in the answers tab; lane board counts it as done after the re-ask · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: tab <run id>-judge-comparison (sync_judge_comparison, push_judge_comparison) · earlier 2026-12-20 16:22 UTC · Claude (Sonnet 5.5, advisory 2) · the guided setup also finds a key downloaded up to 30 minutes before the window opened (run it again after downloading) · earlier 2026-12-20 15:58 UTC · Claude (Sonnet 5.5, advisory 2) · guided one-time setup (`sheet_sync setup`, setup_sheet.command): installs the downloaded service-account key, saves the sheet address from the clipboard, checks · earlier 2026-12-20 15:49 UTC · Claude (Sonnet 5.5, advisory 2) · the lanes tab is cleared when a session starts, so a later session of the same run (split run) leaves no stale lane rows · earlier 2026-12-20 15:45 UTC · Claude (Sonnet 5.5, advisory 2) · an OAuth-client file given as the key is named as the wrong credential (D47b follow-up) · earlier 2026-12-20 15:40 UTC · Claude (Sonnet 5.5, advisory 2) · D47(b): a third tab `<run id>-scores`, filled once the score stage has finished (score_rows, sync_scores, push_scores; sync rebuilds it) · earlier 2026-12-20 15:11 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D46, Lior's choice in the dialog: a live Google Sheet that fills while the models answer): stdlib client for the Sheets API with a service-account key, a background pusher that can never block or fail an answer, a lane board, a rebuild command
 """The live Google Sheet (D46): every answer appears as a row within seconds of being delivered, a second tab shows each lane's progress.
 D47(b): a third tab shows the scores once the score stage has finished.
 
@@ -23,9 +23,15 @@ answer as the judge reads it with its [n] markers, how many markers and which so
 zero-search flag, the re-asks, the settings, the word counts) and its source list is numbered with the same [n]; the tab is rewritten SORTED when the
 answers stage ends (question, cell, repetition) and by `sync`. The scores tab has the per-pass scores, the graded value, the units judged, the marks and the
 agreement of the passes. Three more tabs, written with the scores (the end of the score stage) or by `sync`: `<run id>-judge-setup` (one row per setting
-of the judge: model, effort, passes, token limits, recipes, weights version, prompt, question and file hashes), `<run id>-cells` (one row per cell), `<run id>-models` (D91: one row per model, its levels averaged, with the total averaged score) and
+of the judge: model, effort, passes, token limits, recipes, weights version, prompt, question and file hashes), `<run id>-cells` (one row per cell), `<run id>-models` (D91: one row per model, its levels averaged, with the total averaged score), `<run id>-test3` (D105: the third test, benchmark/test3.py, numbers only; written only when `<run>/test3/test3.json` exists; NOT part of the models tab's total averaged score) and
 `<run id>-references` (one row per frozen reference item: the pooled key points and conditions, the persona flags, the question parts, the must-not-include
 entries; D64: with the full text, a note row says who may see the sheet; BENCHMARK_SHEET_REFERENCE_TEXT=0 leaves the text out).
+D104 (Lior, 22 Dec: "make sure we can trace the exact sources the models retrieved, by link or name"): ONE more answers-tab column at the right end, "sources retrieved
+(name | link)": one line per DISTINCT source, `[n] name | real link | found by search q<k> | cited` (or `retrieved only`). [n] is the judge's number (a page the vendor listed
+twice is one line with both numbers), q<k> is the line of the "search queries" column (q1 = the first), the name is the title, else the domain, else the DOI. A Google
+redirect link the adapter followed shows the real page address; one it could not follow says "redirect not resolved (recorded: ...)". A Google answer says "Google lists
+cited pages only", a calibration answer "no retrieval tool (answered from the model alone)". An older answers tab only gains the header cell (widen_header); rows already
+there are rebuilt by `sync`.
 What is NOT sent: the shared prompt (persona), raw vendor JSON, keys, the Oracle's token or address.
 
 THREE SHEETS (D81, D86, D103; Lior 22 Dec 2026). The ANSWERS sheet (BENCHMARK_SHEET_ID, "BM") receives the LIVE tabs: `<run id>-answers` and `<run id>-lanes`
@@ -121,7 +127,9 @@ ANSWER_HEADER = ["delivered (UTC)", "lane", "cell", "question id", "rep", "statu
                  # D62: what the judge reads and what the vendor reported, appended again at the right end. The "answer" column above is the raw text; the
                  # judge reads the next one (the [n] markers put in, the model's own note cut off), and the source list above carries the same numbers.
                  "question type", "answer as the judge reads it ([n] markers)", "markers", "sources cited ([n])", "model returned", "stop reason",
-                 "zero searches", "re-asks", "settings", "answer words", "note words"]
+                 "zero searches", "re-asks", "settings", "answer words", "note words",
+                 # D104 (Lior, 22 Dec): the exact sources each cell retrieved, by name and link, one line per distinct source; at the right end so older tabs only gain a header cell
+                 "sources retrieved (name | link)"]
 LANE_HEADER = ["lane", "planned", "answered", "failed", "left", "avg seconds", "cost USD", "last answer (UTC)", "state"]
 SCORE_HEADER = ["cell", "question id", "rep", "parameter", "score", "verdict", "why there is no score", "judge's note", "trace id",
                 # D62: appended at the right end: what each of the judge's passes said, and how far they agreed
@@ -521,6 +529,72 @@ def zero_search_text(rec: dict[str, Any]) -> str:
     return "YES" if rec.get("zero_search") else "no"
 
 
+REDIRECT_HOST = "vertexaisearch.cloud.google.com"             # D104: Google's grounding redirect host (google_adapter.REDIRECT_HOST; not imported, so this file stays adapter-free)
+
+
+def _is_redirect(url: str) -> bool:
+    try:
+        return (urlsplit(url or "").hostname or "").lower() == REDIRECT_HOST
+    except ValueError:
+        return False
+
+
+def source_name(src: dict[str, Any]) -> str:
+    """D104: the name of a source: its title, else its domain, else its DOI, else 'untitled'."""
+    for key in ("title", "domain", "doi"):
+        text = str(src.get(key) or "").strip()
+        if text:
+            return text
+    return "untitled"
+
+
+def source_searches(src: dict[str, Any]) -> list[int]:
+    """D104: every search (0-based) that returned the source: `query_indices` when the adapter set it, else the single `query_index` (older records)."""
+    found = {i for i in (src.get("query_indices") or []) if isinstance(i, int)}
+    if not found and isinstance(src.get("query_index"), int):
+        found = {src["query_index"]}
+    return sorted(found)
+
+
+def retrieved_sources_text(rec: dict[str, Any]) -> str:
+    """D104 (Lior, 22 Dec: "make sure we can trace the exact sources the models retrieved, by link or name"): the sources of one answer as text, one line per DISTINCT
+    source (a page that several searches returned, or that the vendor listed twice, is one line): `[n] name | link | found by search q<k> | cited` or `retrieved only`.
+    [n] is the number the judge's view carries (cite_view.source_numbers; one line may carry two numbers); q<k> is the line of the "search queries" column (q1 =
+    the first). The link is the real page address; a Google redirect that could not be followed says so. Words, never an id. A cell with no retrieval tool says
+    so; a Google answer says Google lists cited pages only."""
+    arm, vendor = rec.get("arm"), rec.get("vendor")
+    if arm == answer_record.CALIBRATION_ARM:                       # D82: the calibration cell has no search tool by design
+        return "no retrieval tool (answered from the model alone)"
+    sources = [s for s in (rec.get("sources") or []) if isinstance(s, dict)]
+    google_note = "Google lists cited pages only"
+    if not sources:
+        return "none retrieved%s" % (" (the model ran no search)" if rec.get("zero_search") else "") + ("; %s" % google_note if vendor == "google" else "")
+    numbers = cite_view.source_numbers(rec)
+    merged: dict[str, dict[str, Any]] = {}                          # one entry per distinct real link, in the vendor's order
+    for i, src in enumerate(rec.get("sources") or []):
+        if not isinstance(src, dict):
+            continue
+        url = str(src.get("url") or "")
+        real = str(src.get("resolved_url") or "") or url
+        key = real or "no link:%d" % i
+        entry = merged.setdefault(key, {"nums": [], "src": src, "searches": set(), "cited": False, "redirect": False})
+        entry["nums"].append(numbers[i] if i < len(numbers) else str(i + 1))
+        entry["searches"].update(source_searches(src))
+        entry["cited"] = entry["cited"] or bool(src.get("cited"))
+        entry["redirect"] = entry["redirect"] or (_is_redirect(real))
+        if not str(entry["src"].get("title") or "").strip() and str(src.get("title") or "").strip():
+            entry["src"] = src
+    lines = ["(%s)" % google_note] if vendor == "google" else []
+    for real, e in merged.items():
+        if e["redirect"]:
+            link = "redirect not resolved (recorded: %s)" % real
+        else:
+            link = real if not real.startswith("no link:") else "no link recorded"
+        found = ("found by search %s" % ", ".join("q%d" % (k + 1) for k in sorted(e["searches"]))) if e["searches"] else "search not recorded"
+        lines.append("[%s] %s | %s | %s | %s" % (", ".join(e["nums"]), source_name(e["src"]), link, found, "cited" if e["cited"] else "retrieved only"))
+    return "\n".join(lines)
+
+
 def answer_row(rec: dict[str, Any], *, lane: str = "", question: str = "", at: str = "", qtype: str = "") -> list[Any]:
     text = rec.get("answer_text") or ""
     sources = rec.get("sources") or []
@@ -549,7 +623,8 @@ def answer_row(rec: dict[str, Any], *, lane: str = "", question: str = "", at: s
         cited_n = "none: %d link(s) in the text, no [n]" % cite_view.link_count(judged)
     row += [qtype, judged, cite_view.marker_count(judged), cited_n, rec.get("model_returned") or "",
             rec.get("stop_reason") or "", zero_search_text(rec), max(0, int(rec.get("asks") or 1) - 1), settings_text(rec.get("settings")),
-            model_note.words(model_note.body(text)), model_note.words(model_note.note_of(text))]
+            model_note.words(model_note.body(text)), model_note.words(model_note.note_of(text)),
+            retrieved_sources_text(rec)]                                                  # D104
     return [_cell(v) for v in row]
 
 
