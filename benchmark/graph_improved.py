@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:36 UTC · Claude (Sonnet 5.5, advisory 2) · card table path/loader and an injectable labeller for dry runs · earlier 2026-12-21 23:28 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): the improved local graph cell (answer-step changes only), a variant of graph_local
+# Last updated: 2026-12-22 23:00 UTC · Claude (Sonnet 5.5, advisory 2) · ESTIMATE_USD 0.12 -> 0.10: the mock measured 0.0903 an answer · earlier 2026-12-21 23:36 UTC · Claude (Sonnet 5.5, advisory 2) · card table path/loader and an injectable labeller for dry runs · earlier 2026-12-21 23:28 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): the improved local graph cell (answer-step changes only), a variant of graph_local
 """D94 (Lior, 21 Dec): the IMPROVED local graph cell, the 13th cell of run 1. It changes the answer step only. Retrieval, the graph, the keyword terms, the
 reranker, the model, the effort level and the shared persona prompt are exactly those of the plain local cell (`graph_local`, D87); the persona goes out
 unchanged as the system prompt, so its hash is the same as every other cell's.
@@ -33,7 +33,7 @@ from .graph_local import (DEFAULT_MODEL, GraphError, GraphLocalAdapter, GraphLoc
 ENV_CARDS_FILE = "BENCHMARK_CARDS_FILE"          # optional: the card table to use instead of the default file (a path, not a secret)
 DEFAULT_CARDS_FILE = "benchmark/private/graph/cards/evidence_cards_v1.json"
 VARIANT = "graph-improved"                      # the cell id is meatcode:meatcode:graph-improved:<level>
-ESTIMATE_USD = 0.12                             # per answer: the plain cell's 0.09 plus the longer evidence block and the label call (a planning figure, to be measured)
+ESTIMATE_USD = 0.10                             # per answer: MEASURED 0.0903 on the 4 answers of the mock rehearsal (22 Dec: 2 questions x 2 repetitions; it was a planning figure of 0.12), rounded up because other questions may bring more evidence
 LABEL_MAX_TOKENS = 1500
 LABEL_PASSAGE_CHARS = 700
 LABEL_SYSTEM = ("You read the papers retrieved for one question and say how they relate to each other. Reply with one JSON object and nothing else: "
