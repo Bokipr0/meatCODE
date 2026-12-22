@@ -1660,7 +1660,7 @@ class ScoresSheet(Base):
         run = self.run_scored()
         info = sheet_sync.push_scores("auto", live=True, run_dir=run, say=self.said.append, env=self.env2(srv), sleep=lambda s: None)
         self.assertEqual((info["rows_sent"], info["scores_tab"], info["stopped"], info["scores_sheet"]), (11, "r1-scores", "", "separate"))
-        self.assertEqual(info["results_tabs"], ["parameters", "cells", "models"])
+        self.assertEqual(info["results_tabs"], ["parameters", "cells", "models", "test3"])
         self.assertEqual(sorted(srv.tabs), ["r1-by-cell", "r1-scores"])                     # the Judge sheet: everything but the results tabs
         self.assertEqual(sorted(res.tabs), ["r1-cells", "r1-parameters"])                   # the results sheet: result tabs only (this run has no index, so no models tab)
         self.assertEqual(self.said[0], "  scores tab: 11 row(s) sent to the live sheet")
