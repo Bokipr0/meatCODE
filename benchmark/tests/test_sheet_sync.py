@@ -1895,7 +1895,7 @@ class ThreeSheets(Base):
         self.assertEqual(sheet_sync.LIVE_TABS, ("answers", "lanes"))
         for kind in ("answers", "lanes"):
             self.assertIs(sheet_sync.route(kind, live, judge, results), live, kind)
-        for kind in ("parameters", "cells", "models"):
+        for kind in ("parameters", "cells", "models", "test3"):
             self.assertIs(sheet_sync.route(kind, live, judge, results), results, kind)
         for kind in ("scores", "by-cell", "judge-setup", "references", "judge-comparison", "a-tab-kind-added-later", "probes", ""):         # a kind that is not listed: the judge sheet, never live or results
             self.assertIs(sheet_sync.route(kind, live, judge, results), judge, kind)
@@ -2038,6 +2038,67 @@ class ThreeSheets(Base):
         self.assertEqual(rc, 0)
         self.assertEqual((srv.tabs, sorted(judge.tabs), results.tabs), ({}, ["r1-references"], {}))              # D103: references are a judge tab (neither live nor results)
         self.assertIn("1 row(s) to the references tab", buf.getvalue())
+
+    def write_test3(self, run):
+        """A small test3.json as benchmark/test3.py writes it: numbers, cell ids and parameter ids only."""
+        doc = {"name": "Test 3 (evidence profile)", "test3_version": "test3-1", "factors_version": "v0.1", "factors_sha256": "a" * 64, "base_weights_version": "v0.2",
+               "base_weights_sha256": "b" * 64, "test3_weights_sha256": "c" * 64, "matches_official_test2": True, "weights_same_as_score_stage": True,
+               "ceiling_parameters": ["QN-S1"], "meaning": "how to read it", "factors": {"QN-S2": 1.5, "QN-S3": 1.0}, "why": {"QN-S2": "a stated reason"},
+               "cells": {"meatcode:oracle:graph:x": {"answers": 3, "test3": {"index": 61.2, "interval_95": [55.0, 66.0]}, "rank_test3": 1, "rank_test2": 2,
+                                                      "test2_index": 58.0, "test1_index": 50.0, "rank_test1": 1, "spread_sd": 2.5, "questions_with_repetitions": 2,
+                                                      "source_overlap_pct": 40.0},
+                         "baseline:m:one:high": {"answers": 3, "test3": {"index": 40.0, "interval_95": [30.0, 50.0]}, "rank_test3": 2, "rank_test2": 1,
+                                                 "test2_index": 59.0, "test1_index": 49.0, "rank_test1": 2}},
+               "sensitivity": {"draws": 100, "seed": "s", "first_share_pct": {"meatcode:oracle:graph:x": 80.0}, "median_rank": {"meatcode:oracle:graph:x": 1},
+                               "best_meatcode_beats_pct": {"baseline:m:one:high": 91.0}}}
+        out = Path(run) / "test3"
+        out.mkdir(exist_ok=True)
+        (out / "test3.json").write_text(json.dumps(doc), encoding="utf-8")
+        return doc
+
+    def test_the_test3_tab_goes_to_the_results_sheet_only_and_a_second_push_never_doubles_a_row(self):          # D105
+        srv, judge, results = self.sheets()
+        run = self.run_scored()
+        self.write_test3(run)
+        for _ in range(2):
+            info = sheet_sync.push_scores("auto", live=True, run_dir=run, say=self.said.append, env=self.env3(srv), sleep=lambda s: None)
+        self.assertEqual(info["stopped"], "")
+        self.assertEqual(sorted(results.tabs), ["r1-cells", "r1-parameters", "r1-test3"])
+        self.assertEqual(sorted(judge.tabs), ["r1-by-cell", "r1-scores"])                                         # never the judge sheet
+        self.assertEqual(srv.tabs, {})                                                                            # never the answers sheet
+        header, rows = results.tabs["r1-test3"].header, results.tabs["r1-test3"].rows
+        from benchmark import test3 as test3_mod
+        want_header, want_rows = test3_mod.tab_rows(run)
+        self.assertEqual(header, want_header)
+        self.assertEqual(len(rows), len(want_rows))                                                              # twice pushed, once present
+        self.assertEqual(rows[0][0], "meatcode:oracle:graph:x")
+        self.assertIn("test3 %d" % len(want_rows), self.said[2] if len(self.said) > 2 else " ".join(self.said))
+
+    def test_no_test3_file_means_no_test3_tab_and_nothing_else_changes(self):                                    # D105
+        srv, judge, results = self.sheets()
+        run = self.run_scored()
+        sheet_sync.push_scores("auto", live=True, run_dir=run, say=self.said.append, env=self.env3(srv), sleep=lambda s: None)
+        self.assertEqual(sorted(results.tabs), ["r1-cells", "r1-parameters"])
+        self.assertEqual(sorted(judge.tabs), ["r1-by-cell", "r1-scores"])
+
+    def test_test3_goes_with_the_other_judge_tabs_when_there_is_no_separate_results_sheet(self):                  # D105 back-compat
+        srv, judge, results = self.sheets()
+        run = self.run_scored()
+        self.write_test3(run)
+        sheet_sync.push_scores("auto", live=True, run_dir=run, say=self.said.append, env=self.env3(srv, results=False), sleep=lambda s: None)
+        self.assertIn("r1-test3", judge.tabs)
+        self.assertEqual((srv.tabs, results.tabs), ({}, {}))
+
+    def test_the_test3_tab_is_not_part_of_the_models_tab_and_holds_no_text_of_a_question_or_an_answer(self):     # D105 (D91 stays)
+        self.assertNotIn("Test 3", " ".join(sheet_sync.MODELS_HEADER))
+        srv, judge, results = self.sheets()
+        run = self.run_scored()
+        self.write_test3(run)
+        before = sheet_sync.model_rows(answer_store_rows(run), [], {})
+        sheet_sync.push_scores("auto", live=True, run_dir=run, say=self.said.append, env=self.env3(srv), sleep=lambda s: None)
+        self.assertEqual(sheet_sync.model_rows(answer_store_rows(run), [], {}), before)
+        flat = json.dumps(results.tabs["r1-test3"].rows)
+        self.assertNotIn(srv.sheet_id, flat)
 
     def test_a_live_tab_kind_can_never_be_filled_as_a_judge_tab(self):
         srv, judge, results = self.sheets()
