@@ -131,7 +131,7 @@ class CallTests(Case):
         self.assertEqual(rec.verdicts["items"][0]["id"], "k1")
         self.assertTrue(any("patient round 1 of 3" in e for e in rec.errors))
         self.assertEqual(rec.to_json()["patient_rounds"], 1)
-        self.assertEqual(len(self.posts(server)), 5)
+        self.assertEqual(len([r for r in server.requests if r["method"] == "POST"]), 5)
 
     def test_the_patient_waits_double_and_a_good_first_round_never_waits(self):
         server = self.serve(mode="rate_limit")
