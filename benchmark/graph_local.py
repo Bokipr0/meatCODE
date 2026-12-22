@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:29 UTC · Claude (Sonnet 5.5, advisory 2) · D94: behaviour-preserving hooks for the improved variant (group_by_paper, Prepared, _prepare, add_costs; the cell id and settings read the cell's kind) · earlier 2026-12-21 22:20 UTC · Claude (Sonnet 5.5, advisory 2) · source_maps (three routes to a corpus source) and PgGraphStore.title_of added · earlier 2026-12-21 22:18 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D87): the "new graph" cell, a benchmark-only local retrieval on the curated graph, built from the harness recipe V3
+# Last updated: 2026-12-22 23:55 UTC · Claude (Fable 5.2) for Lior · mock finding: an optional private lookup file names the graph documents that have no corpus row (load_unlisted, PaperResolver unlisted=); without the file nothing changes · earlier 2026-12-21 23:29 UTC · Claude (Sonnet 5.5, advisory 2) · D94: behaviour-preserving hooks for the improved variant (group_by_paper, Prepared, _prepare, add_costs; the cell id and settings read the cell's kind) · earlier 2026-12-21 22:20 UTC · Claude (Sonnet 5.5, advisory 2) · source_maps (three routes to a corpus source) and PgGraphStore.title_of added · earlier 2026-12-21 22:18 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D87): the "new graph" cell, a benchmark-only local retrieval on the curated graph, built from the harness recipe V3
 """D87 (Lior, 21 Dec, dialog): the NEW GRAPH cell of smoke v4 is built from the harness recipe V3, as a benchmark-only local cell. No server change and nothing pushed.
 
 What the cell does for one question, with the keyword terms the classic cells use (D68, frozen D73) as the search text:
@@ -40,6 +40,13 @@ RERANK_MODEL = "Qwen/Qwen3-Reranker-4B"
 ENT_K, REL_K, CHUNK_K, POOL_K, POOL_EXTRA = 30, 30, 8, 30, 20
 NOTE_CHARS = 300
 SYNTHETIC_ID_START = 900001
+# 22 Dec 2026 (mock finding, asked for by Lior): a graph document that no corpus source row resolves used to reach the answer, the judge and the sheet as
+# "(document not in the corpus table)" plus the first words of its text, with no DOI and no link. An optional PRIVATE lookup file now names them:
+# {"papers": {document name: {"id": int, "title": str, "doi": str or null, "year": int or null}}}. Its ids are fixed (UNLISTED_ID_START upward), so such a
+# paper keeps its number in every answer. Without the file nothing changes. The file is never committed and never part of the package.
+ENV_UNLISTED_FILE = "BENCHMARK_UNLISTED_FILE"      # optional: another lookup file (a path, not a secret)
+DEFAULT_UNLISTED_FILE = "benchmark/private/graph/unlisted_papers_v1.json"
+UNLISTED_ID_START = 910001
 ESTIMATE_USD = 0.09                            # per answer, from the harness comparison (about 24k tokens in, 3k out); the runner's plan uses it
 ENV_DEEPINFRA_KEYS = ("BENCHMARK_DEEPINFRA_API_KEY", "DEEPINFRA_API_KEY")
 ENV_GRAPH_DSN = "BENCHMARK_GRAPH_DATABASE_URL"  # the curated LightRAG store (read-only role); set in the environment of the run, never in a file
@@ -90,12 +97,41 @@ def _clip(text: str, n: int = NOTE_CHARS) -> str:
     return re.sub(r"\s+", " ", text or "").strip()[:n]
 
 
+def unlisted_path(environ: Optional[dict[str, str]] = None) -> Path:
+    env = os.environ if environ is None else environ
+    named = (env.get(ENV_UNLISTED_FILE) or "").strip()
+    return Path(named) if named else Path(__file__).resolve().parents[1] / DEFAULT_UNLISTED_FILE
+
+
+def load_unlisted(environ: Optional[dict[str, str]] = None) -> dict[str, dict]:
+    """document name -> {id, title, year, doi} from the private lookup file. A missing file gives {} (the old behaviour). A file that is there but cannot be
+    used raises GraphError naming the file and the reason: an id below UNLISTED_ID_START or used twice, or an entry without a title, would mislabel a source."""
+    path = unlisted_path(environ)
+    if not path.is_file():
+        return {}
+    try:
+        papers = json.loads(path.read_text(encoding="utf-8"))["papers"]
+        out: dict[str, dict] = {}
+        for name, row in papers.items():
+            pid, title = int(row["id"]), _clip(str(row.get("title") or ""), 300)
+            if pid < UNLISTED_ID_START or not title:
+                raise ValueError("entry %r needs an id of %d or more and a title" % (name, UNLISTED_ID_START))
+            out[str(name)] = {"id": pid, "title": title, "year": row.get("year"), "doi": (str(row["doi"]).strip() or None) if row.get("doi") else None}
+        if len({r["id"] for r in out.values()}) != len(out):
+            raise ValueError("an id is used twice")
+        return out
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise GraphError("the lookup file of unlisted graph documents %s cannot be used: %s" % (path, exc)) from None
+
+
 class PaperResolver:
     """graph document name -> the corpus source it is. `by_hash` maps the 20-hex DOI hash of `doi-<hash>.txt`, `by_id` maps `<id>.tei.xml` file names.
-    A document in neither gets a synthetic id (first come, first served), titled by `title_of(file_name)` (the first words of its text)."""
+    A document in neither is looked up in `unlisted` (the private lookup file: its real title, DOI and a fixed id); one that is not there either gets a
+    synthetic id (first come, first served), titled by `title_of(file_name)` (the first words of its text). Both kinds carry `synthetic: True`: no corpus row."""
 
-    def __init__(self, by_hash: dict[str, dict], by_id: Optional[dict[int, dict]] = None, title_of: Optional[Callable[[str], str]] = None):
-        self.by_hash, self.by_id, self.title_of = by_hash, by_id or {}, title_of
+    def __init__(self, by_hash: dict[str, dict], by_id: Optional[dict[int, dict]] = None, title_of: Optional[Callable[[str], str]] = None,
+                 unlisted: Optional[dict[str, dict]] = None):
+        self.by_hash, self.by_id, self.title_of, self.unlisted = by_hash, by_id or {}, title_of, unlisted or {}
         self._synthetic: dict[str, dict] = {}
 
     def resolve(self, file_path: Optional[str]) -> list[dict]:
@@ -107,6 +143,8 @@ class PaperResolver:
                 found.append(self.by_hash[m.group(1)])
             elif t and int(t.group(1)) in self.by_id:
                 found.append(self.by_id[int(t.group(1))])
+            elif part in self.unlisted:
+                found.append(dict(self.unlisted[part], synthetic=True, unlisted=True))
             elif part:
                 if part not in self._synthetic:
                     title = (self.title_of(part) if self.title_of else "") or part
