@@ -505,8 +505,9 @@ def stage_plan(s: Setup) -> int:
     if judge_separate:                                                                                  # D103: only the word, never the id
         print("  judge sheet: SEPARATE (BENCHMARK_JUDGE_SHEET_ID is set): the scores, by-cell, judge-setup, references and judge-comparison tabs go there; ONLY the answers and lane tabs stay in the answers sheet (D103)")
     if mode != "off" and sheet_sync.scores_sheet_state(sheet_env) == "separate":                  # D81: only the word, never the id
-        print("  scores sheet: SEPARATE (BENCHMARK_SCORES_SHEET_ID is set): when scoring ends ONLY the parameters, cells and models tabs go there (D86, D91); the scores, by-cell, judge-setup, references and judge-comparison tabs stay in the %s, the answers and lane tabs in the answers sheet" % (
-            "judge sheet" if judge_separate else "main (judge) sheet"))
+        print("  scores sheet: SEPARATE (BENCHMARK_SCORES_SHEET_ID is set): when scoring ends ONLY the parameters, cells and models tabs go there (D86, D91); %s" % (
+            "the scores, by-cell, judge-setup, references and judge-comparison tabs stay in the judge sheet, the answers and lane tabs in the answers sheet" if judge_separate else
+            "the scores, by-cell, judge-setup, references, judge-comparison and answers tabs (and the lane tabs) stay in the main (judge) sheet"))
     print("  judge stage: THREE passes on everything (forward, reversed, seeded shuffle; D51) · %s requests (%d answers x %d calls) · about $%.2f · %d workers · about %s (%s)" % (
         format(judge_calls, ","), est["answers"], judge_calls_per_answer(s.use_references), est["judge_usd"], s.args.workers,
         lanes_mod.fmt_duration(judge_calls * judge_s / max(1, s.args.workers)), judge_s_from))
