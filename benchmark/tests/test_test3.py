@@ -200,8 +200,8 @@ class RunTests(unittest.TestCase):
         write(self.weights, BASE)
         write(self.factors, FACTORS)
         write_lines(self.questions, [{"id": "q1", "class": "answerable", "text": SECRET_QUESTION}, {"id": "q2", "class": "trap", "text": SECRET_QUESTION}])
-        # a: strong on relevance (QN-S3), weak on style; b: the reverse. Test 2 and Test 3 should order them differently.
-        scores = {"a": {"QN-S3": 100, "QL-B2": 60, "ST-S1": 20}, "b": {"QN-S3": 40, "QL-B2": 60, "ST-S1": 100}}
+        # a: strong on relevance (QN-S3), weak on style and evidence strength; b: the reverse. Test 2 puts b first, Test 3 (relevance x2, style x0.5) puts a first.
+        scores = {"a": {"QN-S3": 90, "QL-B2": 30, "ST-S1": 20}, "b": {"QN-S3": 40, "QL-B2": 60, "ST-S1": 90}}
         self.cells = {"a": "meatcode:meatcode:graph:high", "b": "models:x:m:high"}
         score_rows, answers, n = [], [], 0
         for key, cell in self.cells.items():
@@ -235,7 +235,8 @@ class RunTests(unittest.TestCase):
         official = json.loads((self.run / "scoring" / "results.json").read_text())["summary"]
         for c in (a, b):                                                              # Test 2 recomputed here is the official one
             self.assertAlmostEqual(d["cells"][c]["test2_index"], official["cells"][c]["test2"]["index"], places=9)
-        self.assertEqual(d["cells"][a]["rank_test2"], 2 if official["cells"][b]["test2"]["index"] > official["cells"][a]["test2"]["index"] else 1)
+        self.assertEqual((d["cells"][a]["rank_test2"], d["cells"][b]["rank_test2"]), (2, 1))
+        self.assertEqual((official["ranks"]["test2"][a], official["ranks"]["test2"][b]), (2, 1))
         self.assertEqual(d["cells"][a]["rank_test3"], 1)                              # relevance counts double and style half: a moves up
         self.assertEqual(d["cells"][b]["rank_test3"], 2)
         self.assertGreater(d["cells"][a]["test3"]["index"], d["cells"][b]["test3"]["index"])
@@ -243,11 +244,11 @@ class RunTests(unittest.TestCase):
 
     def test_by_hand_value_of_test3(self):
         d = self.go()
-        # q1 is AP: weights QN-S3 2x2=4, QL-B2 2, ST-S1 1x0.5=0.5 (ST-B1 and QN-S1 are out: rule and reference missing); cell a rep 1: (4*100+2*60+0.5*20)/6.5
-        rep1 = (4 * 100 + 2 * 60 + 0.5 * 20) / 6.5
-        rep2 = (4 * 102 + 2 * 62 + 0.5 * 22) / 6.5
+        # q1 is AP: weights QN-S3 2x2=4, QL-B2 2, ST-S1 1x0.5=0.5 (ST-B1 is out: its rule is missing; QN-S1 has no score); cell a rep 1: (4*90+2*30+0.5*20)/6.5
+        rep1 = (4 * 90 + 2 * 30 + 0.5 * 20) / 6.5
+        rep2 = (4 * 92 + 2 * 32 + 0.5 * 22) / 6.5
         # q2 is TRAP: QN-S3 1x2=2, QL-B2 1, ST-S1 0.5 -> /3.5
-        t1, t2 = (2 * 100 + 60 + 0.5 * 20) / 3.5, (2 * 102 + 62 + 0.5 * 22) / 3.5
+        t1, t2 = (2 * 90 + 30 + 0.5 * 20) / 3.5, (2 * 92 + 32 + 0.5 * 22) / 3.5
         want = ((rep1 + rep2) / 2 + (t1 + t2) / 2) / 2
         self.assertAlmostEqual(d["cells"][self.cells["a"]]["test3"]["index"], want, places=9)
 
@@ -296,7 +297,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(header, test3.TAB_HEADER)
         text = json.dumps([header, rows])
         self.assertNotIn("SECRETQUESTIONTEXT", text)
-        cells = [r for r in rows if r and str(r[0]).startswith(("meatcode:", "models:"))]
+        cells = [r for r in rows if len(r) == len(header) and str(r[0]).startswith(("meatcode:", "models:"))]        # the cells block only
         self.assertEqual([r[0] for r in cells][:2], [self.cells["a"], self.cells["b"]])      # sorted by the Test 3 rank
         self.assertEqual([r[5] for r in cells][:2], [1, 2])
         flat = [str(x) for r in rows for x in r]
