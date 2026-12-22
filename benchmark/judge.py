@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 quote check ignores markdown marks (QUOTE_NORMALISER_VERSION 2, on the judge record) · earlier 2026-12-21 18:34 UTC · Claude (Sonnet 5.5, advisory 2) · D82 docstring: the judge model also answers as a calibration cell (never ranked) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: parallel_check (32 calls at once) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: three passes (ORDERS), one re-ask with a larger budget (first_attempt, spent_usd), agreement_many, seeded shuffle · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50 (Lior): max_tokens 12,000 -> 24,000 (QL-S1 pass 2 spent all 12,000 on reasoning and gave no verdict) · earlier 2026-12-19 23:41 UTC · Claude (Sonnet 5.5, advisory) · default judge model is DeepSeek V4.1 Flash 1214 (decided 20 Dec) · earlier 2026-12-19 23:18 UTC: smoke --compare-effort (reasoning tokens at the chosen effort vs none), temperature-may-be-ignored note · earlier 2026-12-19 22:56 UTC: NEW: the DeepSeek judge through DeepInfra (client, verdict record, schema and quote checks, two passes with the item order swapped, smoke test); no scoring recipes yet; stdlib only
+# Last updated: 2026-12-22 23:40 UTC · Claude (Fable 5.2) for Lior · mock finding: a call that meets a busy or silent host on every quick attempt waits and is asked again (PATIENT_ROUNDS, 60/120/240 s); not part of the pinned settings hash · earlier 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 quote check ignores markdown marks (QUOTE_NORMALISER_VERSION 2, on the judge record) · earlier 2026-12-21 18:34 UTC · Claude (Sonnet 5.5, advisory 2) · D82 docstring: the judge model also answers as a calibration cell (never ranked) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: parallel_check (32 calls at once) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: three passes (ORDERS), one re-ask with a larger budget (first_attempt, spent_usd), agreement_many, seeded shuffle · earlier 2026-12-20 16:39 UTC · Claude (Sonnet 5.5, advisory 2) · D50 (Lior): max_tokens 12,000 -> 24,000 (QL-S1 pass 2 spent all 12,000 on reasoning and gave no verdict) · earlier 2026-12-19 23:41 UTC · Claude (Sonnet 5.5, advisory) · default judge model is DeepSeek V4.1 Flash 1214 (decided 20 Dec) · earlier 2026-12-19 23:18 UTC: smoke --compare-effort (reasoning tokens at the chosen effort vs none), temperature-may-be-ignored note · earlier 2026-12-19 22:56 UTC: NEW: the DeepSeek judge through DeepInfra (client, verdict record, schema and quote checks, two passes with the item order swapped, smoke test); no scoring recipes yet; stdlib only
 """The judge: DeepSeek (open weights) called through DeepInfra's OpenAI-compatible API.
 
 Decisions: D18 (one judge outside the Claude family, no human, two passes per answer), D20 (DeepSeek), 19 Dec 2026 (Lior: "deepseek
@@ -74,6 +74,12 @@ REASK_FACTOR = 2
 REASK_MAX_TOKENS = 48000
 REASK_TIMEOUT_FACTOR = 1.5
 REASK_STATUSES = ("invalid", "truncated")
+# 22 Dec 2026 (found in the mock rehearsal): a call whose three quick attempts all met HTTP 429 or a timeout was marked failed and never asked again, so its
+# recipe kept the mean of one or two passes. The quick attempts sit inside one burst of the host (seconds apart). The call now WAITS and tries again:
+# PATIENT_ROUNDS more rounds of max_attempts tries, after 60 s, 120 s and 240 s. Only for a busy or silent host (RETRY_STATUS, a timeout, a dropped
+# connection), never for a refused key or a bad request. How we call, not what the judge is: neither figure is part of the pinned settings or their hash.
+PATIENT_ROUNDS = 3
+PATIENT_WAIT_S = 60.0
 
 
 class JudgeError(Exception):
@@ -92,6 +98,8 @@ class JudgeConfig:
     seed: Optional[int] = None
     timeout_s: float = 420.0
     max_attempts: int = 3
+    patient_rounds: int = PATIENT_ROUNDS    # 22 Dec (mock finding): after max_attempts busy or silent tries, wait and try the same call again, this many more rounds
+    patient_wait_s: float = PATIENT_WAIT_S  # the wait before the first such round; it doubles for each later round
     base_url: str = BASE_URL
 
     def validate(self) -> "JudgeConfig":
@@ -107,11 +115,15 @@ class JudgeConfig:
             raise JudgeError("structured must be json_schema or json_object.")
         if not 1 <= self.max_attempts <= 6:
             raise JudgeError("max_attempts must be 1 to 6.")
+        if not 0 <= self.patient_rounds <= 6:
+            raise JudgeError("patient_rounds must be 0 to 6.")
+        if not 0.0 <= self.patient_wait_s <= 600.0:
+            raise JudgeError("patient_wait_s must be between 0 and 600.")
         return self
 
     def settings(self) -> dict[str, Any]:
         d = asdict(self)
-        d.pop("timeout_s"), d.pop("max_attempts"), d.pop("base_url"), d.pop("reask")   # how we call, not what the judge is
+        d.pop("timeout_s"), d.pop("max_attempts"), d.pop("base_url"), d.pop("reask"), d.pop("patient_rounds"), d.pop("patient_wait_s")   # how we call, not what the judge is
         return d
 
     def sha256(self) -> str:
@@ -205,6 +217,7 @@ class JudgeRecord:
     quote_problems: list[str] = field(default_factory=list)
     quote_normaliser: int = QUOTE_NORMALISER_VERSION   # D83: which normaliser the quote check used (absent in a file written before D83 = 1)
     attempts: int = 0
+    patient_rounds: int = 0                           # how many times the call waited and was asked again after a round of busy or silent tries (22 Dec)
     latency_s: float = 0.0
     usage: dict[str, Any] = field(default_factory=dict)
     cost_usd: Optional[float] = None            # estimate from the price table; None for a model that is not in it
@@ -440,24 +453,32 @@ class Judge:
         rec.raw_paths.append(p), rec.raw_sha256.append(h)
         t0 = self._clock()
         status, headers, text = None, {}, ""
-        for attempt in range(1, cfg.max_attempts + 1):
-            rec.attempts = attempt
-            try:
-                status, headers, text = self.client.request("POST", "/chat/completions", body, timeout=timeout_s or cfg.timeout_s)
-            except (ConnectionError, TimeoutError) as exc:
-                rec.errors.append("%s (attempt %d)" % (exc or type(exc).__name__, attempt))
-                status = None
-            else:
-                if status not in RETRY_STATUS:
-                    break
-                rec.errors.append("HTTP %s (attempt %d)" % (status, attempt))
-            if attempt < cfg.max_attempts:
-                wait = 2.0 * 2 ** (attempt - 1)
-                try:
-                    wait = min(max(float(headers.get("retry-after", wait)), 0.0), 60.0) if status == 429 else wait
-                except ValueError:
-                    pass
+        for round_no in range(cfg.patient_rounds + 1):
+            if round_no:                                                             # every quick attempt met a busy or silent host: wait, then the same call again
+                wait = cfg.patient_wait_s * 2 ** (round_no - 1)
+                rec.errors.append("Waited %d s and asked again (patient round %d of %d)." % (wait, round_no, cfg.patient_rounds))
+                rec.patient_rounds = round_no
                 self._sleep(wait)
+            for attempt in range(1, cfg.max_attempts + 1):
+                rec.attempts += 1
+                try:
+                    status, headers, text = self.client.request("POST", "/chat/completions", body, timeout=timeout_s or cfg.timeout_s)
+                except (ConnectionError, TimeoutError) as exc:
+                    rec.errors.append("%s (attempt %d)" % (exc or type(exc).__name__, rec.attempts))
+                    status = None
+                else:
+                    if status not in RETRY_STATUS:
+                        break
+                    rec.errors.append("HTTP %s (attempt %d)" % (status, rec.attempts))
+                if attempt < cfg.max_attempts:
+                    wait = 2.0 * 2 ** (attempt - 1)
+                    try:
+                        wait = min(max(float(headers.get("retry-after", wait)), 0.0), 60.0) if status == 429 else wait
+                    except ValueError:
+                        pass
+                    self._sleep(wait)
+            if status is not None and status not in RETRY_STATUS:
+                break
         rec.latency_s = round(self._clock() - t0, 3)
         if text:
             p, h = self._save(stem + ".reply.json", text)
