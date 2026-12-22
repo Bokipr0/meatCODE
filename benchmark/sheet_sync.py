@@ -102,7 +102,7 @@ def route(kind: str, live_client: Any, judge_client: Any = None, results_client:
     (answers) client, and EVERY OTHER kind to the judge client (when there is one). A missing judge client falls back to the live client (the setting is unset: as before D103) and a missing
     results client to the judge destination. A tab kind that is not listed can therefore never reach the live or the results sheet while a judge sheet is set."""
     if kind in RESULTS_TABS:
-        return results_client if results_client is not None else live_client
+        return results_client if results_client is not None else (judge_client if judge_client is not None else live_client)
     if kind in LIVE_TABS:
         return live_client
     return judge_client if judge_client is not None else live_client
@@ -1160,7 +1160,7 @@ def push_scores(mode: str, *, live: bool, run_dir: Path, complete: bool = True, 
     run_dir = Path(run_dir)
     info: dict[str, Any] = {"scores_tab": "", "rows_sent": 0, "stopped": ""}
     try:
-        cfg = judge_config_from_env(env)                            # D86/D103: the judge sheet (the answers sheet when none is set): the scores tab and every tab but the results and live ones
+        cfg = config_from_env(env)                            # D86/D103: the judge sheet (the answers sheet when none is set): the scores tab and every tab but the results and live ones
         if cfg is None:
             if mode == "on":
                 raise SheetError("config", "--sheet on needs %s (the sheet's id or address) in the environment." % ENV_ID)
