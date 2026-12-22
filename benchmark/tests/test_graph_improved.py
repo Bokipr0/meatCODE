@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:42 UTC · Claude (Sonnet 5.5, advisory 2) · WiringTests (run_pilot, lanes, report, sheet_sync, lane_debug) · earlier 2026-12-21 23:29 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): tests for the improved local graph cell (graph_improved.py), on fakes only
+# Last updated: 2026-12-22 23:45 UTC · Claude (Fable 5.2) for Lior · A5: 3 tests on the restated short-answer rule (27 tests) · earlier 2026-12-21 23:42 UTC · Claude (Sonnet 5.5, advisory 2) · WiringTests (run_pilot, lanes, report, sheet_sync, lane_debug) · earlier 2026-12-21 23:29 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): tests for the improved local graph cell (graph_improved.py), on fakes only
 """Run:  /usr/local/bin/python3 benchmark/tests/test_graph_improved.py   (from anywhere). No network, no database, no key."""
 import json
 import sys
@@ -72,6 +72,23 @@ class HelperTests(unittest.TestCase):
         self.assertIn("never evidence and never a source", text)
         no_own = GI.compose(papers, cards, [], [], "OVERVIEW", "", QUESTION)
         self.assertNotIn("RESTATED FROM YOUR INSTRUCTIONS", no_own)
+
+    def test_the_short_answer_rule_is_found_in_the_prompt_text_and_taken_word_for_word(self):          # A5 (22 Dec, mock finding)
+        prompt = "WHO IS ASKING\nA synthetic person.\n\nHOW TO ANSWER\n- give a short, usable answer first (two to four sentences), then the detail.\n- cite.\n"
+        self.assertEqual(GI.short_answer_rule(prompt), "give a short, usable answer first (two to four sentences), then the detail.")
+        self.assertEqual(GI.short_answer_rule("* Short answer FIRST, then the rest."), "Short answer FIRST, then the rest.")
+        for none in (PERSONA, "", None, "- answer first, at length.", "- be short.\n- answer.\n- first things first."):       # the three words must be on ONE line
+            self.assertEqual(GI.short_answer_rule(none), "", none)
+
+    def test_the_rule_is_restated_after_the_own_words_and_just_before_the_question_only_when_there_is_one(self):
+        papers = [{"id": 195, "title": "Paper one", "year": 2024, "passages": ["First passage."]}]
+        cards = [book().card_for(p) for p in papers]
+        text = GI.compose(papers, cards, [], [], "OVERVIEW", GI.own_words_block(PERSONA), QUESTION, "give a short answer first (two to four sentences).")
+        tail = "RESTATED FROM YOUR INSTRUCTIONS, unchanged. This rule sets how your answer opens:\ngive a short answer first (two to four sentences).\n\nQUESTION\n" + QUESTION
+        self.assertTrue(text.endswith(tail))
+        self.assertLess(text.index("THIS PERSON'S OWN WORDS"), text.index("This rule sets how your answer opens"))
+        self.assertEqual(text.count("RESTATED FROM YOUR INSTRUCTIONS"), 2)
+        self.assertNotIn("This rule sets how your answer opens", GI.compose(papers, cards, [], [], "OVERVIEW", "", QUESTION))
 
 
 class AdapterTests(unittest.TestCase):
@@ -162,8 +179,19 @@ class AdapterTests(unittest.TestCase):
         ad, client = self.adapter([label_msg(), answer_msg()])
         rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text="PERSONA-MARKER only.")
         self.assertFalse(rec.settings["improved"]["own_words_found"])
+        self.assertFalse(rec.settings["improved"]["short_answer_rule_restated"])
         self.assertNotIn("RESTATED FROM YOUR INSTRUCTIONS", client.messages.requests[1]["messages"][0]["content"])
         self.assertTrue(any("no section of the person's own words" in n for n in rec.notes))
+
+    def test_a_prompt_with_the_short_answer_rule_gets_it_restated_in_the_answer_request_and_the_record_says_so(self):      # A5
+        prompt = PERSONA.replace("- Be brief.", "- Give a short answer first (two to four sentences), then the detail.")
+        ad, client = self.adapter([label_msg(), answer_msg()])
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION, system_text=prompt)
+        user = client.messages.requests[1]["messages"][0]["content"]
+        self.assertIn("This rule sets how your answer opens:\nGive a short answer first (two to four sentences), then the detail.\n\nQUESTION\n" + QUESTION, user)
+        self.assertEqual(client.messages.requests[1]["system"].strip(), prompt.strip())                              # the persona goes out unchanged: same hash as every other cell
+        self.assertNotIn("This rule sets how your answer opens", client.messages.requests[0]["messages"][0]["content"])      # not in the label call
+        self.assertTrue(rec.settings["improved"]["short_answer_rule_restated"])
 
     def test_a_synthetic_paper_gets_the_not_recorded_card_even_if_its_id_were_in_the_table(self):
         store = TG.FakeStore(chunks=[TG.chunk("c1", "SAFE", fp="doi-" + "d" * 20 + ".txt")])
