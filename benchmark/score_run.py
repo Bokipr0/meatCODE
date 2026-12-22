@@ -77,7 +77,7 @@ def describe_rules(rules: Iterable[str], table: Optional[scoring.WeightTable] = 
     off = sorted(known - have)
     out = "rules counted: %s" % (", ".join(sorted(have)) or "none")
     if off:
-        gated = []
+        gated = sorted(pid for pid, spec in (table.params.items() if table is not None else ()) if any(r in off for r in spec.requires))
         out += " / not counted (the prompt does not state them): %s%s" % (", ".join(off), (" -> out of the index: " + ", ".join(gated)) if gated else "")
     return out
 PASSFAIL_PARAMS = tuple(sorted(p for p, r in recipes.RECIPES.items() if r.shape == "passfail"))   # D51: the pass/fail recipes: the two comparison views read them
