@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 22:20 UTC · Claude (Sonnet 5.5, advisory 2) · 19 tests (D87) · earlier 2026-12-21 22:19 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D87): tests for the new graph cell (graph_local.py), on fakes only
+# Last updated: 2026-12-22 23:58 UTC · Claude (Fable 5.2) for Lior · 3 tests on the private lookup file of unlisted graph documents · earlier 2026-12-21 22:20 UTC · Claude (Sonnet 5.5, advisory 2) · 19 tests (D87) · earlier 2026-12-21 22:19 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D87): tests for the new graph cell (graph_local.py), on fakes only
 """Run:  /usr/local/bin/python3 benchmark/tests/test_graph_local.py   (from anywhere). No network, no database, no key."""
 import json
 import sys
@@ -107,6 +107,42 @@ class CellAndHelperTests(unittest.TestCase):
         self.assertTrue(x["synthetic"] and x["title"].startswith("(document not in the corpus table) Introduction first words"))
         self.assertEqual(r.resolve("doi-" + "c" * 20 + ".txt")[0]["id"], G.SYNTHETIC_ID_START)                     # the same document keeps its id
         self.assertEqual(r.resolve(None), [])
+
+    def unlisted_file(self, papers, raw=None):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        f = d / "unlisted.json"
+        f.write_text(raw if raw is not None else json.dumps({"version": "t", "papers": papers}), encoding="utf-8")
+        return {G.ENV_UNLISTED_FILE: str(f)}
+
+    def test_the_lookup_file_names_a_document_without_a_corpus_row_and_a_missing_file_changes_nothing(self):     # 22 Dec (mock finding)
+        name = "doi-" + "c" * 20 + ".txt"
+        env = self.unlisted_file({name: {"id": 910007, "title": "  A real\n title ", "doi": "10.0000/unlisted.one", "year": 2021, "journal": "J"},
+                                  "table-3.txt": {"id": 910008, "title": "A dataset table", "doi": None, "year": None}})
+        book = G.load_unlisted(env)
+        self.assertEqual(book[name], {"id": 910007, "title": "A real title", "year": 2021, "doi": "10.0000/unlisted.one"})
+        self.assertIsNone(book["table-3.txt"]["doi"])
+        self.assertEqual(G.load_unlisted({G.ENV_UNLISTED_FILE: "/nonexistent/unlisted.json"}), {})
+        self.assertTrue(str(G.unlisted_path({})).endswith(G.DEFAULT_UNLISTED_FILE))
+        self.assertIn("/private/", G.DEFAULT_UNLISTED_FILE)                                                      # never committed, never packaged
+        r = G.PaperResolver({H1: {"id": 195, "title": "T", "year": 2024, "doi": "10.0000/x"}}, {}, lambda n: "Introduction first words", unlisted=book)
+        x = r.resolve(name)[0]
+        self.assertEqual((x["id"], x["title"], x["doi"], x["year"], x["synthetic"], x["unlisted"]), (910007, "A real title", "10.0000/unlisted.one", 2021, True, True))
+        self.assertEqual(r.resolve("doi-%s.txt" % H1)[0]["id"], 195)                                           # a corpus row always wins
+        y = r.resolve("not-in-the-file.pdf")[0]
+        self.assertEqual((y["id"], y["title"]), (G.SYNTHETIC_ID_START, "(document not in the corpus table) Introduction first words"))
+        self.assertNotIn("unlisted", y)
+        self.assertEqual(G.PaperResolver({}, {}, None).resolve(name)[0]["id"], G.SYNTHETIC_ID_START)            # without the file: the old behaviour
+        self.assertGreater(G.UNLISTED_ID_START, G.SYNTHETIC_ID_START + 1000)                                    # the two id ranges cannot meet
+
+    def test_a_lookup_file_that_would_mislabel_a_source_stops_with_the_file_name(self):
+        good = {"id": 910001, "title": "T", "doi": None}
+        for papers, raw in (({"a": {**good, "id": 900001}}, None), ({"a": {**good, "title": " "}}, None), ({"a": good, "b": dict(good)}, None),
+                            ({"a": {"title": "T"}}, None), ({"a": "not an object"}, None), (None, "{not json"), (None, json.dumps({"no_papers": {}}))):
+            env = self.unlisted_file(papers, raw)
+            with self.assertRaises(G.GraphError) as cm:
+                G.load_unlisted(env)
+            self.assertIn(env[G.ENV_UNLISTED_FILE], str(cm.exception))
 
     def test_the_context_groups_passages_under_the_paper_id_and_lists_the_graph_leads_apart(self):
         chunks = [chunk("c1", "First passage.", fp="doi-%s.txt" % H1), chunk("c2", "Second passage.", fp="doi-%s.txt" % H2), chunk("c3", "Third passage.", fp="doi-%s.txt" % H1)]
@@ -256,6 +292,19 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual((rec.settings["retrieval"]["papers_not_in_corpus_table"], rec.sources[0].cited, rec.sources[0].doi), (1, True, None))
         self.assertEqual(rec.sources[0].url, "meatcode://source/900001")
         self.assertTrue(any("synthetic ids" in n for n in rec.notes))
+
+    def test_a_paper_named_by_the_lookup_file_reaches_the_record_with_its_title_and_doi_link(self):          # 22 Dec (mock finding)
+        name = "doi-" + "d" * 20 + ".txt"
+        store = FakeStore(chunks=[chunk("c1", "SAFE", fp=name)])
+        res = G.PaperResolver({}, {}, lambda n: "Introduction first words", unlisted={name: {"id": 910003, "title": "A named paper", "year": 2022, "doi": "10.0000/named"}})
+        client = FakeAnthropicClient([message([text_block("Answer [910003].")])])
+        ad = G.GraphLocalAdapter(retriever(store)[0], res, client, G.GraphLocalCell(), self.tmp / "raw", condenser=FakeCondenser(), sleep=lambda s: None)
+        rec = ad.answer(run_id="r1", question_id="q1", question_text=QUESTION)
+        src = rec.sources[0]
+        self.assertEqual((src.title, src.url, src.doi, src.domain, src.cited), ("A named paper", "https://doi.org/10.0000/named", "10.0000/named", "doi.org", True))
+        self.assertEqual(rec.settings["retrieval"]["papers_not_in_corpus_table"], 1)                           # still counted: it has no corpus row
+        self.assertIn("[910003] A named paper (2022)", client.messages.requests[0]["messages"][0]["content"])
+        self.assertNotIn("document not in the corpus table", client.messages.requests[0]["messages"][0]["content"])
 
     def test_a_condenser_failure_marks_the_answer_failed_and_nothing_is_searched_or_sent(self):
         retr, store = retriever()

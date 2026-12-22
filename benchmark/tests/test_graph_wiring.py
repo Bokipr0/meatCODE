@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:38 UTC · Claude (Sonnet 5.5, advisory 2) · D94: run 1 has the improved local cell · earlier 2026-12-21 22:47 UTC · Claude (Sonnet 5.5, advisory 2) · the two synthetic database passwords are 5 characters so the auto-commit job no longer refuses the file as secret-like (it refused it from 22:28 UTC) · earlier 2026-12-21 22:31 UTC · Claude (Sonnet 5.5, advisory) · NEW (D87 wiring): tests for how the local graph cell (`local:graph-curated`, benchmark/graph_local.py) is wired into run_pilot, lanes, report, connect, smoke, sheet_sync and fakes; fakes only, no network, no database, no cost
+# Last updated: 2026-12-22 23:58 UTC · Claude (Fable 5.2) for Lior · 1 test: the live graph cells read the lookup file of unlisted graph documents · earlier 2026-12-21 23:38 UTC · Claude (Sonnet 5.5, advisory 2) · D94: run 1 has the improved local cell · earlier 2026-12-21 22:47 UTC · Claude (Sonnet 5.5, advisory 2) · the two synthetic database passwords are 5 characters so the auto-commit job no longer refuses the file as secret-like (it refused it from 22:28 UTC) · earlier 2026-12-21 22:31 UTC · Claude (Sonnet 5.5, advisory) · NEW (D87 wiring): tests for how the local graph cell (`local:graph-curated`, benchmark/graph_local.py) is wired into run_pilot, lanes, report, connect, smoke, sheet_sync and fakes; fakes only, no network, no database, no cost
 """Run:  /usr/local/bin/python3 benchmark/tests/test_graph_wiring.py   (from anywhere)
 
 The CORE of the cell (retrieval, context, adapter) is tested in test_graph_local.py. This file tests the WIRING: that the runner reads the spec string, plans the
@@ -232,6 +232,21 @@ class BuildAdapterTests(Base):
         self.assertTrue(any("from sources" in q for q in sources_conn.sql))
         found = adapter.resolver.resolve("doi-%s.txt" % graph_local_hash("10.0000/synthetic.one"))
         self.assertEqual([p["id"] for p in found], [195])
+
+    def test_live_reads_the_lookup_file_of_unlisted_graph_documents_and_a_broken_one_stops_the_run(self):        # 22 Dec (mock finding)
+        d = self.tmp()
+        f = Path(d) / "unlisted.json"
+        f.write_text(json.dumps({"papers": {"some-document.txt": {"id": 910001, "title": "A named document", "doi": None}}}), encoding="utf-8")
+        adapter = self.build(connect=lambda dsn, what: FakeConn(), environ={**ENV, graph_local.ENV_UNLISTED_FILE: str(f)})
+        got = adapter.resolver.resolve("some-document.txt")[0]
+        self.assertEqual((got["id"], got["title"]), (910001, "A named document"))
+        adapter = self.build(connect=lambda dsn, what: FakeConn(), environ={**ENV, graph_local.ENV_UNLISTED_FILE: str(Path(d) / "absent.json")})
+        self.assertEqual(adapter.resolver.unlisted, {})
+        f.write_text("{broken", encoding="utf-8")
+        with self.assertRaises(VendorError) as cm:
+            self.build(connect=lambda dsn, what: FakeConn(), environ={**ENV, graph_local.ENV_UNLISTED_FILE: str(f)})
+        self.assertIn("unlisted.json", str(cm.exception))
+        self.assertFalse(any(sec in str(cm.exception) for sec in SECRETS))
 
     def test_a_missing_name_stops_with_the_name_and_opens_nothing(self):
         for missing in (graph_local.ENV_GRAPH_DSN, graph_local.ENV_SOURCES_DSN):
