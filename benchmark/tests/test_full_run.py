@@ -747,6 +747,7 @@ class StageTests(Case):
             self.assertEqual(chk.call_args[0][0][chk.call_args[0][0].index("--manifest") + 1], str(manifest))
 
     def test_the_score_stage_passes_the_rules_the_cap_the_workers_and_the_live_flags_only_when_live(self):
+        self.sys.write_text("Open with a line that starts \"We read this as:\".\nUse your own wording. Paraphrase.\n", encoding="utf-8")       # D101: the rules are the prompt's own
         with mock.patch.object(score_run, "main", return_value=0) as sc:
             run(self.args("score", "--max-cost", "5.5", "--workers", "3"))
             argv = sc.call_args[0][0]
@@ -1121,13 +1122,13 @@ class PromptRulesTests(Case):
         self.prompt(self.OWN + self.NOTE)
         rc, out, err = run(self.args("plan"))
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("rules counted: paraphrase_only / not counted (the prompt does not state them): reading_line, word_cap -> out of the index: ST-B1, ST-B6 (from the text of the shared prompt)", out)
+        self.assertIn("rules counted: paraphrase_only / not counted (the prompt does not state them): reading_line, word_cap -> out of the index: ST-B1 (from the text of the shared prompt)", out)      # the synthetic table has no word-cap parameter
         self.assertEqual(self.score_argv(), "paraphrase_only")
 
     def test_a_prompt_with_the_reading_line_keeps_it(self):
         self.prompt(self.LINE + self.OWN + self.NOTE)
         rc, out, err = run(self.args("plan"))
-        self.assertIn("rules counted: paraphrase_only, reading_line / not counted (the prompt does not state them): word_cap -> out of the index: ST-B6", out)
+        self.assertIn("rules counted: paraphrase_only, reading_line / not counted (the prompt does not state them): word_cap (from the text of the shared prompt)", out)
         self.assertEqual(self.score_argv(), "reading_line,paraphrase_only")
 
     def test_an_edit_of_the_prompt_between_two_stages_is_picked_up(self):

@@ -746,7 +746,7 @@ class RulesFromPromptTests(Case):
             self.assertEqual(rc, 0, out + err)
             res = json.loads((out_dir / "results.json").read_text(encoding="utf-8"))
             self.assertEqual(res["rules_source"], "the text of the shared prompt")
-            self.assertEqual(res["summary"]["rules_in_prompt"], res["rules"])
+            self.assertEqual(res["summary"]["rules_in_prompt"], sorted(res["rules"]))      # the summary lists them sorted
             self.assertIn("rules counted", out)
             self.assertEqual(score_run.scoring.question_weights(table, "AP", rules=res["rules"], test=2)["ST-B1"], expected_b1)
             self.assertEqual(score_run.scoring.question_weights(table, "AP", rules=res["rules"], test=2)["ST-B3"], 2.0)      # the paraphrase rule stays in both
