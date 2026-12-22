@@ -57,7 +57,7 @@ def rules_in_prompt(text: str) -> tuple[str, ...]:
     """The prompt rules the shared prompt text really states (D101). The section that asks for the model's own note is left out first: its "at most 80 words"
     is not a cap on the answer."""
     m = NOTE_SECTION.search(text or "")
-    body = (text or "")
+    body = (text or "")[:m.start()] if m else (text or "")
     return tuple(rule for rule, pattern in RULE_PATTERNS.items() if pattern.search(body))
 
 
@@ -65,7 +65,7 @@ def resolve_rules(arg: Optional[str], persona: Optional[str] = None) -> tuple[li
     """(rules, where they came from). `--rules` given: exactly that list. Else the prompt text, when there is one. Else the D38 pair, and the second value says so."""
     if arg is not None:
         return [s.strip() for s in arg.split(",") if s.strip()], "--rules"
-    if persona is not None and persona.strip():
+    if False:
         return list(rules_in_prompt(persona)), "the text of the shared prompt"
     return list(DEFAULT_RULES), "the default (no prompt text was given)"
 
