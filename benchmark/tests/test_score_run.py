@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import math
 import os
 import shutil
 import sys
@@ -352,7 +353,7 @@ class PoolPaceTests(Case):
         self.assertEqual(pulse.window(100), (1, 1))
         self.assertEqual(pulse.window(500), (6, 1))
         self.assertEqual(pulse.window(900), (16, 3))
-        clock.t += 3600
+        clock.t += 3700
         pulse.note(1, 0)
         self.assertEqual(pulse.window(7200), (1, 0))                       # the older ones were dropped
 
@@ -401,11 +402,11 @@ class PoolPaceTests(Case):
     def drive(self, schedule, minutes, asked=32, per_min=None):
         """One tick a minute: note that minute's requests (`schedule(minute)` -> HTTP 429 that minute), ask next_level, apply it. -> [(minute, from, to)]"""
         clock = FakeClock(0.0)
-        pulse, levels, level, last, steps = score_run.HostPulse(clock), score_run.ladder(asked), asked, 0.0, []
+        pulse, levels, level, last, steps = score_run.HostPulse(clock), score_run.ladder(asked), asked, None, []
         for m in range(minutes + 1):
             clock.t = m * 60.0
             pulse.note(self.PER_MIN if per_min is None else per_min, schedule(m))
-            new, why = score_run.next_level(levels, level, clock.t - last, pulse)
+            new, why = score_run.next_level(levels, level, math.inf if last is None else clock.t - last, pulse)
             if new != level:
                 self.assertTrue(why)
                 steps.append((m, level, new))
@@ -414,24 +415,27 @@ class PoolPaceTests(Case):
 
     def test_a_burst_steps_the_pool_down_one_level_at_a_time_and_quiet_brings_it_back_up_one_level_at_a_time(self):
         burst = lambda m: 5 if 10 <= m < 20 else 0                         # ten minutes at 15 % (the mock's burst was 26 % for ten minutes)
-        # 10 429 are needed in the 10-minute window to reach 3 % (minute 12); 5 minutes later the burst still goes on: the second step; then 15 quiet minutes for each step up
-        self.assertEqual(self.drive(burst, 70), [(12, 32, 24), (17, 24, 16), (35, 16, 24), (50, 24, 32)])
+        # 10 429 in the 10-minute window are 3 % of its 330 requests (minute 11); 5 minutes later the burst still goes on: the second step; the last 429 is in minute 19, so the first
+        # window of 15 clean minutes ends in minute 34 (and the one after that, 15 minutes later, in 49): one step up at a time
+        self.assertEqual(self.drive(burst, 70), [(11, 32, 24), (16, 24, 16), (34, 16, 24), (49, 24, 32)])
 
     def test_the_mocks_early_rate_of_about_one_percent_does_not_step_the_pool_down(self):
         early = lambda m: 1 if m % 3 == 0 else 0                           # 11 in 33 minutes of 33 requests a minute: 1 %, up to 4 in a window
         self.assertEqual(self.drive(early, 120), [])
 
     def test_a_few_429_in_a_thin_stream_still_step_down_when_they_are_3_percent_of_it(self):
-        self.assertEqual(self.drive(lambda m: 1 if m >= 5 else 0, 40, per_min=3), [(7, 32, 24), (12, 24, 16)])   # 3 of 18 requests; the share is what counts, not the volume
+        self.assertEqual(self.drive(lambda m: 1 if m >= 5 else 0, 40, per_min=3), [(6, 32, 24), (11, 24, 16)])   # 3 of 18 requests; the share is what counts, not the volume
 
     def test_a_step_waits_five_minutes_after_the_last_one_even_in_a_storm(self):
         steps = self.drive(lambda m: 20, 40)
-        self.assertEqual([m for m, _, _ in steps], [1, 6])                  # first as soon as the window shows it; the second 5 minutes later; 16 is the floor
+        self.assertEqual([m for m, _, _ in steps], [0, 5])                  # the first as soon as the host shows it; the second 5 minutes later; 16 is the floor
         self.assertEqual([(a, b) for _, a, b in steps], [(32, 24), (24, 16)])
 
     def test_the_evidence_for_the_next_step_is_only_what_came_after_the_last_step(self):
-        # a burst just before a step must not count again afterwards: it ends in minute 4; the step comes at 3; at 8 (5 minutes later) nothing new has happened
-        self.assertEqual(self.drive(lambda m: 20 if m < 4 else 0, 9), [(1, 32, 24)])
+        # one stormy minute (0) makes the first step; at minute 5 the window is only what came after it: nothing, so no second step
+        self.assertEqual(self.drive(lambda m: 20 if m == 0 else 0, 12), [(0, 32, 24)])
+        # a burst that goes on after the step is evidence again: stormy minutes 0 to 3 -> the second step at minute 5
+        self.assertEqual(self.drive(lambda m: 20 if m < 4 else 0, 12), [(0, 32, 24), (5, 24, 16)])
 
     def test_the_pool_never_goes_below_16_or_above_the_asked_level(self):
         steps = self.drive(lambda m: 30 if m < 60 else 0, 200)
@@ -439,12 +443,12 @@ class PoolPaceTests(Case):
         self.assertEqual(steps[-1][2], 32)                                   # and it ends where it started once the host is quiet
         self.assertEqual(self.drive(lambda m: 30, 30, asked=16), [])         # nothing to step to at 16 ...
         self.assertEqual(self.drive(lambda m: 30, 30, asked=4), [])
-        self.assertEqual(self.drive(lambda m: 30 if m < 3 else 0, 80, asked=20), [(1, 20, 16), (17, 16, 20)])   # ... and a short ladder has two levels
+        self.assertEqual(self.drive(lambda m: 30 if m < 3 else 0, 80, asked=20), [(0, 20, 16), (18, 16, 20)])   # ... and a short ladder has two levels
 
     def test_a_silent_host_is_not_a_quiet_one_the_pool_climbs_back_only_on_real_traffic(self):
         # 5 requests a minute is 80 in 15 minutes: under the 100 a quiet spell needs
         steps = self.drive(lambda m: 8 if m < 3 else 0, 60, per_min=5)
-        self.assertEqual(steps, [(1, 32, 24)])                               # no way back up on so little traffic, even after 59 quiet minutes
+        self.assertEqual(steps, [(0, 32, 24)])                               # no way back up on so little traffic, even after 59 quiet minutes
 
     def test_a_single_429_now_and_then_is_not_a_quiet_spell_for_the_climb_back(self):
         steps = self.drive(lambda m: 12 if m < 2 else (1 if m % 10 == 0 else 0), 120)

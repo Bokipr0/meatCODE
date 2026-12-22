@@ -306,10 +306,10 @@ class HostPulse:
                 self._events.popleft()
 
     def window(self, seconds: float) -> tuple[int, int]:
-        """-> (requests, HTTP 429) in the last `seconds`."""
+        """-> (requests, HTTP 429) noted AFTER the moment `seconds` ago (an entry exactly that old is out)."""
         edge = self.clock() - seconds
         with self._lock:
-            kept = [e for e in self._events if e[0] >= edge]
+            kept = [e for e in self._events if e[0] > edge]
         return sum(e[1] for e in kept), sum(e[2] for e in kept)
 
 
@@ -340,8 +340,9 @@ def ladder(asked: int) -> list[int]:
 
 def next_level(levels: list[int], now_level: int, since_change_s: float, pulse: HostPulse) -> tuple[int, str]:
     """D107: the level the pool should stand on given what the host answered lately -> (level, why); (now_level, "") when nothing changes.
-    DOWN one level: at least STEP_DOWN_MIN_429 HTTP 429 and STEP_DOWN_SHARE of the requests in the last WINDOW_S (or since the last step), and STEP_COOLDOWN_S since the last step.
-    UP one level: QUIET_S since the last step with no HTTP 429 at all in that time and at least QUIET_MIN_REQUESTS requests in it."""
+    DOWN one level: at least STEP_DOWN_MIN_429 HTTP 429 and STEP_DOWN_SHARE of the requests in the last WINDOW_S (or since the last step, if that is shorter: a step is judged
+    only by what came after the one before it), and STEP_COOLDOWN_S since the last step. UP one level: QUIET_S since the last step with no HTTP 429 at all in the last QUIET_S
+    and at least QUIET_MIN_REQUESTS requests in it. `since_change_s` is infinite until the pool has made its first step."""
     i = levels.index(now_level) if now_level in levels else 0
     if since_change_s >= STEP_COOLDOWN_S and i < len(levels) - 1:
         reqs, n = pulse.window(min(WINDOW_S, since_change_s))
@@ -378,12 +379,12 @@ def pool_run(tasks: Iterable[Callable[[], tuple[dict[str, Any], list[dict[str, A
     if int(pace["workers_now"]) not in levels:
         levels = sorted(set(levels + [int(pace["workers_now"])]), reverse=True)
     t_start = pulse.clock()
-    last_change = [t_start]
+    last_change: list[Optional[float]] = [None]                          # when the pool last stepped (None: not yet in this pool_run)
     spent, stopped, pending, it = 0.0, False, set(), iter(tasks)
 
     def adapt() -> None:
         now_level = int(pace["workers_now"])
-        level, why = next_level(levels, now_level, pulse.clock() - last_change[0], pulse)
+        level, why = next_level(levels, now_level, math.inf if last_change[0] is None else pulse.clock() - last_change[0], pulse)
         if level == now_level:
             return
         pace["workers_now"] = level
