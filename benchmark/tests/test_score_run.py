@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 23:22 UTC · Claude (Sonnet 5.5, advisory) · D107: the pool ladder on a fake clock (95 tests) · earlier 2026-12-22 16:11 UTC · Claude (Sonnet 5.5, advisory) · D101: RulesFromPromptTests (8 tests: rules read from the prompt text, the note limit is not a cap, order of sources, the plan line, ST-B1 weight with and without the line) · earlier 2026-12-21 23:26 UTC · Claude (Sonnet 5.5, A/B-feedback session) for Lior · scoring-code audit: type, source-id and warning tests (6) · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 JudgeModelOptionTests (58 tests) · earlier 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 shared_quote per cell, version in the stats (53 tests) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 a calibration-only run (4 tests in CalibrationCellTests; 51 in the file) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationCellTests (3 tests) · earlier 2026-12-21 18:16 UTC · Claude (Sonnet 5.5, advisory) · D80: inputs_for marks the vendor that lists only cited pages · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: PoolPaceTests, 32 maximum, shared pace (46 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: 2 tests of scoring cut-off answers (36 tests) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: flags, views, host stats, cap (34 tests) · earlier 2026-12-20 16:38 UTC · Claude (Sonnet 5.5, advisory 2) · test: inputs_for reads the answer through the citation view (D50) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 6 tests of the references wiring (load, hashes, no dir, wrong question or persona, tampered file, missing kind) · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40 tests: source text only with --source-texts · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · test: stored passages become source text · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/score_run.py (the whole-run scorer: worker pool, resume, spend cap, ST-S6 groups, the summary)
+# Last updated: 2026-12-22 23:35 UTC · Claude (Fable 5.2) for Lior · D107 follow-up: AskAgainTests (10 tests: the one stage-end re-ask of a call the host never answered) · earlier 2026-12-22 23:22 UTC · Claude (Sonnet 5.5, advisory) · D107: the pool ladder on a fake clock (95 tests) · earlier 2026-12-22 16:11 UTC · Claude (Sonnet 5.5, advisory) · D101: RulesFromPromptTests (8 tests: rules read from the prompt text, the note limit is not a cap, order of sources, the plan line, ST-B1 weight with and without the line) · earlier 2026-12-21 23:26 UTC · Claude (Sonnet 5.5, A/B-feedback session) for Lior · scoring-code audit: type, source-id and warning tests (6) · earlier 2026-12-21 22:08 UTC · Claude (Sonnet 5.5, advisory 2) · D86 JudgeModelOptionTests (58 tests) · earlier 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 shared_quote per cell, version in the stats (53 tests) · earlier 2026-12-21 21:21 UTC · Claude (Sonnet 5.5, advisory 2) · D82 a calibration-only run (4 tests in CalibrationCellTests; 51 in the file) · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 CalibrationCellTests (3 tests) · earlier 2026-12-21 18:16 UTC · Claude (Sonnet 5.5, advisory) · D80: inputs_for marks the vendor that lists only cited pages · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: PoolPaceTests, 32 maximum, shared pace (46 tests) · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: 2 tests of scoring cut-off answers (36 tests) · earlier 2026-12-20 20:20 UTC · Claude (Sonnet 5.5, advisory 2) · D51: flags, views, host stats, cap (34 tests) · earlier 2026-12-20 16:38 UTC · Claude (Sonnet 5.5, advisory 2) · test: inputs_for reads the answer through the citation view (D50) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · 6 tests of the references wiring (load, hashes, no dir, wrong question or persona, tampered file, missing kind) · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · D40 tests: source text only with --source-texts · earlier 2026-12-20 11:25 UTC · Claude (Sonnet 5.5, advisory) · test: stored passages become source text · earlier 2026-12-20 10:46 UTC · Claude (Sonnet 5.5, advisory) · NEW: tests of benchmark/score_run.py (the whole-run scorer: worker pool, resume, spend cap, ST-S6 groups, the summary)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_score_run.py   (from anywhere)"""
 import contextlib
 import io
@@ -1186,6 +1186,167 @@ class JudgeModelOptionTests(Case):                                              
         self.assertIn(self.PRO, score_run.judge_mod.PRICES)
         self.assertEqual(score_run.judge_slug(self.PRO), "deepseek-v4-pro-0813")
         self.assertEqual(score_run.judge_slug(score_run.judge_mod.DEFAULT_MODEL), "deepseek-v4.1-flash-1214")
+
+
+class AskAgainTests(Case):
+    """D107 follow-up (Lior, 22 Dec): a judge call the host never answered is asked ONCE more at the stage end; the rest of the answer is read back."""
+    NO_REPLY = ["HTTP 429 (attempt 1)", "HTTP 429 (attempt 2)", "HTTP 429 (attempt 3)", "No usable reply from DeepInfra after 3 attempts."]
+
+    def scored(self):
+        run, q, w = self.make_run(reps=2, cells="sonnet-5-5:low")
+        argv = ["--answers", str(run), "--questions", str(q), "--weights", str(w), "--workers", "2"]
+        rc, out, _ = quiet(argv)
+        self.assertEqual(rc, 0, out)
+        return run / "scoring", argv
+
+    def break_call(self, sc, pick, errors=None, **extra):
+        """Rewrite judge.jsonl so the picked call looks as if the host never answered it. -> its key."""
+        rows = self.lines(sc / "judge.jsonl")
+        victim = [j for j in rows if pick(j)][0]
+        victim.update(status="failed", verdicts=None, errors=list(self.NO_REPLY if errors is None else errors), attempts=3, **extra)
+        (sc / "judge.jsonl").write_text("".join(json.dumps(j) + "\n" for j in rows), encoding="utf-8")
+        return score_run.call_key(victim)
+
+    def test_the_mark_this_code_looks_for_is_the_one_the_judge_writes(self):
+        from benchmark.fakes import FakeDeepInfraServer
+        from benchmark.judge import DeepInfraClient, Judge, JudgeConfig, KEYPOINT_SCHEMA
+        with FakeDeepInfraServer(mode="always_500") as server:
+            j = Judge(DeepInfraClient(server.key, server.url), JudgeConfig(), self.d / "raw", sleep=lambda s: None)
+            rec = j.call(run_id="r", answer_trace_id="t", recipe="x", pass_no=1, system="s", user="u", schema=KEYPOINT_SCHEMA)
+        self.assertTrue(score_run.wants_again(rec.to_json()))
+
+    def test_only_a_call_the_host_never_answered_and_not_yet_asked_again_is_picked(self):
+        base = {"answer_trace_id": "t1", "recipe": "QL-S1", "pass_no": 2, "status": "failed", "errors": list(self.NO_REPLY)}
+        self.assertTrue(score_run.wants_again(base))
+        self.assertFalse(score_run.wants_again({**base, "status": "ok"}))
+        self.assertFalse(score_run.wants_again({**base, "status": "invalid"}))
+        self.assertFalse(score_run.wants_again({**base, "asked_again": {"first_status": "failed"}}))                      # once only
+        self.assertFalse(score_run.wants_again({**base, "errors": ["DeepInfra refused the key (HTTP 401): check that it is the right one and has credit."]}))
+        rows = [base, {**base, "pass_no": 3}, {**base, "answer_trace_id": "t2", "status": "ok", "errors": []},
+                {**base, "pass_no": 3, "status": "ok", "errors": [], "asked_again": {"first_status": "failed"}}]         # the later line of t1 pass 3 wins
+        self.assertEqual(score_run.again_plan(rows), {"t1": [("t1", "QL-S1", 2)]})
+        self.assertEqual(score_run.again_stats(rows), {"asked": 1, "ok": 1, "still_failed": 0, "not_asked_yet": 1, "not_ok_now": 1})
+
+    def test_a_clean_stage_asks_nothing_again(self):
+        sc, argv = self.scored()
+        before = (sc / "judge.jsonl").read_text(encoding="utf-8"), (sc / "scores.jsonl").read_text(encoding="utf-8")
+        rc, out, _ = quiet(argv)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("asking again", out)
+        self.assertEqual(before, ((sc / "judge.jsonl").read_text(encoding="utf-8"), (sc / "scores.jsonl").read_text(encoding="utf-8")))
+        self.assertEqual(json.loads((sc / "results.json").read_text())["stats"]["judge_calls_asked_again"],
+                         {"asked": 0, "ok": 0, "still_failed": 0, "not_asked_yet": 0, "not_ok_now": 0})
+
+    def test_a_failed_pass_is_asked_once_more_on_the_next_run_and_only_that_call(self):
+        sc, argv = self.scored()
+        n_judge, n_scores = len(self.lines(sc / "judge.jsonl")), len(self.lines(sc / "scores.jsonl"))
+        key = self.break_call(sc, lambda j: j["recipe"] == "QL-S1" and j["pass_no"] == 2)
+        rc, out, _ = quiet(argv)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("asking again, once: 1 judge call(s) the host never answered, in 1 answer(s) and 0 consistency group(s)", out)
+        self.assertIn("failed judge calls asked once more at the stage end: 1 (1 came back ok, 0 failed again", out)
+        rows = self.lines(sc / "judge.jsonl")
+        self.assertEqual(len(rows), n_judge + 1)                                                  # ONE new call, nothing else was asked
+        new = rows[-1]
+        self.assertEqual((score_run.call_key(new), new["status"]), (key, "ok"))
+        self.assertEqual(new["asked_again"]["first_status"], "failed")
+        self.assertIn("No usable reply", " ".join(new["asked_again"]["first_errors"]))
+        self.assertTrue(any(".again." in p for p in new["raw_paths"]))                            # the failed call's raw files are not overwritten
+        scores = self.lines(sc / "scores.jsonl")
+        self.assertEqual(len(scores), n_scores + 1)                                               # the answer's row is written again; the last line wins
+        row = scores[-1]
+        self.assertEqual((row["trace_id"], row["asked_again"]), (key[0], {"calls": 1, "ok": 1}))
+        self.assertEqual(row["checks"]["calls_not_ok"], 0)
+        self.assertEqual(len([v for v in row["pass_scores"]["QL-S1"] if v is not None]), 3)
+        self.assertNotIn("two_pass", json.dumps(row["flags"].get("QL-S1") or {}))
+        first = [r for r in scores[:-1] if r["trace_id"] == key[0]][0]
+        same = [p for p in first["scores"] if p != "QL-S1"]
+        self.assertEqual({p: first["scores"][p] for p in same}, {p: row["scores"][p] for p in same})       # every other parameter is read back, not judged again
+        self.assertEqual(first["pass_scores"]["ST-S1"], row["pass_scores"]["ST-S1"])
+        stats = json.loads((sc / "results.json").read_text())["stats"]
+        self.assertEqual(stats["judge_calls_asked_again"], {"asked": 1, "ok": 1, "still_failed": 0, "not_asked_yet": 0, "not_ok_now": 0})
+        self.assertEqual(stats["judge_calls"], n_judge + 1)
+        rc, out, _ = quiet(argv)                                                                  # a third run: nothing left to ask
+        self.assertNotIn("asking again", out)
+        self.assertEqual(len(self.lines(sc / "judge.jsonl")), n_judge + 1)
+
+    def test_a_call_that_was_already_asked_again_and_failed_again_is_never_asked_a_third_time(self):
+        sc, argv = self.scored()
+        n = len(self.lines(sc / "judge.jsonl"))
+        self.break_call(sc, lambda j: j["recipe"] == "QL-S1" and j["pass_no"] == 3, asked_again={"first_status": "failed"})
+        rc, out, _ = quiet(argv)
+        self.assertNotIn("asking again", out)
+        self.assertEqual(len(self.lines(sc / "judge.jsonl")), n)
+        self.assertIn("0 still waiting for their re-ask; 1 call(s) not ok in the record that counts", out)
+        self.assertEqual(json.loads((sc / "results.json").read_text())["stats"]["judge_calls_asked_again"],
+                         {"asked": 1, "ok": 0, "still_failed": 1, "not_asked_yet": 0, "not_ok_now": 1})
+
+    def test_a_refused_key_or_an_invalid_reply_is_not_asked_again(self):
+        sc, argv = self.scored()
+        n = len(self.lines(sc / "judge.jsonl"))
+        self.break_call(sc, lambda j: j["recipe"] == "QL-S1" and j["pass_no"] == 1, errors=["DeepInfra refused the key (HTTP 401): check that it is the right one and has credit."])
+        rc, out, _ = quiet(argv)
+        self.assertNotIn("asking again", out)
+        self.assertEqual(len(self.lines(sc / "judge.jsonl")), n)
+
+    def test_a_failed_pass_of_the_consistency_group_is_asked_again_too(self):
+        sc, argv = self.scored()
+        n_cons = len(self.lines(sc / "consistency.jsonl"))
+        key = self.break_call(sc, lambda j: j["recipe"] == "ST-S6" and j["pass_no"] == 2)
+        rc, out, _ = quiet(argv)
+        self.assertIn("in 0 answer(s) and 1 consistency group(s)", out)
+        cons = self.lines(sc / "consistency.jsonl")
+        self.assertEqual(len(cons), n_cons + 1)
+        self.assertEqual(("%s|%s" % (cons[-1]["cell"], cons[-1]["question_id"]), cons[-1]["status"], cons[-1]["asked_again"]), (key[0], "scored", {"calls": 1, "ok": 1}))
+
+    def test_a_stored_record_made_for_another_prompt_stops_the_recompute_and_the_earlier_row_stays(self):
+        sc, argv = self.scored()
+        n_scores = len(self.lines(sc / "scores.jsonl"))
+        key = self.break_call(sc, lambda j: j["recipe"] == "QL-S1" and j["pass_no"] == 2)
+        rows = self.lines(sc / "judge.jsonl")
+        for j in rows:
+            if j["answer_trace_id"] == key[0] and j["recipe"] == "ST-B5" and j["pass_no"] == 1:
+                j["prompt_sha256"] = "0" * 64
+        (sc / "judge.jsonl").write_text("".join(json.dumps(j) + "\n" for j in rows), encoding="utf-8")
+        rc, out, _ = quiet(argv)
+        self.assertEqual(rc, 0)
+        self.assertIn("could not be computed again after the re-ask; their earlier rows stay", out)
+        self.assertEqual(len(self.lines(sc / "scores.jsonl")), n_scores)                           # no error row is written over the good one
+        self.assertEqual(json.loads((sc / "results.json").read_text())["stats"]["answers_with_error"], 0)
+
+    def test_the_replay_judge_asks_only_the_failed_call_and_passes_everything_else_through(self):
+        calls = []
+
+        class Inner:
+            config = "cfg"
+
+            def call(self, **kw):
+                calls.append(kw)
+                return score_run.judge_mod.JudgeRecord(run_id="r", answer_trace_id=kw["answer_trace_id"], recipe=kw["recipe"], pass_no=kw["pass_no"], order="forward",
+                                                       config_sha256="c", model_requested="m", started_at="t")
+        h = score_run.judge_mod.sha256_text("s" + "\n\x00\n" + "u")
+        ok = {"run_id": "r", "answer_trace_id": "t", "recipe": "A", "pass_no": 1, "order": "forward", "config_sha256": "c", "model_requested": "m", "started_at": "t0",
+              "prompt_sha256": h, "status": "ok", "verdicts": {"items": []}, "a_field_of_a_later_version": 1}
+        bad = {**ok, "pass_no": 2, "status": "failed", "verdicts": None, "errors": list(self.NO_REPLY), "attempts": 3}
+        rj = score_run.ReplayJudge(Inner(), score_run.latest_calls([ok, bad]))
+        kw = dict(run_id="r", answer_trace_id="t", recipe="A", system="s", user="u", schema={})
+        first = rj.call(pass_no=1, **kw)
+        self.assertEqual((first.status, first.verdicts, first.started_at, calls), ("ok", {"items": []}, "t0", []))
+        second = rj.call(pass_no=2, **kw)
+        self.assertEqual((len(calls), calls[0]["suffix"], second.asked_again["first_attempts"], len(rj.asked)), (1, ".again", 3, 1))
+        self.assertEqual(rj.config, "cfg")
+        with self.assertRaises(score_run.ReplayMismatch):
+            rj.call(pass_no=3, **kw)
+        with self.assertRaises(score_run.ReplayMismatch):
+            rj.call(pass_no=1, **{**kw, "user": "another prompt"})
+
+    def test_the_cost_of_the_re_ask_pool_is_the_new_calls_only(self):
+        probs = []
+        handle = score_run.again_writer(self.d / "s.jsonl", self.d / "j.jsonl", probs)
+        self.assertEqual(handle({"trace_id": "t", "judge_cost_usd": 9.0}, [{"cost_usd": 0.002, "first_attempt": {"cost_usd": 0.001}}]), 0.003)
+        self.assertEqual(handle({"trace_id": "t", "error": "ReplayMismatch: x"}, [{"cost_usd": 0.004}]), 0.004)       # paid for, so recorded; the row is not written
+        self.assertEqual(handle({"trace_id": "u"}, []), 0.0)                                                         # nothing was asked: nothing is written
+        self.assertEqual((len(self.lines(self.d / "s.jsonl")), len(self.lines(self.d / "j.jsonl")), probs), (1, 2, ["ReplayMismatch: x"]))
 
 
 if __name__ == "__main__":
