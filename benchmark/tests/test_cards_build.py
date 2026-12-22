@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:32 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): tests for cards_build.py (passages, string check, hard cost cap, resume, table, spot-check), on fakes only
+# Last updated: 2026-12-22 11:04 UTC · Claude (Sonnet 5.5, advisory 2) · reply parser tests: text after the object, objects without the answer keys · earlier 2026-12-21 23:32 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): tests for cards_build.py (passages, string check, hard cost cap, resume, table, spot-check), on fakes only
 """Run:  /usr/local/bin/python3 benchmark/tests/test_cards_build.py   (from anywhere). No network, no database, no key."""
 import json
 import sys
@@ -72,6 +72,20 @@ class QuoteTests(unittest.TestCase):
         self.assertEqual(CB.parse_extraction('x {"sample": "n = 3", "replicates": ""} y'), {"sample": "n = 3", "replicates": None})
         for bad in ("nothing", '{"sample": '):
             with self.assertRaises(CB.CardsError):
+                CB.parse_extraction(bad)
+
+    def test_words_or_braces_after_the_object_do_not_spoil_the_reading(self):
+        # the first live run lost 37 of 184 replies to "Extra data": the object was fine, text followed it
+        want = {"sample": "n = 3", "replicates": "in triplicate"}
+        for reply in ('{"sample": "n = 3", "replicates": "in triplicate"}\n\nNote: quotes copied word for word.',
+                      '```json\n{"sample": "n = 3", "replicates": "in triplicate"}\n```\nThe {first} passage states it.',
+                      '{"sample": "n = 3", "replicates": "in triplicate"} {"sample": null, "replicates": null}',
+                      'Here is the result: {"sample": "n = 3", "replicates": "in triplicate"}'):
+            self.assertEqual(CB.parse_extraction(reply), want, reply)
+
+    def test_an_object_without_the_answer_keys_is_never_taken_and_a_broken_one_is_still_an_error(self):
+        for bad in ('{"quote": "n = 3"}', 'see {"a": 1} and {"b": 2}', '{"sample": "n = 3", "replicates": }', '{"sample": {"quote": "n = 3"'):
+            with self.assertRaises(CB.CardsError, msg=bad):
                 CB.parse_extraction(bad)
 
     def test_a_quote_that_is_not_in_the_passages_is_dropped_and_counted_and_a_real_one_is_kept(self):

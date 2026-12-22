@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:31 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): builds the evidence-card table (typed columns) and runs the one-off sample/replicates extraction under a hard cost cap
+# Last updated: 2026-12-22 11:04 UTC · Claude (Sonnet 5.5, advisory 2) · the reply parser reads the first JSON object with the answer keys and ignores text after it (the first live run lost 38 of 184 replies to 'Extra data'); an unreadable reply keeps its first 300 characters in the progress record · earlier 2026-12-21 23:31 UTC · Claude (Sonnet 5.5, advisory 2) · NEW (D94): builds the evidence-card table (typed columns) and runs the one-off sample/replicates extraction under a hard cost cap
 """D94 (Lior, 21 Dec): the card table for the improved local graph cell, and the ONE-OFF extraction of sample size and replicates.
 
 Three modes (`python3 -B -m benchmark.cards_build --mode plan|table|extract ...`):
@@ -120,14 +120,25 @@ def expected_usd(req: dict[str, Any], out_tokens: int = 160) -> float:
     return (SYSTEM_TOKENS + len(req["messages"][0]["content"]) / CHARS_PER_TOKEN) * p_in / 1e6 + out_tokens * p_out / 1e6
 
 
+def _answer_object(text: str) -> dict:
+    """The first JSON object in the reply that holds the answer keys. The model may add words (or another brace) after the object: read the object
+    where it starts and ignore what follows. An inner or unrelated object without the answer keys is never taken."""
+    decoder, first_error = json.JSONDecoder(), None
+    for m in re.finditer(r"\{", text or ""):
+        try:
+            obj, _end = decoder.raw_decode(text, m.start())
+        except ValueError as exc:
+            first_error = first_error or exc
+            continue
+        if isinstance(obj, dict) and ("sample" in obj or "replicates" in obj):
+            return obj
+    if first_error is not None:
+        raise CardsError("the reply is not valid JSON: %s" % first_error)
+    raise CardsError("the reply holds no JSON object")
+
+
 def parse_extraction(text: str) -> dict[str, Optional[str]]:
-    m = re.search(r"\{.*\}", text or "", re.S)
-    if not m:
-        raise CardsError("the reply holds no JSON object")
-    try:
-        obj = json.loads(m.group(0))
-    except ValueError as exc:
-        raise CardsError("the reply is not valid JSON: %s" % exc)
+    obj = _answer_object(text)
     out: dict[str, Optional[str]] = {}
     for key in ("sample", "replicates"):
         v = obj.get(key)
@@ -263,7 +274,7 @@ def extract_all(papers: dict[int, list[str]], client: Any, progress_path: Path, 
                 rep.stopped_by_cap = True
                 rep.not_reached.append(pid)
             return
-        settled, actual = False, 0.0
+        settled, actual, text = False, 0.0, ""
         try:
             dump = _ask(client, req, sleep)
             actual = cost_of(model, dump.get("usage") or {})
@@ -275,7 +286,7 @@ def extract_all(papers: dict[int, list[str]], client: Any, progress_path: Path, 
             if not settled:
                 actual = expected_usd(req)                                                              # the real cost of a failed call is unknown: charge the expected one
                 guard.settle(worst, actual)
-            write({"id": pid, "error": "%s: %s" % (type(exc).__name__, str(exc)[:200]), "cost": round(actual, 6), "calls": 1})
+            write({"id": pid, "error": "%s: %s" % (type(exc).__name__, str(exc)[:200]), "reply_head": text[:300], "cost": round(actual, 6), "calls": 1})
             with lock:
                 rep.errors += 1
                 rep.asked += 1
