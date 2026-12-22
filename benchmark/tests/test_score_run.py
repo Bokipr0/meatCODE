@@ -466,8 +466,9 @@ class PoolPaceTests(Case):
         self.assertEqual((pace["workers_asked"], pace["workers_now"], pace["units"], pace["http_429"], pace["steps"]), (32, 32, 32, 0, []))
         self.assertNotIn("fell_back_after_units", pace)
 
-    def run_pool_with_a_burst(self, burst=range(5, 15), total=240):
-        """The tally is the test's: every finished answer moves the clock 30 s and notes 33 requests (what the live client would have noted), `burst` of them with 6 HTTP 429 each."""
+    def run_pool_with_a_burst(self, burst=range(5, 60), total=240):
+        """The tally is the test's: every finished answer moves the clock 30 s and notes 33 requests (what the live client would have noted), those numbered in `burst` with 6 HTTP 429
+        each. (The tasks finish at once, so the pool sees them in batches of up to 32 and looks in between: the exact unit of a step varies, the sequence of levels does not.)"""
         clock = FakeClock(0.0)
         pulse, pace, notes, k = score_run.HostPulse(clock), {}, [], [0]
         def handle(row, jr):
@@ -492,7 +493,7 @@ class PoolPaceTests(Case):
         self.assertEqual(pace["workers_asked"], 32)
 
     def test_every_step_moves_one_level_and_a_quiet_stretch_after_the_burst_brings_the_pool_back_to_32(self):
-        pace, notes = self.run_pool_with_a_burst(total=400)
+        pace, notes = self.run_pool_with_a_burst(total=500)
         levels = [32] + [st["to"] for st in pace["steps"]]
         self.assertTrue(all(abs(levels.index(b) - levels.index(a)) <= 2 for a, b in zip(levels, levels[1:])))
         for st in pace["steps"]:
