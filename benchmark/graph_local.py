@@ -18,6 +18,7 @@ Approximation: this imitates LightRAG's "mix" retrieval on its Postgres tables, 
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import urllib.request
