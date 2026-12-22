@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 16:20 UTC · Claude (Sonnet 5.5, advisory) · NEW (D101, Lior 22 Dec 2026: "make sure our tests and mocks run on this new prompt"): checks that run on the REAL shared prompt file, so an edit of it is tested the day it is saved; every test skips where the private file is absent (a public clone)
+# Last updated: 2026-12-22 16:18 UTC · Claude (Sonnet 5.5, advisory) · NEW (D101, Lior 22 Dec 2026: "make sure our tests and mocks run on this new prompt"): checks that run on the REAL shared prompt file, so an edit of it is tested the day it is saved; every test skips where the private file is absent (a public clone)
 """Run:  /usr/local/bin/python3 benchmark/tests/test_persona_prompt.py   (from anywhere)
 
 The other tests use made-up prompt text on purpose (no persona text is ever in this public folder). These read the real private prompt from disk, at the time the
