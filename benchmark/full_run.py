@@ -502,7 +502,7 @@ def stage_plan(s: Setup) -> int:
                                     s.run_id, s.run_id, s.run_id) if (s.live or mode == "on")
                                 else "configured, but a dry run does not write to it (--sheet on does)"))
     judge_separate = mode != "off" and sheet_sync.judge_sheet_state(sheet_env) == "separate"
-    if False:                                                                                  # D103: only the word, never the id
+    if judge_separate:                                                                                  # D103: only the word, never the id
         print("  judge sheet: SEPARATE (BENCHMARK_JUDGE_SHEET_ID is set): the scores, by-cell, judge-setup, references and judge-comparison tabs go there; ONLY the answers and lane tabs stay in the answers sheet (D103)")
     if mode != "off" and sheet_sync.scores_sheet_state(sheet_env) == "separate":                  # D81: only the word, never the id
         print("  scores sheet: SEPARATE (BENCHMARK_SCORES_SHEET_ID is set): when scoring ends ONLY the parameters, cells and models tabs go there (D86, D91); %s" % (
