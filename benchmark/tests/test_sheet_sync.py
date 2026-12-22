@@ -2066,13 +2066,13 @@ class ThreeSheets(Base):
         self.assertEqual(sorted(results.tabs), ["r1-cells", "r1-parameters", "r1-test3"])
         self.assertEqual(sorted(judge.tabs), ["r1-by-cell", "r1-scores"])                                         # never the judge sheet
         self.assertEqual(srv.tabs, {})                                                                            # never the answers sheet
-        header, rows = results.tabs["r1-test3"].header, results.tabs["r1-test3"].rows
+        header, rows = results.tabs["r1-test3"][0], results.tabs["r1-test3"][1:]
         from benchmark import test3 as test3_mod
         want_header, want_rows = test3_mod.tab_rows(run)
         self.assertEqual(header, want_header)
         self.assertEqual(len(rows), len(want_rows))                                                              # twice pushed, once present
         self.assertEqual(rows[0][0], "meatcode:oracle:graph:x")
-        self.assertIn("test3 %d" % len(want_rows), self.said[2] if len(self.said) > 2 else " ".join(self.said))
+        self.assertTrue(any("test3 %d" % len(want_rows) in line for line in self.said), self.said)              # the count in the results-sheet line
 
     def test_no_test3_file_means_no_test3_tab_and_nothing_else_changes(self):                                    # D105
         srv, judge, results = self.sheets()
@@ -2094,11 +2094,18 @@ class ThreeSheets(Base):
         srv, judge, results = self.sheets()
         run = self.run_scored()
         self.write_test3(run)
-        before = sheet_sync.model_rows(answer_store_rows(run), [], {})
+        answers = answer_store.latest_rows(answer_store.read_jsonl(answer_store.answers_path(run)))
+        score_lines = answer_store.read_jsonl(run / "scoring" / "scores.jsonl")
+        summary = sheet_sync._read_json(run / "scoring" / "results.json")
+        with_file = sheet_sync.model_rows(answers, score_lines, summary)
+        (run / "test3" / "test3.json").unlink()
+        self.assertEqual(sheet_sync.model_rows(answers, score_lines, summary), with_file)                         # the models rows do not read the test3 file
+        self.assertFalse([h for h in sheet_sync.MODELS_HEADER if "test 3" in h.lower() or "test3" in h.lower()])
+        self.write_test3(run)
         sheet_sync.push_scores("auto", live=True, run_dir=run, say=self.said.append, env=self.env3(srv), sleep=lambda s: None)
-        self.assertEqual(sheet_sync.model_rows(answer_store_rows(run), [], {}), before)
-        flat = json.dumps(results.tabs["r1-test3"].rows)
-        self.assertNotIn(srv.sheet_id, flat)
+        flat = json.dumps(results.tabs["r1-test3"])
+        for bad in (srv.sheet_id, self.JUDGE, self.RESULTS, "total averaged"):
+            self.assertNotIn(bad, flat)
 
     def test_a_live_tab_kind_can_never_be_filled_as_a_judge_tab(self):
         srv, judge, results = self.sheets()
