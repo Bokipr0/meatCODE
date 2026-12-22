@@ -1500,7 +1500,7 @@ def setup_rows(setup: dict[str, Any]) -> list[list[Any]]:
         ["timeout per call (s)", j.get("timeout_s", ""), ""],
         ["judge settings hash (first 12)", short(j.get("config_sha256")), "what the judge IS, without how it is called"],
         ["passes per recipe", passes.get("count", ""), ", ".join(str(o) for o in passes.get("orders") or [])],
-        ["answers judged at once", setup.get("workers", ""), "drops to 16 for the rest of the stage at the first HTTP 429 (D57)"],
+        ["answers judged at once", setup.get("workers", ""), "steps down 32 -> 24 -> 16 on a burst of HTTP 429 and back up after a quiet spell (D57, D107)"],
         ["weights version", weights.get("version", "") if weights else "no weights file given: no index", ""],
         ["weights hash (first 12)", short(weights.get("sha256")) if weights else "", ""],
         ["persona prompt file", persona.get("file", ""), "the shared prompt; some recipes grade the answer against it"],
