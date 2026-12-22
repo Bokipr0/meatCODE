@@ -277,8 +277,6 @@ def check_judge_sheet(live: bool, env: Optional[dict[str, str]] = None) -> Optio
     """D103: the SEPARATE judge sheet (BENCHMARK_JUDGE_SHEET_ID), checked like the others: free, no row written. None when the judge tabs go to the answers sheet (`check_sheet` covers it) or when
     no sheet is configured. A separate judge sheet that cannot work is a FAIL when live: the scores are safe in scoring/scores.jsonl either way, but a sheet that is not shared with the
     service account is better found before the run than at its end. The check says "judge sheet" in words and names no id."""
-    if sheet_sync.judge_sheet_state(env) != "separate":
-        return None
     lc = LaneCheck("sheet:google-judge")
     if not live:
         lc.checks.append(("judge sheet", PASS, "a separate judge sheet is configured; not tested in a dry run (a dry run never writes to the real sheet unless --sheet on)"))

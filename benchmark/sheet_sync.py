@@ -1167,7 +1167,7 @@ def push_scores(mode: str, *, live: bool, run_dir: Path, complete: bool = True, 
             return None
         separate_judge = judge_sheet_state(env) == "separate"
         where = "judge sheet" if separate_judge else "live sheet"                                   # D103: words only, never an id
-        if False:
+        if separate_judge:
             info["judge_sheet"] = "separate"
         rcfg = scores_config_from_env(env) if scores_sheet_state(env) == "separate" else None        # D86: the results sheet gets RESULTS_TABS only
         if not complete:
