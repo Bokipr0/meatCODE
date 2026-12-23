@@ -1,5 +1,5 @@
 #!/bin/bash
-# Last updated: 2026-12-23 00:09 UTC · Claude (Sonnet 5.5, advisory 2) · a different RUN_ID than the remembered one is refused (NEW_RUN=1 to begin another run); prints what the run id already holds · earlier 2026-12-23 00:07 UTC · Claude (Sonnet 5.5, advisory 2) · the run id is remembered in a pointer file (a resume after midnight UTC must not open a new folder) · earlier 2026-12-23 00:02 UTC · Claude (Sonnet 5.5, advisory 2) · D111: two parts (api, local, all) with their own words ANSWERS-API and ANSWERS-LOCAL, only the checks each part needs, merged keyword terms, the Google reminder · earlier 2026-12-22 23:07 UTC · Claude (Sonnet 5.5, advisory 2) · D105: passes the frozen Test 3 factors hash (read from a private file, never written here) to the plan and every stage · earlier 2026-12-21 23:44 UTC · Claude (Sonnet 5.5, advisory 2) · D94: 13 cells x 7 questions = 273 answers; fetches the graph store's and the sources database's addresses and checks the card table for the improved graph cell · earlier 2026-12-21 18:18 UTC · Claude (Sonnet 5.5, advisory 2) · D73 first step freezes the classic cells' keyword terms from draft 3 before the plan · earlier 2026-12-21 09:36 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher of the REAL run (about 49 USD): shows the plan, power and lid notes, needs a typed word before any spend; contains no secret
+# Last updated: 2026-12-23 00:09 UTC · Claude (Sonnet 5.5, advisory 2) · the Google reminder quotes the plan's own search count line · earlier 2026-12-23 00:09 UTC · Claude (Sonnet 5.5, advisory 2) · a different RUN_ID than the remembered one is refused (NEW_RUN=1 to begin another run); prints what the run id already holds · earlier 2026-12-23 00:07 UTC · Claude (Sonnet 5.5, advisory 2) · the run id is remembered in a pointer file (a resume after midnight UTC must not open a new folder) · earlier 2026-12-23 00:02 UTC · Claude (Sonnet 5.5, advisory 2) · D111: two parts (api, local, all) with their own words ANSWERS-API and ANSWERS-LOCAL, only the checks each part needs, merged keyword terms, the Google reminder · earlier 2026-12-22 23:07 UTC · Claude (Sonnet 5.5, advisory 2) · D105: passes the frozen Test 3 factors hash (read from a private file, never written here) to the plan and every stage · earlier 2026-12-21 23:44 UTC · Claude (Sonnet 5.5, advisory 2) · D94: 13 cells x 7 questions = 273 answers; fetches the graph store's and the sources database's addresses and checks the card table for the improved graph cell · earlier 2026-12-21 18:18 UTC · Claude (Sonnet 5.5, advisory 2) · D73 first step freezes the classic cells' keyword terms from draft 3 before the plan · earlier 2026-12-21 09:36 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher of the REAL run (about 49 USD): shows the plan, power and lid notes, needs a typed word before any spend; contains no secret
 # ============================================================================
 # run_full.command: the real benchmark run (run 1: 13 cells x 7 questions x 3 repetitions = 273 answers, then the judge). It spends real money (the plan below
 # prints the estimate for the part you choose) and takes a few hours with the judge. NOTHING is spent until you type the word it asks for.
@@ -136,13 +136,18 @@ MERGED="$RUN_DIR/condenser_source"
 "$PY" -B -m benchmark.condenser freeze --from "$MERGED" --questions "$QUESTIONS" --run-dir "$RUN_DIR" --label "draft 3" --history "$DRAFT_HISTORY" || { echo "STOPPED: the keyword terms could not be frozen (see above); nothing was spent."; exit 1; }
 echo
 echo "=== the plan for part $PART (free; nothing is spent by this) ==="
-"$PY" -B -m benchmark.full_run plan --live --confirm-spend --run-id "$RUN_ID" "${QARG[@]}" ${CELLARG[@]+"${CELLARG[@]}"} ${T3[@]+"${T3[@]}"} || { echo "STOPPED: the plan failed (see above)."; exit 1; }
+PLAN_OUT="$(mktemp)"
+"$PY" -B -m benchmark.full_run plan --live --confirm-spend --run-id "$RUN_ID" "${QARG[@]}" ${CELLARG[@]+"${CELLARG[@]}"} ${T3[@]+"${T3[@]}"} 2>&1 | tee "$PLAN_OUT"
+[ "${PIPESTATUS[0]}" -eq 0 ] || { rm -f "$PLAN_OUT"; echo "STOPPED: the plan failed (see above)."; exit 1; }
 echo
 if [ "$PART" = "api" ] || [ "$PART" = "all" ]; then
-  echo "GOOGLE: the Gemini cells search with Google. The plan above prints the number of searches (the lane lines and the totals); the Google project's DAILY limit must be above that"
-  echo "        number (the default is 1,500 a day; about 2,500 was planned). Raise it BEFORE you type the word: the answers stage does not check it and a cut-off day loses answers."
+  echo "GOOGLE: the Gemini cells search with Google; the project's DAILY limit must be above the number of searches the plan counts:"
+  grep -m1 "Google Search grounding" "$PLAN_OUT" | cut -c1-400 | sed 's/^ */  /' || true
+  grep -q "Google Search grounding" "$PLAN_OUT" || echo "  (the plan above has no Google line: read its totals before you go on)"
+  echo "        Lior raised the limit to about 2,500 a day on 23 Dec (his own action, not verified by this launcher). The answers stage does not check it and a cut-off day loses answers."
   echo
 fi
+rm -f "$PLAN_OUT"
 echo "Keep the lid OPEN and the Mac on POWER until this window says finished."
 # The battery check: on battery the warning waits for your Enter (plug in first, or press Enter again to go on anyway). Free, reads only the power state.
 while command -v pmset >/dev/null 2>&1 && pmset -g batt | head -1 | grep -q "Battery Power"; do

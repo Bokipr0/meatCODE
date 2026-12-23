@@ -1,4 +1,4 @@
-# Last updated: 2026-12-23 00:09 UTC · Claude (Sonnet 5.5, advisory 2) · tests: a different run id is refused, NEW_RUN=1, the run id and its answers are printed before the word · earlier 2026-12-23 00:07 UTC · Claude (Sonnet 5.5, advisory 2) · tests for the remembered run id (a resume after midnight UTC) · earlier 2026-12-23 00:04 UTC · Claude (Sonnet 5.5, advisory 2) · two more tests (neonctl and env file give no address) · earlier 2026-12-23 00:05 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: tests of the two-part run_full.command (D111): the real script runs against stubs; no network, no model, no spend
+# Last updated: 2026-12-23 00:09 UTC · Claude (Sonnet 5.5, advisory 2) · tests: the Google reminder quotes the plan's count; a failing plan stops · earlier 2026-12-23 00:09 UTC · Claude (Sonnet 5.5, advisory 2) · tests: a different run id is refused, NEW_RUN=1, the run id and its answers are printed before the word · earlier 2026-12-23 00:07 UTC · Claude (Sonnet 5.5, advisory 2) · tests for the remembered run id (a resume after midnight UTC) · earlier 2026-12-23 00:04 UTC · Claude (Sonnet 5.5, advisory 2) · two more tests (neonctl and env file give no address) · earlier 2026-12-23 00:05 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: tests of the two-part run_full.command (D111): the real script runs against stubs; no network, no model, no spend
 """Run:  /usr/local/bin/python3 benchmark/tests/test_run_full_launcher.py   (from anywhere)
 
 The REAL launcher script is copied into a scratch tree and run with `bash`, with stub programs in place of python, neonctl, pmset and caffeinate. The stubs only write the
@@ -26,6 +26,7 @@ STUB_PY = """#!/bin/bash
 echo "PY $*" >> "$STUB_LOG"
 case "$*" in
   *"merge-terms"*|*"condenser freeze"*) exit "${STUB_RC_TERMS:-0}" ;;
+  *"full_run plan"*) echo "PLAN stub"; [ -n "${STUB_PLAN_NO_GOOGLE:-}" ] || echo "  Google Search grounding: about 1,680 queries (synthetic) · default limit 1,500 a day per project"; exit "${STUB_RC_PLAN:-0}" ;;
 esac
 if [ "$1" = "-I" ] && [ "$2" = "-c" ] && [[ "${@: -1}" == *.env.dev ]]; then [ -n "${STUB_ENVDEV_EMPTY:-}" ] || echo "postgresql://localhost/stub"; fi
 if [ "$1" = "-c" ] && [[ "$2" == *import\\ psycopg2* ]]; then exit "${STUB_RC_PSYCOPG:-0}"; fi
@@ -224,6 +225,26 @@ class ApiPartTests(Case):
         rc, out, _ = s.run("api\nnothing\n")
         self.assertIn("GOOGLE:", out)
         self.assertLess(out.index("GOOGLE:"), out.index("What to run"))
+
+    def test_the_google_reminder_quotes_the_plans_own_search_count(self):
+        s = self.scratch(with_run_env=False)
+        rc, out, _ = s.run("api\nno\n")
+        reminder = out[out.index("GOOGLE:"):out.index("What to run")]
+        self.assertIn("about 1,680 queries", reminder)
+        self.assertIn("2,500", reminder)
+
+    def test_a_plan_with_no_google_line_says_so_instead_of_staying_quiet(self):
+        s = self.scratch(with_run_env=False)
+        rc, out, _ = s.run("api\nno\n", STUB_PLAN_NO_GOOGLE="1")
+        self.assertIn("the plan above has no Google line", out)
+
+    def test_a_failing_plan_stops_before_the_word_is_asked(self):
+        s = self.scratch(with_run_env=False)
+        rc, out, calls = s.run("api\nANSWERS-API\n", STUB_RC_PLAN="3")
+        self.assertEqual(rc, 1)
+        self.assertIn("the plan failed", out)
+        self.assertNotIn("What to run", out)
+        self.assertFalse(stage_calls(calls, "answers"))
 
     def test_the_local_word_does_nothing_in_the_api_part(self):
         s = self.scratch(with_run_env=False)
