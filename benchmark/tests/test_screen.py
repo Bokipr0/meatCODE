@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 23:48 UTC · Claude (Sonnet 5.5, advisory 2) · test of the human-step sentence and the types line · earlier 2026-12-22 23:45 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: tests of the D99 screening test module (terms, pass rule, retrieval rows, report, commands); synthetic ids only
+# Last updated: 2026-12-23 00:01 UTC · Claude (Sonnet 5.5, advisory 2) · tests of merge-terms (D111) · earlier 2026-12-22 23:48 UTC · Claude (Sonnet 5.5, advisory 2) · test of the human-step sentence and the types line · earlier 2026-12-22 23:45 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: tests of the D99 screening test module (terms, pass rule, retrieval rows, report, commands); synthetic ids only
 """Run:  /usr/local/bin/python3 benchmark/tests/test_screen.py   (from anywhere)
 
 Synthetic question ids and texts only: the real questions are private and never appear in a public test."""
@@ -117,6 +117,70 @@ class PrepareTermsTests(Case):
         with contextlib.redirect_stdout(io.StringIO()):
             rc = screen.main(["prepare", "--questions", str(self.d / "q.jsonl"), "--from-run", str(self.old), "--run-dir", str(self.new)])
         self.assertEqual(rc, 0)
+
+
+class MergeTermsTests(Case):
+    def setUp(self):
+        super().setUp()
+        self.qs = [question(1), question(2), question(3)]
+        self.a, self.b, self.out = self.d / "a", self.d / "b", self.d / "out"
+        self.a.mkdir()
+        self.b.mkdir()
+
+    def put(self, folder, q, text=None, **kw):
+        data = term_file(dict(q, text=text if text is not None else q["text"]))
+        data.update(kw)
+        (folder / condenser._file_name(q["id"])).write_text(json.dumps(data), encoding="utf-8")
+
+    def test_the_first_folder_with_a_good_file_wins_and_counts_are_per_folder(self):
+        self.put(self.a, self.qs[0])
+        self.put(self.b, self.qs[0], terms=["from the second folder"])
+        self.put(self.b, self.qs[1])
+        self.put(self.a, self.qs[2])
+        res = screen.merge_terms(self.qs, [self.a, self.b], self.out)
+        self.assertEqual((res["from_source"], res["missing"], res["stale"]), ([2, 1], [], []))
+        self.assertEqual(json.loads((self.out / "sq-1.json").read_text())["terms"], term_file(self.qs[0])["terms"])
+
+    def test_a_file_made_for_another_text_is_skipped_for_the_next_folder(self):
+        self.put(self.a, self.qs[0], text="an older wording")
+        self.put(self.b, self.qs[0])
+        self.put(self.a, self.qs[1])
+        self.put(self.b, self.qs[2])
+        self.assertEqual(screen.merge_terms(self.qs, [self.a, self.b], self.out)["from_source"], [1, 2])
+
+    def test_missing_and_stale_questions_are_told_apart(self):
+        self.put(self.a, self.qs[0], text="an older wording")
+        self.put(self.a, self.qs[1])
+        res = screen.merge_terms(self.qs, [self.a, self.b], self.out)
+        self.assertEqual((res["stale"], res["missing"]), (["sq-1"], ["sq-3"]))
+
+    def test_running_it_twice_changes_nothing(self):
+        for q in self.qs:
+            self.put(self.a, q)
+        screen.merge_terms(self.qs, [self.a], self.out)
+        before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        screen.merge_terms(self.qs, [self.a], self.out)
+        self.assertEqual(before, {p.name: p.read_bytes() for p in self.out.iterdir()})
+
+    def test_the_command_exits_2_and_says_nothing_was_spent_when_a_question_has_no_file(self):
+        self.put(self.a, self.qs[0])
+        write_jsonl(self.d / "q.jsonl", self.qs[:2])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = screen.main(["merge-terms", "--questions", str(self.d / "q.jsonl"), "--from", str(self.a), "--out", str(self.out)])
+        self.assertEqual(rc, 2)
+        self.assertIn("Nothing was spent", out.getvalue())
+
+    def test_the_command_exits_0_and_prints_counts_only(self):
+        for q in self.qs[:2]:
+            self.put(self.a, q)
+        write_jsonl(self.d / "q.jsonl", self.qs[:2])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = screen.main(["merge-terms", "--questions", str(self.d / "q.jsonl"), "--from", str(self.a), "--from", str(self.b), "--out", str(self.out)])
+        self.assertEqual(rc, 0)
+        self.assertIn("2 from folder 1, 0 from folder 2", out.getvalue())
+        self.assertNotIn("sq-1", out.getvalue())
 
 
 class RuleTests(unittest.TestCase):

@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 23:48 UTC · Claude (Sonnet 5.5, advisory 2) · the report prints the types of the passing questions and the human-step sentence · earlier 2026-12-22 23:45 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: D99 screening test of the answerable run-1 questions: prepare (terms), retrieval check of the improved graph cell, focused scoring, pass-rule report
+# Last updated: 2026-12-23 00:01 UTC · Claude (Sonnet 5.5, advisory 2) · D111: merge-terms (one keyword folder from several earlier ones, matched by question text hash) · earlier 2026-12-22 23:48 UTC · Claude (Sonnet 5.5, advisory 2) · the report prints the types of the passing questions and the human-step sentence · earlier 2026-12-22 23:45 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: D99 screening test of the answerable run-1 questions: prepare (terms), retrieval check of the improved graph cell, focused scoring, pass-rule report
 """D99: the SCREENING TEST of the answerable questions of run 1 (Lior, 22 Dec 2026). Code only, and public text: no question id, text, term or per-question
 count appears here or in its tests. Everything about the questions is read from the private files at run time, and the report is written inside the
 run folder (`data/`, git-ignored).
@@ -18,6 +18,7 @@ The improved-cell retrieval rule (free of any answer call): at least 4 distinct 
 only there is reported to Lior, not dropped.
 
     python3 -m benchmark.screen prepare   --questions <file> --from-run <earlier run folder with condenser/> --run-dir <screen run folder>
+    python3 -m benchmark.screen merge-terms --questions <file> --from <folder> [--from <folder> ...] --out <folder>      # D111: one keyword folder for run 1
     python3 -m benchmark.screen retrieval --candidates <file> --terms-dir <folder of keyword files> --manifest <file> --out <json> [--live]
     python3 -m benchmark.screen score     --run-dir <screen run folder> --questions <file> [--live --confirm-spend] [--max-cost 1.0]
     python3 -m benchmark.screen report    --run-dir <screen run folder> --questions <file> [--manifest <file>] [--retrieval <json>]
@@ -133,6 +134,43 @@ def terms_of(terms_dir: Any, question_id: str) -> list[str]:
         return [str(t) for t in json.loads(path.read_text(encoding="utf-8")).get("terms") or []]
     except (OSError, ValueError):
         return []
+
+
+def merge_terms(questions: Sequence[dict[str, Any]], sources: Sequence[Any], out_dir: Any) -> dict[str, Any]:
+    """D111: one keyword folder for run 1 made from several earlier ones. For each question the FIRST source folder that holds a file made for exactly this question text
+    (question_sha256) wins; the file is copied into `out_dir` unchanged, ready for `condenser freeze --from`. Returns {from_source: [count per source folder], missing: [ids],
+    stale: [ids with a file of another text in some folder and no good one anywhere]}. Ids are returned for the caller's console only; the counts are what is printed."""
+    out = Path(out_dir)
+    counts = [0] * len(sources)
+    missing: list[str] = []
+    stale: list[str] = []
+    for q in questions:
+        qid, name, want = str(q["id"]), condenser_mod._file_name(q["id"]), condenser_mod.sha256_text(str(q["text"]))
+        chosen, saw_stale = None, False
+        for i, folder in enumerate(sources):
+            path = Path(folder) / name
+            if not path.is_file():
+                continue
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                saw_stale = True
+                continue
+            if data.get("question_sha256") == want:
+                chosen = (i, path)
+                break
+            saw_stale = True
+        if chosen is None:
+            (stale if saw_stale else missing).append(qid)
+            continue
+        counts[chosen[0]] += 1
+        dst = out / name
+        out.mkdir(parents=True, exist_ok=True)
+        if not dst.is_file() or dst.read_bytes() != chosen[1].read_bytes():
+            tmp = dst.with_suffix(".tmp")
+            tmp.write_bytes(chosen[1].read_bytes())
+            os.replace(tmp, dst)
+    return {"from_source": counts, "missing": missing, "stale": stale}
 
 
 # ---------------------------------------------------------------------------------------------------------------------- the improved cell's retrieval
@@ -362,6 +400,18 @@ def cmd_prepare(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_merge_terms(a: argparse.Namespace) -> int:
+    questions = load_questions(a.questions)
+    res = merge_terms(questions, a.sources, a.out)
+    print("keyword terms for %d question(s): %s (from the folders in the order given); %d missing, %d only for another text" % (
+        len(questions), ", ".join("%d from folder %d" % (n, i + 1) for i, n in enumerate(res["from_source"])), len(res["missing"]), len(res["stale"])))
+    if res["missing"] or res["stale"]:
+        print("STOPPED: no usable keyword file for %d question(s) (missing: %s; made for another text: %s). Nothing was spent." % (
+            len(res["missing"]) + len(res["stale"]), ", ".join(res["missing"]) or "none", ", ".join(res["stale"]) or "none"))
+        return 2
+    return 0
+
+
 def cmd_retrieval(a: argparse.Namespace) -> int:
     candidates = load_questions(a.candidates)
     held = load_held_back(a.manifest)
@@ -426,6 +476,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--from-run", required=True)
     p.add_argument("--run-dir", required=True)
     p.set_defaults(fn=cmd_prepare)
+    p = sub.add_parser("merge-terms")
+    p.add_argument("--questions", required=True)
+    p.add_argument("--from", dest="sources", action="append", required=True, help="a folder of keyword files; repeat it, the first folder with a good file for a question wins")
+    p.add_argument("--out", required=True)
+    p.set_defaults(fn=cmd_merge_terms)
     p = sub.add_parser("retrieval")
     p.add_argument("--candidates", required=True)
     p.add_argument("--terms-dir", required=True)
