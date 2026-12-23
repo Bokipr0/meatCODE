@@ -1,4 +1,4 @@
-# Last updated: 2026-12-23 00:07 UTC · Claude (Sonnet 5.5, advisory 2) · tests for the remembered run id (a resume after midnight UTC) · earlier 2026-12-23 00:04 UTC · Claude (Sonnet 5.5, advisory 2) · two more tests (neonctl and env file give no address) · earlier 2026-12-23 00:05 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: tests of the two-part run_full.command (D111): the real script runs against stubs; no network, no model, no spend
+# Last updated: 2026-12-23 00:09 UTC · Claude (Sonnet 5.5, advisory 2) · tests: a different run id is refused, NEW_RUN=1, the run id and its answers are printed before the word · earlier 2026-12-23 00:07 UTC · Claude (Sonnet 5.5, advisory 2) · tests for the remembered run id (a resume after midnight UTC) · earlier 2026-12-23 00:04 UTC · Claude (Sonnet 5.5, advisory 2) · two more tests (neonctl and env file give no address) · earlier 2026-12-23 00:05 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: tests of the two-part run_full.command (D111): the real script runs against stubs; no network, no model, no spend
 """Run:  /usr/local/bin/python3 benchmark/tests/test_run_full_launcher.py   (from anywhere)
 
 The REAL launcher script is copied into a scratch tree and run with `bash`, with stub programs in place of python, neonctl, pmset and caffeinate. The stubs only write the
@@ -155,12 +155,37 @@ class TheRunIdSurvivesMidnight(Case):
         rc, out, calls = s.run("api\nANSWERS-API\n\n", RUN_ID=None, STUB_DATE="20261224")
         self.assertIn("--run-id bm-run1-20261224", stage_calls(calls, "answers")[0])
 
-    def test_a_run_id_in_the_environment_wins_over_the_remembered_one(self):
+    def test_the_same_run_id_given_in_the_environment_is_fine(self):
+        s = self.scratch(with_run_env=False)
+        s.run("api\nANSWERS-API\n\n", RUN_ID="bm-run1-20261223", STUB_DATE="20261223")
+        rc, out, calls = s.run("api\nANSWERS-API\n\n", RUN_ID="bm-run1-20261223", STUB_DATE="20261224")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("--run-id bm-run1-20261223", stage_calls(calls, "answers")[0])
+        self.assertIn("the run id you gave", out)
+
+    def test_a_different_run_id_than_the_remembered_one_is_refused_before_anything_runs(self):
         s = self.scratch(with_run_env=False)
         s.run("api\nANSWERS-API\n\n", RUN_ID=None, STUB_DATE="20261223")
         rc, out, calls = s.run("api\nANSWERS-API\n\n", RUN_ID="other-run", STUB_DATE="20261224")
+        self.assertEqual(rc, 1)
+        self.assertIn("Both parts of run 1 must use one run id", out)
+        self.assertFalse([c for c in calls if "benchmark." in c])                # nothing at all ran, not even the free steps
+        self.assertEqual(self.pointer(s).read_text().strip(), "bm-run1-20261223")
+
+    def test_new_run_lets_a_different_run_id_begin_another_run(self):
+        s = self.scratch(with_run_env=False)
+        s.run("api\nANSWERS-API\n\n", RUN_ID=None, STUB_DATE="20261223")
+        rc, out, calls = s.run("api\nANSWERS-API\n\n", RUN_ID="other-run", NEW_RUN="1")
+        self.assertEqual(rc, 0, out)
         self.assertIn("--run-id other-run", stage_calls(calls, "answers")[0])
-        self.assertIn("the run id you gave", out)
+        self.assertEqual(self.pointer(s).read_text().strip(), "other-run")
+
+    def test_the_run_id_and_what_it_holds_are_printed_before_the_word_is_asked(self):
+        s = self.scratch(with_run_env=False)
+        rc, out, calls = s.run("api\nno\n", RUN_ID=None, STUB_DATE="20261223")
+        self.assertIn("Run id: bm-run1-20261223", out)
+        self.assertLess(out.index("Run id:"), out.index("What to run"))
+        self.assertTrue([c for c in calls if "benchmark.run_state" in c and "--run-dir" in c])
 
     def test_a_remembered_id_that_is_not_a_plain_name_stops_everything(self):
         s = self.scratch(with_run_env=False)

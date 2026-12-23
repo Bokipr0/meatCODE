@@ -1,5 +1,5 @@
 #!/bin/bash
-# Last updated: 2026-12-23 00:07 UTC · Claude (Sonnet 5.5, advisory 2) · the run id is remembered in a pointer file (a resume after midnight UTC must not open a new folder) · earlier 2026-12-23 00:02 UTC · Claude (Sonnet 5.5, advisory 2) · D111: two parts (api, local, all) with their own words ANSWERS-API and ANSWERS-LOCAL, only the checks each part needs, merged keyword terms, the Google reminder · earlier 2026-12-22 23:07 UTC · Claude (Sonnet 5.5, advisory 2) · D105: passes the frozen Test 3 factors hash (read from a private file, never written here) to the plan and every stage · earlier 2026-12-21 23:44 UTC · Claude (Sonnet 5.5, advisory 2) · D94: 13 cells x 7 questions = 273 answers; fetches the graph store's and the sources database's addresses and checks the card table for the improved graph cell · earlier 2026-12-21 18:18 UTC · Claude (Sonnet 5.5, advisory 2) · D73 first step freezes the classic cells' keyword terms from draft 3 before the plan · earlier 2026-12-21 09:36 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher of the REAL run (about 49 USD): shows the plan, power and lid notes, needs a typed word before any spend; contains no secret
+# Last updated: 2026-12-23 00:09 UTC · Claude (Sonnet 5.5, advisory 2) · a different RUN_ID than the remembered one is refused (NEW_RUN=1 to begin another run); prints what the run id already holds · earlier 2026-12-23 00:07 UTC · Claude (Sonnet 5.5, advisory 2) · the run id is remembered in a pointer file (a resume after midnight UTC must not open a new folder) · earlier 2026-12-23 00:02 UTC · Claude (Sonnet 5.5, advisory 2) · D111: two parts (api, local, all) with their own words ANSWERS-API and ANSWERS-LOCAL, only the checks each part needs, merged keyword terms, the Google reminder · earlier 2026-12-22 23:07 UTC · Claude (Sonnet 5.5, advisory 2) · D105: passes the frozen Test 3 factors hash (read from a private file, never written here) to the plan and every stage · earlier 2026-12-21 23:44 UTC · Claude (Sonnet 5.5, advisory 2) · D94: 13 cells x 7 questions = 273 answers; fetches the graph store's and the sources database's addresses and checks the card table for the improved graph cell · earlier 2026-12-21 18:18 UTC · Claude (Sonnet 5.5, advisory 2) · D73 first step freezes the classic cells' keyword terms from draft 3 before the plan · earlier 2026-12-21 09:36 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher of the REAL run (about 49 USD): shows the plan, power and lid notes, needs a typed word before any spend; contains no secret
 # ============================================================================
 # run_full.command: the real benchmark run (run 1: 13 cells x 7 questions x 3 repetitions = 273 answers, then the judge). It spends real money (the plan below
 # prints the estimate for the part you choose) and takes a few hours with the judge. NOTHING is spent until you type the word it asks for.
@@ -94,14 +94,22 @@ fi
 
 # The run id must NOT change when a later part starts on another UTC day (a date in the id opened a NEW folder when the screen launcher was resumed after midnight, 23 Dec 2026).
 # First start: bm-run1-<UTC date>, written to the pointer file once your word is accepted; every later start reads it back (so phase 2 continues phase 1 whatever the day).
-# RUN_ID=... overrides it; to begin a different run, delete the pointer file (or give RUN_ID).
+# RUN_ID=... must equal the remembered id (a different one is refused: both parts share one run); to begin another run, NEW_RUN=1 RUN_ID=... or delete the pointer file.
 RUN_ID_FILE="${RUN_ID_FILE:-$REPO/data/benchmark/runs/.run1_id}"
-if [ -n "${RUN_ID:-}" ]; then RUN_ID_NOTE="the run id you gave"
+if [ -n "${RUN_ID:-}" ]; then
+  RUN_ID_NOTE="the run id you gave"
+  # Both parts of run 1 must share ONE id. A different id than the one remembered would open a second run folder: refused unless you say so (NEW_RUN=1).
+  if [ -s "$RUN_ID_FILE" ] && [ "$(head -1 "$RUN_ID_FILE" | tr -d '[:space:]')" != "$RUN_ID" ] && [ "${NEW_RUN:-}" != "1" ]; then
+    echo "STOPPED: the run in progress is $(head -1 "$RUN_ID_FILE" | tr -d '[:space:]') (data/benchmark/runs/.run1_id) but RUN_ID says $RUN_ID."
+    echo "         Both parts of run 1 must use one run id. To really begin another run: NEW_RUN=1 RUN_ID=$RUN_ID ./run_full.command (or delete that file)."
+    exit 1
+  fi
 elif [ -s "$RUN_ID_FILE" ]; then RUN_ID="$(head -1 "$RUN_ID_FILE" | tr -d '[:space:]')"; RUN_ID_NOTE="continuing the run recorded in data/benchmark/runs/.run1_id"
 else RUN_ID="bm-run1-$(date -u +%Y%m%d)"; RUN_ID_NOTE="a new run"; fi
 [[ "$RUN_ID" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "STOPPED: the run id is not a plain name (letters, digits, dot, dash, underscore)."; exit 1; }
 RUN_DIR="data/benchmark/runs/$RUN_ID"
 echo "Run id: $RUN_ID   ($RUN_DIR)   [$RUN_ID_NOTE]"
+"$PY" -B -m benchmark.run_state --run-dir "$RUN_DIR" || true                  # free: how many answers this run id already holds (api / local)
 echo
 # D72/D73, D111: the classic MeatCODE cells search with keyword terms frozen from earlier drafts (chosen before the run, no answer read). The question file may hold questions
 # whose terms are in two earlier folders; they are merged first (first folder with a file made for exactly this question text wins), then frozen. Free, no model call.
