@@ -1,5 +1,5 @@
 #!/bin/bash
-# Last updated: 2026-12-23 00:02 UTC · Claude (Sonnet 5.5, advisory 2) · D111: two parts (api, local, all) with their own words ANSWERS-API and ANSWERS-LOCAL, only the checks each part needs, merged keyword terms, the Google reminder · earlier 2026-12-22 23:07 UTC · Claude (Sonnet 5.5, advisory 2) · D105: passes the frozen Test 3 factors hash (read from a private file, never written here) to the plan and every stage · earlier 2026-12-21 23:44 UTC · Claude (Sonnet 5.5, advisory 2) · D94: 13 cells x 7 questions = 273 answers; fetches the graph store's and the sources database's addresses and checks the card table for the improved graph cell · earlier 2026-12-21 18:18 UTC · Claude (Sonnet 5.5, advisory 2) · D73 first step freezes the classic cells' keyword terms from draft 3 before the plan · earlier 2026-12-21 09:36 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher of the REAL run (about 49 USD): shows the plan, power and lid notes, needs a typed word before any spend; contains no secret
+# Last updated: 2026-12-23 00:07 UTC · Claude (Sonnet 5.5, advisory 2) · the run id is remembered in a pointer file (a resume after midnight UTC must not open a new folder) · earlier 2026-12-23 00:02 UTC · Claude (Sonnet 5.5, advisory 2) · D111: two parts (api, local, all) with their own words ANSWERS-API and ANSWERS-LOCAL, only the checks each part needs, merged keyword terms, the Google reminder · earlier 2026-12-22 23:07 UTC · Claude (Sonnet 5.5, advisory 2) · D105: passes the frozen Test 3 factors hash (read from a private file, never written here) to the plan and every stage · earlier 2026-12-21 23:44 UTC · Claude (Sonnet 5.5, advisory 2) · D94: 13 cells x 7 questions = 273 answers; fetches the graph store's and the sources database's addresses and checks the card table for the improved graph cell · earlier 2026-12-21 18:18 UTC · Claude (Sonnet 5.5, advisory 2) · D73 first step freezes the classic cells' keyword terms from draft 3 before the plan · earlier 2026-12-21 09:36 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: double-click launcher of the REAL run (about 49 USD): shows the plan, power and lid notes, needs a typed word before any spend; contains no secret
 # ============================================================================
 # run_full.command: the real benchmark run (run 1: 13 cells x 7 questions x 3 repetitions = 273 answers, then the judge). It spends real money (the plan below
 # prints the estimate for the part you choose) and takes a few hours with the judge. NOTHING is spent until you type the word it asks for.
@@ -9,7 +9,7 @@
 #   part local = the 4 local Oracle cells (classic full, classic partial, the server graph cell, the improved local graph cell). Needs the rig, the network and
 #                neonctl, exactly as before. Word: ANSWERS-LOCAL. The run check that ends this part covers ALL 13 cells: it passes only when the first part is in too.
 #   part all   = all 13 cells in one go (the old way). Words: ANSWERS (stops before the judge) or ALL (then the judge, the scores and the report).
-# The same run id is used by every start (bm-run1-<UTC date of the first start>, or RUN_ID=... ./run_full.command): a second start only does what is missing.
+# The same run id is used by every start (bm-run1-<UTC date of the first start>, remembered in data/benchmark/runs/.run1_id so a start on another day continues it; or RUN_ID=... ./run_full.command): a second start only does what is missing.
 # The shared prompt and the question file must NOT change between the parts (the run check fails if they do). Choose the part by typing it when asked, or give it
 # in the environment:  PART=api ./run_full.command
 #
@@ -92,9 +92,16 @@ except OSError:
     sys.exit(1)' || { echo "STOPPED: this network does not reach the dev database on port 5432 (try a hotspot, as run_oracle_local.command says). Nothing was spent."; exit 1; }
 fi
 
-RUN_ID="${RUN_ID:-bm-run1-$(date -u +%Y%m%d)}"
+# The run id must NOT change when a later part starts on another UTC day (a date in the id opened a NEW folder when the screen launcher was resumed after midnight, 23 Dec 2026).
+# First start: bm-run1-<UTC date>, written to the pointer file once your word is accepted; every later start reads it back (so phase 2 continues phase 1 whatever the day).
+# RUN_ID=... overrides it; to begin a different run, delete the pointer file (or give RUN_ID).
+RUN_ID_FILE="${RUN_ID_FILE:-$REPO/data/benchmark/runs/.run1_id}"
+if [ -n "${RUN_ID:-}" ]; then RUN_ID_NOTE="the run id you gave"
+elif [ -s "$RUN_ID_FILE" ]; then RUN_ID="$(head -1 "$RUN_ID_FILE" | tr -d '[:space:]')"; RUN_ID_NOTE="continuing the run recorded in data/benchmark/runs/.run1_id"
+else RUN_ID="bm-run1-$(date -u +%Y%m%d)"; RUN_ID_NOTE="a new run"; fi
+[[ "$RUN_ID" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "STOPPED: the run id is not a plain name (letters, digits, dot, dash, underscore)."; exit 1; }
 RUN_DIR="data/benchmark/runs/$RUN_ID"
-echo "Run id: $RUN_ID   ($RUN_DIR)"
+echo "Run id: $RUN_ID   ($RUN_DIR)   [$RUN_ID_NOTE]"
 echo
 # D72/D73, D111: the classic MeatCODE cells search with keyword terms frozen from earlier drafts (chosen before the run, no answer read). The question file may hold questions
 # whose terms are in two earlier folders; they are merged first (first folder with a file made for exactly this question text wins), then frozen. Free, no model call.
@@ -149,6 +156,7 @@ case " $WORDS " in
   *) echo "Nothing was started and nothing was spent."; exit 0 ;;
 esac
 
+mkdir -p "$(dirname "$RUN_ID_FILE")" && printf '%s\n' "$RUN_ID" > "$RUN_ID_FILE"      # your word is accepted: this run id is now the run in progress
 CAFFEINATE=""
 command -v caffeinate >/dev/null 2>&1 && CAFFEINATE="caffeinate -is"      # -i: no idle sleep, -s: no system sleep while on power; both end with the run
 BASE=(--live --confirm-spend --run-id "$RUN_ID" "${QARG[@]}" ${T3[@]+"${T3[@]}"})
