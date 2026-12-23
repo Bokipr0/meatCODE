@@ -1,4 +1,4 @@
-# Last updated: 2026-12-23 00:01 UTC · Claude (Sonnet 5.5, advisory 2) · D111: merge-terms (one keyword folder from several earlier ones, matched by question text hash) · earlier 2026-12-22 23:48 UTC · Claude (Sonnet 5.5, advisory 2) · the report prints the types of the passing questions and the human-step sentence · earlier 2026-12-22 23:45 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: D99 screening test of the answerable run-1 questions: prepare (terms), retrieval check of the improved graph cell, focused scoring, pass-rule report
+# Last updated: 2026-12-23 00:01 UTC · Claude (Sonnet 5.5, advisory 2) · merge-terms --record (the merge written down) · earlier 2026-12-23 00:01 UTC · Claude (Sonnet 5.5, advisory 2) · D111: merge-terms (one keyword folder from several earlier ones, matched by question text hash) · earlier 2026-12-22 23:48 UTC · Claude (Sonnet 5.5, advisory 2) · the report prints the types of the passing questions and the human-step sentence · earlier 2026-12-22 23:45 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: D99 screening test of the answerable run-1 questions: prepare (terms), retrieval check of the improved graph cell, focused scoring, pass-rule report
 """D99: the SCREENING TEST of the answerable questions of run 1 (Lior, 22 Dec 2026). Code only, and public text: no question id, text, term or per-question
 count appears here or in its tests. Everything about the questions is read from the private files at run time, and the report is written inside the
 run folder (`data/`, git-ignored).
@@ -142,6 +142,7 @@ def merge_terms(questions: Sequence[dict[str, Any]], sources: Sequence[Any], out
     stale: [ids with a file of another text in some folder and no good one anywhere]}. Ids are returned for the caller's console only; the counts are what is printed."""
     out = Path(out_dir)
     counts = [0] * len(sources)
+    chosen_by: dict[str, dict[str, Any]] = {}
     missing: list[str] = []
     stale: list[str] = []
     for q in questions:
@@ -164,13 +165,14 @@ def merge_terms(questions: Sequence[dict[str, Any]], sources: Sequence[Any], out
             (stale if saw_stale else missing).append(qid)
             continue
         counts[chosen[0]] += 1
+        chosen_by[qid] = {"source_index": chosen[0], "file_sha256": condenser_mod.sha256_text(chosen[1].read_text(encoding="utf-8"))}
         dst = out / name
         out.mkdir(parents=True, exist_ok=True)
         if not dst.is_file() or dst.read_bytes() != chosen[1].read_bytes():
             tmp = dst.with_suffix(".tmp")
             tmp.write_bytes(chosen[1].read_bytes())
             os.replace(tmp, dst)
-    return {"from_source": counts, "missing": missing, "stale": stale}
+    return {"from_source": counts, "missing": missing, "stale": stale, "chosen": chosen_by}
 
 
 # ---------------------------------------------------------------------------------------------------------------------- the improved cell's retrieval
@@ -403,6 +405,13 @@ def cmd_prepare(a: argparse.Namespace) -> int:
 def cmd_merge_terms(a: argparse.Namespace) -> int:
     questions = load_questions(a.questions)
     res = merge_terms(questions, a.sources, a.out)
+    if a.record:                                                                  # D111: the merge written down, so a dry run and the real run can be compared
+        rec = Path(a.record)
+        rec.parent.mkdir(parents=True, exist_ok=True)
+        tmp = rec.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"sources": [str(x) for x in a.sources], "from_source": res["from_source"], "chosen": res["chosen"], "missing": res["missing"], "stale": res["stale"]},
+                                  indent=1, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, rec)
     print("keyword terms for %d question(s): %s (from the folders in the order given); %d missing, %d only for another text" % (
         len(questions), ", ".join("%d from folder %d" % (n, i + 1) for i, n in enumerate(res["from_source"])), len(res["missing"]), len(res["stale"])))
     if res["missing"] or res["stale"]:
@@ -480,6 +489,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--questions", required=True)
     p.add_argument("--from", dest="sources", action="append", required=True, help="a folder of keyword files; repeat it, the first folder with a good file for a question wins")
     p.add_argument("--out", required=True)
+    p.add_argument("--record", default=None, help="write which folder and which file hash every question got (a private run-folder file)")
     p.set_defaults(fn=cmd_merge_terms)
     p = sub.add_parser("retrieval")
     p.add_argument("--candidates", required=True)

@@ -171,6 +171,19 @@ class MergeTermsTests(Case):
         self.assertEqual(rc, 2)
         self.assertIn("Nothing was spent", out.getvalue())
 
+    def test_the_record_names_the_folder_and_hash_of_every_question_and_is_the_same_on_a_second_run(self):
+        for q in self.qs[:2]:
+            self.put(self.a, q)
+        write_jsonl(self.d / "q.jsonl", self.qs[:2])
+        recs = []
+        for _ in range(2):
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(screen.main(["merge-terms", "--questions", str(self.d / "q.jsonl"), "--from", str(self.a), "--out", str(self.out), "--record", str(self.d / "rec.json")]), 0)
+            recs.append((self.d / "rec.json").read_text(encoding="utf-8"))
+        self.assertEqual(recs[0], recs[1])
+        data = json.loads(recs[0])
+        self.assertEqual((sorted(data["chosen"]), data["chosen"]["sq-1"]["source_index"], len(data["chosen"]["sq-1"]["file_sha256"])), (["sq-1", "sq-2"], 0, 64))
+
     def test_the_command_exits_0_and_prints_counts_only(self):
         for q in self.qs[:2]:
             self.put(self.a, q)
