@@ -1,4 +1,4 @@
-# Last updated: 2026-12-23 00:05 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: tests of the two-part run_full.command (D111): the real script runs against stubs; no network, no model, no spend
+# Last updated: 2026-12-23 00:04 UTC · Claude (Sonnet 5.5, advisory 2) · two more tests (neonctl and env file give no address) · earlier 2026-12-23 00:05 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: tests of the two-part run_full.command (D111): the real script runs against stubs; no network, no model, no spend
 """Run:  /usr/local/bin/python3 benchmark/tests/test_run_full_launcher.py   (from anywhere)
 
 The REAL launcher script is copied into a scratch tree and run with `bash`, with stub programs in place of python, neonctl, pmset and caffeinate. The stubs only write the
@@ -27,13 +27,13 @@ echo "PY $*" >> "$STUB_LOG"
 case "$*" in
   *"merge-terms"*|*"condenser freeze"*) exit "${STUB_RC_TERMS:-0}" ;;
 esac
-if [ "$1" = "-I" ] && [ "$2" = "-c" ] && [[ "${@: -1}" == *.env.dev ]]; then echo "postgresql://localhost/stub"; fi
+if [ "$1" = "-I" ] && [ "$2" = "-c" ] && [[ "${@: -1}" == *.env.dev ]]; then [ -n "${STUB_ENVDEV_EMPTY:-}" ] || echo "postgresql://localhost/stub"; fi
 if [ "$1" = "-c" ] && [[ "$2" == *import\\ psycopg2* ]]; then exit "${STUB_RC_PSYCOPG:-0}"; fi
 exit "${STUB_RC:-0}"
 """
 STUB_NEONCTL = """#!/bin/bash
 echo "NEONCTL $*" >> "$STUB_LOG"
-echo "postgresql://localhost/graph-stub"
+[ -n "${STUB_NEON_EMPTY:-}" ] || echo "postgresql://localhost/graph-stub"
 """
 STUB_PMSET = """#!/bin/bash
 echo "Now drawing from 'AC Power'"
@@ -173,6 +173,20 @@ class LocalPartTests(Case):
         rc, out, calls = s.run("local\nANSWERS-LOCAL\n")
         self.assertEqual(rc, 1)
         self.assertIn("does not reach the dev database on port 5432", out)
+        self.assertFalse(stage_calls(calls, "answers"))
+
+    def test_an_address_neonctl_does_not_give_stops_it(self):
+        s = self.scratch()
+        rc, out, calls = s.run("local\nANSWERS-LOCAL\n", STUB_NEON_EMPTY="1")
+        self.assertEqual(rc, 1)
+        self.assertIn("neonctl did not give the graph store's address", out)
+        self.assertFalse(stage_calls(calls, "answers"))
+
+    def test_an_env_file_without_a_database_address_stops_it(self):
+        s = self.scratch()
+        rc, out, calls = s.run("local\nANSWERS-LOCAL\n", STUB_ENVDEV_EMPTY="1")
+        self.assertEqual(rc, 1)
+        self.assertIn(".env.dev has no DATABASE_URL", out)
         self.assertFalse(stage_calls(calls, "answers"))
 
     def test_the_api_word_does_nothing_in_the_local_part(self):
