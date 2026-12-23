@@ -1,4 +1,4 @@
-# Last updated: 2026-12-23 00:04 UTC · Claude (Sonnet 5.5, advisory 2) · two more tests (neonctl and env file give no address) · earlier 2026-12-23 00:05 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: tests of the two-part run_full.command (D111): the real script runs against stubs; no network, no model, no spend
+# Last updated: 2026-12-23 00:07 UTC · Claude (Sonnet 5.5, advisory 2) · tests for the remembered run id (a resume after midnight UTC) · earlier 2026-12-23 00:04 UTC · Claude (Sonnet 5.5, advisory 2) · two more tests (neonctl and env file give no address) · earlier 2026-12-23 00:05 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: tests of the two-part run_full.command (D111): the real script runs against stubs; no network, no model, no spend
 """Run:  /usr/local/bin/python3 benchmark/tests/test_run_full_launcher.py   (from anywhere)
 
 The REAL launcher script is copied into a scratch tree and run with `bash`, with stub programs in place of python, neonctl, pmset and caffeinate. The stubs only write the
@@ -42,6 +42,9 @@ STUB_CAFFEINATE = """#!/bin/bash
 shift
 exec "$@"
 """
+STUB_DATE = """#!/bin/bash
+echo "${STUB_DATE:-20261223}"
+"""
 
 
 def parse_cells(name: str) -> list[str]:
@@ -70,7 +73,7 @@ class Scratch:
         (self.root / ".env.dev").write_text("DATABASE_URL=postgresql://localhost/stub\n", encoding="utf-8")
         self.bin = self.root / "stubs"
         self.bin.mkdir()
-        for name, text in (("python", STUB_PY), ("neonctl", STUB_NEONCTL), ("pmset", STUB_PMSET), ("caffeinate", STUB_CAFFEINATE)):
+        for name, text in (("python", STUB_PY), ("neonctl", STUB_NEONCTL), ("pmset", STUB_PMSET), ("caffeinate", STUB_CAFFEINATE), ("date", STUB_DATE)):
             f = self.bin / name
             f.write_text(text, encoding="utf-8")
             f.chmod(f.stat().st_mode | stat.S_IXUSR)
@@ -80,7 +83,10 @@ class Scratch:
     def run(self, stdin: str, **env):
         e = {"PATH": "%s:/usr/bin:/bin" % self.bin, "PY": str(self.bin / "python"), "STUB_LOG": str(self.log), "RUN_ID": "rt", "HOME": str(self.root),
              "NEW_TERMS_DIR": str(self.root / "newterms")}
-        e.update(env)
+        e.update({k: v for k, v in env.items() if v is not None})
+        for k, v in env.items():
+            if v is None:
+                e.pop(k, None)
         p = subprocess.run(["bash", str(self.root / "benchmark" / "tools" / "run_full.command")], input=stdin, text=True, capture_output=True, env=e, timeout=60)
         return p.returncode, p.stdout + p.stderr, self.log.read_text(encoding="utf-8").splitlines()
 
@@ -109,6 +115,61 @@ class TheTwoPartsAreTheThirteenCells(unittest.TestCase):
     def test_no_local_cell_is_in_the_api_part_and_no_model_cell_in_the_local_part(self):
         self.assertTrue(all(c.startswith(("oracle:", "local:")) for c in parse_cells("LOCAL_CELLS")))
         self.assertFalse(any(c.startswith(("oracle:", "local:")) for c in parse_cells("API_CELLS")))
+
+
+class TheRunIdSurvivesMidnight(Case):
+    """Found 23 Dec 2026 00:06 UTC: a date in the run id made a resume after midnight open a NEW run folder and ask every answer again."""
+
+    def pointer(self, s):
+        return s.root / "data" / "benchmark" / "runs" / ".run1_id"
+
+    def test_the_first_start_names_the_run_after_the_day_and_remembers_it_once_the_word_is_accepted(self):
+        s = self.scratch(with_run_env=False)
+        rc, out, calls = s.run("api\nANSWERS-API\n\n", RUN_ID=None, STUB_DATE="20261223")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.pointer(s).read_text().strip(), "bm-run1-20261223")
+        self.assertIn("--run-id bm-run1-20261223", stage_calls(calls, "answers")[0])
+
+    def test_a_later_start_on_another_day_continues_the_same_run(self):
+        s = self.scratch(with_run_env=False)
+        s.run("api\nANSWERS-API\n\n", RUN_ID=None, STUB_DATE="20261223")
+        rc, out, calls = s.run("api\nANSWERS-API\n\n", RUN_ID=None, STUB_DATE="20261224")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("continuing the run recorded", out)
+        for stage in ("plan", "preflight", "references", "answers", "check"):
+            self.assertIn("--run-id bm-run1-20261223", stage_calls(calls, stage)[0], stage)
+        self.assertNotIn("bm-run1-20261224", "\n".join(calls))
+
+    def test_the_second_part_on_another_day_also_continues_it(self):
+        s = self.scratch()
+        s.run("api\nANSWERS-API\n\n", RUN_ID=None, STUB_DATE="20261223")
+        rc, out, calls = s.run("local\nANSWERS-LOCAL\n\n", RUN_ID=None, STUB_DATE="20261225")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("--run-id bm-run1-20261223", stage_calls(calls, "answers")[0])
+
+    def test_a_start_that_stops_at_the_word_remembers_nothing(self):
+        s = self.scratch(with_run_env=False)
+        s.run("api\nno\n", RUN_ID=None, STUB_DATE="20261223")
+        self.assertFalse(self.pointer(s).exists())
+        rc, out, calls = s.run("api\nANSWERS-API\n\n", RUN_ID=None, STUB_DATE="20261224")
+        self.assertIn("--run-id bm-run1-20261224", stage_calls(calls, "answers")[0])
+
+    def test_a_run_id_in_the_environment_wins_over_the_remembered_one(self):
+        s = self.scratch(with_run_env=False)
+        s.run("api\nANSWERS-API\n\n", RUN_ID=None, STUB_DATE="20261223")
+        rc, out, calls = s.run("api\nANSWERS-API\n\n", RUN_ID="other-run", STUB_DATE="20261224")
+        self.assertIn("--run-id other-run", stage_calls(calls, "answers")[0])
+        self.assertIn("the run id you gave", out)
+
+    def test_a_remembered_id_that_is_not_a_plain_name_stops_everything(self):
+        s = self.scratch(with_run_env=False)
+        self.pointer(s).parent.mkdir(parents=True)
+        self.pointer(s).write_text("../../elsewhere\n", encoding="utf-8")
+        rc, out, calls = s.run("api\nANSWERS-API\n\n", RUN_ID=None)
+        self.assertEqual(rc, 1)
+        self.assertIn("not a plain name", out)
+        self.assertFalse(stage_calls(calls, "answers"))
+        self.assertFalse(stage_calls(calls, "plan"))
 
 
 class ApiPartTests(Case):
