@@ -83,6 +83,7 @@ class Scratch:
     def run(self, stdin: str, **env):
         e = {"PATH": "%s:/usr/bin:/bin" % self.bin, "PY": str(self.bin / "python"), "STUB_LOG": str(self.log), "RUN_ID": "rt", "HOME": str(self.root),
              "NEW_TERMS_DIR": str(self.root / "newterms")}
+        self.log.write_text("", encoding="utf-8")                                 # the calls of THIS start only
         e.update({k: v for k, v in env.items() if v is not None})
         for k, v in env.items():
             if v is None:
