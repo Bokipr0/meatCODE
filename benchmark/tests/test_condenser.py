@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D73: freeze tests added (66); earlier 14:03 UTC D69 filter tests; first written 13:44 UTC: tests of the keyword condenser, the rig patch and the adapter hooks
+# Last updated: 2026-12-24 16:44 UTC · Claude (Sonnet 5.5, advisory) · 7 tests for freeze --allow-mixed · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D73: freeze tests added (66); earlier 14:03 UTC D69 filter tests; first written 13:44 UTC: tests of the keyword condenser, the rig patch and the adapter hooks
 """Run:  /usr/local/bin/python3 -B -m unittest benchmark.tests.test_condenser   (from the repo root)
 
 The condenser (benchmark/condenser.py), the local rig's patch (benchmark/tools/rig_condense.py) and the Oracle adapter's use of both, on fakes only:
@@ -742,6 +742,102 @@ class FreezeTests(unittest.TestCase):
         self.assertIn("STOPPED", err2.getvalue())
         self.assertNotIn("zorbylene", err2.getvalue())
         self.assertFalse((self.tmp / "run2" / "condenser").exists())
+
+    # ---- 24 Dec (run 1): the terms of two drafts in one frozen folder (freeze --allow-mixed)
+    def two_drafts(self, model2="claude-haiku-5-5"):
+        d = json.loads((self.src / "q2.json").read_text())
+        d["prompt_sha256"], d["model"] = "cd" * 32, model2                     # q1 stays from draft "ab", q2 from another prompt (and maybe another model)
+        (self.src / "q2.json").write_text(json.dumps(d))
+
+    def test_two_drafts_are_refused_without_the_flag_and_nothing_is_written(self):
+        self.two_drafts()
+        with self.assertRaises(cd.CondenserError) as ctx:
+            self.freeze()
+        self.assertIn("more than one prompt or model", str(ctx.exception))
+        self.assertIn("--allow-mixed", str(ctx.exception))
+        self.assertEqual(self.files(), [])
+
+    def test_with_the_flag_every_file_keeps_its_own_prompt_hash_and_the_manifest_lists_both(self):
+        self.two_drafts(model2="claude-haiku-5-6")
+        out = self.freeze(allow_mixed=True)
+        self.assertEqual(self.files(), ["_frozen.json", "q1.json", "q2.json"])
+        self.assertEqual(json.loads((self.run / "condenser" / "q1.json").read_text())["source_prompt_sha256"], "ab" * 32)
+        self.assertEqual(json.loads((self.run / "condenser" / "q2.json").read_text())["source_prompt_sha256"], "cd" * 32)
+        self.assertEqual(json.loads((self.run / "condenser" / "q2.json").read_text())["model"], "claude-haiku-5-6")
+        m = cd.frozen_manifest(self.run)
+        self.assertIs(m["mixed"], True)
+        self.assertEqual(m["source_prompt_sha256_all"], ["ab" * 32, "cd" * 32])
+        self.assertEqual(m["source_model_all"], ["claude-haiku-5-5", "claude-haiku-5-6"])
+        self.assertEqual((m["source_prompt_sha256"], m["source_model"]), ("ab" * 32, "claude-haiku-5-5"))        # the old single fields: the sorted first, unchanged in meaning
+        self.assertEqual((out["mixed"], out["source_prompt_sha256_all"], out["source_prompt_sha256"]), (True, ["ab" * 6, "cd" * 6], "ab" * 6))
+        for term in DRAFT_RAW:
+            self.assertNotIn(term, json.dumps(out))
+
+    def test_a_freeze_of_one_draft_writes_the_manifest_it_always_did_with_or_without_the_flag(self):
+        self.freeze(allow_mixed=True)
+        m = cd.frozen_manifest(self.run)
+        for key in ("mixed", "source_prompt_sha256_all", "source_model_all"):
+            self.assertNotIn(key, m)
+        self.assertIs(self.freeze(allow_mixed=True)["mixed"], False)          # the same files again: idempotent, still one draft
+        self.assertNotIn("mixed", cd.frozen_manifest(self.run))
+
+    def test_a_mixed_freeze_is_idempotent_and_a_changed_source_is_still_refused(self):
+        self.two_drafts()
+        self.freeze(allow_mixed=True)
+        first = {p: (self.run / "condenser" / p).read_text() for p in ("q1.json", "q2.json")}
+        self.freeze(allow_mixed=True)                                          # the same sources: fine
+        self.assertEqual({p: json.loads((self.run / "condenser" / p).read_text())["terms"] for p in first}, {p: json.loads(t)["terms"] for p, t in first.items()})
+        self.assertIs(cd.frozen_manifest(self.run)["mixed"], True)
+        (self.src / "q1.json").write_text(json.dumps({"prompt_sha256": "ab" * 32, "model": "claude-haiku-5-5", "terms": DRAFT_RAW[:5]}))
+        with self.assertRaises(cd.CondenserError) as ctx:
+            self.freeze(allow_mixed=True)
+        self.assertIn("already frozen", str(ctx.exception))
+
+    def test_the_other_guards_still_hold_with_the_flag(self):
+        self.two_drafts()
+        d = json.loads((self.src / "q1.json").read_text())
+        d["question_sha256"] = "ee" * 32
+        (self.src / "q1.json").write_text(json.dumps(d))
+        with self.assertRaises(cd.CondenserError) as ctx:
+            self.freeze(allow_mixed=True)
+        self.assertIn("another question text", str(ctx.exception))
+        (self.src / "q1.json").unlink()
+        with self.assertRaises(cd.CondenserError) as ctx2:
+            self.freeze(allow_mixed=True)
+        self.assertIn("no source keyword file", str(ctx2.exception))
+        self.assertEqual(self.files(), [])
+
+    def test_a_mixed_frozen_folder_serves_each_question_with_its_own_draft_hash_and_the_summary_says_mixed(self):
+        self.two_drafts()
+        self.freeze(allow_mixed=True)
+        c = cd.Condenser(ExplodingClient(), self.run)
+        self.assertEqual(c.terms_for("q1", QUESTION).record_fields()["condenser_prompt_sha256"], "ab" * 32)
+        self.assertEqual(c.terms_for("q2", QUESTION2).record_fields()["condenser_prompt_sha256"], "cd" * 32)
+        self.assertEqual(c.terms_for("q2", QUESTION2).record_fields()["condenser_frozen_from"], "draft 3")          # one label for the folder
+        s = c.summary(with_terms=False)
+        self.assertEqual((s["frozen"], s["mixed"], s["source_prompt_sha256_all"]), (True, True, ["ab" * 32, "cd" * 32]))
+        self.assertEqual(s["source_prompt_sha256"], "ab" * 32)
+
+    def test_the_command_line_needs_the_flag_for_two_drafts_and_says_mixed(self):
+        import contextlib
+        import io
+        self.two_drafts()
+        qfile = self.tmp / "q.jsonl"
+        qfile.write_text("".join(json.dumps(q) + "\n" for q in self.questions), encoding="utf-8")
+        base = ["freeze", "--from", str(self.src), "--questions", str(qfile), "--run-dir", str(self.run), "--label", "draft 3"]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cd.main(base)
+        self.assertEqual(code, 2)
+        self.assertIn("--allow-mixed", err.getvalue())
+        self.assertFalse((self.run / "condenser").exists())
+        out2, err2 = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out2), contextlib.redirect_stderr(err2):
+            code2 = cd.main(base + ["--allow-mixed"])
+        self.assertEqual((code2, err2.getvalue()), (0, ""))
+        self.assertIn("MIXED: 2 drafts, abababababab, cdcdcdcdcdcd", out2.getvalue())
+        for term in DRAFT_RAW:
+            self.assertNotIn(term, out2.getvalue())
 
     def test_make_on_a_frozen_folder_reuses_the_files_needs_no_key_and_calls_nothing(self):
         import contextlib
