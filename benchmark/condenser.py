@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D73: `freeze` (frozen keywords of an earlier draft, no model call); earlier 14:03 UTC D69 question-words filter; first written 2026-12-21 13:44 UTC: keyword condensing in front of the classic MeatCODE cells' retrieval, benchmark-only
+# Last updated: 2026-12-24 16:43 UTC · Claude (Sonnet 5.5, advisory) · freeze(allow_mixed) and `freeze --allow-mixed`: the terms of two drafts in one frozen folder (manifest mixed, source_prompt_sha256_all, source_model_all); without the flag the one-draft guard is unchanged · earlier 2026-12-21 14:48 UTC · Claude (Sonnet 5.5, advisory) · D73: `freeze` (frozen keywords of an earlier draft, no model call); earlier 14:03 UTC D69 question-words filter; first written 2026-12-21 13:44 UTC: keyword condensing in front of the classic MeatCODE cells' retrieval, benchmark-only
 """Keyword condensing for the two classic MeatCODE cells (decision D68, Lior, 21 Dec 2026). Benchmark-only: nothing here is in the product.
 
 Why: the product's classic retrieval was tuned on short labels (about 10 words). Our questions are 23 to 43 words long, the term-coverage gate (cut 0.40)
@@ -433,6 +433,8 @@ class Condenser:
                         "source_prompt_sha256": m.get("source_prompt_sha256"), "filter_sha256": m.get("filter_sha256"),
                         "frozen_source_files_sha256": m.get("source_files_sha256"), "frozen_at": m.get("frozen_at"),
                         "selection": m.get("selection"), "selection_history": m.get("selection_history"), "cost_usd": 0.0})
+            if m.get("mixed"):                              # 24 Dec: the terms of two drafts in one folder (freeze --allow-mixed); the single fields above show the sorted first
+                out.update({"mixed": True, "source_prompt_sha256_all": m.get("source_prompt_sha256_all"), "source_model_all": m.get("source_model_all")})
         return out
 
 
@@ -471,12 +473,15 @@ def validate_history(obj: Any) -> dict[str, Any]:
 
 
 def freeze(source_dir: Any, questions: list[dict[str, Any]], run_dir: Any, *, label: str, history: Optional[dict[str, Any]] = None,
-           now: Optional[Callable[[], str]] = None) -> dict[str, Any]:
+           now: Optional[Callable[[], str]] = None, allow_mixed: bool = False) -> dict[str, Any]:
     """Freeze the keywords of an EARLIER prompt draft into a run folder: for every question, read `<source_dir>/<question id>.json` (a cache file of that draft: its
     `terms_raw`, else its `terms`), apply the CURRENT question-words filter, and write the run's own cache file (`frozen: true`, the label, the sha256 of the source
     file, the prompt hash of the draft that made it; the current prompt hash is not claimed) plus the manifest that makes the folder frozen. Nothing is written unless
     every question has a source file and keeps at least KEPT_MIN terms. A folder that already holds fresh keyword files, or a frozen manifest made from other source
-    files, is refused. -> counts and hashes only (no term)."""
+    files, is refused. Source files made by more than one prompt or model are refused too (one freeze takes one draft), unless `allow_mixed` (24 Dec, run 1: the five
+    replacement questions keep the terms they were screened with and the two traps keep the terms of the validated draft): every cache file keeps its OWN source prompt
+    hash and model, and the manifest then also lists `source_prompt_sha256_all` and `source_model_all` and says `mixed: true` (its `source_prompt_sha256` stays the sorted
+    first one, so nothing that reads that field changes). A freeze of one draft writes exactly the manifest it always did. -> counts and hashes only (no term)."""
     label = str(label or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9 ._()+-]{1,60}", label):
         raise CondenserError("the freeze label must be 1 to 60 plain characters (letters, digits, space, . _ ( ) + -), for example: draft 3")
@@ -523,8 +528,9 @@ def freeze(source_dir: Any, questions: list[dict[str, Any]], run_dir: Any, *, la
                             "model": str(data.get("model") or ""), "prompt_sha256": None, "filter": FILTER, "filter_sha256": filter_sha256(),
                             "terms_raw": raw, "terms": kept, "dropped_words": dropped_words, "dropped_terms": dropped_terms, "query": qtext,
                             "query_sha256": sha256_text(qtext), "n_terms": len(kept), "usage": {}, "cost_usd": 0.0, "attempts": 0, "frozen_at": stamp}))
-    if len(source_prompts) > 1 or len(source_models) > 1:
-        raise CondenserError("the source files were made by more than one prompt or model: one freeze takes one draft")
+    mixed = len(source_prompts) > 1 or len(source_models) > 1
+    if mixed and not allow_mixed:
+        raise CondenserError("the source files were made by more than one prompt or model: one freeze takes one draft (a run that must keep terms of two drafts says so with --allow-mixed)")
     old = cdir / FROZEN_MANIFEST
     if old.is_file():
         have = frozen_manifest(run_dir) or {}
@@ -536,6 +542,8 @@ def freeze(source_dir: Any, questions: list[dict[str, Any]], run_dir: Any, *, la
                 "source_files_sha256": sources, "source_prompt_sha256": sorted(source_prompts)[0] if source_prompts else "",
                 "source_model": sorted(source_models)[0] if source_models else "", "questions": sorted(sources), "selection": SELECTION_NOTE,
                 "selection_history": hist}
+    if mixed:
+        manifest.update({"mixed": True, "source_prompt_sha256_all": sorted(source_prompts), "source_model_all": sorted(source_models)})
     cdir.mkdir(parents=True, exist_ok=True)
     for qid, payload in plans:
         path = cdir / _file_name(qid)
@@ -548,7 +556,8 @@ def freeze(source_dir: Any, questions: list[dict[str, Any]], run_dir: Any, *, la
     return {"frozen_from": label, "questions": len(plans), "terms_kept": {qid: len(p["terms"]) for qid, p in plans},
             "dropped_words": {qid: len(p["dropped_words"]) for qid, p in plans}, "query_sha256": {qid: p["query_sha256"][:12] for qid, p in plans},
             "source_files_sha256": {qid: h[:12] for qid, h in sources.items()}, "source_prompt_sha256": manifest["source_prompt_sha256"][:12],
-            "filter_sha256": manifest["filter_sha256"][:12], "history_steps": len(hist["steps"]) if hist else 0}
+            "filter_sha256": manifest["filter_sha256"][:12], "history_steps": len(hist["steps"]) if hist else 0, "mixed": mixed,
+            "source_prompt_sha256_all": [h[:12] for h in sorted(source_prompts)]}
 
 
 # ---------------------------------------------------------------------------------------------------------------- command line
@@ -583,20 +592,23 @@ def main(argv: Optional[list[str]] = None) -> int:
     fz.add_argument("--run-dir", required=True, help="the run folder; the files go to <run-dir>/condenser/")
     fz.add_argument("--label", required=True, help="what the source is called in the record, for example: draft 3")
     fz.add_argument("--history", default=None, help="a JSON file with the selection history as counts only (see validate_history)")
+    fz.add_argument("--allow-mixed", action="store_true", help="accept source files made by more than one prompt or model (the five replacement questions' screened terms with the "
+                    "traps' draft terms); each file keeps its own hashes and the manifest says mixed: true. Without it more than one draft is refused")
     args = ap.parse_args(argv)
     if args.cmd == "freeze":
         try:
             rows = [json.loads(line) for line in Path(args.questions).read_text(encoding="utf-8").splitlines() if line.strip()]
             hist = json.loads(Path(args.history).read_text(encoding="utf-8")) if args.history else None
-            out = freeze(args.source, [{"id": r["id"], "text": r["text"]} for r in rows], args.run_dir, label=args.label, history=hist)
+            out = freeze(args.source, [{"id": r["id"], "text": r["text"]} for r in rows], args.run_dir, label=args.label, history=hist, allow_mixed=bool(args.allow_mixed))
         except (CondenserError, OSError, ValueError, KeyError) as exc:
             sys.stderr.write("STOPPED: %s\n" % (exc if isinstance(exc, CondenserError) else "could not read an input file (%s)" % type(exc).__name__))
             return 2
         for qid in out["terms_kept"]:
             print("%s · frozen from %s · %d terms kept, %d word(s) dropped by the question-words filter · query sha256 %s · source file sha256 %s" % (
                 qid, out["frozen_from"], out["terms_kept"][qid], out["dropped_words"][qid], out["query_sha256"][qid], out["source_files_sha256"][qid]))
-        print("done: %d question(s) frozen from %s · source prompt sha256 %s · filter sha256 %s · selection-history steps %d · no model call, cost $0.00000 · files in %s" % (
-            out["questions"], out["frozen_from"], out["source_prompt_sha256"], out["filter_sha256"], out["history_steps"], Path(args.run_dir) / CACHE_SUBDIR))
+        print("done: %d question(s) frozen from %s · source prompt sha256 %s%s · filter sha256 %s · selection-history steps %d · no model call, cost $0.00000 · files in %s" % (
+            out["questions"], out["frozen_from"], out["source_prompt_sha256"], (" (MIXED: %d drafts, %s)" % (len(out["source_prompt_sha256_all"]), ", ".join(out["source_prompt_sha256_all"]))) if out["mixed"] else "",
+            out["filter_sha256"], out["history_steps"], Path(args.run_dir) / CACHE_SUBDIR))
         return 0
     try:
         frozen = frozen_manifest(args.run_dir) is not None             # a frozen folder needs no key: it never calls the model
