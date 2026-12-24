@@ -773,6 +773,16 @@ class FreezeTests(unittest.TestCase):
         for term in DRAFT_RAW:
             self.assertNotIn(term, json.dumps(out))
 
+    def test_a_difference_in_the_model_alone_counts_as_two_drafts_too(self):
+        d = json.loads((self.src / "q2.json").read_text())
+        d["model"] = "claude-haiku-5-6"                                        # the same prompt hash, another model
+        (self.src / "q2.json").write_text(json.dumps(d))
+        with self.assertRaises(cd.CondenserError):
+            self.freeze()
+        out = self.freeze(allow_mixed=True)
+        m = cd.frozen_manifest(self.run)
+        self.assertEqual((out["mixed"], m["mixed"], m["source_prompt_sha256_all"], m["source_model_all"]), (True, True, ["ab" * 32], ["claude-haiku-5-5", "claude-haiku-5-6"]))
+
     def test_a_freeze_of_one_draft_writes_the_manifest_it_always_did_with_or_without_the_flag(self):
         self.freeze(allow_mixed=True)
         m = cd.frozen_manifest(self.run)
