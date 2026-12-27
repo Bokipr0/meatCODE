@@ -1,4 +1,4 @@
-# Last updated: 2026-12-23 00:09 UTC · Claude (Sonnet 5.5, advisory 2) · tests: the Google reminder quotes the plan's count; a failing plan stops · earlier 2026-12-23 00:09 UTC · Claude (Sonnet 5.5, advisory 2) · tests: a different run id is refused, NEW_RUN=1, the run id and its answers are printed before the word · earlier 2026-12-23 00:07 UTC · Claude (Sonnet 5.5, advisory 2) · tests for the remembered run id (a resume after midnight UTC) · earlier 2026-12-23 00:04 UTC · Claude (Sonnet 5.5, advisory 2) · two more tests (neonctl and env file give no address) · earlier 2026-12-23 00:05 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: tests of the two-part run_full.command (D111): the real script runs against stubs; no network, no model, no spend
+# Last updated: 2026-12-27 11:02 UTC · Claude (Opus 5.6, advisory 2) · the terms freeze gets --allow-mixed, no other step does · earlier 2026-12-23 00:09 UTC · Claude (Sonnet 5.5, advisory 2) · tests: the Google reminder quotes the plan's count; a failing plan stops · earlier 2026-12-23 00:09 UTC · Claude (Sonnet 5.5, advisory 2) · tests: a different run id is refused, NEW_RUN=1, the run id and its answers are printed before the word · earlier 2026-12-23 00:07 UTC · Claude (Sonnet 5.5, advisory 2) · tests for the remembered run id (a resume after midnight UTC) · earlier 2026-12-23 00:04 UTC · Claude (Sonnet 5.5, advisory 2) · two more tests (neonctl and env file give no address) · earlier 2026-12-23 00:05 UTC · Claude (Sonnet 5.5, advisory 2) · NEW: tests of the two-part run_full.command (D111): the real script runs against stubs; no network, no model, no spend
 """Run:  /usr/local/bin/python3 benchmark/tests/test_run_full_launcher.py   (from anywhere)
 
 The REAL launcher script is copied into a scratch tree and run with `bash`, with stub programs in place of python, neonctl, pmset and caffeinate. The stubs only write the
@@ -358,6 +358,8 @@ class TermsTests(Case):
         self.assertIn("--record data/benchmark/runs/rt/condenser_merge.json", merge)
         freeze = [c for c in calls if "condenser freeze" in c][0]
         self.assertIn("--from data/benchmark/runs/rt/condenser_source", freeze)
+        self.assertIn(" --allow-mixed", freeze)                              # the merged folder holds the terms of two drafts
+        self.assertEqual([c for c in calls if "--allow-mixed" in c], [freeze])      # and no other step gets the flag
 
     def test_a_question_without_usable_terms_stops_the_launcher_before_the_plan(self):
         s = self.scratch(with_run_env=False)
