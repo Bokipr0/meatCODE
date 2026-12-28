@@ -119,7 +119,7 @@ def frozen_terms_sentence(condenser: Any) -> str:
     versions = condenser.get("source_prompt_sha256_all") if condenser.get("mixed") is True else None
     counted = {q for st in hist.get("steps") or [] if isinstance(st, dict) and isinstance(st.get("rows"), dict) for q in st["rows"]}
     new = sorted(set(condenser.get("questions") or []) - counted) if steps else []
-    mixed = "" if not versions or len(versions) < 2 else " The terms come from %d versions of the keyword prompt, one per question, on purpose%s." % (
+    mixed = "" if not versions or len(versions) < 2 else " The terms come from %d versions of the keyword prompt, on purpose; each question used one of them in every cell%s." % (
         len(versions), (": the draft named above and the counts belong to an earlier question set, and %s use the later version" % ", ".join(new)) if new else "")
     return ("The keyword terms were FROZEN before the run from an earlier prompt draft (%s), so no model call made keywords in this run: %s. Counts of papers found, per draft (gate %s)"
             "%s: %s." % (condenser.get("frozen_from"), str(condenser.get("selection") or "").rstrip(". "), hist.get("gate", "?"), "" if steps else " not recorded", "; ".join(steps) or "none")) + mixed
@@ -197,6 +197,10 @@ def caveats(results: dict[str, Any], check: Optional[dict[str, Any]], judge_mode
                    "after the smoke tests' figures had been seen.")
     qs = sorted({q for c in summary.get("cells", {}).values() for q in (c.get("test1") or {}).get("questions", {})})
     n_answers = sorted({c.get("answers") for c in summary.get("cells", {}).values()})
+    if any(c.startswith("models:") and ((v.get("parameters") or {}).get("QL-B4") or {}).get("mean") is not None for c, v in ((results.get("summary") or {}).get("cells") or {}).items()):
+        out.append("What a trap rewards: a trap is a question the MeatCODE corpus does not cover, and the rule there is to say so (QL-B1) and to give a next step (QL-B4). The judge does not check "
+                   "whether the web has an answer. A cell with web search that finds one and cites it, and so never says that something was not found, fails the rule. Its low score there "
+                   "is a difference from the rule and not proof of a wrong answer. See the ranking without each question.")
     out.append("Small sample: %d question(s) with about %s answer(s) per cell. The intervals resample the questions and then the repetitions; they say how far "
                "the index could move with other draws of the same questions, not how it would behave on other questions." % (
                    len(qs), "/".join(str(n) for n in n_answers if n is not None) or "?"))

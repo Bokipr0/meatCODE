@@ -1,4 +1,4 @@
-# Last updated: 2026-12-28 13:54 UTC · Claude (Opus 5.6) for Lior · NEW (D112): tests of the ranking without each parameter and of the report's section and quote note
+# Last updated: 2026-12-28 16:14 UTC · Claude (Opus 5.6) for Lior · tests of the ranking without each question · earlier 2026-12-28 13:54 UTC · Claude (Opus 5.6) for Lior · NEW (D112): tests of the ranking without each parameter and of the report's section and quote note
 """Run:  /usr/local/bin/python3 benchmark/tests/test_sensitivity.py   (from anywhere). Synthetic ids, weights and scores only; no network."""
 import contextlib
 import io
@@ -69,6 +69,53 @@ class LeaveOneOutTests(unittest.TestCase):
     def test_one_cell_has_no_order(self):
         with self.assertRaises(sensitivity.SensitivityError):
             self.run_it([r for r in rows() if r["cell"] == OURS])
+
+
+class ByQuestionTests(unittest.TestCase):
+    """OURS leads only through q2 (the trap); on q1 OTHER is ahead."""
+    R = [{"cell": c, "question_id": q, "repetition": 1, "scores": {"QN-S3": v, "ST-S1": v}} for c, per in ((OURS, {"q1": 70, "q2": 90, "q3": 72}), (OTHER, {"q1": 74, "q2": 40, "q3": 70})) for q, v in per.items()]
+    TY = {"q1": ("AP", None), "q2": ("TRAP", None), "q3": ("AP", None)}
+
+    def go(self, r=None, ty=None):
+        return sensitivity.by_question(r or self.R, scoring.table_from_dict(WEIGHTS), ty or self.TY, rules=[], references=[])
+
+    def test_the_question_that_carries_the_first_place_is_named(self):
+        d = self.go()
+        self.assertEqual([v["view"] for v in d["views"]], ["without q1", "without q2", "without q3", "answerable questions only", "trap questions only"])
+        self.assertEqual(d["first_changes"], ["without q2", "answerable questions only"])
+        v = d["views"][1]
+        self.assertEqual((v["order"], v["rank_of_first"], v["best_meatcode_rank"], v["questions"]), ([OTHER, OURS], 2, 2, ["q1", "q3"]))
+        self.assertAlmostEqual(v["index"][OURS], 71.0)
+        self.assertAlmostEqual(v["gap"], 1.0)
+
+    def test_no_traps_no_group_rows_and_one_question_no_views(self):
+        self.assertEqual([v["kind"] for v in self.go(ty={q: ("AP", None) for q in self.TY})["views"]], ["question"] * 3)
+        self.assertEqual(self.go([r for r in self.R if r["question_id"] == "q1"]), {"views": [], "first_changes": []})
+
+    def test_the_report_says_that_the_first_place_rests_on_one_question(self):
+        base = {"first": OURS, "weights_sha256": "x", "parameters": [{"parameter": "QN-S3", "share": 1.0, "first": OURS}]}
+        res = {"summary": {"weights_sha256": "x", "cells": {}}}
+        text = report.sensitivity_section({**base, "by_question": self.go()}, res)
+        self.assertIn("**First place rests on one question: q2.**", text)
+        self.assertIn("| answerable questions only |", text)
+        steady = self.go([r for r in self.R if r["question_id"] != "q1"])
+        self.assertIn("stays first whichever single question is left out", report.sensitivity_section({**base, "by_question": {**steady, "views": [v for v in steady["views"] if v["order"][0] == OURS]}}, res))
+        self.assertNotIn("without each question", report.sensitivity_section(base, res))                      # a file written before the view existed
+
+    def test_the_trap_caveat_needs_a_web_cell_that_was_scored_on_a_trap(self):
+        def res(cell, mean):
+            return {"summary": {"cells": {cell: {"parameters": {"QL-B4": {"mean": mean}}}}}}
+        said = lambda r: "What a trap rewards" in "\n".join(report.caveats(r, None, None))
+        self.assertTrue(said(res(OTHER, 50.0)))
+        self.assertFalse(said(res(OTHER, None)))
+        self.assertFalse(said(res(OURS, 50.0)))
+
+    def test_keyword_terms_from_two_drafts_are_said_so(self):
+        c = {"frozen": True, "frozen_from": "draft 3", "selection": "s", "questions": {"q1": {}, "q9": {}}, "selection_history": {"gate": 0.4, "steps": [{"step": "a", "rows": {"q1": [1, 0]}}]}}
+        self.assertNotIn("versions of the keyword prompt", report.frozen_terms_sentence(c))
+        text = report.frozen_terms_sentence({**c, "mixed": True, "source_prompt_sha256_all": ["a", "b"]})
+        self.assertIn("2 versions of the keyword prompt", text)
+        self.assertIn("and q9 use the later version", text)
 
 
 class RunFolderTests(unittest.TestCase):
