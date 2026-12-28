@@ -1,9 +1,10 @@
-# Last updated: 2026-12-28 13:53 UTC · Claude (Opus 5.6) for Lior · NEW (D112): the ranking without each parameter, from the saved verdicts
+# Last updated: 2026-12-28 16:12 UTC · Claude (Opus 5.6) for Lior · also the ranking without each question, and on the answerable and the trap questions alone · earlier 2026-12-28 13:53 UTC · Claude (Opus 5.6) for Lior · NEW (D112): the ranking without each parameter, from the saved verdicts
 """The ranking without each parameter (D112, Lior, 27 Dec 2026: "freeze v0.2 as is, show the sensitivity"). Code only: no model, no network, no key, no cost.
 
 The weights table of a run is frozen and stays as it is. This module reads a finished score stage (`<run>/scoring/`), takes one parameter out of the index at a time (its weight
 set to 0, the other weights renormalised as `scoring.answer_index` always does) and says what that does to the order of the cells in Test 2. It writes
-`<run>/sensitivity.json`; the report prints it next to the ranking. It is a view of the same verdicts: no score, weight or rank of the run changes.
+`<run>/sensitivity.json`; the report prints it next to the ranking. It does the same with the questions: one left out at a time, then the answerable questions alone and the trap
+questions alone. It is a view of the same verdicts: no score, weight or rank of the run changes.
 
     python3 -m benchmark.sensitivity --run-dir <run folder> --weights <weights.json> --questions <questions.jsonl> [--types-file T]
 """
@@ -20,6 +21,7 @@ from . import answer_store, scoring
 
 OUT_FILE = "sensitivity.json"
 MEATCODE_PREFIX = "meatcode"
+TRAP = "TRAP"                                                  # the question type of a trap in the weights table
 
 
 class SensitivityError(ValueError):
@@ -78,6 +80,30 @@ def leave_one_out(rows: Sequence[Mapping[str, Any]], table: scoring.WeightTable,
             "index": {c: round(v, 3) for c, v in index.items() if v is not None}, "first_changes_without": [r["parameter"] for r in out if r["first"] != first], "parameters": out}
 
 
+def by_question(rows: Sequence[Mapping[str, Any]], table: scoring.WeightTable, types: Mapping[str, Sequence[Optional[str]]], *, rules: Any = None, references: Any = None,
+                calibration: Sequence[str] = ()) -> dict[str, Any]:
+    """The order of the cells in Test 2 on part of the questions: without each one, on the answerable ones alone, on the traps alone. Empty with fewer than two questions."""
+    ids = sorted({str(r["question_id"]) for r in rows})
+    traps = [q for q in ids if tuple(types[q])[0] == TRAP]
+    views = [("without %s" % q, "question", [x for x in ids if x != q]) for q in ids]
+    if traps and len(traps) < len(ids):
+        views += [("answerable questions only", "group", [q for q in ids if q not in traps]), ("trap questions only", "group", traps)]
+    if len(ids) < 2:
+        return {"views": [], "first_changes": []}
+    full = scoring.summarise(rows, table, types, rules=rules, references=references, bootstrap=0, calibration=calibration)["ranks"]["test2"]
+    first, out = min(full, key=lambda c: full[c]), []
+    for label, kind, keep in views:
+        s = scoring.summarise([r for r in rows if str(r["question_id"]) in keep], table, types, rules=rules, references=references, bootstrap=0, calibration=calibration)
+        rank = s["ranks"]["test2"]
+        if len(rank) < 2:
+            continue
+        order = sorted(rank, key=lambda c: rank[c])
+        index = {c: round(s["cells"][c]["test2"]["index"], 3) for c in order}
+        out.append({"view": label, "kind": kind, "questions": keep, "order": order, "index": index, "rank_of_first": rank.get(first), "gap": round(index[order[0]] - index[order[1]], 3),
+                    "best_meatcode_rank": min((rank[c] for c in order if c.split(":", 1)[0] == MEATCODE_PREFIX), default=None)})
+    return {"views": out, "first_changes": [v["view"] for v in out if v["order"][0] != first]}
+
+
 def compute(run_dir: str | Path, *, weights_path: str | Path, questions_path: str | Path, types_file: Optional[str | Path] = None) -> dict[str, Any]:
     from . import score_run                                    # imported here, as test3 does
     run_dir = Path(run_dir)
@@ -100,6 +126,7 @@ def compute(run_dir: str | Path, *, weights_path: str | Path, questions_path: st
     official = {c: ((summary["cells"].get(c) or {}).get("test2") or {}).get("index") for c in out["index"]}
     if any(v is None or abs(v - out["index"][c]) > 0.002 for c, v in official.items()):
         raise SensitivityError("the index recomputed from the saved verdicts is not the one in results.json: the table would not belong to this ranking")
+    out["by_question"] = by_question(rows, table, types, rules=summary.get("rules_in_prompt"), references=summary.get("references_available"), calibration=summary.get("calibration_cells") or [])
     out.update(run_id=summary.get("run_id") or results.get("run_id"), weights_version=table.version, weights_sha256=table.sha256)
     (run_dir / OUT_FILE).write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
     return out
@@ -117,7 +144,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     except (SensitivityError, scoring.ScoringError, ValueError, OSError) as exc:
         sys.stderr.write("SENSITIVITY: not written: %s\n" % exc)
         return 2
-    print("sensitivity written: %s (%d parameters; first place changes without %s)" % (Path(a.run_dir) / OUT_FILE, len(out["parameters"]), ", ".join(out["first_changes_without"]) or "none of them"))
+    print("sensitivity written: %s (%d parameters; first place changes without %s · questions: it changes in %s)" % (
+        Path(a.run_dir) / OUT_FILE, len(out["parameters"]), ", ".join(out["first_changes_without"]) or "none of them", ", ".join(out["by_question"]["first_changes"]) or "no view"))
     return 0
 
 
