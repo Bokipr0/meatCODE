@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 16:35 UTC · Claude (Sonnet 5.5, advisory 2) · D104: SourceFieldsTests (2 tests) · earlier 2026-12-21 23:38 UTC · Claude (Sonnet 5.5, advisory 2) · D94: run 1 is 13 cells · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 retrieval_terms field test · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · one stripped hash for all vendors; whitespace-only prompt; RunOneCellsTests (D60) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: the citations column is found by name · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: seal, trace payload and warning filter tests (42 tests) · earlier 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool pinned · earlier 2026-12-19 22:53 UTC · Claude (Sonnet 5.5, advisory) · plan and record tests for repetitions (D33) · earlier 2026-12-19: tests for the benchmark runner scaffold (no network, no cost)
+# Last updated: 2026-12-28 12:19 UTC · Claude (Opus 5.6) for Lior · D114: tests of the Langfuse chat sessions · earlier 2026-12-22 16:35 UTC · Claude (Sonnet 5.5, advisory 2) · D104: SourceFieldsTests (2 tests) · earlier 2026-12-21 23:38 UTC · Claude (Sonnet 5.5, advisory 2) · D94: run 1 is 13 cells · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 retrieval_terms field test · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · one stripped hash for all vendors; whitespace-only prompt; RunOneCellsTests (D60) · earlier 2026-12-21 09:23 UTC · Claude (Sonnet 5.5, advisory) · D62: the citations column is found by name · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: seal, trace payload and warning filter tests (42 tests) · earlier 2026-12-20 22:41 UTC · Claude (Sonnet 5.5, advisory) · D56: older search tool pinned · earlier 2026-12-19 22:53 UTC · Claude (Sonnet 5.5, advisory) · plan and record tests for repetitions (D33) · earlier 2026-12-19: tests for the benchmark runner scaffold (no network, no cost)
 """Run:  python3 tests/test_benchmark_scaffold.py   (from the repo root or anywhere)"""
 import contextlib
 import hashlib
@@ -495,6 +495,26 @@ class TracePayloadTests(unittest.TestCase):
         everything = json.dumps([o.kw for o in lf._lf.obs] + [o.updates for o in lf._lf.obs] + seen, default=str)
         for secret in ("secret question", "secret prompt", "secret answer"):
             self.assertNotIn(secret, everything)                                            # text policy `hashes`: ids, hashes, labels, numbers only
+
+    def test_each_model_setting_is_its_own_session_and_the_run_is_a_tag(self):          # D114
+        _, seen, _ = self.run_one({"input_tokens": 1, "output_tokens": 1})
+        self.assertEqual(seen[0]["session_id"], "r1|c")
+        self.assertIn("run:r1", seen[0]["tags"])
+        self.assertEqual(seen[0]["metadata"]["run_id"], "r1")
+        self.assertNotEqual(tracing.chat_session_id("r1", "a:low"), tracing.chat_session_id("r1", "a:high"))
+        self.assertEqual(tracing.chat_session_id("r1", "a:low"), tracing.chat_session_id("r1", "a:low"))
+        long = tracing.chat_session_id("r" * 300, "c\u00e9")
+        self.assertTrue(long.isascii() and len(long) < 200)                                 # Langfuse drops any other id
+
+    def test_the_generation_shows_the_chat_prompt_then_question(self):                      # D114
+        gen, _, lf = self.run_one({"input_tokens": 1, "output_tokens": 1})
+        self.assertEqual([m["role"] for m in gen.kw["input"]], ["system", "user"])
+        self.assertTrue(all(m["content"].startswith("[withheld sha256=") for m in gen.kw["input"]))
+        lf.text_policy = "full"
+        ctx = AnswerContext(run_id="r1", cell="c", arm="models", vendor="anthropic", model="m", level="low", question_id="q1", trace_id="t1", question_text="Q?", system_text=" P \n")
+        self.assertEqual(lf._chat(ctx), [{"role": "system", "content": "P"}, {"role": "user", "content": "Q?"}])
+        ctx.system_text = ""
+        self.assertEqual(lf._chat(ctx), [{"role": "user", "content": "Q?"}])
 
     def test_the_trace_metadata_leaves_the_class_out_when_there_is_none(self):
         ctx = AnswerContext(run_id="r", cell="c", arm="models", vendor="meatcode", model="m", level="l", question_id="q", trace_id="t", question_text="Q", system_text=" P ")
