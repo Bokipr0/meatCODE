@@ -70,6 +70,8 @@ FILES = [
     ("04_runner_scaffold", "benchmark/tracing.py", "JSONL sink and Langfuse tracer: one chat session per run and model setting, the whole chat in each trace (integration, 6B)", False),
     ("04_runner_scaffold", "benchmark/judge.py", "The judge: DeepSeek V4.1-Flash-1214 through DeepInfra (client, checks, three passes with one re-ask, smoke test)", False),
     ("04_runner_scaffold", "benchmark/test3.py", "D104: Test 3, the evidence profile: a third weighting of the same verdicts, offline", False),
+    ("04_runner_scaffold", "benchmark/sensitivity.py", "D112: the ranking without each parameter, from the saved verdicts, offline", False),
+    ("04_runner_scaffold", "benchmark/tests/test_sensitivity.py", "Tests of the ranking without each parameter", False),
     ("04_runner_scaffold", "benchmark/run_state.py", "D111: one free line saying how many answers a run folder already holds (API cells / local Oracle cells); the run launchers print it before the plan", False),
     ("04_runner_scaffold", "benchmark/screen.py", "D99: the screening test of the answerable run-1 questions: keyword terms, the pass rule, the improved-cell retrieval look, focused judge, report", False),
     ("04_runner_scaffold", "benchmark/focus.py", "D106: focused scoring: the groups of source-related parameters and the checks behind score_run --params", False),

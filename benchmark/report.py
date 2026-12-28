@@ -1,4 +1,4 @@
-# Last updated: 2026-12-22 23:47 UTC · Claude (Sonnet 5.5, advisory) · D108: a caveat names QN-B5 and ST-S5 when a frozen reference exists and nothing was scored · earlier 2026-12-22 23:37 UTC · Claude (Fable 5.2) for Lior · D107 follow-up: two judge rows on the stage-end re-ask of calls the host never answered · earlier 2026-12-22 23:22 UTC · Claude (Sonnet 5.5, advisory) · D107: the 'judge workers' row lists the pool's steps (a record without steps reads as before) · earlier 2026-12-22 23:03 UTC · Claude (Sonnet 5.5, advisory 2) · the read-this-first notes name the cells whose judge quotes were often not found in the answer (marks only, 20% and up) · earlier 2026-12-22 16:11 UTC · Claude (Sonnet 5.5, advisory 2) · D101: the ST-B1 caveat says the printed value is for information only · earlier 2026-12-22 16:10 UTC · Claude (Sonnet 5.5, advisory 2) · D101: caveat line when ST-B1 is left out because the prompt does not ask for the reading line · earlier 2026-12-22 13:10 UTC · Claude (Fable 5.2) for Lior · D96: 'Value index' section (quality plus cost, speed and source economy) with its disclosure line · earlier 2026-12-21 23:41 UTC · Claude (Sonnet 5.5, advisory 2) · D94: label of the improved local graph cell · earlier 2026-12-21 22:25 UTC · Claude (Sonnet 5.5, advisory) · D87: cell label of the local curated graph cell · earlier 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 judge section shows the normaliser version and the shared-quote count · earlier 2026-12-21 21:43 UTC · Claude (Sonnet 5.5, advisory 2) · the calibration section says it beside the index · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 calibration cell: label, not in the Test 1/Test 2 tables, caveat, own section with the gap to the ranked cells, --compare-to another run · earlier 2026-12-21 18:19 UTC · Claude (Sonnet 5.5, advisory 2) · D73 the classic-cells caveat says the keyword terms were frozen from an earlier draft (selection counts only, no model call in the run), from run.json's condenser block · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 classic cells labelled 'classic Oracle + keyword condensing', the documented finding once, per-question warning; D66 wording kept for runs without it · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 'No corpus evidence in the classic MeatCODE cells' caveat first, per cell, from the run check's retrieval counts · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 cells-cut wording in Cells and Not measured · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: judge section counts HTTP 429 and the worker drop · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: cut off after re-ask column and caveat · earlier 2026-12-20 20:21 UTC · Claude (Sonnet 5.5, advisory 2) · D51: the report label says 'between the passes' (three passes) · earlier 2026-12-20 14:41 UTC · Claude (Sonnet 5.5, advisory) · run layout section (lanes from run.json) and a speed caption that follows how the answers were scheduled (the old 'one interleaved round' sentence was no longer true with lanes) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · structured probes section (planted defects, padding, order) and automatic read of <run>/probes/probes.json · earlier 2026-12-20 11:31 UTC · Claude (Sonnet 5.5, advisory) · D40: the four source-text recipes are one 'not scored: no source text' line; the held-back line is a note · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · NEW: the report writer: one readable report.md per run from scoring/results.json and run_check.json, with the caveats first and every number beside its checks
+# Last updated: 2026-12-28 13:53 UTC · Claude (Opus 5.6) for Lior · D112: section 'The ranking without each parameter' (sensitivity.json); the quote-check note says which parameters the misses are in (source titles in QN-S3) · earlier 2026-12-22 23:47 UTC · Claude (Sonnet 5.5, advisory) · D108: a caveat names QN-B5 and ST-S5 when a frozen reference exists and nothing was scored · earlier 2026-12-22 23:37 UTC · Claude (Fable 5.2) for Lior · D107 follow-up: two judge rows on the stage-end re-ask of calls the host never answered · earlier 2026-12-22 23:22 UTC · Claude (Sonnet 5.5, advisory) · D107: the 'judge workers' row lists the pool's steps (a record without steps reads as before) · earlier 2026-12-22 23:03 UTC · Claude (Sonnet 5.5, advisory 2) · the read-this-first notes name the cells whose judge quotes were often not found in the answer (marks only, 20% and up) · earlier 2026-12-22 16:11 UTC · Claude (Sonnet 5.5, advisory 2) · D101: the ST-B1 caveat says the printed value is for information only · earlier 2026-12-22 16:10 UTC · Claude (Sonnet 5.5, advisory 2) · D101: caveat line when ST-B1 is left out because the prompt does not ask for the reading line · earlier 2026-12-22 13:10 UTC · Claude (Fable 5.2) for Lior · D96: 'Value index' section (quality plus cost, speed and source economy) with its disclosure line · earlier 2026-12-21 23:41 UTC · Claude (Sonnet 5.5, advisory 2) · D94: label of the improved local graph cell · earlier 2026-12-21 22:25 UTC · Claude (Sonnet 5.5, advisory) · D87: cell label of the local curated graph cell · earlier 2026-12-21 22:00 UTC · Claude (Sonnet 5.5, advisory 2) · D83 judge section shows the normaliser version and the shared-quote count · earlier 2026-12-21 21:43 UTC · Claude (Sonnet 5.5, advisory 2) · the calibration section says it beside the index · earlier 2026-12-21 21:17 UTC · Claude (Sonnet 5.5, advisory 2) · D82 calibration cell: label, not in the Test 1/Test 2 tables, caveat, own section with the gap to the ranked cells, --compare-to another run · earlier 2026-12-21 18:19 UTC · Claude (Sonnet 5.5, advisory 2) · D73 the classic-cells caveat says the keyword terms were frozen from an earlier draft (selection counts only, no model call in the run), from run.json's condenser block · earlier 2026-12-21 13:52 UTC · Claude (Sonnet 5.5, advisory 2) · D68 classic cells labelled 'classic Oracle + keyword condensing', the documented finding once, per-question warning; D66 wording kept for runs without it · earlier 2026-12-21 13:26 UTC · Claude (Sonnet 5.5, advisory 2) · D66 'No corpus evidence in the classic MeatCODE cells' caveat first, per cell, from the run check's retrieval counts · earlier 2026-12-21 09:29 UTC · Claude (Sonnet 5.5, advisory 2) · D60 cells-cut wording in Cells and Not measured · earlier 2026-12-21 08:25 UTC · Claude (Sonnet 5.5, advisory 2) · D57: judge section counts HTTP 429 and the worker drop · earlier 2026-12-20 22:52 UTC · Claude (Sonnet 5.5, advisory 2) · D56: cut off after re-ask column and caveat · earlier 2026-12-20 20:21 UTC · Claude (Sonnet 5.5, advisory 2) · D51: the report label says 'between the passes' (three passes) · earlier 2026-12-20 14:41 UTC · Claude (Sonnet 5.5, advisory) · run layout section (lanes from run.json) and a speed caption that follows how the answers were scheduled (the old 'one interleaved round' sentence was no longer true with lanes) · earlier 2026-12-20 13:36 UTC · Claude (Sonnet 5.5, advisory) · structured probes section (planted defects, padding, order) and automatic read of <run>/probes/probes.json · earlier 2026-12-20 11:31 UTC · Claude (Sonnet 5.5, advisory) · D40: the four source-text recipes are one 'not scored: no source text' line; the held-back line is a note · earlier 2026-12-20 11:27 UTC · Claude (Sonnet 5.5, advisory) · NEW: the report writer: one readable report.md per run from scoring/results.json and run_check.json, with the caveats first and every number beside its checks
 """The report of a benchmark run.
 
     python3 -m benchmark.report --run <run folder> [--out report.md] [--probes <probes json>]   (without --probes the report reads <run>/probes/probes.json when it exists)
@@ -38,7 +38,8 @@ NO_SOURCE_TEXT = ("QN-S2a", "QN-S2b", "QN-S5", "QL-B3")      # the recipes that 
 
 
 
-QUOTE_NOT_FOUND_NOTE_SHARE = 0.20      # a cell whose marked scores miss at least this share of their quotes gets a line in the read-this-first notes (the mock: Gemini 51%, GPT 23%, the improved cell 21%)
+QUOTE_NOT_FOUND_NOTE_SHARE = 0.20      # a cell whose marked scores miss at least this share of their quotes gets a line in the read-this-first notes (a mean over MARKED scores only, not over all quotes)
+TITLE_QUOTE_PARAM = "QN-S3"              # source relevance: the judge quotes the TITLE of a source, so "not a sentence of the answer" is expected there
 
 
 def cell_label(cell_id: str) -> str:
@@ -155,7 +156,20 @@ def corpus_evidence_caveat(check: Optional[dict[str, Any]], condenser: Any = Non
     return out
 
 
-def caveats(results: dict[str, Any], check: Optional[dict[str, Any]], judge_model: Optional[str], condenser: Any = None) -> list[str]:
+def quote_misses_by_parameter(score_rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """{cell: {parameter: scores marked `quote not found`}} from scores.jsonl (the last row of an answer counts)."""
+    latest = {r["trace_id"]: r for r in score_rows if r.get("trace_id") and "error" not in r}
+    out: dict[str, dict[str, int]] = {}
+    for r in latest.values():
+        for pid, flags in (r.get("flags") or {}).items():
+            if isinstance(flags, dict) and flags.get("quote_not_found"):
+                slot = out.setdefault(str(r.get("cell") or "?"), {})
+                slot[pid] = slot.get(pid, 0) + 1
+    return out
+
+
+def caveats(results: dict[str, Any], check: Optional[dict[str, Any]], judge_model: Optional[str], condenser: Any = None,
+            quote_misses: Optional[dict[str, dict[str, int]]] = None) -> list[str]:
     summary, stats = results.get("summary", {}), results.get("stats", {})
     cells = list(summary.get("cells", {}))
     out: list[str] = []
@@ -204,12 +218,15 @@ def caveats(results: dict[str, Any], check: Optional[dict[str, Any]], judge_mode
     shaky = sorted(((float((f or {}).get("quote_not_found_mean_share")), c, int((f or {}).get("quote_not_found") or 0)) for c, f in (stats.get("flags_by_cell") or {}).items()
                     if c not in set(calibration_ids(results)) and isinstance((f or {}).get("quote_not_found_mean_share"), (int, float))
                     and float(f["quote_not_found_mean_share"]) >= QUOTE_NOT_FOUND_NOTE_SHARE and int((f or {}).get("quote_not_found") or 0) >= 1), reverse=True)
-    if shaky:                                                                  # 22 Dec (mock rehearsal): Gemini 51% of the quotes in its marked scores were not found in its answer
-        out.append("Quote check: in %s the judge's quotes were often NOT found in the answer (the mean share of missing quotes in the scores marked `quote not found`: %s). "
-                   "Those scores rest on verdicts whose quoted sentence the answer does not contain (the judge may have paraphrased, or the answer is long with many items). "
-                   "A mark only: no score was changed or dropped (D35)." % (
+    if shaky:                                                                  # 22 Dec (mock rehearsal); wording corrected 28 Dec: most misses are source titles
+        titles = sum((quote_misses or {}).get(c, {}).get(TITLE_QUOTE_PARAM, 0) for _, c, _ in shaky)
+        out.append("Quote check: some of the judge's quotes were not found word for word in the answer in %s (the mean share of missing quotes, counted only over the scores marked `quote not found`: %s). "
+                   "%s Elsewhere the judge may have paraphrased. A mark only: no score was changed or dropped (D35)." % (
                        "; ".join("%s (%d%%, %d score%s)" % (cell_label(c), round(100 * share), n, "" if n == 1 else "s") for share, c, n in shaky),
-                       "at least %d%%" % round(100 * QUOTE_NOT_FOUND_NOTE_SHARE)))
+                       "at least %d%%" % round(100 * QUOTE_NOT_FOUND_NOTE_SHARE),
+                       ("%d of these %d marked scores are source relevance (%s), where the judge quotes the title of a source and not a sentence of the answer: a miss there is expected."
+                        % (titles, sum(n for _, _, n in shaky), TITLE_QUOTE_PARAM)) if titles else
+                       "In source relevance (%s) the judge quotes the title of a source and not a sentence of the answer, so a miss there is expected." % TITLE_QUOTE_PARAM))
     uns = stats.get("unscorable_by_parameter") or {}
     no_text = [p for p in NO_SOURCE_TEXT if p in uns]
     if no_text:
@@ -309,6 +326,28 @@ def rank_changes(results: dict[str, Any]) -> str:
     if not ch:
         return "No cell changes rank between Test 1 (equal weights) and Test 2 (Daniel's weights)."
     return table(["cell", "rank in Test 1 → Test 2"], [[cell_label(c), "%s → %s" % tuple(v) if isinstance(v, (list, tuple)) else v] for c, v in sorted(ch.items())])
+
+
+def sensitivity_section(sens: Optional[dict[str, Any]], results: dict[str, Any]) -> str:
+    """D112: the order of the cells in Test 2 with one parameter left out at a time (benchmark/sensitivity.py). "" without the file or when it belongs to other weights."""
+    if not isinstance(sens, dict) or not sens.get("parameters"):
+        return ""
+    sha = (results.get("summary") or {}).get("weights_sha256")
+    if sha and sens.get("weights_sha256") not in (None, sha):
+        return ""
+    rows = []
+    for r in sens["parameters"]:
+        big = r.get("largest_index_change") or {}
+        moved = r.get("cells_moved") or {}
+        rows.append([r["parameter"], "%.1f%%" % (100 * float(r.get("share") or 0)), cell_label(r["first"]) + ("" if r["first"] == sens["first"] else " **(changes)**"), r.get("best_meatcode_rank") or "–",
+                     "%d (by up to %d)" % (len(moved), r.get("largest_move") or 0) if moved else "none",
+                     "%s %+.1f" % (cell_label(big["cell"]), big["points"]) if big else "–"])
+    change = sens.get("first_changes_without") or []
+    head = ("With every parameter in, %s is first. " % cell_label(sens["first"])) + (
+        "First place changes hands when one of these is left out: %s. The first place then rests on that parameter and is not a robust result." % ", ".join(change) if change
+        else "It stays first whichever single parameter is left out.")
+    return head + "\n\n" + table(["left out", "its share of the index", "first without it", "best MeatCODE rank", "cells that change rank", "largest index change"], rows) + (
+        "\n\nThe weights of the run are frozen and are not changed by this table (D112). It leaves out one parameter at a time; it does not test two at once, and it says nothing about the questions.")
 
 
 def effort_table(results: dict[str, Any]) -> str:
@@ -546,7 +585,8 @@ def not_measured(results: dict[str, Any], check: Optional[dict[str, Any]], probe
 
 def build_report(results: dict[str, Any], check: Optional[dict[str, Any]] = None, preflight: Optional[dict[str, Any]] = None, pin: Optional[dict[str, Any]] = None,
                  judge_model: Optional[str] = None, probes: Any = None, now: Optional[str] = None, run_dir: str = "", run_record: Any = None,
-                 compare: Optional[dict[str, Any]] = None, compare_label: str = "") -> str:
+                 compare: Optional[dict[str, Any]] = None, compare_label: str = "", sensitivity: Optional[dict[str, Any]] = None,
+                 quote_misses: Optional[dict[str, dict[str, int]]] = None) -> str:
     summary = results.get("summary", {})
     stamp = now or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     plan = (check or {}).get("plan") or {}
@@ -565,9 +605,12 @@ def build_report(results: dict[str, Any], check: Optional[dict[str, Any]] = None
         facts.append("- Answers were asked in %d provider lanes at the same time (see Speed and cost); latencies were measured that way." % len((run_sessions(run_record)[-1].get("lanes") or {})))
     if pin:
         facts.append("- Partial list pinned at the start of the run: manifest hash `%s…`, %s papers listed, %s held back" % (str(pin.get("manifest_sha256"))[:16], pin.get("papers"), pin.get("excluded_papers")))
-    out += ["## Run", ""] + facts + ["", "## Read this first", ""] + ["- " + c for c in caveats(results, check, judge_model, run_record.get("condenser") if isinstance(run_record, dict) else None)] + [""]
+    out += ["## Run", ""] + facts + ["", "## Read this first", ""] + ["- " + c for c in caveats(results, check, judge_model, run_record.get("condenser") if isinstance(run_record, dict) else None, quote_misses)] + [""]
     out += ["## Test 1: all parameters weigh the same", "", ranking(results, 1), "", "## Test 2: Daniel's weights", "", ranking(results, 2), "",
             "### Rank changes between the two tests", "", rank_changes(results), ""]
+    sens_text = sensitivity_section(sensitivity, results)
+    if sens_text:
+        out += ["### The ranking without each parameter (Test 2)", "", sens_text, ""]
     val_text = value_section(results)
     if val_text:
         out += ["## Value index: quality with cost, speed and source economy (not the quality ranking)", "", val_text, ""]
@@ -608,7 +651,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return 2
     text = build_report(results, load_json(run / "run_check.json"), load_json(run / "oracle_preflight.json"), load_json(run / "oracle_corpus_pin.json"),
                         first_judge_model(run / "scoring" / "judge.jsonl"), probes, run_dir=str(run), run_record=load_json(run / "run.json"),
-                        compare=compare, compare_label=("run `%s`" % compare.get("run_id")) if isinstance(compare, dict) else "")
+                        compare=compare, compare_label=("run `%s`" % compare.get("run_id")) if isinstance(compare, dict) else "",
+                        sensitivity=load_json(run / "sensitivity.json"), quote_misses=quote_misses_by_parameter(read_jsonl(run / "scoring" / "scores.jsonl")))
     out = Path(args.out) if args.out else run / "report.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8")
