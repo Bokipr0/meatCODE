@@ -240,7 +240,7 @@ class StoreStageTests(Case):
         self.assertEqual(sorted(st["data"]["by_lane"]), want)
         self.assertTrue((out / "answers.sqlite").is_file())
         t = report["projection"]["time"]
-        self.assertEqual((len(t["lanes"]), t["limit_min"]), (7 + 7, 120))      # D57: Carbon high is one lane per question (D90: the plan of the full run has 7 questions); 7 whole lanes since D94 (the local graph lane)
+        self.assertEqual((len(t["lanes"]), t["limit_min"]), (7 + 5, 120))      # D57: Carbon high is one lane per question (D113: the plan of the full run has 5 questions); 7 whole lanes since D94 (the local graph lane)
         self.assertIn("Answers stage projected from this one question", stdout)
 
     def test_together_mode_asks_every_cell_in_one_call_with_all_lanes(self):
