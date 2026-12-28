@@ -22,9 +22,10 @@ import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from . import calibration as calibration_mod
+from .answer_store import read_jsonl
 
 PARTIAL_NOTE = ("The classic MeatCODE cell on the 172 listed papers cannot see the 61 papers held back; the graph cell can (the graph holds all 233). "
                 "The 61 are about as relevant as the 172 at full-text level, so the two classic cells differ by corpus size, not by topic.")
