@@ -528,7 +528,7 @@ class RetrievalTests(Case):
         self.edit(lambda r: r["settings"].update(condenser_prompt_sha256="cd" * 32), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q1" and r["repetition"] == 2)
         self.assertEqual(self.level(self.check()[3], "settings (within a cell)"), "FAIL")                       # one answer off its frozen file
         self.mixed_run()
-        self.edit(lambda r: r["settings"].update(temperature=0.123), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q1")
+        self.edit(lambda r: r["settings"].update(temperature=0.1 if r["question_id"] == "sample-q1" else 0.2), where=lambda r: r["cell_id"] == FULL)
         d = self.detail(self.check()[3], "settings (within a cell)")                                            # another difference still fails, and only it is named
         self.assertIn("temperature", d)
         self.assertNotIn("condenser_prompt_sha256", d)
