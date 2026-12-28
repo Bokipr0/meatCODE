@@ -1,4 +1,4 @@
-# Last updated: 2026-12-28 16:12 UTC · Claude (Opus 5.6) for Lior · also the ranking without each question, and on the answerable and the trap questions alone · earlier 2026-12-28 13:53 UTC · Claude (Opus 5.6) for Lior · NEW (D112): the ranking without each parameter, from the saved verdicts
+# Last updated: 2026-12-28 16:11 UTC · Claude (Opus 5.6) for Lior · also the ranking without each question, and on the answerable and the trap questions alone · earlier 2026-12-28 13:53 UTC · Claude (Opus 5.6) for Lior · NEW (D112): the ranking without each parameter, from the saved verdicts
 """The ranking without each parameter (D112, Lior, 27 Dec 2026: "freeze v0.2 as is, show the sensitivity"). Code only: no model, no network, no key, no cost.
 
 The weights table of a run is frozen and stays as it is. This module reads a finished score stage (`<run>/scoring/`), takes one parameter out of the index at a time (its weight

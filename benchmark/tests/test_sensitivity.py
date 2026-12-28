@@ -1,4 +1,4 @@
-# Last updated: 2026-12-28 16:14 UTC · Claude (Opus 5.6) for Lior · tests of the ranking without each question · earlier 2026-12-28 13:54 UTC · Claude (Opus 5.6) for Lior · NEW (D112): tests of the ranking without each parameter and of the report's section and quote note
+# Last updated: 2026-12-28 16:11 UTC · Claude (Opus 5.6) for Lior · tests of the ranking without each question · earlier 2026-12-28 13:54 UTC · Claude (Opus 5.6) for Lior · NEW (D112): tests of the ranking without each parameter and of the report's section and quote note
 """Run:  /usr/local/bin/python3 benchmark/tests/test_sensitivity.py   (from anywhere). Synthetic ids, weights and scores only; no network."""
 import contextlib
 import io
