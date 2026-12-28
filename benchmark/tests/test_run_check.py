@@ -492,6 +492,47 @@ class RetrievalTests(Case):
         self.assertIn("EVEN AFTER keyword condensing", d)
         self.assertIn("keyword terms frozen from draft 3", d)
 
+    def mixed_run(self, manifest=None, per_question=None, answers=None):                                        # D115: terms frozen on purpose from two drafts
+        per_question = per_question or {"sample-q1": "ab" * 32, "sample-q2": "cd" * 32}
+        folder = self.run_dir / "condenser"
+        folder.mkdir(exist_ok=True)
+        full = {"frozen": True, "mixed": True, "source_prompt_sha256_all": ["ab" * 32, "cd" * 32]}
+        full.update(manifest or {})
+        (folder / "_frozen.json").write_text(json.dumps(full), encoding="utf-8")
+        for q, h in per_question.items():
+            (folder / (q + ".json")).write_text(json.dumps({"question_id": q, "frozen": True, "source_prompt_sha256": h}), encoding="utf-8")
+        used = answers or per_question
+        self.edit(lambda r: r["settings"].update(keyword_condensing=True, condenser_model="claude-haiku-5-5", condenser_prompt_sha256=used[r["question_id"]],
+                                                 condenser_frozen_from="draft 3"), where=lambda r: r["cell_id"] in (FULL, PARTIAL))
+        return self.check()
+
+    def test_terms_frozen_on_purpose_from_two_drafts_are_a_warning_and_not_a_settings_fail(self):
+        rc, out, err, res = self.mixed_run()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.level(res, "settings (within a cell)"), "pass")
+        self.assertEqual(self.level(res, "keyword terms (two drafts)"), "warn")
+        d = self.detail(res, "keyword terms (two drafts)")
+        self.assertIn("abababababab for sample-q1; cdcdcdcdcdcd for sample-q2", d)
+
+    def test_two_drafts_stay_a_fail_without_the_mixed_mark_or_when_an_answer_does_not_match_its_frozen_file(self):
+        cases = {"not marked mixed": dict(manifest={"mixed": False}), "not frozen": dict(manifest={"frozen": False}), "one hash listed": dict(manifest={"source_prompt_sha256_all": ["ab" * 32]}),
+                 "a file outside the list": dict(per_question={"sample-q1": "ab" * 32, "sample-q2": "ef" * 32}),
+                 "swapped answers": dict(answers={"sample-q1": "cd" * 32, "sample-q2": "ab" * 32})}
+        for name, kw in cases.items():
+            with self.subTest(name):
+                rc, out, err, res = self.mixed_run(**kw)
+                self.assertEqual(rc, 1)
+                self.assertEqual(self.level(res, "settings (within a cell)"), "FAIL")
+                self.assertIn("condenser_prompt_sha256", self.detail(res, "settings (within a cell)"))
+        self.mixed_run()
+        self.edit(lambda r: r["settings"].update(condenser_prompt_sha256="cd" * 32), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q1" and r["repetition"] == 2)
+        self.assertEqual(self.level(self.check()[3], "settings (within a cell)"), "FAIL")                       # one answer off its frozen file
+        self.mixed_run()
+        self.edit(lambda r: r["settings"].update(temperature=0.123), where=lambda r: r["cell_id"] == FULL and r["question_id"] == "sample-q1")
+        d = self.detail(self.check()[3], "settings (within a cell)")                                            # another difference still fails, and only it is named
+        self.assertIn("temperature", d)
+        self.assertNotIn("condenser_prompt_sha256", d)
+
     def test_two_classic_cells_frozen_from_different_drafts_are_flagged(self):                                  # D73: one run takes one draft
         def condensed(r):
             r["settings"].update(keyword_condensing=True, condenser_model="claude-haiku-5-5", condenser_prompt_sha256="ab" * 32, retrieval_query_sha256=r["question_id"] * 4,
