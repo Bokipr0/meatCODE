@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 22:39 UTC · Claude (Sonnet 5.5, advisory) · docstring: Lior's decision of 21 Dec, the keys file sets BENCHMARK_LANGFUSE_TEXT=full (code default unchanged) · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: usage_details, model returned, hashes and counts in the metadata · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · JsonlSink now writes through the shared AnswerStore (D44) · earlier 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · repetition in the answer context, trace name, tags and metadata · earlier 2026-12-19: local JSONL sink + optional Langfuse tracing (SDK v5) for benchmark answers
+# Last updated: 2026-12-28 12:19 UTC · Claude (Opus 5.6) for Lior · D114: one Langfuse session per model setting, the generation shows the chat (shared prompt + question), the run id is a tag · earlier 2026-12-21 22:39 UTC · Claude (Sonnet 5.5, advisory) · docstring: Lior's decision of 21 Dec, the keys file sets BENCHMARK_LANGFUSE_TEXT=full (code default unchanged) · earlier 2026-12-21 08:35 UTC · Claude (Sonnet 5.5, advisory 2) · D59: usage_details, model returned, hashes and counts in the metadata · earlier 2026-12-20 14:34 UTC · Claude (Sonnet 5.5, advisory 2) · JsonlSink now writes through the shared AnswerStore (D44) · earlier 2026-12-19 22:52 UTC · Claude (Sonnet 5.5, advisory) · repetition in the answer context, trace name, tags and metadata · earlier 2026-12-19: local JSONL sink + optional Langfuse tracing (SDK v5) for benchmark answers
 """Where an AnswerRecord goes.
 
 1. JsonlSink  - always on: one line per answer in <out>/answers.jsonl (the record, not the question text).
@@ -55,10 +55,16 @@ def usage_details(usage: dict[str, Any]) -> dict[str, int]:
     return out
 
 
+def chat_session_id(run_id: str, cell: str) -> str:
+    """D114 (Lior, 28 Dec): one Langfuse session per model setting of a run, so its chats can be read one after another. Every answer is still its own request in a
+    blank chat (D25): one trace of the session is one chat. Langfuse drops a session id that is not ASCII or has 200 characters or more, so it is made to fit."""
+    return f"{run_id}|{cell}".encode("ascii", "replace").decode("ascii")[:199]
+
+
 def trace_metadata(ctx: "AnswerContext") -> dict[str, Any]:
     """Trace-level metadata: ids, hashes and labels only (text policy `hashes`, D10, D45)."""
     sent = sent_system_text(ctx.vendor, ctx.system_text)
-    meta: dict[str, Any] = {"cell": ctx.cell, "question_id": ctx.question_id, "model": ctx.model, "repetition": ctx.repetition,
+    meta: dict[str, Any] = {"run_id": ctx.run_id, "cell": ctx.cell, "question_id": ctx.question_id, "model": ctx.model, "repetition": ctx.repetition,
                             "question_sha256": sha256_text(ctx.question_text), "prompt_sha256": sha256_text(sent) if sent else ""}
     if ctx.question_class:
         meta["question_class"] = ctx.question_class
@@ -139,6 +145,12 @@ class LangfuseTracer:
             return s
         return f"[withheld sha256={sha256_text(s)[:12]} len={len(s)}]"
 
+    def _chat(self, ctx: AnswerContext) -> list[dict[str, str]]:
+        """The chat as it was opened: the shared prompt, then the question (D114). What a MeatCODE cell adds itself (retrieved passages) is not here."""
+        sent = sent_system_text(ctx.vendor, ctx.system_text)
+        system = [{"role": "system", "content": self._text(sent)}] if sent else []
+        return system + [{"role": "user", "content": self._text(ctx.question_text)}]
+
     def _sources_out(self, rec: AnswerRecord, query_index: int) -> Any:
         rows = [s for s in rec.sources if s.query_index == query_index]
         if self.text_policy == "full":
@@ -156,8 +168,8 @@ class LangfuseTracer:
         gen = root = None
         try:
             stack.enter_context(self._propagate(
-                session_id=ctx.run_id,
-                tags=[ctx.arm, ctx.vendor, f"level:{ctx.level}", f"rep:{ctx.repetition}"],
+                session_id=chat_session_id(ctx.run_id, ctx.cell),
+                tags=[f"run:{ctx.run_id}", ctx.arm, ctx.vendor, f"level:{ctx.level}", f"rep:{ctx.repetition}"],
                 trace_name=f"{ctx.cell}|{ctx.question_id}|rep{ctx.repetition}",
                 metadata=trace_metadata(ctx),
             ))
@@ -167,7 +179,7 @@ class LangfuseTracer:
             gen = stack.enter_context(self._lf.start_as_current_observation(
                 name=f"{ctx.vendor}:{ctx.model}", as_type="generation", model=ctx.model,
                 model_parameters={k: v for k, v in ctx.settings.items() if isinstance(v, (str, int, float, bool))},
-                input=self._text(ctx.question_text)))
+                input=self._chat(ctx)))
         except Exception as exc:
             _warn(f"could not open Langfuse observations ({type(exc).__name__}): skipping this trace.")
             gen = None
