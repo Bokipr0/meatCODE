@@ -1,4 +1,4 @@
-# Last updated: 2026-12-21 23:30 UTC · Claude (Sonnet 5.5, advisory) · D95: the answer contract (class Contract) · earlier 2026-12-21 23:16 UTC: NEW (D92): the Graph Oracle cites numbered corpus papers
+# Last updated: 2026-12-29 22:49 UTC · Claude (Opus 5.6, advisory 2) for Lior · the database reader is checked on both routes · earlier 2026-12-21 23:30 UTC · Claude (Sonnet 5.5, advisory) · D95: the answer contract (class Contract) · earlier 2026-12-21 23:16 UTC: NEW (D92): the Graph Oracle cites numbered corpus papers
 """Run:  python3 tests/test_graph_oracle_citations.py
 
 D92: the Graph Oracle's answer used to cite graph labels ("[SAFE-SPME]") and its reply listed concepts, never papers. With
@@ -505,9 +505,11 @@ class ContractRequest(HandleTools):
 class ServerHook(unittest.TestCase):
     def test_the_graph_route_gives_graph_oracle_its_database_reader(self):
         text = (ROOT / "server/meatcode_server.py").read_text(encoding="utf-8")
-        hook, route = text.index("graph_oracle.PAPER_ROWS = pg_rows"), text.index("return graph_oracle.handle(self, path.rsplit")
-        self.assertLess(hook, route)
-        self.assertLess(route - hook, 400)               # set right before the route hands over, not somewhere unrelated
+        for call in ("return graph_oracle.handle(self, path.rsplit", "return oracle_ab.handle("):     # the Graph Oracle's own route and the blind test
+            route = text.index(call)
+            hook = text.rfind("graph_oracle.PAPER_ROWS = pg_rows", 0, route)
+            self.assertGreater(hook, 0, call)
+            self.assertLess(route - hook, 400, call)     # set right before the route hands over, not somewhere unrelated
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-# Last updated: 2026-12-19 18:51 UTC · Claude (Sonnet 5.5) · NO CONSENT STEP (Lior, 19 Dec 2026: the service does not depend on the user's consent): the round runs for everyone, nothing is asked first, and the log records consent_version = NO_CONSENT_ASKED instead of pretending. Prev 2026-12-19 17:38 UTC · Claude (Sonnet 5.5, advisory) · answer step reads ORACLE_ANSWER_MODEL / _MAX_TOKENS / _TIMEOUT / _EFFORT (server/oracle_answer_settings.py; unset = unchanged) · Prior: 2026-12-19 UTC · Claude (Sonnet 5.5) · (3) LIKE / DISLIKE under a single answer: a press is stored at once, can be switched or taken back (choice 'clear'), and every press is appended, with its Oracle, to oracle_ab.press (migration 0050). Earlier today: (1) corpus engine: when the search finds fewer than 3 papers, one small model call extracts search keywords and the papers they find are added (answer.extra.keywords); (2) graph engine: papers the graph names by a hashed file name (doi-<sha256(DOI)[:20]>) get their real title, journal and year from the corpus; uncited map sources list titled papers first; (3) every vote row says which Oracle it is about (vote.engine, migration 0049), thumbs included · Prior 2026-12-17 · a follow-up ("please elaborate") is read with the tester's earlier turns of the same chat and both engines get the same standalone question (columns conversation_id, asked_as: migration 0048)
+# Last updated: 2026-12-29 22:49 UTC · Claude (Opus 5.6, advisory 2) for Lior · the graph side uses the improved Graph Oracle when it is on; its papers are the sources and the log holds its version, tier and model · earlier 2026-12-19 18:51 UTC · Claude (Sonnet 5.5) · NO CONSENT STEP (Lior, 19 Dec 2026: the service does not depend on the user's consent): the round runs for everyone, nothing is asked first, and the log records consent_version = NO_CONSENT_ASKED instead of pretending. Prev 2026-12-19 17:38 UTC · Claude (Sonnet 5.5, advisory) · answer step reads ORACLE_ANSWER_MODEL / _MAX_TOKENS / _TIMEOUT / _EFFORT (server/oracle_answer_settings.py; unset = unchanged) · Prior: 2026-12-19 UTC · Claude (Sonnet 5.5) · (3) LIKE / DISLIKE under a single answer: a press is stored at once, can be switched or taken back (choice 'clear'), and every press is appended, with its Oracle, to oracle_ab.press (migration 0050). Earlier today: (1) corpus engine: when the search finds fewer than 3 papers, one small model call extracts search keywords and the papers they find are added (answer.extra.keywords); (2) graph engine: papers the graph names by a hashed file name (doi-<sha256(DOI)[:20]>) get their real title, journal and year from the corpus; uncited map sources list titled papers first; (3) every vote row says which Oracle it is about (vote.engine, migration 0049), thumbs included · Prior 2026-12-17 · a follow-up ("please elaborate") is read with the tester's earlier turns of the same chat and both engines get the same standalone question (columns conversation_id, asked_as: migration 0048)
 # Prev 2026-12-12 UTC · Claude (Fable 5.2) · first version: blind test of the two Oracles behind one Ask box (switch oracle_ab, staging only)
 """Blind test of the two Oracles behind one Ask box (switch `oracle_ab`; platform_docs/ORACLE_AB_TEST.md).
 
@@ -701,7 +701,9 @@ def corpus_engine(question, llm, model, max_tokens, retrieve, grounding_prompt, 
 
 
 def graph_engine(question, llm, model, graph_oracle, owner, files=None, uploads=None, papers=None, papers_by_hash=None):
-    def reason(prompt, attached=None):                       # the same call the Graph Oracle's own route makes
+    def reason(prompt, attached=None, step=None):            # the same call the Graph Oracle's own route makes
+        if step:                                             # the improved Oracle's own steps (graph_improved)
+            return graph_oracle.improved_call(llm, prompt, attached, step)
         response = llm.messages.create(
             model=os.environ.get('KG_ORACLE_MODEL', model),
             max_tokens=int(os.environ.get('KG_ORACLE_MAX_TOKENS') or oracle_answer_settings.max_tokens(2000 if graph_oracle.funnel_on() else 3500)),
@@ -712,7 +714,9 @@ def graph_engine(question, llm, model, graph_oracle, owner, files=None, uploads=
         text.cut = getattr(response, 'stop_reason', None) == 'max_tokens'
         return text
 
-    def blind(prompt, attached=None):
+    def blind(prompt, attached=None, step=None):             # the wording rule belongs to the answer, not to the keyword and agreement calls
+        if step:
+            return reason(BLIND_WORDING + prompt if step['name'] == 'answer' else prompt, attached, step)
         return reason(BLIND_WORDING + prompt, attached)
 
     def run():
@@ -724,7 +728,8 @@ def graph_engine(question, llm, model, graph_oracle, owner, files=None, uploads=
         if not detail:
             short, detail = split_detail(short)
         nodes = result.get('evidence') or []
-        resolve = graph_resolver(nodes, papers, papers_by_hash)
+        improved = result.get('evidence_tier') is not None             # numbered papers, listed in the reply
+        resolve = corpus_resolver(result.get('references') or []) if improved else graph_resolver(nodes, papers, papers_by_hash)
         # The records the engine itself put on this answer's process map: listed as its sources when the text cites none
         # (17 Dec 2026: answers named "Kosowska et al. (2017)" in prose, carried no mark and showed no source).
         mapped = [source for node in ((result.get('map') or {}).get('nodes') or [])
@@ -732,8 +737,8 @@ def graph_engine(question, llm, model, graph_oracle, owner, files=None, uploads=
         return shaped('graph', short, detail, resolve, keep_names=True, built_on=mapped, extra=dict(
             retrieved=len(nodes), retrieval=result.get('retrieval'), graph_version=result.get('graph_version'),
             supplemented=result.get('supplemented'), supplement_note=result.get('supplement_note'),
-            shortened=result.get('shortened'), has_map=bool(result.get('map')),
-            model=os.environ.get('KG_ORACLE_MODEL', model)))
+            shortened=result.get('shortened'), has_map=bool(result.get('map')), evidence_tier=result.get('evidence_tier'), agreement=result.get('agreement'),
+            model=graph_oracle.graph_improved.answer_step()['model'] if improved else os.environ.get('KG_ORACLE_MODEL', model)))
     return run
 
 

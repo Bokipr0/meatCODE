@@ -1,4 +1,4 @@
-/* Last updated: 2026-12-10 01:30 UTC · Claude (Fable 5.2) · files can be attached to a question (stored by the server, read with the answer; staging only). Prior: 2026-12-09 23:30 UTC · Claude (Fable 5.2) · an answer to a broad request shows the narrower directions to tap, and says when the reply was shortened. Prior: 2026-12-02 13:20 UTC · Claude (Fable 5.2) · status line says when questions are recorded (staging only). Prior: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · status line shows whichever counts the server reports (hosted graph: entities and papers; it no longer downloads the whole graph, so there is no connection count). Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · research logs: each question, clarification, answer, failure and map feedback is reported to the platform's research module (parent MCResearch.startGraph / finishGraph / graphFeedback), which applies consent and the production-only gate. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · direction question labelled 'Pick a direction'; answers show 'Understood as: <topic>' so a misread interest is visible and can be corrected by typing. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · kitchen-style working animation (spinning glyph + rotating verb: Marinating, Searing, Flipping… + seconds + the real phase); 'Beyond the graph' note when an answer includes knowledge outside the graph. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
+/* Last updated: 2026-12-29 22:49 UTC · Claude (Opus 5.6, advisory 2) for Lior · an answer lists the papers it cites, with links · earlier 2026-12-10 01:30 UTC · Claude (Fable 5.2) · files can be attached to a question (stored by the server, read with the answer; staging only). Prior: 2026-12-09 23:30 UTC · Claude (Fable 5.2) · an answer to a broad request shows the narrower directions to tap, and says when the reply was shortened. Prior: 2026-12-02 13:20 UTC · Claude (Fable 5.2) · status line says when questions are recorded (staging only). Prior: 2026-12-02 12:40 UTC · Claude (Fable 5.2) · status line shows whichever counts the server reports (hosted graph: entities and papers; it no longer downloads the whole graph, so there is no connection count). Prior: 2026-12-01 21:50 UTC · Claude (Fable 5.2) · research logs: each question, clarification, answer, failure and map feedback is reported to the platform's research module (parent MCResearch.startGraph / finishGraph / graphFeedback), which applies consent and the production-only gate. Prior: 2026-12-01 21:00 UTC · Claude (Fable 5.2) · direction question labelled 'Pick a direction'; answers show 'Understood as: <topic>' so a misread interest is visible and can be corrected by typing. Prior: 2026-12-01 20:10 UTC · Claude (Fable 5.2) · kitchen-style working animation (spinning glyph + rotating verb: Marinating, Searing, Flipping… + seconds + the real phase); 'Beyond the graph' note when an answer includes knowledge outside the graph. Prior: 2026-12-01 19:30 UTC · Claude (Opus 5.5) · question card as in the classic Oracle (Quick check / A quick question, 'Question n of m max', option pills, Not sure, Just answer →, 'Or type your own answer below.'); animated loading card with phase labels while the graph is searched and the model reasons. Prior: 2026-12-01 UTC · Claude (Opus 5.5) · short answer first; the supporting detail sits behind 'Expand answer' (as in the classic Oracle). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · 'Open the full knowledge graph' button beside the graph's node/connection counts (address from /status). Prior: 2026-11-22 UTC · Claude (Fable 5.2) · the rail never writes into the conversation: no 'in chat' links; earlier maps open in the rail. Prior: 2026-11-22 UTC · Claude (Fable 5.2) · guided question before the answer (tap a value / skip); rail drawn by the shared process-map.js (toggle a step, info card for a component — no chat flooding). Prior: 2026-11-21 22:42 UTC · Claude (Opus 5.5) · status line names the graph source (hosted LightRAG sandbox vs local) and flags a truncated read · prev 2026-11-17 · Codex · map snapshots, graph feedback and contextual forks. */
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -108,6 +108,17 @@
       }
       if (entry.supplemented) box.append(text('p', 'Beyond the graph: statements without a [citation] come from general flavour-chemistry knowledge, not from the graph\'s papers'
         + (entry.note ? ' (' + entry.note + ').' : '.'), 'beyond-note'));
+      const cited = (entry.papers || []).filter(p => p.cited);
+      if (cited.length) {                              // the numbers in the text stand for these papers
+        const list = document.createElement('details'); list.className = 'answer-papers'; list.open = true;
+        list.append(text('summary', 'Papers cited · ' + cited.length));
+        cited.forEach(p => {
+          const row = text('p', '[' + p.id + '] ' + p.title + ([p.journal, p.year].filter(Boolean).length ? ' (' + [p.journal, p.year].filter(Boolean).join(', ') + ')' : ''));
+          if (/^https?:\/\//.test(p.url || '')) { const a = text('a', 'Open'); a.href = p.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; row.append(' ', a); }
+          list.append(row);
+        });
+        box.append(list);
+      }
       if (entry.evidence?.length) {
         const details = document.createElement('details'); details.append(text('summary', 'Graph evidence · ' + entry.evidence.length + ' records'));
         entry.evidence.forEach(n => details.append(sourceDetails(n))); box.append(details);
@@ -163,7 +174,7 @@
   }
   // Loading phases: what the server is doing, roughly, by elapsed time (one request covers all of it).
   const PHASES = [[0, 'Searching the knowledge graph…'], [3, 'Reading the evidence…'], [9, 'Reasoning over the records…'],
-                  [25, 'Still working. A large evidence set can take up to a minute…']];
+                  [25, 'Still working. A careful answer can take up to a minute…']];
   // Working animation in kitchen terms: a spinning glyph, a verb that changes every few seconds, the seconds so
   // far and (smaller) what the server is really doing.
   const GLYPHS = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢'];
@@ -214,7 +225,7 @@
           topic:result.ask.topic, search_phrase:result.ask.search, question_type:result.ask.intent, parameters:result.ask.params }));
         return;
       }
-      chat.messages.push({kind:'answer',text:result.answer,detail:result.answer_detail||'',evidence:result.evidence,map:result.map,
+      chat.messages.push({kind:'answer',text:result.answer,detail:result.answer_detail||'',evidence:result.evidence,map:result.map,papers:result.references||[],
                           supplemented:result.supplemented===true,note:result.supplement_note||'',topic:(result.brief&&result.brief.topic)||'',
                           shortened:result.shortened===true,directions:Array.isArray(result.directions)?result.directions.slice(0,4):[],
                           fileNote:(body.file_ids||[]).length ? ((result.files||[]).length ? 'Read with this answer: ' + result.files.map(f => f.name).join(', ')
