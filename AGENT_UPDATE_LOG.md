@@ -1,3 +1,15 @@
+## 2026-12-30 06:25 UTC · Yochai (PM) with Claude (Opus 5.6) · usage and feedback dashboard for administrators (switch `usage_dashboard`, dev ON / prod OFF); migration 0055 applied to Neon `dev`
+
+**Request (Yochai):** one place where he, Daniel and Lior see usage, sentiment, suggestions, bugs and the tasks drawn from them; visual, little text, refreshed once a day or by a button. "Build everything you can, minimum work for Lior." Yochai approved the Neon change and the push to `dev` himself, so this did not go through `push-kg.command`.
+- **Page:** `app/internal/usage-dashboard.html` (Hebrew), linked in the profile card under "User audit". It holds no data.
+- **Server:** NEW `server/usage_dashboard.py`; routes `GET /api/admin/usage/data`, `POST /api/admin/usage/{refresh,task,person}`. Same people as the user audit (`AUDIT_ADMIN_EMAILS`) or the local Release Center; anyone else, or the switch off, gets a 404. Reads staging, accounts and production research on read-only connections; a database that does not answer is named on the page and the rest still shows.
+- **Classification:** new questions and notes get a topic, sentiment, theme and task in the background with `MODEL` on the platform's key, up to 300 items a run. The first opening after 24 hours starts it, or the refresh button. No timer.
+- **Database (Neon `dev`, `neondb`, additive):** schema `usage_insights` (`label`, `task`, `person`, `run`). Ids and labels only, no user text. Loaded with 12 tasks, 155 labels, 7 team marks.
+- **Not the dashboard removed on 19 December:** no live feed and no transcripts. If the reason for removing that one applies here too, switch `usage_dashboard` off; nothing else depends on it.
+- **Checked:** 12 new tests (4 need a throw-away Postgres); full suite with the same older failures as `dev` before the change; the real server and page run in headless Chrome on local copies of the three databases.
+- **Not checked:** the classification with the real model (tests use a stand-in).
+- **Lior, in Render (`dev-meatCODE`), only if missing:** `AUDIT_ADMIN_EMAILS` with the three sign-in emails; `RESEARCH_PRODUCTION_DATABASE_URL` (database `research_prod`, role `research_prod_reader`). Details: `platform_docs/USAGE_DASHBOARD.md`.
+
 ## 2026-12-19 18:20 UTC · Claude (Fable 5.2) for Lior · live production switches merged into dev
 
 Lior asked to merge the live production switches from his Mac copy into `dev`.

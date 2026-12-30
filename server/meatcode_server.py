@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Last updated: 2026-12-29 22:49 UTC · Claude (Opus 5.6, advisory 2) for Lior · the blind test also hands graph_oracle its database reader · earlier 2026-12-21 23:16 UTC · Claude (Sonnet 5.5, advisory) · the graph route hands graph_oracle its database reader for numbered paper citations (D92) · Prior 2026-12-19 UTC · Claude (Sonnet 5.5) · corpus search ignores request-phrasing words (retrieval_gate.search_text); blind test: graph papers named by a hashed DOI get their real title (_papers_by_doi_hash) · Prior 2026-12-12 16:40 UTC · Claude (Opus 5.5) · the bare-site redirect keeps the query string, so a tester link /?t=<code> reaches the platform with its code
+# Last updated: 2026-12-30 06:25 UTC · Yochai (PM) with Claude (Opus 5.6) · usage and feedback dashboard: /api/admin/usage/* (switch usage_dashboard, administrators only; server/usage_dashboard.py)
+# Prev 2026-12-29 22:49 UTC · Claude (Opus 5.6, advisory 2) for Lior · the blind test also hands graph_oracle its database reader · earlier 2026-12-21 23:16 UTC · Claude (Sonnet 5.5, advisory) · the graph route hands graph_oracle its database reader for numbered paper citations (D92) · Prior 2026-12-19 UTC · Claude (Sonnet 5.5) · corpus search ignores request-phrasing words (retrieval_gate.search_text); blind test: graph papers named by a hashed DOI get their real title (_papers_by_doi_hash) · Prior 2026-12-12 16:40 UTC · Claude (Opus 5.5) · the bare-site redirect keeps the query string, so a tester link /?t=<code> reaches the platform with its code
 # Prev 2026-12-19 UTC · Claude (Sonnet 5.5) · Like / Dislike under the ordinary Oracle's answers, kept per person: route POST /api/oracle-feedback/press (switch oracle_feedback, server/oracle_feedback.py) · Prev 2026-12-12 UTC · Claude (Fable 5.2) · file attachments follow the Release Center switch `oracle_uploads` (features.json).
 # Prev 2026-12-10 15:35 UTC · Claude (Opus 5.5) · the platform page is also sent with its DEV label (staging) and DEMO label (demo_badge) in every brand name, so they no longer pop in after load · prev 2026-12-10 10:20 UTC · Claude (Opus 5.5) · first paint = final look: the platform page and the Science, Ecosystem and Graph Oracle pages are sent with every switch that is ON already on <body> (ff-<key>, mc-denver-off) and, with ui_refresh, the new-look classes and its fonts in <head>; the old look no longer shows before GET /api/flags answers. ETag follows the switches; gzip when asked.
 # Prev 2026-12-20 00:20 UTC · Claude (Sonnet 5.5, advisory 2 fork) · benchmark cell classic-partial answers: _retrieve_sources_in() retrieves from the frozen paper list (benchmark.corpus_manifest, server/oracle_benchmark.py), 503 when the list is not loaded; the benchmark report names the list's hash
@@ -819,6 +820,13 @@ try:
 except Exception as _e:                      # never let a broken module stop the server
     feature_updates = None
     sys.stderr.write("[feature_updates] module unavailable: %s\n" % str(_e)[:200])
+
+# Usage and feedback dashboard (switch `usage_dashboard`, administrators only).
+try:
+    import usage_dashboard
+except Exception as _e:                      # never let a broken module stop the server
+    usage_dashboard = None
+    sys.stderr.write("[usage] module unavailable: %s\n" % str(_e)[:200])
 
 # Papers browser logic (flag `papers_browser`) — pure stdlib; handed pg_rows at call time.
 try:
@@ -1664,7 +1672,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
-        if urlparse(self.path).path.startswith(("/api/research/", "/api/account/", "/api/graph-oracle/", "/api/oracle-ab/", "/api/oracle-feedback/")):
+        if urlparse(self.path).path.startswith(("/api/research/", "/api/account/", "/api/graph-oracle/", "/api/admin/usage/", "/api/oracle-ab/", "/api/oracle-feedback/")):
             self.send_header("Cache-Control", "no-store")
         for _k, _v in (headers or {}).items():          # e.g. Set-Cookie for the session
             self.send_header(_k, _v)
@@ -1673,6 +1681,14 @@ class Handler(SimpleHTTPRequestHandler):
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def _usage_dashboard(self, method, path):
+        """Usage and feedback dashboard. Same people as the user audit (AUDIT_ADMIN_EMAILS) or the local Release Center;
+        for anyone else, and with the switch off, the route does not exist."""
+        if usage_dashboard is None or not _flag_on("usage_dashboard") or not self._uploads_admin():
+            self.close_connection = True
+            return self._send_json({"error": "not found"}, 404)
+        return usage_dashboard.handle(self, method, path, usage_dashboard.urls(os.environ, DATABASE_URL, ACCOUNTS_DATABASE_URL), client, MODEL)
 
     # ─── Release Center: local-only admin capability check ───
     def _uploads_admin(self):
@@ -2005,6 +2021,8 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlparse(self.path).path
         if path not in ("/api/health", "/api/version") and not self._authorized():
             return self._deny()                # health + version stay open (uptime / deploy checks)
+        if path.startswith("/api/admin/usage/"):
+            return self._usage_dashboard("GET", path)
         # The live testing dashboard was removed on 2026-12-19 (Lior); its old addresses answer 404.
         if path.rstrip('/') in ('/research-dashboard', '/api/research/dashboard', '/api/research/transcript', '/api/research/journey'):
             return self._send_json({'error':'not found'},404)
@@ -3444,6 +3462,8 @@ class Handler(SimpleHTTPRequestHandler):
             if oracle_uploads is None:
                 return self._send_json({"error": "File upload is not available here."}, 404)
             return oracle_uploads.handle_upload(self)
+        if path.startswith("/api/admin/usage/"):        # usage and feedback dashboard (switch usage_dashboard, administrators only)
+            return self._usage_dashboard("POST", path)
         if path.startswith("/api/oracle-ab/"):          # blind test of the two Oracles (switch oracle_ab)
             if oracle_ab is None or not _flag_on("oracle_ab"):
                 self._read_json_body()                  # take the request in before answering, so the reply is not cut off

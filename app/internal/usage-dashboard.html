@@ -1,0 +1,289 @@
+<!doctype html>
+<!-- Last updated: 2026-12-29 UTC · Yochai (PM) with Claude (Opus 5.6) · NEW: usage and feedback dashboard for administrators (switch usage_dashboard). The page holds no data; it draws what GET /api/admin/usage/data returns, and everyone else gets "administrators only". -->
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>שימוש ומשוב · MeatCODE</title>
+<link rel="stylesheet" href="/app/assets/fonts/ibm-plex/ibm-plex.css">
+<style>
+@font-face{font-family:"IBM Plex Sans Hebrew";font-weight:400;font-display:swap;src:url(/app/assets/fonts/ibm-plex-hebrew/hebrew-400.woff2) format("woff2");unicode-range:U+0590-05FF,U+20AA,U+25CC,U+FB1D-FB4F}
+@font-face{font-family:"IBM Plex Sans Hebrew";font-weight:600;font-display:swap;src:url(/app/assets/fonts/ibm-plex-hebrew/hebrew-600.woff2) format("woff2");unicode-range:U+0590-05FF,U+20AA,U+25CC,U+FB1D-FB4F}
+:root{--color-fg:#111;--color-fg-muted:#4d4d4d;--color-bg:#f8f8f6;--color-panel:#fff;--color-border-line:#e5e5e8;--color-bad:#b14a2a}
+[hidden]{display:none!important}
+body{margin:0;padding:24px;background:var(--color-bg)}
+.dash-skeleton{color:transparent!important;background:var(--color-border-line)!important;min-height:1em}
+.dash-skeleton *{visibility:hidden}
+.dash-select,.mp-btn{padding:6px 12px;background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:0;cursor:pointer}
+.mp-btn:disabled{opacity:.5;cursor:default}
+.mp-back{color:#005963;font:14px "IBM Plex Sans","IBM Plex Sans Hebrew",sans-serif;display:block;max-width:1180px;margin:0 auto 16px}
+@media(max-width:560px){body{padding:16px}}
+.mp{--teal:#007C89;--teal2:#56ADB4;--sun:#FADE00;--neg:#D57A4D;--neu:#BFC0C1;--ink:var(--color-fg);--mut:var(--color-fg-muted);--line:var(--color-border-line);
+ direction:rtl;font-family:"IBM Plex Sans","IBM Plex Sans Hebrew",sans-serif;color:var(--ink);font-size:15px;line-height:1.4;max-width:1180px;margin:0 auto}
+.mp *{box-sizing:border-box}
+.mp button,.mp select{font:inherit;color:inherit}
+.mp-head{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:flex-end;justify-content:space-between}
+.mp-h1{font-size:28px;font-weight:600;line-height:1.15;margin:0}
+.mp-h1::after{content:"";display:block;width:56px;height:8px;background:var(--sun);margin-top:10px}
+.mp-ctl{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.mp-seg{display:inline-flex;border:1px solid var(--line)}
+.mp-seg button{background:none;border:0;padding:6px 12px;cursor:pointer;color:var(--mut)}
+.mp-seg button[aria-pressed=true]{background:var(--teal);color:#fff}
+.mp-chk{display:inline-flex;gap:7px;align-items:center;cursor:pointer}
+.mp input[type=checkbox]{accent-color:var(--teal);width:16px;height:16px;margin:0}
+.mp-take{margin:18px 0 0;font-size:18px;min-height:26px}
+.mp-take b{font-weight:600}
+.mp-wait{color:var(--mut);font-size:13px;margin:4px 0 0}
+.mp-tabs{display:flex;gap:4px 24px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin:20px 0}
+.mp-tabs button{background:none;border:0;border-bottom:3px solid transparent;padding:8px 0;cursor:pointer;color:var(--mut)}
+.mp-tabs button[aria-selected=true]{color:var(--ink);border-color:var(--teal);font-weight:600}
+.mp button:focus-visible,.mp select:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.mp-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border:1px solid var(--line);background:var(--color-panel);margin-bottom:16px}
+.mp-kpi{padding:16px 18px;border-inline-start:1px solid var(--line);min-width:0}
+.mp-kpi:first-child{border-inline-start:0}
+.mp-lab{font-size:13px;color:var(--mut)}
+.mp-num{font-size:34px;font-weight:600;line-height:1.15;font-variant-numeric:tabular-nums;margin:4px 0 2px;min-height:39px}
+.mp-num small{font-size:15px;font-weight:400;color:var(--mut)}
+.mp-pair{display:inline-flex;gap:14px}
+.mp-pair>span::before{content:"";display:inline-block;width:10px;height:10px;margin-inline-end:6px;vertical-align:3px;background:var(--c)}
+.mp-g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-bottom:16px}
+.mp-g3{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:16px;align-items:start}
+.mp-card{border:1px solid var(--line);background:var(--color-panel);padding:18px;min-width:0}
+.mp-ch{display:flex;flex-wrap:wrap;gap:4px 16px;justify-content:space-between;align-items:baseline;margin-bottom:12px}
+.mp-h2{font-size:16px;font-weight:600;margin:0}
+.mp-leg{display:flex;gap:14px;font-size:13px;color:var(--mut)}
+.mp-leg i{display:inline-block;width:10px;height:10px;margin-inline-end:6px;background:var(--c)}
+.mp-box{position:relative;min-height:190px}
+.mp-box svg{display:block;direction:ltr;overflow:visible}
+.mp-box .tick text{fill:var(--cds-text-secondary,var(--mut));font-size:12px;font-family:inherit}
+.mp-tip{position:absolute;z-index:5;pointer-events:none;background:var(--cds-surface-popover,var(--color-bg));border:1px solid var(--cds-border,var(--line));box-shadow:var(--cds-shadow-popover,0 2px 8px #0002);padding:8px 10px;font-size:13px;max-width:280px;width:max-content;opacity:0;direction:rtl;overflow-wrap:anywhere}
+.mp-tip.on{opacity:1}
+.mp-tip em{font-style:normal;color:var(--mut);display:block;margin-top:3px}
+.mp-row{display:grid;grid-template-columns:minmax(104px,34%) minmax(0,1fr) 28px;gap:12px;align-items:center;width:100%;padding:7px 6px;background:none;border:0;text-align:start;cursor:pointer}
+.mp-row:hover{background:color-mix(in srgb,var(--teal) 8%,transparent)}
+.mp-row[aria-pressed=true]{background:color-mix(in srgb,var(--teal) 15%,transparent);font-weight:600}
+.mp-row.st{cursor:default}.mp-row.st:hover{background:none}
+.mp-n{font-variant-numeric:tabular-nums;color:var(--mut);text-align:end}
+.mp-sqs{display:flex;flex-wrap:wrap;gap:3px}
+.mp-sq{width:13px;height:13px;flex:none;background:var(--c)}
+.mp-bar{height:14px;background:var(--teal);min-width:2px}
+.mp-list{list-style:none;margin:0;padding:0}
+.mp-list li{border-inline-start:4px solid var(--c);padding:2px 12px;margin-bottom:14px}
+.mp-q{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;unicode-bidi:plaintext;text-align:start}
+.mp-meta{font-size:13px;color:var(--mut)}
+.mp-scroll{overflow-x:auto}
+.mp-tb{border-collapse:collapse;width:100%}
+.mp-tb th{font-size:13px;font-weight:400;color:var(--mut);text-align:start;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.mp-tb td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+.mp-tb tr:last-child td{border-bottom:0}
+.mp-tb .en{direction:ltr;text-align:left;min-width:240px}
+.mp-tb .nm{font-variant-numeric:tabular-nums}
+.mp-off td{opacity:.45}
+.mp-pr{display:inline-block;width:10px;height:10px;margin-inline-end:7px;background:var(--c)}
+.mp-top{list-style:none;margin:0;padding:0}
+.mp-top li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:9px 0;border-bottom:1px solid var(--line);align-items:center}
+.mp-top li:last-child{border:0}
+.mp-top span:first-child{direction:ltr;text-align:left}
+.mp-eng{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.mp-er{display:grid;grid-template-columns:52px minmax(0,1fr) 74px;gap:10px;align-items:center;font-size:14px;padding:3px 0}
+.mp-er .v{font-variant-numeric:tabular-nums;font-weight:600}
+.mp-er.g .mp-bar{background:var(--teal2)}
+.mp-empty{color:var(--mut);padding:20px 0}
+.mp-err{color:var(--color-bad);font-size:14px;margin:8px 0}
+@media(max-width:820px){.mp-g2,.mp-g3{grid-template-columns:minmax(0,1fr)}.mp-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.mp-kpi{border-top:1px solid var(--line);border-inline-start:0}.mp-kpi:nth-child(-n+2){border-top:0}.mp-kpi:nth-child(even){border-inline-start:1px solid var(--line)}.mp-num{font-size:28px}}
+</style>
+</head>
+<body>
+<a class="mp-back" href="/app/meatcode_mockup.html">חזרה ל-MeatCODE</a>
+<div class="mp" lang="he">
+ <header class="mp-head">
+  <h1 class="mp-h1" id="title"><bdi>MeatCODE</bdi> · שימוש ומשוב</h1>
+  <div class="mp-ctl">
+   <div class="mp-seg" role="group" aria-label="טווח זמן">
+    <button type="button" class="js-range" data-r="7">7 ימים</button><button type="button" class="js-range" data-r="28">28 ימים</button><button type="button" class="js-range" data-r="all">הכול</button>
+   </div>
+   <label class="mp-chk"><input type="checkbox" class="js-noteam"> בלי הצוות</label>
+   <button type="button" class="mp-btn js-refresh">רענון</button>
+  </div>
+ </header>
+ <p class="mp-take" id="takeaway">
+  <span class="js-t1" hidden>הכי כואב: <b data-draw="t-theme" data-source="kpi" data-field="pain">—</b> (<b data-draw="t-n" data-source="kpi" data-field="painN">—</b> אזכורים שליליים).</span>
+  <span class="js-t2" hidden><b data-draw="t-one" data-source="kpi" data-field="negTop">—</b> מתוך <b data-draw="t-neg" data-source="kpi" data-field="negative">—</b> התגובות השליליות הגיעו ממשתמש אחד.</span>
+ </p>
+ <p class="mp-wait js-unl" hidden><b data-draw="unl" data-source="kpi" data-field="unlabeled">—</b> פריטים חדשים ממתינים לסיווג</p>
+ <p class="mp-wait" id="fresh"></p>
+ <p class="mp-err" id="problem" hidden></p>
+ <nav class="mp-tabs" role="tablist">
+  <button type="button" role="tab" class="js-tab" data-t="now">תמונת מצב</button>
+  <button type="button" role="tab" class="js-tab" data-t="voice">משוב</button>
+  <button type="button" role="tab" class="js-tab" data-t="tasks">משימות</button>
+  <button type="button" role="tab" class="js-tab" data-t="usage">שימוש ומנועים</button>
+ </nav>
+
+ <section id="now" class="js-pane">
+  <div class="mp-kpis">
+   <div class="mp-kpi" id="kpi-q" data-embeddable><div class="mp-lab">שאלות</div><div class="mp-num"><span data-draw="k-q" data-source="kpi" data-field="questions">—</span></div><div class="mp-lab js-prev">קודם: <span data-draw="k-qp" data-source="kpi" data-field="questionsPrev">—</span></div></div>
+   <div class="mp-kpi" id="kpi-u" data-embeddable><div class="mp-lab">משתמשים מזוהים</div><div class="mp-num"><span data-draw="k-u" data-source="kpi" data-field="users">—</span></div><div class="mp-lab">חזרו ביום נוסף: <span data-draw="k-r" data-source="kpi" data-field="returning">—</span></div></div>
+   <div class="mp-kpi" id="kpi-s" data-embeddable><div class="mp-lab">משוב</div><div class="mp-num mp-pair"><span style="--c:var(--teal)" aria-label="חיובי"><span data-draw="k-pos" data-source="kpi" data-field="positive">—</span></span><span style="--c:var(--neg)" aria-label="שלילי"><span data-draw="k-neg" data-source="kpi" data-field="negative">—</span></span></div><div class="mp-lab">חיובי מול שלילי</div></div>
+   <div class="mp-kpi" id="kpi-w" data-embeddable><div class="mp-lab">המתנה לתשובה</div><div class="mp-num"><span data-draw="k-w" data-source="kpi" data-field="wait">—</span> <small>שנ׳</small></div><div class="mp-lab">חציון</div></div>
+   <div class="mp-kpi" id="kpi-t" data-embeddable><div class="mp-lab">משימות פתוחות</div><div class="mp-num"><span data-draw="k-t" data-source="kpi" data-field="open">—</span></div><div class="mp-lab">דחופות: <span data-draw="k-th" data-source="kpi" data-field="openHigh">—</span></div></div>
+  </div>
+  <div class="mp-g2">
+   <div class="mp-card" id="activity" data-embeddable data-source="activity"><div class="mp-ch"><h2 class="mp-h2">שאלות לאורך זמן</h2><div class="mp-leg"><span><i style="--c:var(--teal)"></i>Staging</span><span><i style="--c:var(--teal2)"></i>Production</span></div></div><div class="mp-box" data-draw="activity"></div></div>
+   <div class="mp-card" id="sentiment" data-embeddable data-source="voice"><div class="mp-ch"><h2 class="mp-h2">סנטימנט</h2><div class="mp-leg"><span><i style="--c:var(--teal)"></i>חיובי</span><span><i style="--c:var(--neu)"></i>ניטרלי</span><span><i style="--c:var(--neg)"></i>שלילי</span></div></div><div class="mp-box" data-draw="sentiment"></div></div>
+  </div>
+  <div class="mp-g2">
+   <div class="mp-card" id="pains" data-embeddable data-source="voice"><div class="mp-ch"><h2 class="mp-h2">על מה המשוב</h2></div><div data-draw="themes" class="mp-rel"></div></div>
+   <div class="mp-card" id="toptasks" data-embeddable data-source="taskrows"><div class="mp-ch"><h2 class="mp-h2">משימות דחופות</h2></div><ul class="mp-top" data-draw="toptasks"></ul></div>
+  </div>
+ </section>
+
+ <section id="voice" class="js-pane" hidden>
+  <div class="mp-g3">
+   <div class="mp-card" id="themes" data-source="voice"><div class="mp-ch"><h2 class="mp-h2">נושאים</h2></div><div data-draw="themes" class="mp-rel"></div></div>
+   <div class="mp-card" id="quotes" data-source="voice"><div class="mp-ch"><h2 class="mp-h2">מה אמרו</h2>
+    <select class="dash-select js-kind" aria-label="סוג משוב"><option value="">כל הסוגים</option><option value="bug">באגים</option><option value="improvement">הצעות לשיפור</option><option value="praise">מחמאות</option></select></div>
+    <ul class="mp-list" data-draw="quotes"></ul></div>
+  </div>
+ </section>
+
+ <section id="tasks" class="js-pane" hidden>
+  <div class="mp-card"><p class="mp-err js-unsaved" hidden>השינוי לא נשמר. כדאי לנסות שוב.</p>
+  <div class="mp-scroll"><table class="mp-tb" id="tasktable" data-source="taskrows" data-row-key="id"><thead><tr><th data-field="title" class="en">משימה</th><th data-field="kind">סוג</th><th data-field="priority">עדיפות</th><th data-field="mentions">אזכורים</th><th data-field="users">משתמשים</th><th data-field="status">סטטוס</th></tr></thead><tbody data-draw="tasktable"></tbody></table></div></div>
+ </section>
+
+ <section id="usage" class="js-pane" hidden>
+  <div class="mp-g2">
+   <div class="mp-card" id="engines" data-embeddable data-source="engines"><div class="mp-ch"><h2 class="mp-h2">שני המנועים</h2></div>
+    <div class="mp-eng">
+     <div><div class="mp-lab">נבחר במבחן העיוור</div><div data-draw="e-votes"></div></div>
+     <div><div class="mp-lab">זמן תשובה חציוני</div><div data-draw="e-wait"></div></div>
+     <div><div class="mp-lab">תשובות בלי אף מקור</div><div data-draw="e-nosrc"></div></div>
+    </div></div>
+   <div class="mp-card" id="topics" data-embeddable data-source="topics"><div class="mp-ch"><h2 class="mp-h2">על מה שואלים</h2></div><div data-draw="topics"></div></div>
+  </div>
+  <div class="mp-g3">
+   <div class="mp-card" id="modules" data-embeddable data-source="modules"><div class="mp-ch"><h2 class="mp-h2">כניסות למודולים</h2><span class="mp-lab">Production בלבד. ב-Staging זה לא נרשם</span></div><div data-draw="modules"></div></div>
+   <div class="mp-card"><p class="mp-err js-unsaved" hidden>השינוי לא נשמר. כדאי לנסות שוב.</p><div class="mp-ch"><h2 class="mp-h2">אנשים</h2></div><div class="mp-scroll"><table class="mp-tb" id="peopletable" data-source="persons" data-row-key="id"><thead><tr><th data-field="name">מי</th><th data-field="questions">שאלות</th><th data-field="days">ימים</th><th data-field="feedback">משוב</th><th data-field="last">פעילות אחרונה</th><th data-field="team">צוות</th></tr></thead><tbody data-draw="people"></tbody></table></div></div>
+  </div>
+ </section>
+</div>
+<script src="/app/vendor/d3/d3.min.js"></script>
+<script>
+(function(){
+'use strict';
+/* A small runtime: named calculations over the data sets, drawings that fill their element, filters kept in memory. */
+const store=(()=>{const calcs={},draws=[],listeners=[],cache=new Map(),params={range:'28',noteam:true,theme:null,kind:null};let data=null,failed=false,timer=0,waits=0;
+ const read=id=>{if(failed)return{status:'error',data:[]};if(!data)return{status:'loading',data:[]};if(calcs[id]){if(!cache.has(id))cache.set(id,calcs[id].fn(...calcs[id].inputs.map(i=>read(i).data)));return{status:'ok',data:cache.get(id)}}return{status:'ok',data:data[id]||[]}};
+ const draw=()=>{cache.clear();listeners.forEach(f=>f());draws.forEach(([n,f])=>document.querySelectorAll('[data-draw="'+n+'"]').forEach(e=>{if(!e.closest('[hidden]'))f(e)}))};
+ const say=(id,text)=>{const e=document.getElementById(id);e.textContent=text;e.hidden=!text};
+ const MISS={production:'Production',staging:'Staging',accounts:'חשבונות'};
+ const call=async(path,body)=>{const o={credentials:'same-origin',headers:{accept:'application/json'}};if(body){o.method='POST';o.headers['content-type']='application/json';o.body=JSON.stringify(body)}const r=await fetch('/api/admin/usage/'+path,o);if(!r.ok)throw Object.assign(new Error('failed'),{status:r.status});return r.json()};
+ const load=async force=>{const b=document.querySelector('.js-refresh');b.disabled=true;try{data=await call(force?'refresh':'data',force?{}:null);failed=false;
+   say('fresh','עודכן '+new Date(data.updated_at*1000).toLocaleString('he-IL',{day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'})+(data.classifying?' · מסווג פריטים חדשים…':''));
+   say('problem',[data.missing.length?'חסרים נתונים מ: '+data.missing.map(m=>MISS[m]).join(', ')+'.':'',data.classify_error&&!data.classifying?'הסיווג האחרון נכשל. רענון ינסה שוב.':''].filter(Boolean).join(' '));
+   clearTimeout(timer);if(data.classifying&&waits++<40)timer=setTimeout(()=>load(false),5000);else waits=0}
+  catch(e){if(!data)failed=true;say('problem',e.status===404||e.status===401?'הדף פתוח רק למנהלי MeatCODE מחוברים.':'הנתונים לא נטענו. אפשר לנסות שוב.')}b.disabled=false;draw()};
+ const save=async(kind,id,row)=>{try{const r=await call(kind,kind==='task'?{id,status:row.status}:{id,team:row.team});if(!r.ok)return false;const list=data[kind==='task'?'tasks':'people'],o=list.find(x=>x.id===id);if(o)Object.assign(o,row);else list.push({id,...row});return true}catch{return false}finally{draw()}};
+ return{calcs,draws,listeners,params,read,draw,load,save}})();
+const dash={data:store.read,calc:(id,c)=>{store.calcs[id]=c},draw:(n,f)=>{store.draws.push([n,f])},onData:f=>{store.listeners.push(f)},params:()=>store.params,setParams:p=>{Object.assign(store.params,p);store.draw()},setLink:id=>{history.replaceState(null,'','#'+id);store.draw()}};
+const THEMES={sources:'מקורות וציטוטים',accuracy:'דיוק ואמון',fit:'התאמת התשובה',speed:'מהירות',depth:'עומק התוכן',value:'ערך מול Claude',general:'כללי'};
+const KINDS={bug:'באג',improvement:'שיפור',praise:'מחמאה',other:'אחר'};
+const TOPICS={chem:'כימיה ומנגנונים',formulation:'פורמולציה ותהליך',analytics:'אנליטיקה וחושי',market:'שוק ורגולציה',system:'על המערכת',other:'מחוץ לתחום'};
+const PRIO={1:'גבוהה',2:'בינונית',3:'נמוכה'};
+const STAT={new:'חדש',asana:'נפתח ב-Asana',done:'טופל',no:'לא רלוונטי'};
+const SC={positive:'var(--teal)',neutral:'var(--neu)',negative:'var(--neg)'};
+const SN={positive:'חיובי',neutral:'ניטרלי',negative:'שלילי'};
+const dayOf=ts=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jerusalem'}).format(new Date(ts));
+const today=()=>dayOf(Date.now());
+const addD=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*864e5).toISOString().slice(0,10);
+const dm=d=>+d.slice(8)+'.'+ +d.slice(5,7);
+const med=a=>{const s=a.filter(x=>x!=null).map(Number).sort((x,y)=>x-y),n=s.length;return n?(n%2?s[(n-1)/2]:(s[n/2-1]+s[n/2])/2):null};
+const inR=(d,r)=>r==='all'||(d>=addD(today(),-(+r-1))&&d<=today());
+const teamSet=people=>new Set(people.filter(p=>p.team===true).map(p=>p.id));
+
+dash.calc('asks',{title:'כל השאלות',description:'שאלות ל-Oracle משני האתרים, אחרי הסינון',inputs:['turns_prod','turns_staging','turns_classic','people'],fn:(prod,staging,classic,people)=>{const p=dash.params(),t=teamSet(people);
+ return [...prod.map(r=>({...r,site:'production'})),...[...staging,...classic].map(r=>({...r,site:'staging'}))].map(r=>({item:r.item,day:dayOf(r.ts),site:r.site,person:r.person,status:r.status,text:r.question,team:t.has(r.person)})).filter(r=>!(p.noteam&&r.team))}});
+dash.calc('voice',{title:'משוב וסנטימנט',description:'הערות ל-Denver, דירוגים, לייק ודיסלייק, הערות במבחן העיוור, ומשוב שנכתב בתוך שאלות. דירוגים לפי כלל קבוע; טקסט לפי הסיווג של Claude',inputs:['feedback_prod','notes_staging','votes_staging','turns_prod','turns_staging','turns_classic','labels','people'],fn:(fprod,notes,votes,tp,ts,tc,labels,people)=>{const p=dash.params(),t=teamSet(people),L=new Map(labels.filter(l=>l.about==='feedback').map(l=>[l.item,l]));
+ const rate={helpful:'positive',neutral:'neutral',unhelpful:'negative',up:'positive',down:'negative'},out=[];
+ const add=(r,text,rated)=>{const l=L.get(r.item);if(!text&&!rated)return;out.push({id:r.item,day:dayOf(r.ts),person:r.person,text:text||'',sentiment:l?l.sentiment:rated||'neutral',kind:l?l.kind:(text?'other':'rating'),theme:l?l.theme:(text?'':'rating'),task:l&&l.task||'',labeled:!!l||!text})};
+ fprod.forEach(r=>add(r,r.text,rate[r.rating]));notes.forEach(r=>add(r,r.text));votes.forEach(r=>add(r,r.text,r.mode==='single'?rate[r.choice]:null));
+ [...tp,...ts,...tc].forEach(r=>{const l=L.get('q-'+r.item);if(l)add({item:'q-'+r.item,ts:r.ts,person:r.person},r.question)});
+ return out.filter(r=>!(p.noteam&&t.has(r.person))&&inR(r.day,p.range)).sort((a,b)=>a.day<b.day?1:-1)}});
+dash.calc('taskrows',{title:'משימות נגזרות',description:'אזכורים ומשתמשים נספרים מכל הזמנים וכוללים את הצוות',inputs:['tasks','labels','feedback_prod','notes_staging','votes_staging','turns_prod','turns_staging','turns_classic'],fn:(tasks,labels,fprod,notes,votes,tp,ts,tc)=>{const n={},who={},W=new Map([...fprod,...notes,...votes].map(x=>[x.item,x.person]).concat([...tp,...ts,...tc].map(x=>['q-'+x.item,x.person])));labels.forEach(l=>{if(l.task&&W.has(l.item)){n[l.task]=(n[l.task]||0)+1;(who[l.task]??=new Set()).add(W.get(l.item))}});
+ const cl=s=>s==='done'||s==='no'?1:0;return tasks.map(t=>({id:t.id,title:t.title,kind:t.kind,priority:+t.priority,mentions:n[t.id]||0,users:who[t.id]?who[t.id].size:0,status:t.status||'new'})).sort((a,b)=>cl(a.status)-cl(b.status)||a.priority-b.priority||b.mentions-a.mentions)}});
+dash.calc('kpi',{title:'מספרים ראשיים',description:'לפי הטווח והסינון שנבחרו',inputs:['asks','voice','taskrows','labels','turns_staging','events_prod','people'],fn:(asks,voice,taskrows,labels,ts,ev,people)=>{const p=dash.params(),t=teamSet(people),r=p.range;asks=asks||[];voice=voice||[];
+ const cur=asks.filter(a=>inR(a.day,r)),n=r==='all'?1:+r,from=addD(today(),-(2*n-1)),to=addD(today(),-n),prev=r==='all'?[]:asks.filter(a=>a.day>=from&&a.day<=to);
+ const by={};cur.forEach(a=>{if(!a.person.endsWith('?')){(by[a.person]??={q:0,d:new Set()}).q++;by[a.person].d.add(a.day)}});const us=Object.values(by),np={};voice.forEach(v=>{if(v.sentiment==='negative')np[v.person]=(np[v.person]||0)+1});
+ const ok=x=>inR(dayOf(x.ts),r)&&!(p.noteam&&t.has(x.person)),w=med([...ts.filter(ok).map(x=>x.wait_ms),...ev.filter(x=>x.event==='oracle.completed'&&ok(x)).map(x=>x.duration_ms)]);
+ const neg={};voice.forEach(v=>{if(v.sentiment==='negative'&&THEMES[v.theme])neg[v.theme]=(neg[v.theme]||0)+1});const pain=Object.entries(neg).sort((a,b)=>b[1]-a[1]),tie=pain.length>1&&pain[0][1]===pain[1][1];
+ const lab=new Set(labels.filter(l=>l.about==='question').map(l=>l.item)),open=(taskrows||[]).filter(x=>x.status!=='done'&&x.status!=='no');
+ return [{questions:cur.length,questionsPrev:prev.length,users:us.length,returning:us.filter(u=>u.d.size>1).length,negTop:Math.max(0,...Object.values(np)),positive:voice.filter(v=>v.sentiment==='positive').length,negative:voice.filter(v=>v.sentiment==='negative').length,wait:w==null?null:Math.round(w/1000),open:open.length,openHigh:open.filter(x=>x.priority===1).length,pain:pain.length?(tie?THEMES[pain[0][0]]+' ו'+THEMES[pain[1][0]]:THEMES[pain[0][0]]):'',painN:pain.length?pain[0][1]:0,tie:tie?1:0,unlabeled:voice.filter(v=>!v.labeled).length+cur.filter(a=>!lab.has(a.item)).length}]}});
+dash.calc('activity',{title:'שאלות לפי יום',description:'ספירה לפי יום ואתר',inputs:['asks'],fn:(asks)=>{const p=dash.params(),m={};(asks||[]).filter(a=>inR(a.day,p.range)).forEach(a=>{(m[a.day]??={day:a.day,staging:0,production:0})[a.site]++});return Object.values(m).sort((a,b)=>a.day<b.day?-1:1)}});
+dash.calc('engines',{title:'השוואת המנועים',description:'Staging בלבד. שני המנועים עונים על כל שאלה, גם כשרק תשובה אחת מוצגת',inputs:['answers_staging','votes_staging','people'],fn:(answers,votes,people)=>{const p=dash.params(),t=teamSet(people),ok=x=>inR(dayOf(x.ts),p.range)&&!(p.noteam&&t.has(x.person));
+ return ['corpus','graph'].map(e=>{const a=answers.filter(x=>x.engine===e&&ok(x)),m=med(a.map(x=>x.latency_ms));return {engine:e,votes:votes.filter(v=>v.mode==='paired'&&v.engine===e&&ok(v)).length,wait:m==null?null:Math.round(m/1000),answers:a.length,nosrc:a.filter(x=>+x.sources===0).length}})}});
+dash.calc('topics',{title:'נושאי השאלות',description:'סיווג של Claude. תשובות המשך קצרות לא נספרות',inputs:['asks','labels'],fn:(asks,labels)=>{const p=dash.params(),L=new Map(labels.filter(l=>l.about==='question').map(l=>[l.item,l.topic])),n={};(asks||[]).filter(a=>inR(a.day,p.range)).forEach(a=>{const k=L.get(a.item);if(k)n[k]=(n[k]||0)+1});return Object.entries(n).map(([topic,questions])=>({topic,questions})).sort((a,b)=>b.questions-a.questions)}});
+dash.calc('modules',{title:'כניסות למודולים',description:'לחיצות על מודולים ב-Production',inputs:['events_prod','people'],fn:(events,people)=>{const p=dash.params(),t=teamSet(people),n={};events.filter(e=>e.event==='module.clicked'&&inR(dayOf(e.ts),p.range)&&!(p.noteam&&t.has(e.person))).forEach(e=>{n[e.scene]=(n[e.scene]||0)+1});return Object.entries(n).map(([module,clicks])=>({module,clicks})).sort((a,b)=>b.clicks-a.clicks)}});
+dash.calc('persons',{title:'אנשים',description:'כולל צוות. Staging לפי חשבון, Production לפי השם שהוקלד',inputs:['turns_prod','turns_staging','turns_classic','voice','accounts','people'],fn:(tp,ts,tc,voice,accounts,people)=>{const p=dash.params(),t=teamSet(people),A=new Map(accounts.map(a=>[a.person,a])),m={};
+ [...tp,...ts,...tc].forEach(r=>{const d=dayOf(r.ts);if(!inR(d,p.range)||r.person.endsWith('?'))return;const a=A.get(r.person),o=(m[r.person]??={id:r.person,name:a?(a.org&&a.role?a.org+' · '+a.role:'חשבון '+r.person.slice(2)):r.name||r.person,q:0,d:new Set(),last:''});o.q++;o.d.add(d);if(d>o.last)o.last=d});
+ const f={};(voice||[]).forEach(v=>{f[v.person]=(f[v.person]||0)+1});
+ return Object.values(m).map(o=>({id:o.id,name:o.name,questions:o.q,days:o.d.size,feedback:t.has(o.id)&&p.noteam?null:f[o.id]||0,last:o.last,team:t.has(o.id)})).sort((a,b)=>a.team-b.team||b.questions-a.questions)}});
+
+const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
+const get=(box,id)=>{const g=dash.data(id);box.classList.toggle('dash-skeleton',g.status==='loading');if(g.status!=='ok'){box.replaceChildren(...(g.status==='error'?[el(box.tagName==='UL'?'li':'div','mp-empty','לא נטען')]:[]));return null}return g.data};
+const empty=(box)=>box.replaceChildren(el(box.tagName==='UL'?'li':'div','mp-empty','אין נתונים בטווח הזה'));
+const tipper=box=>{const t=el('div','mp-tip');box.append(t);return{show(x,y,main,sub){t.replaceChildren(el('span','',main));if(sub)t.append(el('em','',sub));t.classList.add('on');const W=box.clientWidth,w=t.offsetWidth,h=t.offsetHeight;t.style.left=Math.max(0,Math.min(W-w,x-w/2))+'px';t.style.top=(y-h-8<-40?y+16:y-h-8)+'px'},hide(){t.classList.remove('on')}}};
+const cut=s=>s.length>170?s.slice(0,170)+'…':s;
+[['k-q','questions'],['k-qp','questionsPrev'],['k-u','users'],['k-r','returning'],['k-pos','positive'],['k-neg','negative'],['k-w','wait'],['k-t','open'],['k-th','openHigh'],['t-theme','pain'],['t-n','painN'],['t-one','negTop'],['t-neg','negative'],['unl','unlabeled']].forEach(([n,f])=>dash.draw(n,e=>{const g=dash.data('kpi');e.classList.toggle('dash-skeleton',g.status==='loading');const v=g.status==='ok'&&g.data[0]?g.data[0][f]:null;e.textContent=v==null||v===''?'—':v}));
+
+const buckets=()=>{const r=dash.params().range,end=today();if(r!=='all')return d3.range(+r).map(i=>{const d=addD(end,i-(+r-1));return{k:d,label:dm(d)}});
+ const g=dash.data('asks'),first=(g.data||[]).reduce((m,a)=>a.day<m?a.day:m,end);let s=addD(first,-new Date(first+'T12:00:00Z').getUTCDay());const o=[];while(s<=end){o.push({k:s,label:dm(s)});s=addD(s,7)}return o};
+const keyOf=d=>dash.params().range==='all'?addD(d,-new Date(d+'T12:00:00Z').getUTCDay()):d;
+const frame=(box,label,H)=>{const W=box.clientWidth,B=buckets(),svg=d3.create('svg').attr('width',W).attr('height',H).attr('role','img').attr('aria-label',label),x=d3.scaleBand(B.map(b=>b.k),[0,W]).paddingInner(.18);
+ const step=Math.ceil(B.length/Math.max(2,Math.floor(W/62)));svg.append('g').attr('class','tick').selectAll('text').data(B.filter((b,i)=>(B.length-1-i)%step===0)).join('text').attr('x',b=>x(b.k)+x.bandwidth()/2).attr('y',H-4).attr('text-anchor','middle').text(b=>b.label);
+ svg.append('line').attr('x1',0).attr('x2',W).attr('y1',H-22).attr('y2',H-22).style('stroke','var(--cds-chart-axis,var(--line))');return{W,B,svg,x}};
+dash.draw('activity',box=>{const rows=get(box,'activity');if(!rows)return;if(!rows.length)return empty(box);const H=200,{B,svg,x}=frame(box,'שאלות לאורך זמן לפי אתר',H),m=new Map(B.map(b=>[b.k,{...b,staging:0,production:0}]));
+ rows.forEach(r=>{const o=m.get(keyOf(r.day));if(o){o.staging+=r.staging;o.production+=r.production}});const D=[...m.values()],y=d3.scaleLinear([0,d3.max(D,d=>d.staging+d.production)||1],[H-22,20]);
+ box.replaceChildren(svg.node());const tip=tipper(box);
+ D.forEach(d=>{const X=x(d.k),w=x.bandwidth(),tot=d.staging+d.production;if(tot){const ys=y(d.staging),yp=y(tot);if(d.staging)svg.append('rect').attr('x',X).attr('width',w).attr('y',ys).attr('height',H-22-ys).style('fill','var(--teal)');if(d.production)svg.append('rect').attr('x',X).attr('width',w).attr('y',yp).attr('height',Math.max(1,ys-yp-(d.staging?2:0))).style('fill','var(--teal2)');if(w>13)svg.append('text').attr('x',X+w/2).attr('y',yp-5).attr('text-anchor','middle').style('font-size','12px').style('fill','var(--ink)').text(tot)}
+  svg.append('rect').attr('x',X).attr('width',w).attr('y',0).attr('height',H-22).style('fill','transparent').on('pointerenter',()=>tip.show(X+w/2,y(tot),tot+' שאלות','Staging '+d.staging+' · Production '+d.production+' · '+d.label)).on('pointerleave',()=>tip.hide())})});
+dash.draw('sentiment',box=>{const rows=get(box,'voice');if(!rows)return;if(!rows.length)return empty(box);const H=200,{B,svg,x}=frame(box,'סנטימנט המשוב לאורך זמן',H),m=d3.group(rows,r=>keyOf(r.day)),ord={negative:0,neutral:1,positive:2},bw=x.step()*.9;
+ let cell=14;const need=c=>{const n=Math.max(1,Math.min(5,Math.floor(bw/c)));return d3.max([...m.values()],a=>Math.ceil(a.length/n))*c};while(cell>5&&need(cell)>H-34)cell--;const n=Math.max(1,Math.min(5,Math.floor(bw/cell)));
+ box.replaceChildren(svg.node());const tip=tipper(box);
+ B.forEach(b=>{const a=(m.get(b.k)||[]).slice().sort((p,q)=>ord[p.sentiment]-ord[q.sentiment]),nn=Math.min(n,a.length)||1,x0=x(b.k)+x.bandwidth()/2-nn*cell/2;a.forEach((r,i)=>{const X=x0+(i%n)*cell,Y=H-24-(Math.floor(i/n)+1)*cell;svg.append('rect').attr('x',X).attr('y',Y).attr('width',cell-2).attr('height',cell-2).style('fill',SC[r.sentiment]).on('pointerenter',()=>tip.show(X+cell/2,Y,r.text?cut(r.text):'דירוג: '+SN[r.sentiment],dm(r.day)+(KINDS[r.kind]?' · '+KINDS[r.kind]:''))).on('pointerleave',()=>tip.hide())})})});
+const squares=(items,box,tip)=>{const s=el('span','mp-sqs');items.forEach(r=>{const q=el('span','mp-sq');q.style.setProperty('--c',SC[r.sentiment]);q.onpointerenter=()=>{const a=q.getBoundingClientRect(),b=box.getBoundingClientRect();tip.show(a.left-b.left+6,a.top-b.top,cut(r.text),dm(r.day))};q.onpointerleave=()=>tip.hide();s.append(q)});return s};
+dash.draw('themes',box=>{const rows=get(box,'voice');if(!rows)return;const g=d3.groups(rows.filter(r=>THEMES[r.theme]),r=>r.theme).map(([k,a])=>({k,a:a.slice().sort((p,q)=>'negneupos'.indexOf(p.sentiment.slice(0,3))-'negneupos'.indexOf(q.sentiment.slice(0,3))),neg:a.filter(r=>r.sentiment==='negative').length})).sort((a,b)=>b.neg-a.neg||b.a.length-a.a.length);if(!g.length)return empty(box);
+ box.style.position='relative';const cur=dash.params().theme;box.replaceChildren();const tip=tipper(box);g.forEach(t=>{const b=el('button','mp-row');b.type='button';b.setAttribute('aria-pressed',cur===t.k);b.append(el('span','',THEMES[t.k]),squares(t.a,box,tip),el('span','mp-n',t.a.length));b.onclick=()=>{dash.setParams({theme:cur===t.k?null:t.k});if(!box.closest('#voice'))go('voice')};box.append(b)})});
+dash.draw('quotes',ul=>{const rows=get(ul,'voice');if(!rows)return;const p=dash.params(),P=new Map((dash.data('persons').data||[]).map(x=>[x.id,x.name])),a=rows.filter(r=>r.text&&(!p.theme||r.theme===p.theme)&&(!p.kind||r.kind===p.kind));if(!a.length)return empty(ul);
+ ul.replaceChildren(...a.map(r=>{const li=el('li');li.style.setProperty('--c',SC[r.sentiment]);const q=el('div','mp-q',r.text);q.dir='auto';const mt=el('div','mp-meta');[P.get(r.person)||'לא מזוהה',dm(r.day),KINDS[r.kind],THEMES[r.theme]].filter(Boolean).forEach((x,i)=>{if(i)mt.append(' · ');mt.append(el('bdi','',x))});li.append(q,mt);return li}))});
+dash.draw('toptasks',ul=>{const rows=get(ul,'taskrows');if(!rows)return;const a=rows.filter(t=>t.status!=='done'&&t.status!=='no'&&t.priority===1).slice(0,5);if(!a.length)return empty(ul);ul.replaceChildren(...a.map(t=>{const li=el('li');li.append(el('span','',t.title),el('span','mp-n','×'+t.mentions));li.lastChild.dir='ltr';return li}))});
+const save=async(path,row)=>{const [,,what,id]=path.split('/');const ok=await store.save(what==='tasks'?'task':'person',id,row);document.querySelectorAll('.js-unsaved').forEach(p=>{p.hidden=ok})};
+dash.draw('tasktable',tb=>{const g=dash.data('taskrows');if(g.status!=='ok'){tb.replaceChildren();return}tb.replaceChildren(...g.data.map(t=>{const tr=el('tr',t.status==='done'||t.status==='no'?'mp-off':'');tr.dataset.key=t.id;const pr=el('td');const d=el('span','mp-pr');d.style.setProperty('--c',t.priority===1?'var(--neg)':t.priority===2?'var(--teal2)':'var(--neu)');pr.append(d,PRIO[t.priority]);
+ const s=el('select','dash-select');s.setAttribute('aria-label','סטטוס');Object.entries(STAT).forEach(([k,v])=>s.append(new Option(v,k)));s.value=t.status;s.onchange=()=>save('data/team/tasks/'+t.id,{title:t.title,kind:t.kind,priority:t.priority,status:s.value});const st=el('td');st.append(s);
+ tr.append(el('td','en',t.title),el('td','',KINDS[t.kind]),pr,el('td','nm',t.mentions),el('td','nm',t.users),st);return tr}))});
+const bars=(box,rows,max,cls)=>box.replaceChildren(...rows.map(r=>{const d=el('div',cls+(r.g?' g':'')),b=el('div','mp-bar'),w=el('div');b.style.width=(max?100*r.n/max:0)+'%';w.append(b);d.append(el('span','',r.label),w,el('span',cls==='mp-er'?'v':'mp-n',r.v??r.n));return d}));
+const eng=(n,f)=>dash.draw(n,box=>{const rows=get(box,'engines');if(!rows)return;if(!rows.some(r=>r.answers))return empty(box);const a=rows.map(r=>({label:r.engine==='graph'?'Graph':'Corpus',g:r.engine==='graph',...f(r)}));bars(box,a,n==='e-nosrc'?100:d3.max(a,x=>x.n),'mp-er')});
+eng('e-votes',r=>({n:r.votes}));eng('e-wait',r=>({n:r.wait||0,v:r.wait==null?'—':r.wait+' שנ׳'}));eng('e-nosrc',r=>({n:r.answers?100*r.nosrc/r.answers:0,v:r.nosrc+' מתוך '+r.answers}));
+[['topics','topic','questions',TOPICS],['modules','module','clicks',{oracle:'Oracle',science:'Science',ecosystem:'Ecosystem',analytics:'Analytics',simulate:'Simulate'}]].forEach(([id,k,v,names])=>dash.draw(id,box=>{const rows=get(box,id);if(!rows)return;if(!rows.length)return empty(box);bars(box,rows.map(r=>({label:names[r[k]]||r[k],n:r[v]})),d3.max(rows,r=>r[v]),'mp-row st')}));
+dash.draw('people',tb=>{const g=dash.data('persons');if(g.status!=='ok'){tb.replaceChildren();return}tb.replaceChildren(...g.data.map(r=>{const tr=el('tr',r.team&&dash.params().noteam?'mp-off':'');tr.dataset.key=r.id;const c=el('input');c.type='checkbox';c.checked=r.team;c.setAttribute('aria-label','צוות: '+r.name);c.onchange=()=>save('data/team/people/'+r.id,{team:c.checked});const t=el('td');t.append(c);const n=el('td');n.append(el('bdi','',r.name));tr.append(n,el('td','nm',r.questions),el('td','nm',r.days),el('td','nm',r.feedback??'—'),el('td','nm',dm(r.last)),t);return tr}))});
+
+const all=s=>document.querySelectorAll('.mp '+s);
+function go(t,quiet){if(![...all('.js-pane')].some(p=>p.id===t))t='now';all('.js-pane').forEach(p=>{p.hidden=p.id!==t});all('.js-tab').forEach(b=>b.setAttribute('aria-selected',b.dataset.t===t));if(!quiet)dash.setLink(t)}
+all('.js-tab').forEach(b=>b.addEventListener('click',()=>go(b.dataset.t)));
+all('.js-range').forEach(b=>b.addEventListener('click',()=>dash.setParams({range:b.dataset.r})));
+all('.js-noteam').forEach(c=>c.addEventListener('change',()=>dash.setParams({noteam:c.checked})));
+all('.js-kind').forEach(s=>s.addEventListener('change',()=>dash.setParams({kind:s.value||null})));
+go(location.hash.slice(1),true);
+let printing=null;addEventListener('beforeprint',()=>{if(printing)return;printing=[...all('.js-pane')].filter(p=>p.hidden);printing.forEach(p=>{p.hidden=false})});addEventListener('afterprint',()=>{(printing||[]).forEach(p=>{p.hidden=true});printing=null});
+dash.onData(()=>{const p=dash.params(),g=dash.data('kpi'),k=g.status==='ok'?g.data[0]:null;
+ all('.js-range').forEach(b=>b.setAttribute('aria-pressed',b.dataset.r===String(p.range)));all('.js-noteam').forEach(c=>{c.checked=!!p.noteam});all('.js-kind').forEach(s=>{s.value=p.kind||''});
+ all('.js-prev').forEach(e=>{e.style.visibility=p.range==='all'?'hidden':'visible'});all('.js-t1').forEach(e=>{e.hidden=!(k&&k.painN>1)});all('.js-t2').forEach(e=>{e.hidden=!(k&&k.negative>3&&k.negTop/k.negative>=.5)});all('.js-unl').forEach(e=>{e.hidden=!(k&&k.unlabeled>0)});});
+document.querySelector('.js-refresh').addEventListener('click',()=>store.load(true));
+let width=innerWidth;addEventListener('resize',()=>{if(innerWidth!==width){width=innerWidth;store.draw()}});
+store.draw();store.load(false);
+})();
+</script>
+</body>
+</html>

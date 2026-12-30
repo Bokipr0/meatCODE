@@ -1,3 +1,6 @@
+## 2026-12-30 06:25 UTC · Yochai (PM) with Claude (Opus 5.6) · Usage and feedback dashboard on staging
+Administrators see questions, people, sentiment and derived tasks on one screen (switch `usage_dashboard`, dev ON / prod OFF; schema `usage_insights` on Neon `dev`). Open: the two Render variables in `platform_docs/USAGE_DASHBOARD.md`, and logging of sessions and module visits on staging. Details in AGENT_UPDATE_LOG.
+
 ## 2026-12-19 · Claude (Sonnet 5.5) · Like / Dislike buttons in the blind A/B round, press log per user; local branch `feature/ab-like-dislike`, waiting for Lior's publish
 - **Done:** buttons under a single answer (replace "Was this answer useful?"), a press is stored before it lights, can be switched or taken back; every press appended to `oracle_ab.press` with the account's tester key and the Oracle shown. Migration 0050 applied to Neon `dev`. Verified in a real browser on a local copy; not yet on staging.
 - **Decision pending:** buttons for ordinary Oracle sessions outside the test (needs a per-account answer store). Details: `AGENT_UPDATE_LOG.md` (2026-12-19 18:20), `platform_docs/ORACLE_AB_TEST.md`.

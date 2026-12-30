@@ -1,4 +1,4 @@
-/* Last updated: 2026-12-19 UTC · Claude (Sonnet 5.5) · the sidebar's bottom-left card becomes the signed-in person's own banner (name, role · organisation, initials; click opens the personal card upwards) — without Claude linking. Prior 2026-12-03 · Claude (Fable 5.2) · NEW: personal card and profile (Release Center switch `user_profile`). An initials button at the right of the top bar opens a pop-out card (who you are, sign out); "Profile" opens a dialog to edit name, organisation and role and to change the password. Separate from the sign-up pop-up (user-landing.js): either can be on without the other. */
+/* Last updated: 2026-12-30 06:25 UTC · Yochai (PM) with Claude (Opus 5.6) · administrators also get "Usage and feedback" (switch usage_dashboard) · Prev 2026-12-19 UTC · Claude (Sonnet 5.5) · the sidebar's bottom-left card becomes the signed-in person's own banner (name, role · organisation, initials; click opens the personal card upwards) — without Claude linking. Prior 2026-12-03 · Claude (Fable 5.2) · NEW: personal card and profile (Release Center switch `user_profile`). An initials button at the right of the top bar opens a pop-out card (who you are, sign out); "Profile" opens a dialog to edit name, organisation and role and to change the password. Separate from the sign-up pop-up (user-landing.js): either can be on without the other. */
 (function () {
   'use strict';
   if (window.MCProfile) return;
@@ -92,6 +92,11 @@
       var au = el('a', { class: 'mc-paudit', href: '/app/internal/user-audit.html' }, 'User audit');
       au.style.cssText = 'display:block;padding:0 16px 14px;font-size:13px;color:var(--mcP)';
       card.appendChild(au);
+      if (document.body.classList.contains('ff-usage_dashboard')) {
+        var ud = el('a', { class: 'mc-paudit', href: '/app/internal/usage-dashboard.html' }, 'Usage and feedback');
+        ud.style.cssText = au.style.cssText;
+        card.appendChild(ud);
+      }
     }
     document.body.appendChild(card);
     var r = btn.getBoundingClientRect();

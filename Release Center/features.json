@@ -783,6 +783,23 @@
       "dev": false,
       "prod": false,
       "module": "platform"
+    },
+    "usage_dashboard": {
+      "label": "Usage and feedback dashboard",
+      "description": "For administrators: questions, people, sentiment, what the feedback is about and the tasks drawn from it, on one screen.",
+      "kind": "feature",
+      "added": "2026-12-29",
+      "updated": "2026-12-29",
+      "status": "preview",
+      "where": {
+        "screen": "Profile card (administrators only)",
+        "spot": "Link 'Usage and feedback' under 'User audit'.",
+        "file": "app/internal/usage-dashboard.html · server/usage_dashboard.py · db/migrations/0055_usage_insights.sql"
+      },
+      "note": "Staging only: it reads the staging, accounts and production research databases from one place. Needs migration 0055, AUDIT_ADMIN_EMAILS and RESEARCH_PRODUCTION_DATABASE_URL (read-only role).",
+      "dev": true,
+      "prod": false,
+      "module": "platform"
     }
   }
 }
